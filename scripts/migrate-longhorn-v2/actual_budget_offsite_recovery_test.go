@@ -118,8 +118,14 @@ func actualBudgetOffsiteTransferFixture(t *testing.T) (actualBudgetOffsiteAttemp
 func TestActualBudgetOffsiteRecoveryRequiresStoppedExactTransfer(t *testing.T) {
 	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
 	stopped := func(restore object, transfers []object) bool {
-		current, ok := selectActualBudgetOffsiteTransfer(a, desired, restore, transfers)
+		current, ok := selectActualBudgetOffsiteTransfer(a, desired, restore, transfers, false)
 		return ok && actualBudgetOffsiteTransferStopped(current)
+	}
+	if _, ok := selectActualBudgetOffsiteTransfer(a, desired, nil, []object{}, true); !ok {
+		t.Fatal("a Restore removed with its expired backup blocked recovery")
+	}
+	if _, ok := selectActualBudgetOffsiteTransfer(a, desired, nil, []object{transfer}, true); ok {
+		t.Fatal("a transfer without its Restore was admitted after expiry")
 	}
 	if !stopped(restore, []object{transfer}) {
 		t.Fatal("terminal transfer refused")
@@ -171,11 +177,33 @@ func TestActualBudgetOffsiteRestoreBindsTheControllerSchedule(t *testing.T) {
 	}
 }
 
+func TestActualBudgetOffsitePodDeletionNeedsNoLaterUpdate(t *testing.T) {
+	pod := object{"metadata": object{"name": "budget", "namespace": "replay", "uid": "pod", "resourceVersion": "7"}}
+	var options object
+	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+		if program == "git" {
+			return []byte("source\trefs/heads/main\n"), nil
+		}
+		if !slices.Contains(args, "--raw=/api/v1/namespaces/replay/pods/budget") {
+			t.Fatalf("unexpected request %v", args)
+		}
+		return nil, json.Unmarshal(input, &options)
+	}}
+	if err := c.deleteActualBudgetOffsitePod(t.Context(), "source", pod); err != nil {
+		t.Fatal(err)
+	}
+	if text(options, "propagationPolicy") != "Background" ||
+		text(options, "preconditions", "uid") != "pod" || text(options, "preconditions", "resourceVersion") != "7" {
+		t.Fatalf("the fenced Pod deletion would wait for an update or lost its preconditions: %v", options)
+	}
+}
+
 func TestActualBudgetOffsiteRecoveryCancelsOnlyTheExactUnstartedTransfer(t *testing.T) {
 	a, desired, restore, transfer := actualBudgetOffsiteTransferFixture(t)
 	j := actualBudgetOffsiteJournal{Attempt: a}
 	status := valueObject(transfer, "status")
-	status["phase"] = "New"
+	// Velero sets this phase after preparing the volume, before the copy starts.
+	status["phase"] = "Prepared"
 	patches, transferReads := 0, 0
 	foreign := false
 	c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {

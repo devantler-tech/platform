@@ -245,7 +245,14 @@ func (j actualBudgetOffsiteJournal) readActualBudgetOffsiteTransfer(ctx context.
 	if err != nil {
 		return nil, nil, err
 	}
-	transfer, ok := selectActualBudgetOffsiteTransfer(j.Attempt, desired, restore, transfers)
+	expired := false
+	if restore == nil {
+		// Velero deletes a Restore together with its expired backup.
+		if _, expired, err = j.readActualBudgetOffsiteRecoveryArchive(ctx, c); err != nil {
+			return nil, nil, err
+		}
+	}
+	transfer, ok := selectActualBudgetOffsiteTransfer(j.Attempt, desired, restore, transfers, expired)
 	if !ok {
 		return nil, nil, errActualBudgetOffsiteSource
 	}
@@ -271,7 +278,7 @@ func (j actualBudgetOffsiteJournal) cancelActualBudgetOffsiteTransfer(ctx contex
 		return errActualBudgetOffsiteSource
 	}
 	switch text(transfer, "status", "phase") {
-	case "", "New", "Accepted", "InProgress":
+	case "", "New", "Accepted", "Prepared", "InProgress":
 	case "Canceling":
 		if !canceled {
 			return errActualBudgetOffsiteSource
@@ -308,10 +315,10 @@ func actualBudgetOffsiteTransferStopped(transfer object) bool {
 	return transfer == nil || phase == "Completed" || phase == "Failed" || phase == "Canceled"
 }
 
-func selectActualBudgetOffsiteTransfer(a actualBudgetOffsiteAttempt, desired, restore object, transfers []object) (object, bool) {
+func selectActualBudgetOffsiteTransfer(a actualBudgetOffsiteAttempt, desired, restore object, transfers []object, expired bool) (object, bool) {
 	namespace, claim, id := actualBudgetReplayNamespacePrefix+a.Run, a.asset("claim"), a.asset("restore")
 	if !recoveredStorageInventory(transfers, "velero.io/v1", "PodVolumeRestore", "velero") ||
-		restore == nil && id.UID != "" && a.Proof == nil && a.Recovery == nil ||
+		restore == nil && id.UID != "" && a.Proof == nil && a.Recovery == nil && !expired ||
 		restore != nil && (!filesystemReplayRestoreMatches(restore, desired, id, actualBudgetReplayOwner, a.Run) ||
 			!oldOpenBaoAuditRestoreFinished(text(restore, "status", "phase"))) {
 		return nil, false

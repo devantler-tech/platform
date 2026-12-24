@@ -1,11 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 )
 
 const actualBudgetOffsiteReplayDenied = "only the isolated Actual Budget archive verifier may start"
+
+// deleteActualBudgetOffsitePod removes the replay Pod without a foreground
+// finalizer. Removing that finalizer is an update, which the replay fence denies,
+// so the Pod would never finish terminating.
+func (c client) deleteActualBudgetOffsitePod(ctx context.Context, source string, pod object) error {
+	return c.deleteObservedWithPropagation(ctx, source,
+		"/api/v1/namespaces/"+text(pod, "metadata", "namespace")+"/pods/"+text(pod, "metadata", "name"), pod, "Background")
+}
 
 func actualBudgetOffsiteReplayFence(run string, archived actualBudgetArchivedPod, backup rustFSBackupReceipt, helper, executor string) (object, error) {
 	if !validCorootKeeperFenceUser(executor) || executor == openBaoAuditVeleroActor {

@@ -57,7 +57,7 @@ func (j actualBudgetOffsiteJournal) retireActualBudgetOffsiteStorage(ctx context
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	source := j.Attempt.Source
-	if err := c.deleteObserved(ctx, source, "/api/v1/namespaces/"+podID.Namespace+"/pods/"+podID.Name, pod); err != nil {
+	if err := c.deleteActualBudgetOffsitePod(ctx, source, pod); err != nil {
 		return err
 	}
 	storage := filesystemReplayStorage{

@@ -138,7 +138,7 @@ func (j *actualBudgetOffsiteJournal) retireInterruptedActualBudgetStorage(ctx co
 		return errors.Join(err, errActualBudgetOffsiteSource)
 	}
 	if pod != nil {
-		if err := c.deleteObserved(ctx, source, "/api/v1/namespaces/"+ns+"/pods/"+r.Pod.Name, pod); err != nil {
+		if err := c.deleteActualBudgetOffsitePod(ctx, source, pod); err != nil {
 			return err
 		}
 	}
