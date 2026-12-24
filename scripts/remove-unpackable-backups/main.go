@@ -1,5 +1,5 @@
-// Command remove-unpackable-backups lets Velero delete the expired nightly
-// backups it cannot unpack.
+// Command remove-unpackable-backups lets Velero delete the nightly backups it
+// cannot unpack.
 //
 // The nightly backups of 9 to 23 December 2026 hold object names that do not
 // fit a file name (platform#8304). Velero unpacks a backup before it deletes
@@ -10,8 +10,8 @@
 // interrupted or failed deletion can always be repeated, by this or by Velero.
 // The old archive is never downloaded.
 //
-// Only an expired backup from that fixed range is ever touched. This cannot be
-// undone.
+// Only a backup from that fixed range is ever touched, expired or not. This
+// cannot be undone.
 package main
 
 import (
@@ -86,7 +86,7 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) != 2 || os.Args[1] != "expired" || os.Getenv("KUBECONFIG") == "" {
+	if len(os.Args) != 2 || os.Args[1] != "all" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("run through the protected remove-unpackable-backups workflow")
 	}
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
@@ -104,7 +104,7 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalled, 45*time.Minute)
 	defer cancel()
-	removed, err := removeExpired(ctx, kube, openStore, func() time.Time { return time.Now().UTC() })
+	removed, err := removeAll(ctx, kube, openStore, func() time.Time { return time.Now().UTC() })
 	fmt.Printf("REMOVED=%d %s\n", len(removed), strings.Join(removed, " "))
 	if err != nil {
 		return err
@@ -115,14 +115,14 @@ func run() error {
 
 type opener func(ctx context.Context, kube dynamic.Interface) (store, error)
 
-// removeExpired removes every expired backup of the fixed range, oldest first,
+// removeAll removes every backup of the fixed range, oldest first,
 // and returns the names that are gone. It stops at the first problem.
-func removeExpired(ctx context.Context, kube dynamic.Interface, open opener, now func() time.Time) ([]string, error) {
-	expired, err := preflight(ctx, kube, now())
+func removeAll(ctx context.Context, kube dynamic.Interface, open opener, now func() time.Time) ([]string, error) {
+	candidates, err := preflight(ctx, kube, now())
 	if err != nil {
 		return nil, err
 	}
-	if len(expired) == 0 {
+	if len(candidates) == 0 {
 		return nil, nil
 	}
 	bucket, err := open(ctx, kube)
@@ -130,7 +130,7 @@ func removeExpired(ctx context.Context, kube dynamic.Interface, open opener, now
 		return nil, err
 	}
 	var removed []string
-	for _, backup := range expired {
+	for _, backup := range candidates {
 		// Conditions can change while an earlier backup is removed.
 		current, err := preflight(ctx, kube, now())
 		if err != nil {
@@ -149,7 +149,7 @@ func removeExpired(ctx context.Context, kube dynamic.Interface, open opener, now
 	return removed, nil
 }
 
-// preflight returns the expired backups of the fixed range, oldest first, once
+// preflight returns the backups of the fixed range, oldest first, once
 // nothing else runs and a newer nightly backup stands ready.
 func preflight(ctx context.Context, kube dynamic.Interface, now time.Time) ([]*unstructured.Unstructured, error) {
 	if minute := now.Hour()*60 + now.Minute(); minute >= 90 && minute <= 345 {
@@ -182,7 +182,7 @@ func preflight(ctx context.Context, kube dynamic.Interface, now time.Time) ([]*u
 		return nil, fmt.Errorf("list the backups: %w", err)
 	}
 	var newest *unstructured.Unstructured
-	var expired []*unstructured.Unstructured
+	var candidates []*unstructured.Unstructured
 	for i := range list.Items {
 		item := &list.Items[i]
 		name, phase := item.GetName(), text(item, "status", "phase")
@@ -195,15 +195,8 @@ func preflight(ctx context.Context, kube dynamic.Interface, now time.Time) ([]*u
 		if nightly.MatchString(name) && (newest == nil || name > newest.GetName()) {
 			newest = item
 		}
-		if !candidate {
-			continue
-		}
-		expires, err := time.Parse(time.RFC3339, text(item, "status", "expiration"))
-		if err != nil {
-			return nil, fmt.Errorf("read when backup %s expires: %w", name, err)
-		}
-		if expires.Before(now) {
-			expired = append(expired, item)
+		if candidate {
+			candidates = append(candidates, item)
 		}
 	}
 	if newest == nil || newest.GetName() < firstGood || newest.GetDeletionTimestamp() != nil ||
@@ -214,8 +207,8 @@ func preflight(ctx context.Context, kube dynamic.Interface, now time.Time) ([]*u
 	if err != nil || now.Sub(started) > 26*time.Hour {
 		return nil, errors.New("the newest nightly backup is older than 26 hours")
 	}
-	slices.SortFunc(expired, func(a, b *unstructured.Unstructured) int { return strings.Compare(a.GetName(), b.GetName()) })
-	return expired, nil
+	slices.SortFunc(candidates, func(a, b *unstructured.Unstructured) int { return strings.Compare(a.GetName(), b.GetName()) })
+	return candidates, nil
 }
 
 func requireLocation(ctx context.Context, kube dynamic.Interface) error {
