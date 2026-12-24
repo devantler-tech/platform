@@ -1,7 +1,7 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# The receiving aliases are left out: they are private and only OpenBao holds them.
+# Receiving aliases are left out: the setup's private settings may name some.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:

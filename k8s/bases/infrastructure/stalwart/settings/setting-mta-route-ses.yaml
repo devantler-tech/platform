@@ -27,5 +27,8 @@ spec:
       - property: authUsername
         name: private-mail-relay
         key: username
+        # The default, written out because the production check compares this
+        # file with the live object.
+        format: Text
   managementPolicies:
     - Observe
