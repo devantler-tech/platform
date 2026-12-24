@@ -6,16 +6,21 @@
 # Only an administrator can run it. First create an API key in the mail server's
 # web interface: description "temporary", permissions "Inherit", expiring today.
 # Copy it and run this script. It takes that key from the clipboard, puts the new
-# one there instead, and deletes the temporary one. It prints neither.
+# one there instead, and deletes the temporary one. It prints neither. To replace
+# the key later, delete the old one in the web interface first.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 readonly server="${MAIL_SERVER_URL:-https://stalwart.platform.devantler.tech}"
+readonly description="Crossplane mail settings"
 
 fail() {
   echo "$1" >&2
   exit 1
 }
+
+# The keys travel in the request. Only a test server on this Mac may use HTTP.
+[[ "${server}" == https://* || "${server}" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || fail "The server's address must use HTTPS."
 
 temporary="$(pbpaste)"
 # A wrong key counts as a failed sign-in, so refuse what cannot be one.
@@ -30,21 +35,28 @@ jmap() {
       --header 'Content-Type: application/json' --data-binary @- "${server}/jmap"
 }
 
-ids="$(jq -n '[["x:ApiKey/get", {properties: ["id", "description"]}, "0"]]' | jmap |
-  jq -r '.methodResponses[0][1].list[] | select(.description == "temporary") | .id')" ||
-  fail "The mail server did not accept the key."
-[[ "${ids}" =~ ^[a-z0-9]+$ ]] || fail 'There must be exactly one key with the description "temporary".'
+keys="$(jq -n '[["x:ApiKey/get", {properties: ["id", "description", "permissions"]}, "0"]]' | jmap |
+  jq -ce '.methodResponses[0][1].list')" || fail "The mail server did not accept the key."
+jq -e --arg description "${description}" 'all(.description != $description)' <<<"${keys}" >/dev/null ||
+  fail "A key with the description \"${description}\" exists already. Delete it in the web interface first."
+# The key in use must be the one deleted below. It can create keys, so it is the
+# only one here that is not limited to a list of permissions.
+id="$(jq -er '[.[] | select(.permissions."@type" != "Replace")] |
+  select(length == 1 and .[0].description == "temporary") | .[0].id' <<<"${keys}")" ||
+  fail 'Besides limited keys, your account must have one key only, with the description "temporary".'
 
-secret="$(jq '[["x:ApiKey/set", {create: {key: {
-  description: "Crossplane mail settings",
+secret="$(jq --arg description "${description}" '[["x:ApiKey/set", {create: {key: {
+  description: $description,
   permissions: {"@type": "Replace", permissions: .}
 }}}, "0"]]' create-mail-settings-key.permissions.json | jmap |
-  jq -er '.methodResponses[0][1].created.key.secret')" || fail "The mail server did not create the key."
+  jq -er '.methodResponses[0][1].created.key.secret')" ||
+  fail "The mail server did not confirm the key. Delete \"${description}\", if it is there, and run this again."
 
-printf '%s' "${secret}" | pbcopy
+printf '%s' "${secret}" | pbcopy ||
+  fail "The clipboard did not take the key. Delete \"${description}\" in the web interface and run this again."
 echo "The new key is on the clipboard."
 
-jq -n --arg id "${ids}" '[["x:ApiKey/set", {destroy: [$id]}, "0"]]' | jmap |
+jq -n --arg id "${id}" '[["x:ApiKey/set", {destroy: [$id]}, "0"]]' | jmap |
   jq -e '.methodResponses[0][1].destroyed | length == 1' >/dev/null ||
   fail "The temporary key is still there: delete it in the web interface."
 echo "The temporary key is deleted."

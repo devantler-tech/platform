@@ -492,8 +492,12 @@ hand out a first key:
 3. In OpenBao, add the new key to `infrastructure/email/drift-check` as
    `settings-key`. Keep the other property, which the hourly check uses.
 
-That key reads and changes the settings that Git describes. It deletes nothing and
-changes no account: the server lets a key change an account only if the key holds
+To replace the key, delete `Crossplane mail settings` in the web interface first. If
+the script stops halfway, do the same and run it again: a key it could not hand over
+is of no use to anyone.
+
+That key reads and changes every kind of setting that Git describes, also entries
+Git does not name, such as another domain. It deletes nothing and changes no account: the server lets a key change an account only if the key holds
 all of that account's permissions itself, a mailbox's included. A test keeps
 `scripts/create-mail-settings-key.permissions.json` equal to what the `Setting`s need.
 

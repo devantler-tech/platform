@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-// The key Crossplane signs in with can read and change what the Settings in Git
-// describe, and nothing else. It deletes nothing and changes no account: the
-// server lets a key change an account only if the key itself holds all of the
-// account's permissions, a mailbox's included.
+// The key Crossplane signs in with can read and change the kinds of objects the
+// Settings in Git describe, and nothing else. It deletes nothing and changes no
+// account: the server lets a key change an account only if the key itself holds
+// all of the account's permissions, a mailbox's included.
 func TestTheSettingsKeyFitsTheSettings(t *testing.T) {
 	raw, err := os.ReadFile("../create-mail-settings-key.permissions.json")
 	if err != nil {
