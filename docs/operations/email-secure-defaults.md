@@ -473,10 +473,11 @@ them, so the setup still sets them. This check stays the authority on drift. The
 limit, certificate and other list entry the setup declares, except accounts.
 Flux fills the two private account names into the recipient rules from an
 encrypted Secret; after a name changes, run
-`scripts/write-private-mail-variables.sh` and commit the file it writes. The few
-properties their files name as left out are private. A `Setting` does not notice an entry the setup does not
-declare, such as another listener. To run the check now, and follow it to its one
-line:
+`scripts/write-private-mail-variables.sh` and commit the file it writes. The
+provider reads the relay's user name from the `private-mail-relay` Secret, as the
+setup does. Only the relay's password is left out, because the server hides it. A
+`Setting` does not notice an entry the setup does not declare, such as another
+listener. To run the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"
