@@ -1,8 +1,9 @@
 # Sign in through Actual Budget's own Dex client instead of the shared one
-# (#8124). The server stores the client it finds at startup, so this takes
-# effect when the pod restarts. Accounts are matched by user name, not by
-# client. To go back, remove this patch's entry from ../kustomization.yaml:
-# the shared client still accepts this app.
+# (#8124). Accounts are matched by user name, not by client. The server stores
+# this client at startup, but only if Dex answers: otherwise it starts anyway
+# and keeps the client it had. Its log then lacks "OpenID configured!", and the
+# pod needs another restart. To go back, revert the change that added this
+# patch, including its test: the shared client still accepts this app.
 - op: add
   path: /spec/postRenderers/-
   value:

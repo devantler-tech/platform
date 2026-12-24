@@ -164,12 +164,29 @@ jq -e '[.[] | select(.kind == "Deployment") |
     "data": {"claimName": "actual-budget-data-v2"}} and
   (.spec.template.spec | has("initContainers") | not)] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
-# The server must present the client that Dex registers for it, with the
-# credential that belongs to that client. A mix of the two locks everyone out.
-dex_client="$(yq -r '.[] | select(.path == "/spec/values/config/staticClients/-") | .value.id' \
-  "${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers/dex/patches/stage-actual-budget-oidc-client.yaml")"
-app_secret="$(yq -r '.spec.target.name' \
-  "${apps_dir}/actual-budget/oidc/external-secret-actual-budget-oidc-v1.yaml")"
+# The server must present the client that Dex registers for it, and both must
+# take its credential from the same place. A mix locks everyone out.
+readonly dex_patch="${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers/dex/patches/stage-actual-budget-oidc-client.yaml"
+readonly app_credential="${apps_dir}/actual-budget/oidc/external-secret-actual-budget-oidc-v1.yaml"
+readonly dex_credential="${apps_dir}/actual-budget/oidc/external-secret-dex-actual-budget-oidc-v1.yaml"
+dex_client="$(yq -r '.[] | select(.path == "/spec/values/config/staticClients/-") | .value.id' "${dex_patch}")"
+app_secret="$(yq -r '.spec.target.name' "${app_credential}")"
+app_source="$(yq -o=json -I=0 '.spec.data' "${app_credential}")"
+[[ "$(yq '.spec.data | length' "${app_credential}")" == 1 &&
+  "${app_source}" == "$(yq -o=json -I=0 '.spec.data' "${dex_credential}")" ]] ||
+  fail 'Actual Budget and Dex must read the same stored credential'
+yq -o=json '.' "${dex_patch}" | jq -e \
+  --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
+  (.[] | select(.path == "/spec/values/config/staticClients/-") | .value) as $client |
+  [.[] | select(.path == "/spec/values/envVars/-") | .value |
+    select(.name == $client.secretEnv) | .valueFrom.secretKeyRef |
+    {name, key}] == [{"name": $secret, "key": "client-secret"}]' >/dev/null ||
+  fail 'the Dex client must use the credential that Dex reads for Actual Budget'
+hostname="$(jq -r '[.[] | select(.kind == "Deployment") | .spec.template.spec.containers[].env[]? |
+  select(.name == "ACTUAL_OPENID_SERVER_HOSTNAME") | .value] | join(" ")' "${scratch_dir}/on-workload.json")"
+CALLBACK="${hostname}/openid/callback" yq -e '[.[] | select(.path == "/spec/values/config/staticClients/-") |
+  .value.redirectURIs[] | select(. == strenv(CALLBACK))] | length == 1' "${dex_patch}" >/dev/null 2>&1 ||
+  fail 'the Dex client must accept the address Actual Budget returns to'
 jq -e --arg client "${dex_client}" --arg secret "${app_secret}" '[.[] | select(.kind == "Deployment") |
   .spec.template.spec |
   ([.containers[] | select(any(.volumeMounts[]; .mountPath == "/var/run/actual-openid")) |
@@ -178,8 +195,8 @@ jq -e --arg client "${dex_client}" --arg secret "${app_secret}" '[.[] | select(.
       {secretName, items}] == [{"secretName": $secret,
         "items": [{"key": "client-secret", "path": "client-secret"}]}])] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null ||
-  fail 'production must sign in through its own Dex client with the matching credential'
+  fail 'production must sign in through its own Dex client and credential'
 jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'the production chart must use its existing V2 claim without provisioning a claim'
 
-printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage\n'
+printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage. It signs in through its own Dex client\n'
