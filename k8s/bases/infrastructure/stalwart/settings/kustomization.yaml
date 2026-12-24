@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - cluster-provider-config.yaml
   - external-secret-maintainer-aliases.yaml
+  - setting-account-administrator.yaml
   - setting-account-agent.yaml
   - setting-account-bookkeeper-sandbox.yaml
   - setting-account-maintainer.yaml
