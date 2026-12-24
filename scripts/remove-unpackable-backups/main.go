@@ -3,29 +3,27 @@
 //
 // The nightly backups of 9 to 23 December 2026 hold object names that do not
 // fit a file name (platform#8304). Velero unpacks a backup before it deletes
-// it, so these never go away after they expire. It skips that step only when
-// the backup's archive is gone. What it reads from the archive is the list of
-// volume copies to delete, so this hands Velero that list first, as the same
-// ConfigMaps Velero itself would write. Then it removes the one archive object
-// and asks Velero to delete the backup, which removes everything else.
-//
-// Velero drops that list even when a deletion fails, and would then finish the
-// backup without its volume copies. So this keeps its own record of the list
-// until the backup is completely gone, and tries again from that record.
+// it, so these never go away after they expire. All it needs from the archive
+// is the backup's DataUploads, which name the volume copies to delete. So this
+// replaces the archive with a small one that holds only those, and asks Velero
+// to delete the backup. Velero reads that archive again on every attempt, so an
+// interrupted or failed deletion can always be repeated, by this or by Velero.
+// The old archive is never downloaded.
 //
 // Only an expired backup from that fixed range is ever touched. This cannot be
 // undone.
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,10 +48,6 @@ const (
 	credentialName = "velero-repo-credentials"
 	backupLabel    = "velero.io/backup-name"
 	uidLabel       = "velero.io/backup-uid"
-	copyListLabel  = "velero.io/data-upload-snapshot-info"
-	// This program's own record. Velero never selects it.
-	recordLabel = "platform.devantler.tech/unpackable-backup"
-	attempts    = 3
 	// The first nightly backup made without the names that do not fit.
 	firstGood = "velero-daily-full-20261224"
 )
@@ -80,7 +74,9 @@ var (
 // store is the backup location's bucket.
 type store interface {
 	list(ctx context.Context, prefix string) ([]string, error)
-	remove(ctx context.Context, key string) error
+	// inspect tells whether an object exists and whether this program wrote it.
+	inspect(ctx context.Context, key string) (exists, ours bool, err error)
+	replace(ctx context.Context, key string, content []byte) error
 }
 
 func main() {
@@ -124,9 +120,6 @@ type opener func(ctx context.Context, kube dynamic.Interface) (store, error)
 func removeExpired(ctx context.Context, kube dynamic.Interface, open opener, now func() time.Time) ([]string, error) {
 	expired, err := preflight(ctx, kube, now())
 	if err != nil {
-		return nil, err
-	}
-	if err := requireNoOrphanedRecord(ctx, kube); err != nil {
 		return nil, err
 	}
 	if len(expired) == 0 {
@@ -245,193 +238,78 @@ func remove(ctx context.Context, kube dynamic.Interface, bucket store, backup *u
 	folder := reviewedPrefix + "/backups/" + name + "/"
 	archive := folder + name + ".tar.gz"
 
-	lists, err := recordedLists(ctx, kube, backup)
+	exists, ours, err := bucket.inspect(ctx, archive)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect the archive: %w", err)
 	}
-	// The metadata object must be listed: an empty answer never counts as an
-	// archive that is already gone.
-	objects, err := bucket.list(ctx, folder)
-	if err != nil {
-		return fmt.Errorf("list the backup's objects: %w", err)
-	}
-	if !slices.Contains(objects, folder+"velero-backup.json") {
-		return errors.New("the backup's metadata is not in the bucket")
-	}
-	if err := handOver(ctx, kube, lists); err != nil {
-		return err
-	}
-	if slices.Contains(objects, archive) {
-		if err := bucket.remove(ctx, archive); err != nil {
-			return fmt.Errorf("remove the archive: %w", err)
-		}
-		if objects, err = bucket.list(ctx, folder); err != nil {
-			return fmt.Errorf("list the backup's objects again: %w", err)
-		}
-		if slices.Contains(objects, archive) {
-			return errors.New("the archive is still in the bucket")
-		}
-	}
-	for attempt := 1; ; attempt++ {
-		err = requestDeletion(ctx, kube, backup, fmt.Sprintf("%s-%d-%d", name, now.Unix(), attempt))
-		if err == nil {
-			break
-		}
-		// Velero has dropped the list by now, and retries by itself later. Give
-		// it back at once, even when this run is being cancelled.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		err = errors.Join(err, handOver(cleanup, kube, lists))
-		cancel()
-		if attempt == attempts || ctx.Err() != nil {
-			return err
-		}
-	}
-	if err := requireGone(ctx, kube, bucket, name, folder); err != nil {
-		return err
-	}
-	if err := kube.Resource(configMaps).Namespace(veleroNamespace).Delete(ctx, recordName(name), metav1.DeleteOptions{}); err != nil {
-		return fmt.Errorf("remove the record of the volume copies: %w", err)
-	}
-	return nil
-}
-
-func recordName(backup string) string { return backup + "-copies" }
-
-// recordedLists returns the backup's volume copies from this program's record,
-// which it writes first when there is none.
-func recordedLists(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
-	client := kube.Resource(configMaps).Namespace(veleroNamespace)
-	name, uid := backup.GetName(), string(backup.GetUID())
-	found, err := client.Get(ctx, recordName(name), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		lists, err := copyLists(ctx, kube, backup)
-		if err != nil {
-			return nil, err
-		}
-		content, err := json.Marshal(lists)
-		if err != nil {
-			return nil, err
-		}
-		_, err = client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata": map[string]any{
-				"name": recordName(name), "namespace": veleroNamespace, "labels": map[string]any{recordLabel: name},
-			},
-			"data": map[string]any{"uid": uid, "lists": string(content)},
-		}}, metav1.CreateOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("record the volume copies: %w", err)
-		}
-		return lists, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read the record of the volume copies: %w", err)
-	}
-	var lists []*unstructured.Unstructured
-	if text(found, "data", "uid") != uid || found.GetLabels()[recordLabel] != name ||
-		json.Unmarshal([]byte(text(found, "data", "lists")), &lists) != nil {
-		return nil, errors.New("the record of the volume copies does not belong to this backup")
-	}
-	return lists, nil
-}
-
-// requireNoOrphanedRecord refuses when a backup is gone and its record is not:
-// an interrupted run never confirmed that its volume copies went too. The record
-// still names them, so a person can check.
-func requireNoOrphanedRecord(ctx context.Context, kube dynamic.Interface) error {
-	records, err := kube.Resource(configMaps).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{LabelSelector: recordLabel})
-	if err != nil {
-		return fmt.Errorf("list the records of volume copies: %w", err)
-	}
-	for i := range records.Items {
-		name := records.Items[i].GetLabels()[recordLabel]
-		_, err := kube.Resource(backups).Namespace(veleroNamespace).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return fmt.Errorf("backup %s is gone, but nothing confirmed that its volume copies are; check the ones named in ConfigMap %s",
-				name, records.Items[i].GetName())
-		}
-		if err != nil {
-			return fmt.Errorf("read backup %s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-func handOver(ctx context.Context, kube dynamic.Interface, lists []*unstructured.Unstructured) error {
-	for _, list := range lists {
-		if err := ensure(ctx, kube, list); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// copyLists builds the ConfigMaps that tell Velero which volume copies the
-// backup holds. They match what Velero 1.18.5 writes from the archive.
-func copyLists(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
-	name := backup.GetName()
 	uploads, err := kube.Resource(dataUploads).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{LabelSelector: backupLabel + "=" + name})
 	if err != nil {
-		return nil, fmt.Errorf("list the volume copies: %w", err)
+		return fmt.Errorf("list the volume copies: %w", err)
 	}
+	switch {
+	case exists && !ours:
+		content, err := copiesArchive(backup, uploads.Items)
+		if err != nil {
+			return err
+		}
+		if err := bucket.replace(ctx, archive, content); err != nil {
+			return fmt.Errorf("replace the archive: %w", err)
+		}
+		if exists, ours, err = bucket.inspect(ctx, archive); err != nil || !exists || !ours {
+			return errors.Join(errors.New("the archive was not replaced"), err)
+		}
+	case !exists && len(uploads.Items) != 0:
+		// Velero removes the objects only after the volume copies.
+		return errors.New("the archive is gone, but the cluster still records volume copies")
+	}
+	if err := requestDeletion(ctx, kube, backup, now); err != nil {
+		return err
+	}
+	return requireGone(ctx, kube, bucket, name, folder)
+}
+
+// copiesArchive builds a backup archive that holds only the backup's volume
+// copies, once they are complete.
+func copiesArchive(backup *unstructured.Unstructured, uploads []unstructured.Unstructured) ([]byte, error) {
 	attempted, _, _ := unstructured.NestedInt64(backup.Object, "status", "backupItemOperationsAttempted")
-	if int64(len(uploads.Items)) != attempted {
-		return nil, fmt.Errorf("the cluster records %d volume copies and the backup %d", len(uploads.Items), attempted)
+	moved, _, _ := unstructured.NestedBool(backup.Object, "spec", "snapshotMoveData")
+	if int64(len(uploads)) != attempted || !moved {
+		return nil, fmt.Errorf("the cluster records %d volume copies and the backup %d, moved %t", len(uploads), attempted, moved)
 	}
-	var lists []*unstructured.Unstructured
-	for i := range uploads.Items {
-		upload := &uploads.Items[i]
-		snapshot, namespace, claim := text(upload, "status", "snapshotID"), text(upload, "spec", "sourceNamespace"), text(upload, "spec", "sourcePVC")
+	var buffer bytes.Buffer
+	compressed := gzip.NewWriter(&buffer)
+	files := tar.NewWriter(compressed)
+	for i := range uploads {
+		upload := &uploads[i]
 		mover := text(upload, "spec", "datamover")
-		if text(upload, "status", "phase") != "Completed" || snapshot == "" || namespace == "" || claim == "" ||
+		if text(upload, "status", "phase") != "Completed" || text(upload, "status", "snapshotID") == "" ||
+			text(upload, "spec", "sourceNamespace") == "" || text(upload, "spec", "sourcePVC") == "" ||
 			text(upload, "spec", "backupStorageLocation") != location || (mover != "" && mover != "velero") {
 			return nil, fmt.Errorf("volume copy %s is not a complete Velero copy at the backup location", upload.GetName())
 		}
-		lists = append(lists, &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata": map[string]any{
-				"name":      upload.GetName() + "-info",
-				"namespace": veleroNamespace,
-				"labels":    map[string]any{backupLabel: name, copyListLabel: "true"},
-			},
-			"data": map[string]any{
-				"volumeNamespace":       namespace,
-				"backupStorageLocation": location,
-				"snapshotID":            snapshot,
-				"repositoryType":        "kopia",
-				"source":                namespace + "/" + claim,
-				"uploaderType":          "kopia",
-				"repoIdentifier":        "",
-			},
-		}})
+		content, err := upload.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		if err := files.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(content)),
+			Name: "resources/datauploads.velero.io/namespaces/" + veleroNamespace + "/" + upload.GetName() + ".json",
+		}); err != nil {
+			return nil, err
+		}
+		if _, err := files.Write(content); err != nil {
+			return nil, err
+		}
 	}
-	return lists, nil
+	if err := errors.Join(files.Close(), compressed.Close()); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
 }
 
-// ensure creates a ConfigMap, or accepts the same one from an earlier run.
-func ensure(ctx context.Context, kube dynamic.Interface, want *unstructured.Unstructured) error {
-	client := kube.Resource(configMaps).Namespace(veleroNamespace)
-	_, err := client.Create(ctx, want, metav1.CreateOptions{})
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("record volume copy %s: %w", want.GetName(), err)
-	}
-	found, err := client.Get(ctx, want.GetName(), metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("read the record of volume copy %s: %w", want.GetName(), err)
-	}
-	if !reflect.DeepEqual(found.Object["data"], want.Object["data"]) || !reflect.DeepEqual(found.GetLabels(), want.GetLabels()) {
-		return fmt.Errorf("a different record of volume copy %s exists", want.GetName())
-	}
-	return nil
-}
-
-func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured, requestName string) error {
+func requestDeletion(ctx context.Context, kube dynamic.Interface, backup *unstructured.Unstructured, now time.Time) error {
 	name, uid := backup.GetName(), string(backup.GetUID())
+	requestName := fmt.Sprintf("%s-%d", name, now.Unix())
 	client := kube.Resource(deleteRequests).Namespace(veleroNamespace)
 	_, err := client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "velero.io/v1",

@@ -1,9 +1,14 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -32,10 +37,11 @@ var day = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 type object = map[string]any
 
+// fakeStore maps object names to content. Nil content is one of Velero's own.
 type fakeStore struct {
-	objects  map[string]bool
-	stubborn bool // the archive cannot be removed
-	removed  []string
+	objects  map[string][]byte
+	stubborn bool // the archive cannot be replaced
+	replaced []string
 }
 
 func (f *fakeStore) list(_ context.Context, prefix string) ([]string, error) {
@@ -48,10 +54,15 @@ func (f *fakeStore) list(_ context.Context, prefix string) ([]string, error) {
 	return keys, nil
 }
 
-func (f *fakeStore) remove(_ context.Context, key string) error {
-	f.removed = append(f.removed, key)
+func (f *fakeStore) inspect(_ context.Context, key string) (exists, ours bool, err error) {
+	content, exists := f.objects[key]
+	return exists, content != nil, nil
+}
+
+func (f *fakeStore) replace(_ context.Context, key string, content []byte) error {
+	f.replaced = append(f.replaced, key)
 	if !f.stubborn {
-		delete(f.objects, key)
+		f.objects[key] = content
 	}
 	return nil
 }
@@ -62,7 +73,7 @@ type world struct {
 	objects []object
 	bucket  *fakeStore
 	now     time.Time
-	velero  string // "", "fails", "fails once", "keeps objects", "keeps records"
+	velero  string // "", "fails", "keeps objects", "keeps records"
 	refused int    // reads the API still refuses once a deletion was requested
 	asked   bool
 }
@@ -70,7 +81,7 @@ type world struct {
 // healthy has two expired backups of the range, one still waiting, one at the
 // earlier location and a good newest one.
 func healthy() *world {
-	w := &world{now: day, bucket: &fakeStore{objects: map[string]bool{}}}
+	w := &world{now: day, bucket: &fakeStore{objects: map[string][]byte{}}}
 	w.objects = append(w.objects, object{
 		"apiVersion": "velero.io/v1", "kind": "BackupStorageLocation",
 		"metadata": object{"name": "default", "namespace": "velero"},
@@ -91,7 +102,7 @@ func healthy() *world {
 			object{
 				"apiVersion": "velero.io/v1", "kind": "Backup",
 				"metadata": object{"name": name, "namespace": "velero", "uid": "uid-" + name},
-				"spec":     object{"storageLocation": facts[0]},
+				"spec":     object{"storageLocation": facts[0], "snapshotMoveData": true},
 				"status": object{
 					"phase": facts[1], "expiration": facts[2], "startTimestamp": "2026-12-24T02:17:22Z",
 					"backupItemOperationsAttempted": int64(1),
@@ -104,7 +115,7 @@ func healthy() *world {
 				"status":   object{"phase": "Completed", "snapshotID": "snapshot-" + name},
 			})
 		for _, file := range []string{"velero-backup.json", name + ".tar.gz", name + "-logs.gz"} {
-			w.bucket.objects[folder(name)+file] = true
+			w.bucket.objects[folder(name)+file] = nil
 		}
 	}
 	return w
@@ -162,9 +173,6 @@ func (w *world) client(t *testing.T) dynamic.Interface {
 			return
 		}
 		switch {
-		case r.Method == http.MethodDelete && resource == "configmaps" && strings.HasSuffix(name, "-copies") && index(name) >= 0:
-			w.objects = slices.Delete(w.objects, index(name), index(name)+1)
-			answer(http.StatusOK, metav1.Status{Status: metav1.StatusSuccess})
 		case r.Method == http.MethodGet && name == "":
 			selector, err := labels.Parse(r.URL.Query().Get("labelSelector"))
 			if err != nil {
@@ -183,7 +191,7 @@ func (w *world) client(t *testing.T) dynamic.Interface {
 				return
 			}
 			refuse(http.StatusNotFound, metav1.StatusReasonNotFound)
-		case r.Method == http.MethodPost && (resource == "configmaps" || resource == "deletebackuprequests"):
+		case r.Method == http.MethodPost && resource == "deletebackuprequests":
 			var item object
 			if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
 				t.Errorf("decode: %v", err)
@@ -193,9 +201,7 @@ func (w *world) client(t *testing.T) dynamic.Interface {
 				return
 			}
 			w.objects = append(w.objects, item)
-			if resource == "deletebackuprequests" {
-				w.deleteBackup(t, item)
-			}
+			w.deleteBackup(t, item)
 			answer(http.StatusCreated, item)
 		default:
 			t.Errorf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
@@ -216,27 +222,18 @@ func (w *world) deleteBackup(t *testing.T, request object) {
 		t.Errorf("the request does not name the backup's identity: %v", got)
 	}
 	w.asked = true
-	if w.bucket.objects[folder(name)+name+".tar.gz"] {
-		t.Errorf("the deletion of %s was requested while its archive exists", name)
-	}
-	if strings.HasPrefix(w.velero, "fails") {
-		if w.velero == "fails once" {
-			w.velero = ""
+	if content, exists := w.bucket.objects[folder(name)+name+".tar.gz"]; exists {
+		if got, want := unpack(t, content), map[string]string{name + "-copy": "snapshot-" + name}; !maps.Equal(got, want) {
+			t.Errorf("Velero reads the volume copies %v, want %v", got, want)
 		}
-		// Velero drops its list and the volume copy records even when it fails.
+	}
+	if w.velero == "fails" {
+		// Velero drops the volume copy records even when it fails.
 		w.objects = slices.DeleteFunc(w.objects, func(item object) bool {
-			return (item["kind"] == "ConfigMap" || item["kind"] == "DataUpload") && labelsOf(item)[backupLabel] == name
+			return item["kind"] == "DataUpload" && labelsOf(item)[backupLabel] == name
 		})
 		request["status"] = object{"phase": "Processed", "errors": []any{"error invoking delete item actions"}}
 		return
-	}
-	record := w.find("ConfigMap", name+"-copy-info")
-	want := object{
-		"volumeNamespace": "umami", "backupStorageLocation": "default", "snapshotID": "snapshot-" + name,
-		"repositoryType": "kopia", "source": "umami/umami-db-11", "uploaderType": "kopia", "repoIdentifier": "",
-	}
-	if !reflect.DeepEqual(record["data"], want) || labelsOf(record)[copyListLabel] != "true" {
-		t.Errorf("wrong volume copy record: %v", record)
 	}
 	w.objects = slices.DeleteFunc(w.objects, func(item object) bool {
 		if w.velero == "keeps records" && item["kind"] == "DataUpload" {
@@ -245,7 +242,36 @@ func (w *world) deleteBackup(t *testing.T, request object) {
 		return item["metadata"].(object)["name"] == name || labelsOf(item)[backupLabel] == name
 	})
 	if w.velero != "keeps objects" {
-		maps.DeleteFunc(w.bucket.objects, func(key string, _ bool) bool { return strings.HasPrefix(key, folder(name)) })
+		maps.DeleteFunc(w.bucket.objects, func(key string, _ []byte) bool { return strings.HasPrefix(key, folder(name)) })
+	}
+}
+
+// unpack reads an archive the way Velero does and returns each volume copy's
+// snapshot.
+func unpack(t *testing.T, content []byte) map[string]string {
+	t.Helper()
+	compressed, err := gzip.NewReader(bytes.NewReader(content))
+	if err != nil {
+		t.Errorf("read the archive: %v", err)
+		return nil
+	}
+	copies := map[string]string{}
+	for files := tar.NewReader(compressed); ; {
+		header, err := files.Next()
+		if errors.Is(err, io.EOF) {
+			return copies
+		}
+		var upload object
+		if err != nil || json.NewDecoder(files).Decode(&upload) != nil {
+			t.Errorf("read the archive: %v", err)
+			return nil
+		}
+		name, _ := strings.CutPrefix(header.Name, "resources/datauploads.velero.io/namespaces/velero/")
+		name = strings.TrimSuffix(name, ".json")
+		if upload["metadata"].(object)["name"] != name || upload["kind"] != "DataUpload" || header.Typeflag != tar.TypeReg {
+			t.Errorf("unexpected archive entry %s", header.Name)
+		}
+		copies[name] = upload["status"].(object)["snapshotID"].(string)
 	}
 }
 
@@ -276,30 +302,17 @@ func TestRemoveExpired(t *testing.T) {
 	}{
 		{name: "both expired backups go", want: []string{stuck, expired}, touched: true},
 		{
-			name: "an archive an earlier run removed", want: []string{stuck, expired}, touched: true,
+			name: "Velero removed the archive before it failed", want: []string{stuck, expired}, touched: true,
+			change: func(w *world) {
+				delete(w.bucket.objects, folder(stuck)+stuck+".tar.gz")
+				w.objects = slices.DeleteFunc(w.objects, func(item object) bool { return item["metadata"].(object)["name"] == stuck+"-copy" })
+			},
+		},
+		{
+			name: "a missing archive while volume copies remain", wantErr: "still records volume copies", touched: true,
 			change: func(w *world) { delete(w.bucket.objects, folder(stuck)+stuck+".tar.gz") },
 		},
-		{
-			name: "the same record from an earlier run", want: []string{stuck, expired}, touched: true,
-			change: func(w *world) {
-				w.objects = append(w.objects, object{
-					"apiVersion": "v1", "kind": "ConfigMap",
-					"metadata": object{"name": stuck + "-copy-info", "namespace": "velero", "labels": object{backupLabel: stuck, copyListLabel: "true"}},
-					"data": object{
-						"volumeNamespace": "umami", "backupStorageLocation": "default", "snapshotID": "snapshot-" + stuck,
-						"repositoryType": "kopia", "source": "umami/umami-db-11", "uploaderType": "kopia", "repoIdentifier": "",
-					},
-				})
-			},
-		},
-		{
-			name: "a different record", wantErr: "a different record",
-			change: func(w *world) {
-				w.objects = append(w.objects, object{
-					"apiVersion": "v1", "kind": "ConfigMap", "metadata": object{"name": stuck + "-copy-info", "namespace": "velero"},
-				})
-			},
-		},
+		{name: "unmoved snapshots", change: set("Backup", stuck, false, "spec", "snapshotMoveData"), wantErr: "moved false"},
 		{name: "nothing has expired", change: func(w *world) {
 			set("Backup", stuck, "2027-01-01T00:00:00Z", "status", "expiration")(w)
 			set("Backup", expired, "2027-01-01T00:00:00Z", "status", "expiration")(w)
@@ -328,30 +341,10 @@ func TestRemoveExpired(t *testing.T) {
 		{name: "an incomplete volume copy", change: set("DataUpload", stuck+"-copy", "", "status", "snapshotID"), wantErr: "not a complete Velero copy"},
 		{name: "a volume copy elsewhere", change: set("DataUpload", stuck+"-copy", "previous", "spec", "backupStorageLocation"), wantErr: "not a complete Velero copy"},
 		{name: "another data mover", change: set("DataUpload", stuck+"-copy", "other", "spec", "datamover"), wantErr: "not a complete Velero copy"},
-		{name: "an empty listing", change: func(w *world) { clear(w.bucket.objects) }, wantErr: "metadata is not in the bucket"},
-		{name: "an archive that stays", change: func(w *world) { w.bucket.stubborn = true }, wantErr: "still in the bucket", touched: true},
+		{name: "an archive that cannot be replaced", change: func(w *world) { w.bucket.stubborn = true }, wantErr: "was not replaced", touched: true},
 		{name: "Velero fails", change: func(w *world) { w.velero = "fails" }, wantErr: "the deletion failed", touched: true},
-		{name: "Velero fails once", change: func(w *world) { w.velero = "fails once" }, want: []string{stuck, expired}, touched: true},
 		{name: "reads fail while Velero works", change: func(w *world) { w.refused = 3 }, want: []string{stuck, expired}, touched: true},
-		{
-			name: "a backup went without its record", wantErr: "nothing confirmed",
-			change: func(w *world) {
-				w.objects = append(w.objects, object{
-					"apiVersion": "v1", "kind": "ConfigMap",
-					"metadata": object{"name": "gone-copies", "namespace": "velero", "labels": object{recordLabel: "gone"}},
-				})
-			},
-		},
-		{
-			name: "a record of another backup", wantErr: "does not belong",
-			change: func(w *world) {
-				w.objects = append(w.objects, object{
-					"apiVersion": "v1", "kind": "ConfigMap", "data": object{"uid": "other", "lists": "[]"},
-					"metadata": object{"name": stuck + "-copies", "namespace": "velero", "labels": object{recordLabel: stuck}},
-				})
-			},
-		},
-		{name: "objects are left", change: func(w *world) { w.velero = "keeps objects" }, wantErr: "2 objects of the backup are still", touched: true},
+		{name: "objects are left", change: func(w *world) { w.velero = "keeps objects" }, wantErr: "3 objects of the backup are still", touched: true},
 		{name: "records are left", change: func(w *world) { w.velero = "keeps records" }, wantErr: "1 datauploads of the backup are left", touched: true},
 	}
 	for _, tt := range tests {
@@ -370,17 +363,19 @@ func TestRemoveExpired(t *testing.T) {
 			if !slices.Equal(removed, tt.want) {
 				t.Fatalf("removed %v, want %v", removed, tt.want)
 			}
-			if !tt.touched && !maps.Equal(before, w.bucket.objects) {
+			if !tt.touched && !reflect.DeepEqual(before, w.bucket.objects) {
 				t.Fatal("the bucket changed")
 			}
-			for _, key := range w.bucket.removed {
+			for _, key := range w.bucket.replaced {
 				if key != folder(stuck)+stuck+".tar.gz" && key != folder(expired)+expired+".tar.gz" {
-					t.Fatalf("removed an object that is not an expired backup's archive: %s", key)
+					t.Fatalf("replaced an object that is not an expired backup's archive: %s", key)
 				}
 			}
 			for key := range before {
-				if !strings.HasPrefix(key, folder(stuck)) && !strings.HasPrefix(key, folder(expired)) && !w.bucket.objects[key] {
-					t.Fatalf("lost %s", key)
+				if !strings.HasPrefix(key, folder(stuck)) && !strings.HasPrefix(key, folder(expired)) {
+					if _, kept := w.bucket.objects[key]; !kept {
+						t.Fatalf("lost %s", key)
+					}
 				}
 			}
 			for _, name := range []string{waiting, previous, newest} {
@@ -395,8 +390,8 @@ func TestRemoveExpired(t *testing.T) {
 	}
 }
 
-// After a failed run Velero may finish the backup by itself, and the next run
-// may try again. Both need the list that Velero dropped.
+// Velero drops the volume copy records when a deletion fails. A second run, or
+// Velero itself, must still find them in the archive.
 func TestRerunAfterFailure(t *testing.T) {
 	pollInterval, pollLimit = time.Millisecond, 200*time.Millisecond
 	w := healthy()
@@ -407,19 +402,15 @@ func TestRerunAfterFailure(t *testing.T) {
 	if removed, err := removeExpired(t.Context(), kube, open, now); err == nil || len(removed) != 0 {
 		t.Fatalf("got %v, %v; want a failure", removed, err)
 	}
-	w.find("ConfigMap", stuck+"-copy-info")
-	w.find("ConfigMap", stuck+"-copies")
+	if got := unpack(t, w.bucket.objects[folder(stuck)+stuck+".tar.gz"]); len(got) != 1 {
+		t.Fatalf("the archive lost the volume copies: %v", got)
+	}
 	w.find("Backup", stuck)["status"].(object)["phase"] = "Deleting"
 
 	w.velero, w.now = "", w.now.Add(time.Hour)
 	removed, err := removeExpired(t.Context(), kube, open, now)
 	if err != nil || !slices.Equal(removed, []string{stuck, expired}) {
 		t.Fatalf("got %v, %v; want both backups removed by the second run", removed, err)
-	}
-	for _, item := range w.objects {
-		if item["kind"] == "ConfigMap" {
-			t.Fatalf("left %v", item)
-		}
 	}
 }
 
@@ -449,9 +440,10 @@ func TestParseCredential(t *testing.T) {
 }
 
 func TestBucketStore(t *testing.T) {
-	var deleted []string
+	marks := map[string]string{"/platform-recovery/a/theirs": ""}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+		mark, exists := marks[r.URL.Path]
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/platform-recovery" && query.Get("prefix") == "a/":
 			writer.Header().Set("Content-Type", "application/xml")
@@ -460,9 +452,15 @@ func TestBucketStore(t *testing.T) {
 				page = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a/2</Key></Contents></ListBucketResult>`
 			}
 			_, _ = writer.Write([]byte(page))
-		case r.Method == http.MethodDelete:
-			deleted = append(deleted, r.URL.Path)
-			writer.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodHead && exists:
+			writer.Header().Set("X-Amz-Meta-Written-By", mark)
+		case r.Method == http.MethodHead && strings.HasPrefix(r.URL.Path, "/platform-recovery/a/"):
+			writer.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPut:
+			if content, err := io.ReadAll(r.Body); err != nil || string(content) != "content" {
+				t.Errorf("stored %q, %v", content, err)
+			}
+			marks[r.URL.Path] = r.Header.Get("X-Amz-Meta-Written-By")
 		default:
 			writer.WriteHeader(http.StatusForbidden)
 		}
@@ -476,7 +474,15 @@ func TestBucketStore(t *testing.T) {
 	if _, err := bucket.list(t.Context(), "b/"); err == nil {
 		t.Fatal("a refused listing passed as an empty one")
 	}
-	if err := bucket.remove(t.Context(), "a/1"); err != nil || !slices.Equal(deleted, []string{"/platform-recovery/a/1"}) {
-		t.Fatalf("removed %v, %v", deleted, err)
+	if err := bucket.replace(t.Context(), "a/ours", []byte("content")); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string][2]bool{"a/theirs": {true, false}, "a/ours": {true, true}, "a/missing": {false, false}} {
+		if exists, ours, err := bucket.inspect(t.Context(), key); err != nil || exists != want[0] || ours != want[1] {
+			t.Errorf("%s: got %t, %t, %v; want %v", key, exists, ours, err, want)
+		}
+	}
+	if _, _, err := bucket.inspect(t.Context(), "b/refused"); err == nil {
+		t.Fatal("a refused object passed as a missing one")
 	}
 }

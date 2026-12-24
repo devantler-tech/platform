@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 )
@@ -98,7 +100,25 @@ func (s *bucketStore) list(ctx context.Context, prefix string) ([]string, error)
 	return keys, nil
 }
 
-func (s *bucketStore) remove(ctx context.Context, key string) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(reviewedBucket), Key: aws.String(key)})
+// ownMark is stored as metadata on an archive this program wrote.
+const ownMark = "remove-unpackable-backups"
+
+func (s *bucketStore) inspect(ctx context.Context, key string) (exists, ours bool, err error) {
+	head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(reviewedBucket), Key: aws.String(key)})
+	var missing *types.NotFound
+	if errors.As(err, &missing) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, head.Metadata["written-by"] == ownMark, nil
+}
+
+func (s *bucketStore) replace(ctx context.Context, key string, content []byte) error {
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(reviewedBucket), Key: aws.String(key), Body: bytes.NewReader(content),
+		ContentLength: aws.Int64(int64(len(content))), Metadata: map[string]string{"written-by": ownMark},
+	})
 	return err
 }
