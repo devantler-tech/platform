@@ -175,8 +175,9 @@ Every backup expires 14 days after it was made:
 On 8 December 2026 Velero's backups moved to a new location. The backups made before then,
 all of the above included, have been removed
 ([#7762](https://github.com/devantler-tech/platform/issues/7762)). A restore uses a scheduled
-nightly backup from 9 December 2026 on, or one made by hand, such as the backup the recovery
-proof below makes. Before relying on one, check its [whole receipt](#check-the-first-backup).
+nightly backup from 24 December 2026 on: Velero cannot unpack the earlier ones
+([#8304](https://github.com/devantler-tech/platform/issues/8304)). One made by hand, such as the backup
+the recovery proof below makes, works too. Before relying on one, check its [whole receipt](#check-the-first-backup).
 
 The live claims, retained and protected from pruning, are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
 copy.

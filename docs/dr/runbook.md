@@ -301,7 +301,9 @@ step 3 with the rotation flow in Scenario 6 first.
 Quick path for "I deleted the wrong PVC" or "this Postgres database needs
 to roll back to last night".
 
-Pick a Completed backup.
+Pick a Completed nightly backup from 24 December 2026 or later. Velero cannot unpack the
+nightly ones made before that, whatever their phase says
+([#8304](https://github.com/devantler-tech/platform/issues/8304)).
 
 ```bash
 # Find the relevant backup (a plain `backups` can resolve to CloudNativePG's
