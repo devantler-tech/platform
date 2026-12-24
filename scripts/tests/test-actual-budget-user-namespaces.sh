@@ -164,6 +164,21 @@ jq -e '[.[] | select(.kind == "Deployment") |
     "data": {"claimName": "actual-budget-data-v2"}} and
   (.spec.template.spec | has("initContainers") | not)] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
+# The server must present the client that Dex registers for it, with the
+# credential that belongs to that client. A mix of the two locks everyone out.
+dex_client="$(yq -r '.[] | select(.path == "/spec/values/config/staticClients/-") | .value.id' \
+  "${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers/dex/patches/stage-actual-budget-oidc-client.yaml")"
+app_secret="$(yq -r '.spec.target.name' \
+  "${apps_dir}/actual-budget/oidc/external-secret-actual-budget-oidc-v1.yaml")"
+jq -e --arg client "${dex_client}" --arg secret "${app_secret}" '[.[] | select(.kind == "Deployment") |
+  .spec.template.spec |
+  ([.containers[] | select(any(.volumeMounts[]; .mountPath == "/var/run/actual-openid")) |
+      .env[] | select(.name == "ACTUAL_OPENID_CLIENT_ID") | .value] == [$client]) and
+  ([.volumes[] | select(.name == "openid-client-credential") | .secret |
+      {secretName, items}] == [{"secretName": $secret,
+        "items": [{"key": "client-secret", "path": "client-secret"}]}])] == [true]' \
+  "${scratch_dir}/on-workload.json" >/dev/null ||
+  fail 'production must sign in through its own Dex client with the matching credential'
 jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'the production chart must use its existing V2 claim without provisioning a claim'
 

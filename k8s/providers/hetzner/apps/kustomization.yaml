@@ -38,6 +38,15 @@ patches:
   # workloads apart from Actual Budget below.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
+  # Actual Budget signs in through its own Dex client (#8124). Keep this before
+  # the storage patch, which puts the data volume first.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: actual-budget
+      namespace: actual-budget
+    path: actual-budget/patches/use-dedicated-sign-in-client.yaml
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2
