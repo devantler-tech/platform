@@ -65,7 +65,7 @@ or data-source credentials. Two replicas keep it available during ordinary updat
 Recovery uses a reviewed change that holds the chart at one version, or changes its values, while retaining
 the Namespace and HelmRelease. The first version with these values is 11.5.0. The Namespace is
 protected from pruning, and removing the whole `khoist` stage leaves its workloads running. Removing
-only the HelmRelease uninstalls KHoist, except the publisher and the probe.
+only the HelmRelease uninstalls KHoist, including the publisher and the probe.
 
 Flux installs the chart as `data-product-controller-deploy`. That account can change workloads,
 Secrets and access rules in KHoist's namespace, which also holds the documentation source, and a few
@@ -76,8 +76,8 @@ Helm rolls back a release that does not become healthy. Flux applies the chart's
 `CreateReplace` before it upgrades the workloads, and a rollback does not restore an older CRD,
 so KHoist keeps CRD changes additive.
 
-A rollback keeps the publisher and the probe, because releases before 11.5.0 did not contain them.
-While the HelmRelease carries that `keep` patch, turning either off in the values does not stop it.
+Never roll back to a release before 11.5.0. Those releases do not contain the publisher and the
+probe, so Helm would delete both. Turning either off in the values also removes it.
 
 After each platform deploy, one end-to-end test reads the public product and publisher pages.
 Its result is reported and does not gate the deploy. See the
