@@ -172,6 +172,10 @@ spec:
             - name: tls
               mountPath: /etc/stalwart/tls
               readOnly: true
+            # The relay route in the server's settings names this file.
+            - name: relay
+              mountPath: /etc/private-mail-relay
+              readOnly: true
             - name: temporary
               mountPath: /tmp
       volumes:
@@ -223,6 +227,16 @@ spec:
           secret:
             secretName: private-mail-tls
             defaultMode: 0440
+        # Without its password the server sends unauthenticated and refuses to
+        # reload its settings, so the pod must not start without it. A new
+        # password applies at the next restart or settings reload.
+        - name: relay
+          secret:
+            secretName: private-mail-relay
+            defaultMode: 0440
+            items:
+              - key: password
+                path: password
         - name: initialization-temporary
           emptyDir:
             medium: Memory

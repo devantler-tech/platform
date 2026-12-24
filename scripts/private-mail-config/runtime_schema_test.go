@@ -85,7 +85,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					if op.Type != "upsert" || len(op.Value) != 1 || len(r) != 9 || r["@type"] != "Relay" || r["name"] != "ses" ||
 						r[host] != "email-smtp.eu-central-1.amazonaws.com" || r[foreign] != nil || r["port"] != float64(587) ||
 						r["protocol"] != "smtp" || r["implicitTls"] != false || r["allowInvalidCerts"] != false ||
-						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "Value" || secret["secret"] != testRelayPassword {
+						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "File" || secret["filePath"] != "/etc/private-mail-relay/password" {
 						t.Fatal("relay route schema, endpoint or credential changed")
 					}
 					found["route"] = true
