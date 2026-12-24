@@ -7,7 +7,7 @@ alert reports it.
 
 To see which release runs, read the `data-product-controller` HelmRelease and the `khoist`
 Flux Kustomization through the authorized read-only path. To hold KHoist at one release, set
-`semver: "X.Y.Z"` in its
+`semver: "X.Y.Z"` (11.5.0 or newer) in its
 [chart source](../../k8s/bases/infrastructure/controllers/khoist/oci-repository.yaml)
 in a reviewed pull request.
 

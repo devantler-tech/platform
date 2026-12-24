@@ -229,6 +229,19 @@ spec:
               metadata:
                 name: data-product-controller-contract-probe
                 namespace: data-product-controller
+          # Helm took these over from Flux. A rollback to a release from before that
+          # would delete them, and nothing else would create them again (#6428).
+          - target:
+              kind: Deployment|Service|ServiceAccount
+              name: data-product-controller-(publisher-review|contract-probe)
+            patch: |
+              apiVersion: v1
+              kind: any
+              metadata:
+                name: any
+                annotations:
+                  helm.sh/resource-policy: keep
+                  platform.devantler.tech/prune-orphan: adopted
           # Helm owns registration after CRD installation, keeping clean rebuilds
           # independent of a pre-existing DataProduct API.
           - target:

@@ -12,6 +12,8 @@ set -euo pipefail
 readonly context="${1:?context is required}" root_digest="${2:?root digest is required}"
 readonly deployment_id="${3:?deployment ID is required}"
 readonly wait_seconds="${DATA_PRODUCT_TEST_WAIT_SECONDS:-420}"
+# KHoist can stay unready without failing the deploy, so that wait is shorter.
+readonly stage_wait_seconds="${DATA_PRODUCT_TEST_STAGE_WAIT_SECONDS:-180}"
 readonly poll_seconds="${DATA_PRODUCT_TEST_POLL_SECONDS:-5}"
 readonly workflow=platform-data-product-e2e
 readonly endpoint="/api/v1/namespaces/testkube/services/testkube-api-server:8088/proxy/v1/test-workflows/${workflow}/executions"
@@ -42,8 +44,9 @@ stage_ready() {
 # Testkube needs a JSON content type, which `kubectl create --raw` cannot send.
 # The local proxy serves this one endpoint, for this one request.
 submit() (
-  request proxy --address=127.0.0.1 --port=0 --accept-paths="^${endpoint}$" \
-    --reject-methods='^(GET|HEAD|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)$' >"${scratch}/proxy" &
+  # Not through `request`: a function runs in a subshell, and killing that leaves the proxy running.
+  kubectl --context "${context}" proxy --address=127.0.0.1 --port=0 --accept-paths="^${endpoint}$" \
+    --reject-methods='^(GET|HEAD|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)$' >"${scratch}/proxy" 2>/dev/null &
   proxy_pid=$!
   trap 'kill "${proxy_pid}" 2>/dev/null || true; wait "${proxy_pid}" 2>/dev/null || true' EXIT
   for _ in {1..50}; do
@@ -59,8 +62,9 @@ submit() (
 )
 
 deadline=$((SECONDS + wait_seconds))
+stage_deadline=$((SECONDS + stage_wait_seconds))
 until stage_ready khoist && stage_ready apps-tests; do
-  ((SECONDS < deadline)) || finish 'not started, because the khoist or apps-tests stage is not ready on this revision'
+  ((SECONDS < stage_deadline)) || finish 'not started, because the khoist or apps-tests stage is not ready on this revision'
   sleep "${poll_seconds}"
 done
 

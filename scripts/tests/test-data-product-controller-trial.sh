@@ -34,6 +34,16 @@ khoist_render_stage "${root_dir}/k8s/providers/${provider}/infrastructure/khoist
   fail "${provider}: the KHoist stage must render"
 readonly stage="${scratch}/khoist/stage.json"
 
+# Removing the stage, or rolling back to a release without these five objects, must not delete them.
+yq -e '.spec.deletionPolicy == "Orphan"' "${root_dir}/k8s/clusters/prod/flux-kustomization-khoist.yaml" >/dev/null ||
+  fail 'removing the KHoist stage must keep its workloads'
+jq -e '[.[] | select(.metadata.annotations["helm.sh/resource-policy"] == "keep" and
+    .metadata.annotations["platform.devantler.tech/prune-orphan"] == "adopted") | "\(.kind)/\(.metadata.name)"] | sort ==
+  ["Deployment/data-product-controller-contract-probe", "Deployment/data-product-controller-publisher-review",
+   "Service/data-product-controller-publisher-review",
+   "ServiceAccount/data-product-controller-contract-probe", "ServiceAccount/data-product-controller-publisher-review"]' \
+  "${stage}" >/dev/null || fail "${provider}: a Helm rollback must keep the publisher and the probe"
+
 # Each release names its own verified image, and every workload runs that one.
 jq -e '([.[] | select(.kind == "HelmRelease") | .spec.values.image | has("tag") or has("digest")] == [false]) and
   ([.[] | select(.kind == "Deployment") | .spec.template.spec.containers[0].image] |

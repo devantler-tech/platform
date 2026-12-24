@@ -100,8 +100,13 @@ verifier described above is gone. These controls replace it:
 
 - Flux accepts only a chart signed by KHoist's release workflow on a version tag, and the chart
   names its own image by digest.
-- Helm installs as a deploy account that can change only the chart's own objects.
-- A failed upgrade rolls back and raises the Flux alert.
+- Helm installs as a deploy account limited to KHoist's namespace and a few named cluster-wide
+  objects. It can change every workload, Secret and access rule in that namespace.
+- A failed upgrade rolls back and raises the Flux alert. The publisher and the probe stay.
 - One end-to-end test runs after each platform deploy. A failure is a warning.
 
-To hold one release, set `semver: "X.Y.Z"` in the chart source.
+Nothing replaces these parts of the old verifier: its checks of the registry's route, sign-in
+and endpoints, and its count of products that still declare `spec.ui`. The end-to-end test reads
+only the public product and publisher.
+
+To hold one release, set `semver: "X.Y.Z"` in the chart source. Use 11.5.0 or newer.

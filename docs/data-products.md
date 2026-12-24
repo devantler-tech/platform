@@ -63,17 +63,20 @@ Gateway. The publisher application has no outbound network access, service-accou
 or data-source credentials. Two replicas keep it available during ordinary updates.
 
 Recovery uses a reviewed change that holds the chart at one version, or changes its values, while retaining
-the Namespace and HelmRelease. Both are protected from pruning; removing the app
-reference alone does not uninstall the release. Keep the app reference and its
-credential fan-out entry consistent.
+the Namespace and HelmRelease. The first version with these values is 11.5.0. The Namespace is
+protected from pruning, and removing the whole `khoist` stage leaves its workloads running. Removing
+only the HelmRelease uninstalls KHoist, except the publisher and the probe.
 
-Flux installs the chart as `data-product-controller-deploy`. That account can change only the
-chart's own objects, and the API server refuses any grant wider than the account's own access.
+Flux installs the chart as `data-product-controller-deploy`. That account can change workloads,
+Secrets and access rules in KHoist's namespace, which also holds the documentation source, and a few
+named cluster-wide objects. The API server refuses any grant wider than the account's own access.
 A release that needs more access fails and rolls back until a reviewed change grants it.
 
 Helm rolls back a release that does not become healthy. Flux applies the chart's CRDs through
 `CreateReplace` before it upgrades the workloads, and a rollback does not restore an older CRD,
 so KHoist keeps CRD changes additive.
+
+A rollback keeps the publisher and the probe, because releases before 11.5.0 did not contain them.
 
 After each platform deploy, one end-to-end test reads the public product and publisher pages.
 Its result is reported and does not gate the deploy. See the

@@ -20,6 +20,7 @@ cat >"${scratch}/bin/kubectl" <<'FAKE'
 case " $* " in
   *" proxy "*)
     echo 'Starting to serve on 127.0.0.1:12345'
+    echo $$ >"${FAKE_DIR}/proxy-pid"
     exec sleep 30
     ;;
   *" get --raw "*) printf '{"result":{"status":"%s"}}\n' "${FAKE_STATUS}" ;;
@@ -49,13 +50,14 @@ run() {
   shift 2
   : >"${scratch}/submits"
   env PATH="${scratch}/bin:${PATH}" FAKE_DIR="${scratch}" FAKE_REVISION="latest@${digest}" FAKE_STATUS=passed \
-    DATA_PRODUCT_TEST_WAIT_SECONDS=2 DATA_PRODUCT_TEST_POLL_SECONDS=0.1 "$@" \
+    DATA_PRODUCT_TEST_WAIT_SECONDS=2 DATA_PRODUCT_TEST_STAGE_WAIT_SECONDS=2 DATA_PRODUCT_TEST_POLL_SECONDS=0.1 "$@" \
     bash scripts/run-production-data-product-test.sh admin@prod "${digest}" 1-1-deploy >"${scratch}/out" 2>&1 || status=$?
   [[ "${status}" == "${expected}" ]] || fail "expected exit ${expected}, got ${status}: $(<"${scratch}/out")"
   grep -qF "${text}" "${scratch}/out" || fail "expected '${text}', got: $(<"${scratch}/out")"
 }
 
 run 0 "passed (Testkube execution ${id})"
+! kill -0 "$(<"${scratch}/proxy-pid")" 2>/dev/null || fail 'the proxy outlived the test run'
 jq -e --arg revision "latest@${digest}" '
   .config == {revision: $revision, domain: "platform.devantler.tech", ksailReleases: "true", publisherReview: "true"} and
   .tags["deployment-id"] == "1-1-deploy"' "${scratch}/request.json" >/dev/null || fail 'the submitted test is wrong'
