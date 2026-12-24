@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,10 +14,10 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// renderedAliases returns what the ExternalSecret makes of the list OpenBao
-// holds. slim-sprig is a subset of Sprig, the function library External Secrets
+// renderedAliases returns the Secret the ExternalSecret creates, as name/key,
+// and what it makes of the list OpenBao holds. slim-sprig is a subset of Sprig, the function library External Secrets
 // gives its templates.
-func renderedAliases(t *testing.T, maintainer, list string) string {
+func renderedAliases(t *testing.T, maintainer, list string) (secret, aliases string) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(observedSettingsDir, "external-secret-maintainer-aliases.yaml"))
 	if err != nil {
@@ -25,6 +26,7 @@ func renderedAliases(t *testing.T, maintainer, list string) string {
 	var manifest struct {
 		Spec struct {
 			Target struct {
+				Name     string `json:"name"`
 				Template struct {
 					Data map[string]string `json:"data"`
 				} `json:"template"`
@@ -44,14 +46,23 @@ func renderedAliases(t *testing.T, maintainer, list string) string {
 	if err := parsed.Execute(&out, map[string]string{"list": list}); err != nil {
 		t.Fatalf("a failed template stops Flux for everything that waits for it: %v", err)
 	}
-	return out.String()
+	return manifest.Spec.Target.Name + "/aliases", out.String()
 }
 
 // Every list the startup setup accepts gives the provider the same aliases, and
 // one it refuses gives a value the server cannot hold, which is not the value of
 // an empty list.
 func TestTheProviderReadsTheListAsTheStartupSetupDoes(t *testing.T) {
-	const domain, maintainer = "devantler.tech", "owner"
+	deployment, _ := observedDeployment(t)
+	domain, maintainer := deployment.Domain, deployment.Maintainer
+	main := maintainer + "@" + domain
+	numbered := func(count int) string {
+		var list strings.Builder
+		for i := range count {
+			fmt.Fprintf(&list, "former-%d@%s ", i, domain)
+		}
+		return list.String()
+	}
 	for name, test := range map[string]struct {
 		list  string
 		valid bool
@@ -60,8 +71,10 @@ func TestTheProviderReadsTheListAsTheStartupSetupDoes(t *testing.T) {
 		"lines":                  {"former-a@devantler.tech\nformer-b@devantler.tech", true},
 		"JSON":                   {`["former-a@devantler.tech", " Former-B@devantler.tech"]`, true},
 		"JSON with escapes":      {`["former-a\u0040devantler.tech"]`, true},
-		"with the main address":  {"owner@devantler.tech,former-a@devantler.tech", true},
-		"only the main address":  {"owner@devantler.tech", true},
+		"other whitespace":       {"former-a@devantler.tech\vformer-b@devantler.tech\u0085former-c@devantler.tech\u00a0former-d@devantler.tech", true},
+		"with the main address":  {main + ",former-a@devantler.tech", true},
+		"only the main address":  {main, true},
+		"16 aliases":             {main + " " + numbered(16), true},
 		"empty":                  {"\n", true},
 		"empty JSON":             {"[]", true},
 		"another domain":         {"former-a@example.test", false},
@@ -70,13 +83,21 @@ func TestTheProviderReadsTheListAsTheStartupSetupDoes(t *testing.T) {
 		"no name":                {"@devantler.tech", false},
 		"two at signs":           {"former-a@b@devantler.tech", false},
 		"a name twice":           {"former-a@devantler.tech,FORMER-A@devantler.tech", false},
-		"the main address twice": {"owner@devantler.tech,owner@devantler.tech", false},
+		"two dots":               {"former..a@devantler.tech", false},
+		"a dot at the end":       {"former-a.@devantler.tech", false},
+		"17 aliases":             {numbered(17), false},
+		"too long":               {"former-a@devantler.tech" + strings.Repeat(" ", 4096), false},
+		"the main address twice": {main + "," + main, false},
 		"unfinished JSON":        {`["former-a@devantler.tech"`, false},
 		"a number in JSON":       {`["former-a@devantler.tech", 7]`, false},
 	} {
 		dir := t.TempDir()
 		writeCheckInput(t, dir, "maintainer-aliases", test.list)
 		names, _, err := maintainerAliasesInput(dir, domain, maintainer)
+		if err == nil {
+			deployment.MaintainerAliases = names
+			_, err = render(deployment)
+		}
 		if (err == nil) != test.valid {
 			t.Errorf("%s: the startup setup says %v, want valid = %t", name, err, test.valid)
 		}
@@ -85,7 +106,8 @@ func TestTheProviderReadsTheListAsTheStartupSetupDoes(t *testing.T) {
 			want = receivingAliasesFor(names, "MAIL_DOMAIN", "enable")
 		}
 		var got any
-		if err := json.Unmarshal([]byte(renderedAliases(t, maintainer, test.list)), &got); err != nil {
+		_, aliases := renderedAliases(t, maintainer, test.list)
+		if err := json.Unmarshal([]byte(aliases), &got); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if !reflect.DeepEqual(got, want) {

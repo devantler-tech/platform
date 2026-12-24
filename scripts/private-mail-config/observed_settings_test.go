@@ -401,13 +401,13 @@ func observedPaths(t *testing.T) []string {
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
 	deployment.MaintainerAliases = []string{"former-a", "former-b"}
-	aliases := renderedAliases(t, deployment.Maintainer, "former-a@"+deployment.Domain+",former-b@"+deployment.Domain)
+	aliasesSecret, aliases := renderedAliases(t, deployment.Maintainer, "former-a@"+deployment.Domain+",former-b@"+deployment.Domain)
 	plan, names := planned(planObjectsFor(t, deployment))
 	filled := strings.NewReplacer("${domain}", domain,
 		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
 	secrets := map[string]string{
-		"private-mail-relay/username":             deployment.relayUsername,
-		"private-mail-maintainer-aliases/aliases": aliases,
+		"private-mail-relay/username": deployment.relayUsername,
+		aliasesSecret:                 aliases,
 	}
 	expected := slices.Clone(observedSettings)
 	for key := range names {
