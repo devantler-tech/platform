@@ -26,15 +26,16 @@ func TestPortalBookingEnrollmentExportsOnePrivateProjection(t *testing.T) {
 		ambiguousDAV      bool
 		lostReceipt       bool
 		writeCount        int32
-		wantSuccess       bool
+		firstStage        string
+		retryStage        string
 	}{
-		{name: "one issuance and readback", writeCount: 1, wantSuccess: true},
-		{name: "do not replace an existing app credential", existing: true},
-		{name: "do not replace an output file", output: true},
-		{name: "resume after unconfirmed receipt", unverified: true, writeCount: 1, wantSuccess: true},
-		{name: "resume after final projection is unavailable", projectionFailure: true, writeCount: 1, wantSuccess: true},
-		{name: "refuse multiple DAV collections", ambiguousDAV: true},
-		{name: "do not replace an issued credential with a lost receipt", lostReceipt: true, writeCount: 1},
+		{name: "one issuance and readback", writeCount: 1, firstStage: "staged"},
+		{name: "do not replace an existing app credential", existing: true, firstStage: "untracked-credential"},
+		{name: "do not replace an output file", output: true, firstStage: "output-preflight"},
+		{name: "resume after unconfirmed receipt", unverified: true, writeCount: 1, firstStage: "credential-readback", retryStage: "staged"},
+		{name: "resume after final projection is unavailable", projectionFailure: true, writeCount: 1, firstStage: "output-write", retryStage: "staged"},
+		{name: "refuse multiple DAV collections", ambiguousDAV: true, firstStage: "calendar-discovery"},
+		{name: "do not replace an issued credential with a lost receipt", lostReceipt: true, writeCount: 1, firstStage: "issuance", retryStage: "untracked-credential"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -135,11 +136,11 @@ func TestPortalBookingEnrollmentExportsOnePrivateProjection(t *testing.T) {
 			}))
 			defer server.Close()
 			m := management{client: server.Client(), url: server.URL}
-			err := m.enrollPortalBooking(t.Context(), dir, "stalwart.example.test", "example.test", owner, booking, start)
-			if tc.unverified || tc.projectionFailure || tc.lostReceipt {
-				if err == nil {
-					t.Fatal("an incomplete issuance or publication was reported as verified")
-				}
+			stage := m.enrollPortalBooking(t.Context(), dir, "stalwart.example.test", "example.test", owner, booking, start)
+			if stage != tc.firstStage {
+				t.Fatalf("first enrollment stage = %q, want %q", stage, tc.firstStage)
+			}
+			if tc.retryStage != "" {
 				journal := filepath.Join(dir, bookingEnrollmentJournal)
 				info, statErr := os.Stat(journal)
 				if statErr != nil || info.Mode().Perm() != 0600 {
@@ -151,10 +152,13 @@ func TestPortalBookingEnrollmentExportsOnePrivateProjection(t *testing.T) {
 					}
 				}
 				retry.Store(true)
-				err = m.enrollPortalBooking(t.Context(), dir, "stalwart.example.test", "example.test", owner, booking, start)
+				stage = m.enrollPortalBooking(t.Context(), dir, "stalwart.example.test", "example.test", owner, booking, start)
+				if stage != tc.retryStage {
+					t.Fatalf("retry enrollment stage = %q, want %q", stage, tc.retryStage)
+				}
 			}
-			if (err == nil) != tc.wantSuccess || writes.Load() != tc.writeCount {
-				t.Fatalf("unexpected result, writes=%d error=%v", writes.Load(), err)
+			if writes.Load() != tc.writeCount {
+				t.Fatalf("credential writes = %d, want %d", writes.Load(), tc.writeCount)
 			}
 			raw, readErr := os.ReadFile(output)
 			if tc.output {
@@ -163,7 +167,7 @@ func TestPortalBookingEnrollmentExportsOnePrivateProjection(t *testing.T) {
 				}
 				return
 			}
-			if !tc.wantSuccess {
+			if stage != "staged" {
 				if !os.IsNotExist(readErr) {
 					t.Fatal("failed enrollment exposed a projection")
 				}

@@ -311,7 +311,7 @@ func TestFullJournalFitsTheStorageBound(t *testing.T) {
 	for route := range routes {
 		attempts := min(budget, maxRouteAttempts)
 		budget -= attempts
-		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999, Attempts: attempts}
+		s.Routes[route] = routeState{ObservedAt: stamp, State: "unknown", Episode: id, Issue: 999999999, Attempts: attempts, Shown: "unknown"}
 		if len(route) > len(longest) {
 			longest = route
 		}
@@ -336,5 +336,33 @@ func TestFullJournalFitsTheStorageBound(t *testing.T) {
 	}
 	if _, err := decodeJournal(b); err != nil {
 		t.Fatal("a journal at every bound was refused", err)
+	}
+}
+
+// A route that used its own share must not make the whole publisher look down.
+func TestUsedShareSucceedsAndNamesTheRoute(t *testing.T) {
+	root := t.TempDir()
+	observations := filepath.Join(root, "observations")
+	if err := os.Mkdir(observations, 0700); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeGitHub{}
+	start := time.Now().UTC().Add(-time.Hour)
+	for i := range maxRouteAttempts {
+		e := observation{Route: "cnpg-degraded", State: "firing", ObservedAt: start.Add(time.Duration(i) * time.Minute), Complete: true}
+		if i%2 == 1 {
+			e.State = "healthy"
+		}
+		if err := os.Remove(filepath.Join(observations, "cnpg-degraded.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		writeObservationFile(t, observations, "cnpg-degraded.json", e)
+		code, output, _ := directoryCommand(t, root, observations, api)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, output)
+		}
+		if waiting := strings.Contains(output, "next UTC day: cnpg-degraded"); waiting != (i == maxRouteAttempts-1) {
+			t.Fatalf("invocation %d reported %q", i, output)
+		}
 	}
 }

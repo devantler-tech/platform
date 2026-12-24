@@ -18,7 +18,7 @@ func TestPairedFixtureImportUsesOnlyTheOwnedEmptyDestinations(t *testing.T) {
 	if err := k.importPairedFixture(fixturePairedRun, dir, input); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(*writes, []string{"portal", "zitadel"}) {
+	if !reflect.DeepEqual(*writes, []string{"portal", "portal connect", "zitadel"}) {
 		t.Fatalf("unexpected archive imports: %v", *writes)
 	}
 }
@@ -27,6 +27,7 @@ func TestPairedFixtureImportRefusesStaleOrUntrustedInputs(t *testing.T) {
 	for _, test := range []struct {
 		fault  string
 		writes int
+		want   error
 	}{
 		{fault: "wrong archive digest"},
 		{fault: "wrong archive format"},
@@ -34,10 +35,16 @@ func TestPairedFixtureImportRefusesStaleOrUntrustedInputs(t *testing.T) {
 		{fault: "missing runtime role"},
 		{fault: "foreign primary"},
 		{fault: "binding changed after first import", writes: 1},
+		{fault: "runtime role cannot connect", writes: 2, want: refusal{"fixture-import-runtime-connect"}},
+		{fault: "runtime grant fails", writes: 2, want: refusal{"fixture-import-runtime-connect"}},
 	} {
 		t.Run(test.fault, func(t *testing.T) {
 			k, input, dir, writes := pairedImportFixture(t, test.fault)
-			if err := k.importPairedFixture(fixturePairedRun, dir, input); !errors.Is(err, errRefused) || len(*writes) != test.writes {
+			want := test.want
+			if want == nil {
+				want = errRefused
+			}
+			if err := k.importPairedFixture(fixturePairedRun, dir, input); !errors.Is(err, want) || len(*writes) != test.writes {
 				t.Fatalf("unexpected import result: %v, %v", err, *writes)
 			}
 		})
@@ -109,7 +116,20 @@ func pairedImportFixtureExec(t *testing.T, f *pairedReplayEvidenceFixture, fault
 	call := strings.Join(args, " ")
 	if strings.Contains(call, " psql ") {
 		if len(payload) != 0 {
-			t.Fatal("archive reached the read-only preflight")
+			t.Fatal("archive reached a database query")
+		}
+		if strings.Contains(call, "GRANT ") {
+			if database != "portal" || args[len(args)-1] != "--command="+pairedPortalRuntimeConnectSQL || !reflect.DeepEqual(*writes, []string{"portal"}) {
+				t.Fatalf("unexpected grant: %q after %v", args, *writes)
+			}
+			*writes = append(*writes, "portal connect")
+			if fault == "runtime role cannot connect" {
+				return []byte("f\n"), nil
+			}
+			if fault == "runtime grant fails" {
+				return []byte("t\n"), errors.New("exit status 1")
+			}
+			return []byte("t\n"), nil
 		}
 		if fault == "nonempty identity database" && database == "zitadel" {
 			return []byte("f\n"), nil

@@ -1,10 +1,13 @@
 package lane
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
+	"strings"
+	"sync"
 )
 
 const (
@@ -41,4 +44,62 @@ func ModelSettings() (effort, fallback string, err error) {
 		return "", "", fmt.Errorf("%s is not a model name: %q", fallbackVariable, fallback)
 	}
 	return effort, fallback, nil
+}
+
+// served holds the models Anthropic answered the turn's calls with, in the
+// order first seen. One turn runs at a time, so the list is the turn's own.
+var served struct {
+	sync.Mutex
+	models []string
+}
+
+// Served records the model one Anthropic reply names as its own. That is the
+// model that served the call, which is the fallback when the lane's model
+// declined it. native-lane.patch calls it for every reply. A value that is
+// not a model name is left out, so the turn's note carries only names.
+func Served(model string) {
+	if !modelName.MatchString(model) {
+		return
+	}
+	served.Lock()
+	defer served.Unlock()
+	if !slices.Contains(served.models, model) {
+		served.models = append(served.models, model)
+	}
+}
+
+// ServedFallback records the model a streamed reply's fallback block hands the
+// reply to. The block is how a stream names a model that takes over after the
+// first event named the one that was asked. native-lane.patch calls it with
+// each content block a stream starts; a block of another type is ignored.
+func ServedFallback(blockType, block string) {
+	if blockType != "fallback" {
+		return
+	}
+	var handover struct {
+		To struct {
+			Model string `json:"model"`
+		} `json:"to"`
+	}
+	if json.Unmarshal([]byte(block), &handover) == nil {
+		Served(handover.To.Model)
+	}
+}
+
+// takeServed returns the models recorded since it was last called.
+func takeServed() []string {
+	served.Lock()
+	defer served.Unlock()
+	models := served.models
+	served.models = nil
+	return models
+}
+
+// servedNote is the line a turn's transcript carries on the models that served
+// it, or nothing when no Anthropic reply was seen.
+func servedNote(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	return "[lane] this turn was served by " + strings.Join(models, ", ")
 }

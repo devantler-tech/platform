@@ -224,6 +224,7 @@ func quietClickHouseHoldSummary(replicas [2][]corootClickHouseReplica) string {
 
 type corootClickHouseStorageSummary struct {
 	Tables, Replicated, Local, Views int
+	ProviderVolumes                  int
 	MaxReplicaDelaySeconds           uint64
 	CopyConfirmation                 [2]string
 }

@@ -1,0 +1,34 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+# The two account names are private. Flux fills them in from the encrypted
+# variables-private-mail Secret, which scripts/write-private-mail-variables.sh
+# writes.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: MtaStageRcpt
+  name: mta-stage-rcpt
+  namespace: private-mail
+spec:
+  forProvider:
+    object: MtaStageRcpt
+    value:
+      allowRelaying:
+        else: authenticated_as != '' && (authenticated_as != '${private_mail_agent}@devantler.tech' || rcpt == '${private_mail_maintainer}@devantler.tech')
+        match: {}
+      rewrite:
+        else: "false"
+        match:
+          "0":
+            if: authenticated_as == '${private_mail_agent}@devantler.tech' && rcpt == '${private_mail_maintainer}@devantler.tech'
+            then: "'${private_mail_maintainer}@devantler.tech'"
+          "1":
+            if: authenticated_as == '${private_mail_agent}@devantler.tech'
+            then: "'denied@example.invalid'"
+      script:
+        else: "false"
+        match: {}
+  managementPolicies:
+    - Observe

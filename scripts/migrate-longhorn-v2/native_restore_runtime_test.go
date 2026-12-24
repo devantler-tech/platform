@@ -11,7 +11,7 @@ import (
 
 func nativeRestoreVeleroFixture() (object, []object, []object) {
 	labels := object{"app.kubernetes.io/name": "velero", "app.kubernetes.io/instance": "velero"}
-	container := object{"name": "velero", "image": "velero/velero:v1.18.4"}
+	container := object{"name": "velero", "image": "velero/velero:v1.18.5"}
 	deployment := object{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": object{"name": "velero", "namespace": "velero", "uid": "deployment-uid", "resourceVersion": "10", "generation": float64(3),
 		"annotations": object{"meta.helm.sh/release-name": "velero", "meta.helm.sh/release-namespace": "velero"}},
 		"spec":   object{"replicas": float64(1), "selector": object{"matchLabels": labels}, "template": object{"metadata": object{"labels": labels}, "spec": object{"containers": []any{container}}}},
@@ -131,7 +131,7 @@ func TestNativeRestoreVeleroRuntimeRejectsUnqualifiedHelper(t *testing.T) {
 			case "no start":
 				delete(status, "state")
 			case "no digest":
-				status["imageID"] = "velero/velero:v1.18.4"
+				status["imageID"] = "velero/velero:v1.18.5"
 			case "sidecar":
 				valueObject(pods[0], "spec")["containers"] = append(value(pods[0], "spec", "containers").([]any), object{"name": "other"})
 			case "selector mismatch":

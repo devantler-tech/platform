@@ -20,7 +20,7 @@ spec:
   forProvider:
     name: app-kagent-readonly
     policy: |
-      path "secret/data/apps/kagent/anthropic-federation" {
+      path "secret/data/apps/kagent/anthropic-federation-ids" {
         capabilities = ["read"]
       }
       path "secret/data/apps/kagent/claude-sign-in" {

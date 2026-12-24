@@ -1,13 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestCNPGProofStorageReclaimFencesDoNotFenceTheSharedClass(t *testing.T) {
@@ -40,6 +36,7 @@ func TestCNPGProofStorageReclaimFencesDoNotFenceTheSharedClass(t *testing.T) {
 }
 
 func TestCNPGProofStorageUsesNativeReclaimAdmission(t *testing.T) {
+	t.Parallel()
 	record := recoveredArchiveReceiptFixture(t)
 	record.Phase = cnpgArchiveCredentialRetired
 	policies, err := cnpgProofRetirementFences(record)
@@ -50,12 +47,8 @@ func TestCNPGProofStorageUsesNativeReclaimAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "test", "-mod=readonly", "-count=1", "-timeout=2m", "-run", "^TestCNPGProofReclaimReferenceDecisions$", ".")
-	cmd.Dir = "testdata/retirement-fence-proof"
-	cmd.Env = append(os.Environ(), "LONGHORN_CNPG_PROOF_RECLAIM_FIXTURE="+string(fixture))
-	if output, err := cmd.CombinedOutput(); err != nil {
+	binary := buildNativeRetirementProof(t)
+	if output, err := runNativeRetirementProof(t, binary, "LONGHORN_CNPG_PROOF_RECLAIM_FIXTURE="+string(fixture), "TestCNPGProofReclaimReferenceDecisions"); err != nil {
 		t.Fatalf("CNPG recovery reference admission proof failed: %v\n%s", err, output)
 	}
 }

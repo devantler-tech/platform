@@ -37,7 +37,7 @@ expect valid "$company"
 expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items |= .[:9]' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items[8].path = "another-path"' "$company"
-# The portal's Numina invoice key is the only eleventh runtime file.
+# The portal's Numina invoice key is the only eleventh runtime file on its own.
 invoicing="$(jq '.spec.secretProjections[0].items += [{key:"numina-api-key",path:"numina-api-key"}]' <<<"$company")"
 expect valid "$invoicing"
 expect_mutation invalid '.spec.secretProjections[0].items[10] = {key:"another-key",path:"another-key"}' "$invoicing"
@@ -45,6 +45,22 @@ expect_mutation invalid '.spec.secretProjections[0].items[10].path = "another-pa
 expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$invoicing"
 expect_mutation invalid '.spec.secretProjections[0].items += [{key:"k8",path:"p8"}]' "$invoicing"
 expect_mutation invalid '.spec.secretProjections[0].items |= del(.[8])' "$invoicing"
+# The two live Stripe files come together, and only beside the invoice key.
+cards="$(jq '.spec.secretProjections[0].items += [{key:"stripe-api-key",path:"stripe-api-key"},{key:"stripe-webhook-secret",path:"stripe-webhook-secret"}]' <<<"$invoicing")"
+expect valid "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items |= del(.[12])' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items |= del(.[10])' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items[10] = {key:"another-key",path:"another-key"}' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items[11] = {key:"another-key",path:"another-key"}' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items[12].path = "another-path"' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items += [{key:"k8",path:"p8"}]' "$cards"
+# A smaller selection cannot hold a live Stripe file either.
+expect_mutation invalid '.spec.secretProjections[0].items |= .[11:12]' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items |= .[11:13]' "$cards"
+expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-api-key",path:"stripe-api-key"}' "$company"
+expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-webhook-secret",path:"p0"}' "$invoicing"
+expect_mutation valid '.spec.secretProjections[0].secretName = "another-secret" | .spec.secretProjections[0].items |= .[11:13]' "$cards"
 for mutation in \
   '.spec.args = null' \
   '.spec.args = [true]' \

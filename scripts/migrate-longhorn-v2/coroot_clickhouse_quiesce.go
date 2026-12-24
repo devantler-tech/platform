@@ -27,7 +27,7 @@ func armCorootClickHouseShutdown(ctx context.Context, c client, source string, p
 		object{"op": "add", "path": "/metadata/finalizers", "value": []any{corootClickHouseCopyFinalizer}})
 }
 
-func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context) error {
+func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
 	r := j.record
 	if j.client.context != "admin@prod" ||
 		(r.Phase != "fences-verified" && r.Phase != "eviction-requested" && r.Phase != "clean-shutdown") {
@@ -37,7 +37,7 @@ func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context) error
 		return err
 	}
 	if r.Phase == "fences-verified" {
-		if err := j.verifyEvictableOriginal(ctx); err != nil {
+		if err := j.verifyEvictableOriginal(ctx, disks); err != nil {
 			return err
 		}
 		r.Phase, r.StopRequestedAt = "eviction-requested", time.Now().UTC().Format(time.RFC3339Nano)
@@ -59,7 +59,7 @@ func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context) error
 			return errCorootClickHouseShutdown
 		}
 		if text(pod, "metadata", "deletionTimestamp") == "" {
-			if err := j.verifyEvictableOriginal(ctx); err != nil {
+			if err := j.verifyEvictableOriginal(ctx, disks); err != nil {
 				return err
 			}
 			if time.Since(requested) > 2*time.Minute {
@@ -78,7 +78,7 @@ func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context) error
 			if err := requestCorootClickHouseEviction(ctx, j.client, r.AttemptSource, member, true); err != nil {
 				return err
 			}
-			if err := j.verifyEvictableOriginal(ctx); err != nil {
+			if err := j.verifyEvictableOriginal(ctx, disks); err != nil {
 				return err
 			}
 			if err := requestCorootClickHouseEviction(ctx, j.client, r.AttemptSource, member, false); err != nil {
@@ -110,9 +110,9 @@ func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context) error
 	})
 }
 
-func (j corootClickHouseCutoverJournal) verifyEvictableOriginal(ctx context.Context) error {
+func (j corootClickHouseCutoverJournal) verifyEvictableOriginal(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
 	r := j.record
-	current, err := readCorootClickHouseSources(ctx, j.client)
+	current, err := readCorootClickHouseSources(ctx, j.client, j.disks...)
 	expected := r.Stage.Before
 	expected.Members[1-r.Stage.Ordinal] = r.servingPeer()
 	if err != nil || current != expected {
@@ -125,6 +125,9 @@ func (j corootClickHouseCutoverJournal) verifyEvictableOriginal(ctx context.Cont
 	used, err := readCorootClickHouseUsedBytes(ctx, j.client, current.Members[r.Stage.Ordinal], current.Controller, current.Revision)
 	if err != nil || used >= r.Stage.FreeBytes {
 		return errors.Join(err, errCorootClickHouseCopySpace)
+	}
+	if err := j.verifyStageCopyHeadroom(ctx, disks); err != nil {
+		return err
 	}
 	if err := j.verifyProviderAttached(ctx, current.Members[r.Stage.Ordinal].Node); err != nil {
 		return err

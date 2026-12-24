@@ -8,11 +8,16 @@ import (
 	"testing"
 )
 
-// This is a composed synthetic API fixture, not captured deployment evidence.
-func recoveredStorageObservationFixture(t *testing.T, scenario string) (*cnpgProofRun, map[string]int) {
+// Read each case from a copy of the same completed synthetic creation fixture.
+func recoveredStorageObservationFixture(t *testing.T, base recoveredStorageFixture, scenario string) (*cnpgProofRun, map[string]int) {
 	t.Helper()
-	f := newRecoveredStorageFixture(t)
-	p := f.p
+	f := base.copyBindingObjects(t)
+	p := *f.p
+	_, record, err := readCNPGProof(t.Context(), p.c, p.record.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.record = record
 	ns := p.record.Resources["Namespace"].Name
 	namespace := object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": ns, "uid": p.record.Resources["Namespace"].UID, "resourceVersion": "10", "labels": object{"pod-security.kubernetes.io/enforce": "restricted", "storage.platform.devantler.tech/recovery-run": p.record.Run, "app.kubernetes.io/managed-by": "github-actions"}}}
 	objects := map[string][]object{
@@ -159,11 +164,11 @@ func recoveredStorageObservationFixture(t *testing.T, scenario string) (*cnpgPro
 		}
 		return json.Marshal(body)
 	}
-	return p, reads
+	return &p, reads
 }
 
 func TestRecoveredStorageObservationReadsCompleteInventoriesBetweenOwnerFences(t *testing.T) {
-	p, reads := recoveredStorageObservationFixture(t, "")
+	p, reads := recoveredStorageObservationFixture(t, newRecoveredStorageFixture(t), "")
 	before, err := encodeCNPGProofRecord(p.record)
 	if err != nil {
 		t.Fatal(err)
@@ -179,9 +184,10 @@ func TestRecoveredStorageObservationReadsCompleteInventoriesBetweenOwnerFences(t
 }
 
 func TestRecoveredStorageObservationRefusesPartialChangedAndContradictoryGraphs(t *testing.T) {
+	base := newRecoveredStorageFixture(t)
 	for _, scenario := range []string{"source changed", "journal changed", "namespace replaced", "process changed", "copy changed", "extra pod", "bootstrap job remains", "foreign controller", "contradictory PV", "backend alias first", "backend alias last", "contradictory engine", "wrong API", "wrong kind", "wrong namespace", "missing resource version", "partial list", "duplicate UID", "read failed"} {
 		t.Run(scenario, func(t *testing.T) {
-			p, _ := recoveredStorageObservationFixture(t, scenario)
+			p, _ := recoveredStorageObservationFixture(t, base, scenario)
 			got, err := p.observeRecoveredStorage(t.Context())
 			if err == nil || got.binding.Pod.UID != "" || strings.Contains(err.Error(), "private-storage-read-canary") {
 				t.Fatal("unqualified native storage graph returned a witness or private read error")
@@ -191,9 +197,10 @@ func TestRecoveredStorageObservationRefusesPartialChangedAndContradictoryGraphs(
 }
 
 func TestRecoveredStorageObservationKeepsUnrelatedEnginesVisibleWithoutJoiningThem(t *testing.T) {
+	base := newRecoveredStorageFixture(t)
 	for _, scenario := range []string{"unrelated engine", "status advanced", "namespace status advanced"} {
 		t.Run(scenario, func(t *testing.T) {
-			p, _ := recoveredStorageObservationFixture(t, scenario)
+			p, _ := recoveredStorageObservationFixture(t, base, scenario)
 			got, err := p.observeRecoveredStorage(t.Context())
 			if err != nil || got.binding.Engine.UID == "" {
 				t.Fatalf("a coherent complete storage inventory was refused: %v", err)

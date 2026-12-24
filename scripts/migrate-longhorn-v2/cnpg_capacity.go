@@ -10,6 +10,11 @@ import (
 
 const recoveryGiB = uint64(1024 * 1024 * 1024)
 
+const (
+	temporaryAttachedDiskName = "longhorn-v2-attached"
+	temporaryAttachedRawID    = "r-longhorn-attached"
+)
+
 // Longhorn volumes are thin: a claim reserves its full size but uses only what
 // was written. Longhorn limits reservations to this percentage of a disk. The
 // separate 25% physical free-space floor still limits what is really stored.
@@ -26,6 +31,23 @@ func longhornLogicalLimit(maximum, reserve uint64) uint64 {
 type cnpgRecoveryDiskBinding struct {
 	Selection, Node, NodeUID, DiskUUID, InstanceManager string
 	DiskName                                            string `json:",omitempty"`
+}
+
+// Additional disks provide capacity in their primary disk's original domain.
+func recoveryAdditionalDiskLayout(b cnpgRecoveryDiskBinding) (string, uint64, bool) {
+	switch {
+	case b.DiskName == temporaryReserveDiskName && b.Selection == temporaryReserveSelection:
+		return "r-longhorn", permanentRawDiskGiB, true
+	case b.DiskName == temporaryAttachedDiskName && attachedTemporaryPoolRole(b.Selection) == "v1":
+		return temporaryAttachedRawID, attachedCapacityGB, true
+	default:
+		return "", 0, false
+	}
+}
+
+func recoveryDiskSharesDomain(extra, primary cnpgRecoveryDiskBinding) bool {
+	return primary.Node != "" && extra.Selection == primary.Selection && extra.Node == primary.Node &&
+		extra.NodeUID == primary.NodeUID && extra.InstanceManager == primary.InstanceManager
 }
 
 // Checks one fresh allocation snapshot, not an atomic reservation. The caller
@@ -45,7 +67,8 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 	units := strings.TrimSuffix(claimSize, "Gi")
 	size, err := strconv.ParseUint(units, 10, 64)
 	if err != nil || size == 0 || size > 96 || units != strconv.FormatUint(size, 10) ||
-		(len(bindings) != 3 && len(bindings) != 4) || len(backingImages) != 0 || len(shards) != 0 {
+		len(bindings) < len(temporaryV2Selections) || len(bindings) > 2*len(temporaryV2Selections) ||
+		len(backingImages) != 0 || len(shards) != 0 {
 		return refused
 	}
 	request := size * recoveryGiB
@@ -65,7 +88,7 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 	primaries := map[string]cnpgRecoveryDiskBinding{}
 	byNode, byNodeUID := map[string]bool{}, map[string]bool{}
 	specs := map[string]map[string]object{}
-	var retained cnpgRecoveryDiskBinding
+	var additional []cnpgRecoveryDiskBinding
 	for _, b := range bindings {
 		if !slices.Contains(temporaryV2Selections[:], b.Selection) || b.Node == "" || b.NodeUID == "" ||
 			b.DiskUUID == "" || b.InstanceManager == "" || byDisk[b.DiskUUID].DiskUUID != "" {
@@ -78,15 +101,19 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 			}
 			primaries[b.Selection], byNode[b.Node], byNodeUID[b.NodeUID] = b, true, true
 		} else {
-			if b.DiskName != "longhorn-v2-retained" || b.Selection != "temporary-v2-1" || retained.Node != "" {
+			raw, boundMaximum, valid := recoveryAdditionalDiskLayout(b)
+			if !valid {
 				return refused
 			}
-			retained = b
-			diskName, rawID, maximum = b.DiskName, "r-longhorn", permanentRawDiskGiB
+			additional = append(additional, b)
+			diskName, rawID, maximum = b.DiskName, raw, boundMaximum
 		}
 		expected := blockDisksFor(rawID)["longhorn-v2"].(object)
 		if specs[b.Node] == nil {
 			specs[b.Node] = map[string]object{}
+		}
+		if specs[b.Node][diskName] != nil {
+			return refused
 		}
 		specs[b.Node][diskName] = expected
 		byDisk[b.DiskUUID] = capacityDisk{b, diskName, text(expected, "path"), maximum * recoveryGiB}
@@ -94,9 +121,8 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 	if len(primaries) != len(temporaryV2Selections) {
 		return refused
 	}
-	if retained.Node != "" {
-		primary := primaries[retained.Selection]
-		if retained.Node != primary.Node || retained.NodeUID != primary.NodeUID || retained.InstanceManager != primary.InstanceManager {
+	for _, disk := range additional {
+		if !recoveryDiskSharesDomain(disk, primaries[disk.Selection]) {
 			return refused
 		}
 	}
@@ -107,11 +133,14 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 			return refused
 		}
 		for diskName, spec := range expected {
-			valid := reviewedBlockDisk(disks[diskName], spec)
-			if diskName == temporaryReserveDiskName {
-				valid = reviewedReserveDisk(disks[diskName])
+			if diskName != "longhorn-v2" {
+				enabled, ok := value(disks, diskName, "allowScheduling").(bool)
+				if !ok {
+					return refused
+				}
+				spec["allowScheduling"] = enabled
 			}
-			if !valid {
+			if !reviewedBlockDisk(disks[diskName], spec) {
 				return refused
 			}
 		}

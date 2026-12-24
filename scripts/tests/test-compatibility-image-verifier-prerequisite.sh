@@ -67,6 +67,7 @@ ghcr.io/devantler-tech/platform-longhorn-instance-manager|publishlonghornretirem
 ghcr.io/devantler-tech/platform-longhorn-manager|publishlonghornv2|publish-longhorn-v2-only
 ghcr.io/devantler-tech/platform-longhorn-fio|publishlonghornfio|publish-longhorn-fio
 ghcr.io/devantler-tech/platform-alert-publisher|publishalertpublisher|publish-alert-publisher
+ghcr.io/devantler-tech/platform-zitadel-ses-relay|publishzitadelmailrelay|publish-zitadel-ses-relay
 ROUTES
 
 printf 'Compatibility-image verifier prerequisites are valid.\n'

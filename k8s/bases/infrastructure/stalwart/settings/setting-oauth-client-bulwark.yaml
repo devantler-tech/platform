@@ -1,0 +1,64 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: OAuthClient
+  name: oauth-client-bulwark
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      clientId: bulwark
+    object: OAuthClient
+    value:
+      description: Webmail
+      expiresAt: null
+      grantTypes:
+        authorizationCode: true
+        refreshToken: true
+      postLogoutRedirectUris: {}
+      redirectUris:
+        https://mail.${domain}/ar/auth/callback: true
+        https://mail.${domain}/ca/auth/callback: true
+        https://mail.${domain}/cs/auth/callback: true
+        https://mail.${domain}/da/auth/callback: true
+        https://mail.${domain}/de/auth/callback: true
+        https://mail.${domain}/el/auth/callback: true
+        https://mail.${domain}/en/auth/callback: true
+        https://mail.${domain}/es/auth/callback: true
+        https://mail.${domain}/et/auth/callback: true
+        https://mail.${domain}/fa/auth/callback: true
+        https://mail.${domain}/fr/auth/callback: true
+        https://mail.${domain}/he/auth/callback: true
+        https://mail.${domain}/hu/auth/callback: true
+        https://mail.${domain}/it/auth/callback: true
+        https://mail.${domain}/ja/auth/callback: true
+        https://mail.${domain}/ko/auth/callback: true
+        https://mail.${domain}/lv/auth/callback: true
+        https://mail.${domain}/mn/auth/callback: true
+        https://mail.${domain}/nb/auth/callback: true
+        https://mail.${domain}/nl/auth/callback: true
+        https://mail.${domain}/nn/auth/callback: true
+        https://mail.${domain}/pl/auth/callback: true
+        https://mail.${domain}/pt/auth/callback: true
+        https://mail.${domain}/ro/auth/callback: true
+        https://mail.${domain}/ru/auth/callback: true
+        https://mail.${domain}/sk/auth/callback: true
+        https://mail.${domain}/sv/auth/callback: true
+        https://mail.${domain}/th/auth/callback: true
+        https://mail.${domain}/tr/auth/callback: true
+        https://mail.${domain}/uk/auth/callback: true
+        https://mail.${domain}/vi/auth/callback: true
+        https://mail.${domain}/zh-TW/auth/callback: true
+        https://mail.${domain}/zh/auth/callback: true
+      scopes:
+        calendars: true
+        contacts: true
+        files: true
+        mail: true
+      secret: null
+  managementPolicies:
+    - Observe

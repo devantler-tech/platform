@@ -12,7 +12,8 @@
 //
 // The patch also hands kagent's Anthropic client the effort and the fallback
 // model the harness names (model.go): kagent's ModelConfig has no field for
-// either.
+// either. And it tells the lane the model each Anthropic reply names, so the
+// turn's transcript ends with a line on the models that served it.
 //
 // The package is copied into kagent's module at the image build (Dockerfile,
 // native-lane stage), so it uses only the standard library and the A2A SDK

@@ -1,0 +1,101 @@
+# A standard OpenTelemetry Collector. It has no Kubernetes account, no disk and no way out: Coroot
+# reads the totals from it (cilium-network-policy.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: usage-counts
+  namespace: usage-counts
+  annotations:
+    configmap.reloader.stakater.com/reload: usage-counts
+  labels:
+    app.kubernetes.io/name: usage-counts
+    app.kubernetes.io/instance: usage-counts
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: usage-counts
+      app.kubernetes.io/instance: usage-counts
+  template:
+    metadata:
+      annotations:
+        coroot.com/scrape-metrics: "true"
+        coroot.com/metrics-port: "9464"
+        coroot.com/metrics-path: /metrics
+        coroot.com/metrics-scheme: http
+      labels:
+        app.kubernetes.io/name: usage-counts
+        app.kubernetes.io/instance: usage-counts
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: usage-counts
+              app.kubernetes.io/instance: usage-counts
+      containers:
+        - name: collector
+          image: docker.io/otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/usage-counts/config.yaml
+          env:
+            - name: GOMEMLIMIT
+              value: 200MiB
+          ports:
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: otlp-http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: otlp-http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 5m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /etc/usage-counts
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: usage-counts
