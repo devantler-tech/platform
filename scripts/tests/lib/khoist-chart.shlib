@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+
+# Render the KHoist stage as Flux applies it: the authored manifests, and the
+# chart's objects after the release's values and post-renderers.
+#
+# Production follows KHoist's signed releases by itself, so no manifest names a
+# version. The tests render this reviewed one, which Renovate raises in its own
+# pull request: a new release never fails an unrelated change here.
+# Needs helm-pull.shlib. KHOIST_CHART can name a local chart archive instead.
+readonly khoist_chart_version='11.3.0'
+
+# khoist_pull_chart <directory>: prints the path of the chart archive.
+khoist_pull_chart() {
+  local directory=$1
+  if [[ -n "${KHOIST_CHART:-}" ]]; then
+    printf '%s\n' "${KHOIST_CHART}"
+    return
+  fi
+  # The chart is public; stay independent of the host's credential helpers.
+  printf '{"auths":{}}\n' >"${directory}/registry.json"
+  helm_pull oci://ghcr.io/devantler-tech/charts/khoist --version "${khoist_chart_version}" \
+    --registry-config "${directory}/registry.json" --destination "${directory}" >&2 || return
+  printf '%s\n' "${directory}/khoist-${khoist_chart_version}.tgz"
+}
+
+# khoist_render_release <release.json> <chart> <directory>: writes the chart's
+# objects to <directory>/resources.yaml.
+khoist_render_release() {
+  local release=$1 chart=$2 directory=$3 count index
+  jq '.spec.values' "${release}" >"${directory}/values.json" || return
+  helm template "$(jq -r '.spec.releaseName // .metadata.name' "${release}")" "${chart}" \
+    --namespace data-product-controller --include-crds --values "${directory}/values.json" \
+    >"${directory}/resources.yaml" || return
+  count="$(jq '.spec.postRenderers | length' "${release}")" || return
+  for ((index = 0; index < count; index++)); do
+    jq --argjson index "${index}" '{apiVersion: "kustomize.config.k8s.io/v1beta1", kind: "Kustomization",
+      resources: ["resources.yaml"]} + .spec.postRenderers[$index].kustomize' "${release}" \
+      >"${directory}/kustomization.yaml" || return
+    kubectl kustomize "${directory}" >"${directory}/next.yaml" || return
+    mv "${directory}/next.yaml" "${directory}/resources.yaml" || return
+  done
+}
+
+# khoist_render_stage <overlay> <directory>: writes every object of the stage to
+# <directory>/stage.json, with the literal ${domain} that Flux replaces.
+khoist_render_stage() {
+  local overlay=$1 directory=$2 chart
+  local placeholder=domain-placeholder.invalid
+  mkdir -p "${directory}/release" || return
+  kubectl kustomize "${overlay}" | yq ea -o=json '[.]' >"${directory}/authored.json" || return
+  jq --arg domain "${placeholder}" '[.[] | select(.kind == "HelmRelease")] |
+    if length == 1 then .[0] else error("expected one HelmRelease") end |
+    walk(if type == "string" then gsub("\\$\\{domain\\}"; $domain) else . end)' \
+    "${directory}/authored.json" >"${directory}/release.json" || return
+  chart="$(khoist_pull_chart "${directory}")" || return
+  khoist_render_release "${directory}/release.json" "${chart}" "${directory}/release" || return
+  yq ea -o=json '[.]' "${directory}/release/resources.yaml" |
+    jq --arg domain "${placeholder}" --slurpfile authored "${directory}/authored.json" '
+      $authored[0] + walk(if type == "string" then gsub($domain; "${domain}") else . end)' \
+      >"${directory}/stage.json"
+}

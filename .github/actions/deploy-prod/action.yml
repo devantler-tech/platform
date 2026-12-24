@@ -672,6 +672,18 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
 
+    - name: 🧪 Run the production data product test
+      # KHoist releases itself, so its health is reported and never fails a deploy (#6428).
+      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+      run: |
+        export KUBECONFIG="${HOME}/.kube/config"
+        verdict="$(bash scripts/run-production-data-product-test.sh admin@prod "${PLATFORM_MANIFEST_DIGEST}" \
+          "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}")" && echo "${verdict}" ||
+          echo "::warning::${verdict:-data product test: could not run}"
+
     - name: 🚦 Verify the reviewed Gateway receiver state
       if: "!cancelled() && steps.gateway_receiver.outcome == 'success'"
       shell: bash
