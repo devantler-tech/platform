@@ -198,11 +198,11 @@ Job restore the newest snapshot:
    holds the `dex-client-secret` key of the `vault-config-oidc` Secret and no
    trailing newline, which is what `base64 -d` of the key's data writes. The
    provider then reads a method that matches Git and leaves it.
-7. If the SES relay credential was rolled over after the snapshot was taken, the
-   restored record holds the previous pair, and no PushSecret replaces it. The
-   mail server loads the pair only when it starts, so mail that still flows says
-   nothing about the pair in OpenBao. Check that pair, and free the other key
-   slot, with [Check the relay key](#check-the-relay-key).
+7. If the SES relay credential was rolled over after the snapshot was taken, or
+   there was no snapshot, OpenBao holds an earlier pair, and no PushSecret
+   replaces it. The mail server loads the pair only when it starts, so mail that
+   still flows says nothing about the pair in OpenBao. Check that pair, and free
+   the other key slot, with [Check the relay key](#check-the-relay-key).
 
 Only if **no snapshot exists** (PVC also lost and the R2 mirror is empty) does
 the Job abort with the data-loss guard; acknowledge the loss explicitly with
@@ -255,7 +255,7 @@ the Scenario 2 shape:
    rebuild cannot create a key. Move to the new pair and delete the earlier key
    with [Check the relay key](#check-the-relay-key). If the AccessKey never became
    Ready because two keys already existed, see the note under Scenario 4. Keep
-   the key that the snapshot holds, if you know its ID.
+   the key that was used last, which the snapshot most likely holds.
 
 **Key point**: a snapshot and the `openbao-unseal` Secret must come from the
 same generation — keys from one era cannot unseal a snapshot from another.
@@ -265,23 +265,35 @@ own time, never simply the newest copy.
 ### Check the relay key
 
 AWS allows the relay user two access keys, and a rollover needs a free slot. The
-mail server reads the pair when it starts, so restart it before you judge a pair,
-and before you delete a key.
+mail server reads the pair only when it starts. A restart with a pair whose key is
+inactive stops outbound mail, so check the key in AWS first.
 
-1. Choose the pair to keep. After Scenario 3 it is the new one, in the
-   `aws/email-smtp-credentials` Secret. After Scenario 2 it is the one in
-   OpenBao, if its key is still active in AWS. Otherwise use the Secret's.
-2. If OpenBao does not hold that pair, write it to
-   `infrastructure/email/ses-smtp` as one version-checked record. From the Secret,
-   `username` becomes `username`, and `attribute.ses_smtp_password_v4` becomes
-   `password`. Do not use the Secret's own `password`: that is the AWS secret key,
-   and the mail server refuses to start with it.
-3. Refresh the `private-mail/private-mail-relay` ExternalSecret, and check that
+1. List the user's access keys in AWS, with their status and when each was last
+   used. Compare their IDs with the `username` in these three places. The third
+   refreshes every hour, so read it first:
+   - OpenBao, at `infrastructure/email/ses-smtp`
+   - the `aws/email-smtp-credentials` Secret, which holds the key that Crossplane
+     manages
+   - the `private-mail/private-mail-relay` Secret, which may still hold the pair
+     the server runs with
+2. Choose a pair whose key is active. After Scenario 3, choose the one that
+   Crossplane manages. Otherwise prefer the one the server runs with. If none is
+   active, free a slot and delete the inactive key that Crossplane manages.
+   Crossplane then publishes a new pair in its Secret.
+3. If OpenBao does not hold that pair, write it as one version-checked record.
+   From the `aws/email-smtp-credentials` Secret, `username` becomes `username`, and
+   `attribute.ses_smtp_password_v4` becomes `password`. Do not use that Secret's own
+   `password`: it is the AWS secret key, and the mail server refuses to start with
+   it.
+4. Refresh the `private-mail/private-mail-relay` ExternalSecret, and check that
    its Secret has the key ID you chose.
-4. Restart the mail server, then verify that a relayed message is delivered.
-5. Delete the other key in AWS, by its ID. Do not delete the key that the
-   `aws/email-smtp` AccessKey manages, because Crossplane then creates another. If
-   that is the one left over, move to it instead with steps 2 to 4.
+5. Restart the mail server through the protected GitOps deployment, then verify
+   that a relayed message is delivered. If it is not, delete nothing. Write another
+   pair whose key is active, and repeat steps 4 and 5.
+6. Delete the other key in AWS, by its ID. If an AccessKey in Git manages that key,
+   Crossplane creates another, so keep the managed key instead. If it is
+   inactive, delete it and wait for the pair that Crossplane then publishes. Move to
+   the managed pair with steps 3 to 5, then delete the key you moved from.
 
 ### Scenario 4: Full cluster rebuild (no Velero backup)
 
@@ -316,7 +328,8 @@ No manual steps required, except in two cases.
 
 > **If the `aws/email-smtp` AccessKey never becomes Ready** because its AWS user
 > already has two keys, delete the one that no OpenBao record or snapshot you still
-> need holds. The new key then seeds an empty relay record.
+> need holds. The new key then seeds an empty relay record. If you cannot tell
+> which key to keep, see [Check the relay key](#check-the-relay-key).
 >
 > **If the `oidc` AuthBackend never becomes Ready** and its error says the
 > path is already in use: the provider enabled the sign-in method but could
