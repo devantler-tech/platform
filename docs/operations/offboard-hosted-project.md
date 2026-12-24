@@ -205,9 +205,9 @@ handled in step 5.
 Velero backs up the whole namespace daily to the `default` location, volumes of the database
 included (file-system backup and the data mover), so it holds a copy of the database for up to
 14 days, and Velero deletes an expired backup at most 7 days later. The nightly backups made from 9 to
-23 December 2026 are an exception: Velero cannot delete them until
-[#8304](https://github.com/devantler-tech/platform/issues/8304) is solved. List the records as in point 1
-and check that none of those is left. Two other places do not expire by themselves:
+23 December 2026 are an exception: Velero cannot delete them by itself
+([#8304](https://github.com/devantler-tech/platform/issues/8304)). The `Remove Unpackable Backups` workflow
+removes those that have expired. List the records as in point 1 and check that none of those is left. Two other places do not expire by themselves:
 
 1. **The read-only `previous` location.** Velero deletes nothing there; its backups stay listed
    until the one-time cleanup of [#7762](https://github.com/devantler-tech/platform/issues/7762)
