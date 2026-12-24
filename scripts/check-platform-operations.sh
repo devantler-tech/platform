@@ -27,15 +27,26 @@ render() {
 
 metadata() {
   local namespace="$1" resource="$2" name="$3"
-  local args=(get "$resource" "$name")
+  local args=(get "$resource" "$name") attempt result
   if [[ -n "$namespace" ]]; then args+=(-n "$namespace"); fi
-  k "${args[@]}" -o go-template='{{if not .metadata.deletionTimestamp}}{{.metadata.uid}}|{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/name"}}|{{index . "kustomize.toolkit.fluxcd.io/namespace"}}{{else}}|{{end}}|{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{end}}{{end}}'
+  # One dropped connection must not undo a completed handoff.
+  for attempt in 1 2 3; do
+    if result="$(k "${args[@]}" -o go-template='{{if not .metadata.deletionTimestamp}}{{.metadata.uid}}|{{with .metadata.labels}}{{index . "kustomize.toolkit.fluxcd.io/name"}}|{{index . "kustomize.toolkit.fluxcd.io/namespace"}}{{else}}|{{end}}|{{with .metadata.annotations}}{{index . "kustomize.toolkit.fluxcd.io/prune"}}{{end}}{{end}}')"; then
+      printf '%s' "$result"
+      return 0
+    fi
+    if ((attempt < 3)); then sleep 2; fi
+  done
+  return 1
 }
 
 save_handoff() {
   k -n flux-system get kustomization "$legacy" --ignore-not-found -o json >"$work/legacy"
   : >"$snapshot"
-  [[ -s "$work/legacy" ]] || return 0
+  if [[ ! -s "$work/legacy" ]]; then
+    printf '%s is already retired; there is nothing to hand over.\n' "$legacy"
+    return 0
+  fi
   jq -e 'select(.metadata.deletionTimestamp == null and .spec.deletionPolicy == "Orphan") |
     .status.inventory.entries | length > 0' "$work/legacy" >/dev/null ||
     fail 'The retiring Flux Kustomization has no inventory or does not preserve its resources.'
@@ -78,7 +89,10 @@ current_inventory() {
 
 verify_handoff() {
   [[ -f "$snapshot" ]] || fail 'The pre-deployment Flux ownership snapshot is missing.'
-  [[ -s "$snapshot" ]] || return 0
+  if [[ ! -s "$snapshot" ]]; then
+    printf 'No resources were handed over in this deployment.\n'
+    return 0
+  fi
   k -n flux-system wait --for=delete "kustomization/$legacy" --timeout=10m
   # Operations inventories settle even when an independent health check fails.
   local deadline=$((SECONDS + 1200))
@@ -94,6 +108,7 @@ verify_handoff() {
       [[ "$entry" == "$uid|$owner|flux-system|disabled" ]] ||
       fail "The ownership handoff did not preserve $resource/$name."
   done <"$snapshot"
+  printf 'Verified the handoff of %d resources.\n' "$(wc -l <"$snapshot")"
 }
 
 ready_resource() {

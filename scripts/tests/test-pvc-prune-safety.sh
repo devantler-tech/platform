@@ -36,6 +36,9 @@ render_protected_resources() {
   elif [[ -d "${tree}/k8s/providers/hetzner/infrastructure/stalwart" ]]; then
     overlays+=(infrastructure/stalwart)
   fi
+  if [[ -d "${tree}/k8s/providers/hetzner/infrastructure/operations" ]]; then
+    overlays+=(infrastructure/operations)
+  fi
 
   : >"${output}"
   for overlay in "${overlays[@]}"; do
@@ -191,6 +194,7 @@ if [[ -n "${PVC_PRUNE_LIVE_CONTEXT:-}" ]]; then
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-tenants" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-stalwart" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-services" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-operations" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-controllers"
       ) |
