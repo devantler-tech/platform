@@ -293,6 +293,12 @@ and memory requests and available pod slots. A refusal marked
 the protected run once worker capacity or access has recovered. Kubernetes
 still checks placement and volume binding when the fixture starts.
 
+When the grant guard or the sign-in broker is refused, the last part of the phase
+names the check that stopped it, such as `identity-service-changed`. A name that
+ends in `-read` means that object could not be read, which says nothing about the
+object itself. A name that ends in `-changed` means it was read, but is no longer
+the object the earlier step recorded.
+
 An authorized operator or agent can run
 `bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
 Use the same request ID and release on each invocation. On the first call the
