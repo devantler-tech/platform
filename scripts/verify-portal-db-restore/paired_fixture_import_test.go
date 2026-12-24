@@ -127,7 +127,7 @@ func pairedImportFixtureExec(t *testing.T, f *pairedReplayEvidenceFixture, fault
 				return []byte("f\n"), nil
 			}
 			if fault == "runtime grant fails" {
-				return nil, errors.New("exit status 1")
+				return []byte("t\n"), errors.New("exit status 1")
 			}
 			return []byte("t\n"), nil
 		}
