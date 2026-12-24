@@ -61,9 +61,10 @@ copy_rgd_inputs() {
   local source_root="$1" target_root="$2"
   local input_index="${target_root}/.rgd-inputs.tsv"
   local candidate_index="${target_root}/.rgd-candidates.txt"
+  local kind_index="${target_root}/.rgd-kinds.tsv" rgd_index="${target_root}/.rgd-files.txt"
   local candidate candidate_json relative_path schema_api_version schema_kind
-  local definition_name generated_api_group generated_api_version instance_json
-  local instance_api_version instance_kind matches_rgd kustomization_file resource_path resource_file
+  local definition_name generated_api_group generated_api_version
+  local kustomization_file resource_path resource_file
 
   : >"$input_index"
   {
@@ -82,6 +83,15 @@ copy_rgd_inputs() {
         -print
     )
   } | LC_ALL=C sort -u >"$candidate_index"
+
+  # Read every candidate in one yq process: file, API version and kind of each document. Starting
+  # yq and jq for each of the more than 1,700 files took most of a minute.
+  tr '\n' '\0' <"$candidate_index" |
+    xargs -0 yq -o=json -I=0 '{"file": filename, "document": .}' |
+    jq -r 'select(.document | type == "object") |
+      [.file, .document.apiVersion // "", .document.kind // ""] | @tsv' >"$kind_index"
+  awk -F '\t' '$3 == "ResourceGraphDefinition" { print $1 }' "$kind_index" |
+    LC_ALL=C sort -u >"$rgd_index"
 
   while IFS= read -r candidate; do
     candidate_json="$(yq -o=json -I=0 '.' "$candidate" |
@@ -106,32 +116,19 @@ copy_rgd_inputs() {
       generated_api_version="${generated_api_group}/${schema_api_version}"
     fi
     printf '%s\t%s\n' "$generated_api_version" "$schema_kind" >>"$input_index"
-  done <"$candidate_index"
+  done <"$rgd_index"
 
   [ -s "$input_index" ] || fail "fixture source contains no ResourceGraphDefinitions"
   while IFS= read -r candidate; do
-    matches_rgd=false
-    while IFS= read -r instance_json; do
-      instance_api_version="$(jq -r '.apiVersion // ""' <<<"$instance_json")"
-      instance_kind="$(jq -r '.kind // ""' <<<"$instance_json")"
-      if awk -F '\t' -v api="$instance_api_version" -v kind="$instance_kind" '
-        $1 == api && $2 == kind { found = 1 }
-        END { exit(found ? 0 : 1) }
-      ' "$input_index"; then
-        matches_rgd=true
-        break
-      fi
-    done < <(
-      yq -o=json -I=0 'select(tag == "!!map")' "$candidate" |
-        jq -cS 'select(.kind != null)'
-    )
-    "$matches_rgd" || continue
     relative_path="${candidate#"$source_root"/}"
     mkdir -p "$target_root/$(dirname "$relative_path")"
     cp "$candidate" "$target_root/$relative_path"
-  done <"$candidate_index"
+  done < <(awk -F '\t' '
+    NR == FNR { generated[$1, $2] = 1; next }
+    ($2, $3) in generated { print $1 }
+  ' "$input_index" "$kind_index" | LC_ALL=C sort -u)
 
-  rm -f "$candidate_index" "$input_index"
+  rm -f "$candidate_index" "$input_index" "$kind_index" "$rgd_index"
 }
 
 # The gate discovers Kustomize-readable JSON and extensionless inputs, so the fixture copier must
@@ -414,6 +411,29 @@ yq -n '.apiVersion = "kustomize.config.k8s.io/v1beta1" |
   }]' >"$WORK/$PROVIDER_PROBE"
 expect_rejected "a provider overlay patch targeting an RGD" \
   "Kustomization targets or ambiguously selects" "ResourceGraphDefinition"
+rm -f "$WORK/$PROVIDER_PROBE"
+
+# Kustomize applies the fields of an inline YAML merge, but the file index does not show them.
+for merged_fields in \
+  'patches: [{target: {kind: ResourceGraphDefinition}, patch: "[]"}]' \
+  'resources: ["https://example.invalid/unreviewed.yaml"]'; do
+  printf 'resources: []\n! <<: {%s}\n' "$merged_fields" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file that merges ${merged_fields%%:*}" "YAML merge keys can hide fields" \
+    "$PROVIDER_PROBE"
+done
+rm -f "$WORK/$PROVIDER_PROBE"
+readonly MERGED_KIND_PROBE="k8s/providers/probe/infrastructure/merged-kind.yaml"
+printf 'apiVersion: kro.run/v1alpha1\n<<: {kind: ResourceGraphDefinition}\n' >"$WORK/$MERGED_KIND_PROBE"
+expect_rejected "a resource that merges its kind" "YAML merge keys can hide fields" "$MERGED_KIND_PROBE"
+rm -f "$WORK/$MERGED_KIND_PROBE"
+
+# An entry is read line by line and split on tabs, so one with a control character could name
+# another file than Kustomize reads.
+for control_entry in 'a\nb' '\ta'; do
+  printf 'resources: ["%s"]\n' "$control_entry" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file entry with a control character" "control character in an entry" \
+    "could not read the Kustomization resources"
+done
 rm -f "$WORK/$PROVIDER_PROBE"
 
 # A Kustomize selector may omit kind and still match every resource satisfying its remaining

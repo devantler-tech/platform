@@ -430,7 +430,7 @@ while IFS= read -r row; do
   [ -n "$row" ] || continue
   case "$row" in '#'*) continue ;; esac
   row_url="${row%%	*}"
-  if ! printf '%s' "$seen_exempt" | grep -qxF -- "$row_url"; then
+  if ! grep -qxF -- "$row_url" <<<"$seen_exempt"; then
     fail "exemption for $row_url is STALE: no rendered OCIRepository carries that URL. Remove the row."
   fi
 done <<EOF

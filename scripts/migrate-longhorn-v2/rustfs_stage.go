@@ -108,8 +108,8 @@ func (c client) openRustFSStage(ctx context.Context, initial rustFSStageRecord, 
 		size := rustFSSize
 		activation := temporaryV2Activation{c: c, source: initial.Source, owner: initial.Run, pools: c.inventoryPools}
 		capacity, err := activation.observeRecoveryStorage(ctx, &size)
-		if err != nil || len(capacity.Disks) != 3 {
-			return fmt.Errorf("the three staging disks are unverified: %w", errors.Join(err, errRustFSStage))
+		if err != nil || len(capacity.Targets) != len(temporaryV2Selections) {
+			return fmt.Errorf("the three staging workers are unverified: %w", errors.Join(err, errRustFSStage))
 		}
 		initial.Node = capacity.Disks[0].Node
 		if slices.ContainsFunc(capacity.Disks, func(d cnpgRecoveryDiskBinding) bool { return d.Node == currentNode }) {

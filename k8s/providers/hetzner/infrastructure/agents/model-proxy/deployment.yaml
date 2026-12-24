@@ -17,6 +17,10 @@ metadata:
     # Restart on a change to the refreshers, the Envoy configuration or the
     # Anthropic federation's identifiers.
     reloader.stakater.com/auto: "true"
+    # A model call takes 0.5-2.5 s by nature, so the default 500 ms objective kept
+    # an incident open for days. Over 3 days 99.8% finished within 2.5 s, so a real
+    # slowdown still opens one (platform#7944).
+    coroot.com/slo-latency-threshold: 2.5s
 spec:
   replicas: 1
   selector:
@@ -132,7 +136,9 @@ spec:
             - name: anthropic
               containerPort: 8081
               protocol: TCP
-          # Both listeners belong to the same Envoy, so one port tells whether it serves.
+            - name: github-upstream
+              containerPort: 8082
+              protocol: TCP
           readinessProbe:
             tcpSocket:
               port: openai

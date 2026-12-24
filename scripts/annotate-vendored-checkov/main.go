@@ -26,11 +26,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	clusterRoleReason = "Vendored upstream operator RBAC; changes must go through the pinned vendor update path tracked by platform issue 2899."
-	deploymentReason  = "Pinned upstream operator deployment; changes must go through the vendor update path tracked by platform issue 2899."
-)
-
 type targetSpec struct {
 	kind                string
 	name                string
@@ -77,14 +72,6 @@ var bundleTargets = map[string][]targetSpec{
 		{kind: "RoleBinding", name: "events:kubelet-serving-cert-approver", checks: []string{"CKV_K8S_21"}, reason: "Pinned upstream binding permits only event creation and patching in default; the controller workload runs in its dedicated namespace.", resourceFingerprint: "f76f09dcd9d0f3f71e2e8325d8f2fc9cb742898d637e0c539a9c284bb7d4bb5a"},
 		{kind: "Deployment", name: "kubelet-serving-cert-approver", checks: []string{"CKV_K8S_38", "CKV_K8S_43"}, reason: "Pinned upstream certificate approver requires its service-account token; preserve the release image while the full manifest is SHA-256 verified through the vendor updater.", resourceFingerprint: "a222846c2ea4314603858f62658be72b736d133529705ba11fdba6c6f6e4f7c5", imageRepository: "ghcr.io/alex1989hu/kubelet-serving-cert-approver"},
 	},
-	"cdi": {
-		{kind: "ClusterRole", name: "cdi-operator-cluster", checks: []string{"CKV_K8S_155"}, reason: clusterRoleReason, resourceFingerprint: "df06bcec640e27ea586a8d12bffa509558eb8a244978a0de46c35743ec85341e"},
-		{kind: "Deployment", name: "cdi-operator", checks: deploymentChecks(), reason: deploymentReason, resourceFingerprint: "f81c6d025990a3a550fbe12e38033c8c0c4e3d4397dc14c357c7c6dc601abe07", imageRepository: "quay.io/kubevirt/cdi-operator"},
-	},
-	"kubevirt": {
-		{kind: "ClusterRole", name: "kubevirt-operator", checks: []string{"CKV_K8S_155"}, reason: clusterRoleReason, resourceFingerprint: "6eb8526d222f837be3a38f82c18710be5f64aa10e27cbe741b7707198b3df842"},
-		{kind: "Deployment", name: "virt-operator", checks: deploymentChecks(), reason: deploymentReason, resourceFingerprint: "a983d7303c2daf4c74e806ddfe9caf3eb1f25c6238798716d6c80e124016b51e", imageRepository: "quay.io/kubevirt/virt-operator"},
-	},
 }
 
 var inlineCheckovSkip = regexp.MustCompile(`(?i)checkov\s*:\s*skip\s*=`)
@@ -100,18 +87,6 @@ var workloadKinds = map[string]struct{}{
 	"ReplicaSet":            {},
 	"ReplicationController": {},
 	"StatefulSet":           {},
-}
-
-func deploymentChecks() []string {
-	return []string{
-		"CKV_K8S_11",
-		"CKV_K8S_13",
-		"CKV_K8S_15",
-		"CKV_K8S_22",
-		"CKV_K8S_38",
-		"CKV_K8S_40",
-		"CKV_K8S_43",
-	}
 }
 
 func expectedEvaluatedKeys(check string) ([]string, bool) {
@@ -456,37 +431,43 @@ func validateSecretsCanary(report checkovReport, failedCount int) error {
 	return nil
 }
 
-func validateVendorSource(input []byte, bundle string) error {
-	if inlineCheckovSkip.Match(input) {
-		return errors.New("source contains inline Checkov suppression")
-	}
-	protectedNamespace := map[string]string{
-		"cdi":                           "cdi",
-		"kubevirt":                      "kubevirt",
-		"kubelet-serving-cert-approver": "kubelet-serving-cert-approver",
-	}[bundle]
-	decoder := yaml.NewDecoder(strings.NewReader(string(input)))
-	for documentIndex := 1; ; documentIndex++ {
+func visitYAMLDocuments(input io.Reader, parseErrorFormat string, visit func(int, *yaml.Node) error) error {
+	decoder := yaml.NewDecoder(input)
+	for index := 1; ; index++ {
 		var document yaml.Node
 		if err := decoder.Decode(&document); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			return fmt.Errorf("parse vendor document %d: %w", documentIndex, err)
+			return fmt.Errorf(parseErrorFormat, index, err)
 		}
 		if len(document.Content) == 0 || document.Content[0].Kind == 0 {
 			continue
 		}
-		if err := rejectInlineCheckovSuppression(&document); err != nil {
+		if err := visit(index, &document); err != nil {
+			return err
+		}
+	}
+}
+
+func validateVendorSource(input []byte, bundle string) error {
+	if inlineCheckovSkip.Match(input) {
+		return errors.New("source contains inline Checkov suppression")
+	}
+	protectedNamespace := map[string]string{
+		"kubelet-serving-cert-approver": "kubelet-serving-cert-approver",
+	}[bundle]
+	return visitYAMLDocuments(bytes.NewReader(input), "parse vendor document %d: %w", func(documentIndex int, document *yaml.Node) error {
+		if err := rejectInlineCheckovSuppression(document); err != nil {
 			return fmt.Errorf("vendor document %d contains %w", documentIndex, err)
 		}
-		if err := rejectYAMLAlias(&document); err != nil {
+		if err := rejectYAMLAlias(document); err != nil {
 			return fmt.Errorf("vendor document %d contains %w", documentIndex, err)
 		}
-		if err := rejectYAMLMergeKey(&document); err != nil {
+		if err := rejectYAMLMergeKey(document); err != nil {
 			return fmt.Errorf("vendor document %d contains %w", documentIndex, err)
 		}
-		if err := rejectDuplicateYAMLMappingKeys(&document); err != nil {
+		if err := rejectDuplicateYAMLMappingKeys(document); err != nil {
 			return fmt.Errorf("vendor document %d contains %w", documentIndex, err)
 		}
 		root := document.Content[0]
@@ -496,7 +477,8 @@ func validateVendorSource(input []byte, bundle string) error {
 		if err := validateVendorResource(root, protectedNamespace); err != nil {
 			return fmt.Errorf("vendor document %d: %w", documentIndex, err)
 		}
-	}
+		return nil
+	})
 }
 
 func validateVendorResource(root *yaml.Node, protectedNamespace string) error {
@@ -537,17 +519,11 @@ func validateVendorResource(root *yaml.Node, protectedNamespace string) error {
 		}
 	}
 
-	if kind != "List" && !strings.HasSuffix(kind, "List") {
-		return nil
+	items, err := manifestListItems(root, kind)
+	if err != nil {
+		return err
 	}
-	items := mappingValue(root, "items")
-	if items == nil {
-		return nil
-	}
-	if items.Kind != yaml.SequenceNode {
-		return fmt.Errorf("%s items must be a sequence", kind)
-	}
-	for index, item := range items.Content {
+	for index, item := range items {
 		if item.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s item %d must be a mapping", kind, index+1)
 		}
@@ -576,22 +552,11 @@ func validateAnnotatedBundle(input []byte, targets []targetSpec) error {
 
 	seenTargets := make(map[string]int, len(targets))
 	seenDispositions := make(map[string]int)
-	decoder := yaml.NewDecoder(strings.NewReader(string(input)))
-	for documentIndex := 1; ; documentIndex++ {
-		var document yaml.Node
-		if err := decoder.Decode(&document); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return fmt.Errorf("parse committed document %d: %w", documentIndex, err)
-		}
-		if len(document.Content) == 0 || document.Content[0].Kind == 0 {
-			continue
-		}
-		if err := rejectInlineCheckovSuppression(&document); err != nil {
+	if err := visitYAMLDocuments(bytes.NewReader(input), "parse committed document %d: %w", func(documentIndex int, document *yaml.Node) error {
+		if err := rejectInlineCheckovSuppression(document); err != nil {
 			return fmt.Errorf("committed document %d contains %w", documentIndex, err)
 		}
-		if err := rejectYAMLAlias(&document); err != nil {
+		if err := rejectYAMLAlias(document); err != nil {
 			return fmt.Errorf("committed document %d contains %w", documentIndex, err)
 		}
 		root := document.Content[0]
@@ -609,6 +574,9 @@ func validateAnnotatedBundle(input []byte, targets []targetSpec) error {
 		}); err != nil {
 			return fmt.Errorf("committed document %d: %w", documentIndex, err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	for identity, expected := range expectedByIdentity {
@@ -711,18 +679,7 @@ func validateOperatorImageVersion(input []byte, targets []targetSpec, expectedVe
 	}
 
 	seen := make(map[string]int, len(expectedByIdentity))
-	decoder := yaml.NewDecoder(bytes.NewReader(input))
-	for documentIndex := 1; ; documentIndex++ {
-		var document yaml.Node
-		if err := decoder.Decode(&document); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return fmt.Errorf("parse pinned source document %d: %w", documentIndex, err)
-		}
-		if len(document.Content) == 0 || document.Content[0].Kind == 0 {
-			continue
-		}
+	if err := visitYAMLDocuments(bytes.NewReader(input), "parse pinned source document %d: %w", func(documentIndex int, document *yaml.Node) error {
 		if err := validateOperatorImageResource(
 			document.Content[0],
 			expectedByIdentity,
@@ -731,6 +688,9 @@ func validateOperatorImageVersion(input []byte, targets []targetSpec, expectedVe
 		); err != nil {
 			return fmt.Errorf("pinned source document %d: %w", documentIndex, err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	for identity := range expectedByIdentity {
 		if seen[identity] != 1 {
@@ -777,17 +737,11 @@ func validateOperatorImageResource(
 		}
 	}
 
-	if kind != "List" && !strings.HasSuffix(kind, "List") {
-		return nil
+	items, err := manifestListItems(root, kind)
+	if err != nil {
+		return err
 	}
-	items := mappingValue(root, "items")
-	if items == nil {
-		return nil
-	}
-	if items.Kind != yaml.SequenceNode {
-		return fmt.Errorf("%s items must be a sequence", kind)
-	}
-	for index, item := range items.Content {
+	for index, item := range items {
 		if err := validateOperatorImageResource(item, expectedByIdentity, expectedVersion, seen); err != nil {
 			return fmt.Errorf("%s item %d: %w", kind, index+1, err)
 		}
@@ -835,18 +789,7 @@ func stripConfiguredDispositions(input string, targets []targetSpec) (string, er
 		targetsByIdentity[target.kind+"/"+target.name] = target
 	}
 	removeLines := make(map[int]struct{})
-	decoder := yaml.NewDecoder(strings.NewReader(input))
-	for documentIndex := 1; ; documentIndex++ {
-		var document yaml.Node
-		if err := decoder.Decode(&document); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return "", fmt.Errorf("parse annotated document %d for stripping: %w", documentIndex, err)
-		}
-		if len(document.Content) == 0 || document.Content[0].Kind == 0 {
-			continue
-		}
+	if err := visitYAMLDocuments(strings.NewReader(input), "parse annotated document %d for stripping: %w", func(documentIndex int, document *yaml.Node) error {
 		if err := walkManifestResources(document.Content[0], func(resource *yaml.Node) error {
 			kind := mappingScalar(resource, "kind")
 			_, metadata := mappingEntry(resource, "metadata")
@@ -888,8 +831,11 @@ func stripConfiguredDispositions(input string, targets []targetSpec) (string, er
 			}
 			return nil
 		}); err != nil {
-			return "", fmt.Errorf("strip annotated document %d: %w", documentIndex, err)
+			return fmt.Errorf("strip annotated document %d: %w", documentIndex, err)
 		}
+		return nil
+	}); err != nil {
+		return "", err
 	}
 
 	output := make([]string, 0, len(lines)-len(removeLines))
@@ -1330,6 +1276,20 @@ func mappingScalar(mapping *yaml.Node, key string) string {
 	return value.Value
 }
 
+func manifestListItems(root *yaml.Node, kind string) ([]*yaml.Node, error) {
+	if kind != "List" && !strings.HasSuffix(kind, "List") {
+		return nil, nil
+	}
+	items := mappingValue(root, "items")
+	if items == nil {
+		return nil, nil
+	}
+	if items.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("%s items must be a sequence", kind)
+	}
+	return items.Content, nil
+}
+
 func walkManifestResources(root *yaml.Node, visit func(*yaml.Node) error) error {
 	if root.Kind != yaml.MappingNode {
 		return errors.New("manifest resource must be a mapping")
@@ -1338,17 +1298,11 @@ func walkManifestResources(root *yaml.Node, visit func(*yaml.Node) error) error 
 		return err
 	}
 	kind := mappingScalar(root, "kind")
-	if kind != "List" && !strings.HasSuffix(kind, "List") {
-		return nil
+	items, err := manifestListItems(root, kind)
+	if err != nil {
+		return err
 	}
-	items := mappingValue(root, "items")
-	if items == nil {
-		return nil
-	}
-	if items.Kind != yaml.SequenceNode {
-		return fmt.Errorf("%s items must be a sequence", kind)
-	}
-	for index, item := range items.Content {
+	for index, item := range items {
 		if err := walkManifestResources(item, visit); err != nil {
 			return fmt.Errorf("%s item %d: %w", kind, index+1, err)
 		}

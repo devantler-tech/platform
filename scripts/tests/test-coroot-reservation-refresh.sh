@@ -19,7 +19,7 @@ done
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" >"${scratch}/infrastructure.yaml"
 yq -e '
   select(.kind == "Coroot" and .metadata.name == "coroot") |
-  .spec.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-10-11-coroot-reservation-refresh" and
+  .spec.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-21-coroot-reservation-refresh" and
   .spec.podAnnotations."secret.reloader.stakater.com/reload" == "coroot-db-app,coroot-mcp-agent" and
   .spec.replicas == 2 and
   .spec.resources.requests.memory == "1Gi" and
@@ -39,7 +39,7 @@ yq -e '
 # above, not an eviction, is what applies a new recommendation to the servers.
 yq -e '.spec.generate[0].expression' \
   "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-statefulset.yaml" |
-  grep -Fq '"updatePolicy": dyn({"updateMode": "Initial"})' || {
+  grep -F '"updatePolicy": dyn({"updateMode": "Initial"})' >/dev/null || {
   printf 'FAIL: the generated StatefulSet VPA must apply recommendations only at admission\n' >&2
   exit 1
 }

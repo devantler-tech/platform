@@ -166,7 +166,7 @@ while IFS= read -r file; do
   if ! block_text=$(printf '%s' "$blocks" | jq -r '.[]' 2>&1); then
     die "could not read block scalars from $file: $block_text"
   fi
-  if printf '%s' "$block_text" | grep -qE "$key_shape"; then
+  if grep -qE "$key_shape" <<<"$block_text"; then
     die "$file: a checkov.io/skipN directive appears inside a block scalar (such as a kustomize 'patch: |'), where the parser cannot reach it — so this file cannot be checked"
   fi
 done <<EOF

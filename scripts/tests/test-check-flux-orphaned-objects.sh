@@ -40,6 +40,20 @@ serve() {
   fi
 }
 
+serve_objects() {
+  serve objects | jq --arg resources "$1" '
+    def resource:
+      (.kind | ascii_downcase |
+        if . == "endpoints" then .
+        elif endswith("policy") then sub("policy$"; "policies")
+        else . + "s" end) +
+      (.apiVersion | split("/") | if length == 2 then "." + .[0] else "" end);
+    ($resources | split(",")) as $requested |
+    if (.items | type) == "array" then
+      .items |= map(select(resource as $name | ($requested | index($name)) != null))
+    else . end'
+}
+
 if [[ "$*" == "get apiservices.apiregistration.k8s.io -o json" ]]; then
   read_number=$((read_number + 1))
   printf '%s\n' "${read_number}" >"${FAKE_DIR}/reads"
@@ -59,13 +73,28 @@ if [[ "$*" == "api-resources --verbs=list -o name" ]]; then
 fi
 
 if [[ "$#" -eq 8 && "$1" == get && "$3 $4 $5 $6 $7 $8" == "--all-namespaces -l kustomize.toolkit.fluxcd.io/name --show-managed-fields -o json" ]]; then
-  printf '%s\n' "$2" >"${FAKE_DIR}/listed.${read_number}"
+  printf '%s\n' "$2" >>"${FAKE_DIR}/listed.${read_number}"
   printf 'Warning: v1 Endpoints is deprecated in v1.33+\n' >&2
-  if [[ ",${FAKE_FAIL_READS:-}," == *",${read_number},"* ]]; then
+  if [[ "${FAKE_REQUIRE_OBJECT_OVERLAP:-}" == 1 ]]; then
+    case ",$2," in
+      *,namespaces,*) own=namespaces peer=configmaps ;;
+      *,configmaps,*) own=configmaps peer=namespaces ;;
+      *) exit 92 ;;
+    esac
+    touch "${FAKE_DIR}/${own}.started.${read_number}"
+    for ((poll = 0; poll < 150; poll++)); do
+      [[ ! -e "${FAKE_DIR}/${peer}.started.${read_number}" ]] || break
+      sleep 0.02
+    done
+    [[ -e "${FAKE_DIR}/${peer}.started.${read_number}" ]] || exit 92
+  fi
+  if [[ -n "${FAKE_EMPTY_OBJECT_RESOURCE:-}" && ",$2," == *",${FAKE_EMPTY_OBJECT_RESOURCE},"* ]]; then exit 0; fi
+  if [[ ",${FAKE_FAIL_READS:-}," == *",${read_number},"* &&
+    ( -z "${FAKE_FAIL_OBJECT_RESOURCE:-}" || ",$2," == *",${FAKE_FAIL_OBJECT_RESOURCE},"* ) ]]; then
     if [[ "${FAKE_FAIL_WITH_OBJECTS:-}" == 1 ]]; then
       # A read can print a valid response before returning a nonzero status.
       # Its credential payload must still never reach a scan file.
-      serve objects
+      serve_objects "$2"
     fi
     if [[ "${FAKE_LONG_ERROR:-}" == 1 ]]; then
       # Larger than a pipe buffer: truncating a middle pipeline stage must not
@@ -78,11 +107,18 @@ if [[ "$#" -eq 8 && "$1" == get && "$3 $4 $5 $6 $7 $8" == "--all-namespaces -l k
     printf 'Unable to connect to the server: dial tcp 203.0.113.7:6443: i/o timeout (Get "https://api.prod.example:6443/api?timeout=60s")\n' >&2
     exit 1
   fi
-  serve objects
+  serve_objects "$2"
+  if [[ "${FAKE_REQUIRE_OBJECT_OVERLAP:-}" == 1 ]]; then
+    touch "${FAKE_DIR}/${own}.finished.${read_number}"
+  fi
   exit 0
 fi
 
 if [[ "$*" == "get kustomizations.kustomize.toolkit.fluxcd.io --all-namespaces -o json" ]]; then
+  if [[ "${FAKE_REQUIRE_OBJECT_OVERLAP:-}" == 1 ]]; then
+    [[ -e "${FAKE_DIR}/namespaces.finished.${read_number}" &&
+      -e "${FAKE_DIR}/configmaps.finished.${read_number}" ]] || exit 92
+  fi
   printf 'Warning: kustomize.toolkit.fluxcd.io/v1beta2 Kustomization is deprecated\n' >&2
   serve kustomizations
   if [[ ",${FAKE_FAIL_KUSTOMIZATION_READS:-}," == *",${read_number},"* ]]; then exit 1; fi
@@ -300,7 +336,7 @@ expect_reads() {
 
 # regression_metadata_storage proves Secret payloads never reach scratch files or output.
 regression_metadata_storage() {
-  local failures canary='RklYVFVSRV9TRUNSRVRfNDM4NA=='
+  local failures projection canary='RklYVFVSRV9TRUNSRVRfNDM4NA=='
   for failures in '' '1,2,3'; do
     case_name="Secret stream cannot reach scan disk, failed reads=${failures:-none}"
     dir="$(scenario "metadata-${failures:-none}")"
@@ -318,15 +354,23 @@ regression_metadata_storage() {
     grep -Fq "${canary}" "${dir}/objects.json" || fail 'source response has no canary'
     run "${dir}" PATH="${tmp_dir}/capture-bin:${PATH}" \
       FAKE_SCAN_CAPTURE_DIR="${dir}/captured-scan" FAKE_FAIL_READS="${failures}" FAKE_FAIL_WITH_OBJECTS=1
-    if [[ -n "${failures}" ]]; then expect_status 2; else expect_status 0; fi
-    [[ -f "${dir}/captured-scan/first/objects.json" ]] || fail 'no actual scan file was captured'
+    projection="${dir}/captured-scan/first/objects.json"
+    if [[ -n "${failures}" ]]; then
+      expect_status 2
+      [[ ! -e "${projection}" ]] || fail 'failed read produced an evaluated projection'
+      projection="${dir}/stored-batch-projections.json"
+      jq -s '{items: [.[].items[]]}' "${dir}/captured-scan/first/objects-0.json" \
+        "${dir}/captured-scan/first/objects-1.json" >"${projection}" || fail 'no projected batch files were captured'
+    else
+      expect_status 0
+      [[ -f "${projection}" ]] || fail 'no actual scan file was captured'
+    fi
     if grep -RFq -- "${canary}" "${dir}/captured-scan"; then
       fail 'credential canary from response payload/metadata reached a scan file'
     fi
     expect_no_text "${canary}"
     if grep -Fq -- "${canary}" "${dir}/summary.md"; then fail 'credential canary reached step summary'; fi
-    if [[ -z "${failures}" ]]; then
-      jq -e '.items[] | select(.kind == "Secret")
+    jq -e '.items[] | select(.kind == "Secret")
         | .apiVersion == "v1" and .metadata.uid == "uid-secret"
           and .metadata.managedFields[0].manager == "kustomize-controller"
           and .metadata.managedFields[0].operation == "Apply"
@@ -334,11 +378,10 @@ regression_metadata_storage() {
           and .data == null and .stringData == null
           and .metadata.managedFields[0].fieldsV1 == null
           and (.metadata.annotations | keys | length) == 2' \
-        "${dir}/captured-scan/first/objects.json" >/dev/null || fail 'required attribution metadata was not preserved alone'
-    fi
+      "${projection}" >/dev/null || fail 'required attribution metadata was not preserved alone'
     if [[ -n "${FLUX_ORPHANS_TEST_RECEIPT:-}" ]]; then
       jq -cn --arg failed_reads "${failures}" --argjson status "${status}" \
-        --slurpfile stored "${dir}/captured-scan/first/objects.json" '
+        --slurpfile stored "${projection}" '
         {case: "metadata-only stream and disk", failedReads: $failed_reads, exitStatus: $status,
          fixtureResponseContainsCanary: true, scanFilesContainCanary: false,
          stdoutContainsCanary: false, summaryContainsCanary: false,
@@ -709,14 +752,37 @@ expect_line '✅ No object is outside every inventory across both reads among al
 expect_reads 2
 expect_summary '- Flux orphaned objects: none confirmed among all Flux-applied objects — 4 Flux-applied objects, 2 Kustomizations (0 cleared on re-read).'
 
-# The aggregated API is never listed; every other listable type is, in one call,
+# The aggregated API is never listed; every other listable type is read once,
 # and only the source kinds the Kustomizations use are read.
 case_name='aggregated APIs are not read'
-listed="$(cat "${dir}/listed.1")"
-[[ "${listed}" == 'namespaces,configmaps,endpoints,clusterroles.rbac.authorization.k8s.io,endpointslices.discovery.k8s.io,helmreleases.helm.toolkit.fluxcd.io,ciliumnetworkpolicies.cilium.io,orders.acme.cert-manager.io' ]] ||
+[[ "$(wc -l <"${dir}/listed.1")" -eq 2 ]] || fail 'expected two object batches'
+listed="$(tr ',' '\n' <"${dir}/listed.1" | sort)"
+expected="$(grep -v '\.spdx\.softwarecomposition\.kubescape\.io$' "${dir}/resources.txt" | sort)"
+[[ "${listed}" == "${expected}" ]] ||
   fail "unexpected resource list: ${listed}"
 [[ "$(cat "${dir}/sources-listed.1")" == 'ocirepositories.source.toolkit.fluxcd.io' ]] ||
   fail "unexpected source list: $(cat "${dir}/sources-listed.1")"
+
+case_name='object batches overlap and both finish before the inventory read'
+dir="$(scenario overlapping-object-batches)"
+run "${dir}" FAKE_REQUIRE_OBJECT_OVERLAP=1
+expect_status 0
+expect_reads 2
+
+case_name='partial object batch cannot clear a snapshot'
+dir="$(scenario partial-object-batch)"
+run "${dir}" FAKE_FAIL_READS=1,2,3 FAKE_FAIL_OBJECT_RESOURCE=configmaps FAKE_FAIL_WITH_OBJECTS=1
+expect_status 2
+expect_reads 3
+[[ "$(wc -l <"${dir}/listed.3")" -eq 2 && ! -e "${dir}/sources-listed.3" ]] ||
+  fail 'a partial object batch was not joined or allowed the source read'
+
+case_name='missing object batch response cannot clear a snapshot'
+dir="$(scenario missing-object-batch)"
+run "${dir}" FAKE_EMPTY_OBJECT_RESOURCE=configmaps
+expect_status 2
+expect_reads 3
+[[ ! -e "${dir}/sources-listed.3" ]] || fail 'a missing object batch allowed the source read'
 
 # The #3502 incident: an evicted revision's namespace and HelmRelease, and a
 # network policy, stay in prod after main is restored. The HelmRelease and the

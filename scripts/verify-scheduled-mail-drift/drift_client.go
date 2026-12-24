@@ -8,12 +8,16 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
-type driftPodBinding struct{ uid, containerID, imageID, startedAt string }
+type driftPodBinding struct {
+	uid, containerID, imageID, startedAt string
+	stagedWriterExpiry                   time.Time
+}
 
 func readDriftPod(ctx context.Context, run executor, image string) (driftPodBinding, error) {
 	raw, err := request(ctx, run, "get", "pod", "private-mail-0", "-n", "private-mail", "-o", "json")
@@ -43,31 +47,111 @@ func readDriftPod(ctx context.Context, run executor, image string) (driftPodBind
 		status, ok := statusFor(observed.pod, "private-mail")
 		var publicURL struct{ Name, Value string }
 		if !ok || !status.Ready || status.State.Running == nil || status.ContainerID == "" || status.ImageID == "" ||
-			current.Image != image || !reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
+			current.Image != image || strings.TrimPrefix(status.ImageID, "docker-pullable://") != image ||
+			!reflect.DeepEqual(current.Command, []string{"/usr/local/bin/stalwart"}) ||
 			!reflect.DeepEqual(current.Args, []string{"--config", "/etc/stalwart/config.json"}) ||
 			len(current.Env) != 1 || len(current.EnvFrom) != 0 || strictJSON(current.Env[0], &publicURL) != nil ||
 			publicURL.Name != "STALWART_PUBLIC_URL" || publicURL.Value != "https://stalwart.platform.devantler.tech" {
 			return driftPodBinding{}, bad
 		}
-		return driftPodBinding{observed.Metadata.UID, status.ContainerID, status.ImageID, status.State.Running.StartedAt}, nil
+		return driftPodBinding{observed.Metadata.UID, status.ContainerID, status.ImageID,
+			status.State.Running.StartedAt, stagedDriftWriterExpiry(observed.pod)}, nil
 	}
 	return driftPodBinding{}, bad
 }
 
+func hasStagedDriftWriter(p pod) bool {
+	if p.Spec.HostNetwork {
+		return false
+	}
+	foundVolume := false
+	for _, raw := range p.Spec.Volumes {
+		var identity struct{ Name string }
+		if json.Unmarshal(raw, &identity) != nil {
+			return false
+		}
+		if identity.Name != maildrift.WriterVolume {
+			continue
+		}
+		var volume struct {
+			Name     string
+			EmptyDir *struct{ Medium, SizeLimit string }
+		}
+		if foundVolume || strictJSON(raw, &volume) != nil || volume.EmptyDir == nil || volume.EmptyDir.Medium != "Memory" {
+			return false
+		}
+		foundVolume = true
+	}
+	foundMount := false
+	for _, current := range p.Spec.Containers {
+		for _, raw := range current.VolumeMounts {
+			var mount struct{ Name, MountPath string }
+			if json.Unmarshal(raw, &mount) != nil {
+				return false
+			}
+			if mount.Name != maildrift.WriterVolume && mount.MountPath != maildrift.WriterDir {
+				continue
+			}
+			var expected struct {
+				Name, MountPath string
+				ReadOnly        bool
+			}
+			if foundMount || current.Name != "private-mail" ||
+				strictJSON(raw, &expected) != nil || !expected.ReadOnly ||
+				expected.Name != maildrift.WriterVolume || expected.MountPath != maildrift.WriterDir {
+				return false
+			}
+			foundMount = true
+		}
+	}
+	return foundVolume && foundMount
+}
+
+// Bootstrap verifies the key's server-side expiry against this immutable Pod
+// setting before writing the authorization file into the memory volume.
+func stagedDriftWriterExpiry(p pod) time.Time {
+	if !hasStagedDriftWriter(p) {
+		return time.Time{}
+	}
+	var expiry time.Time
+	for _, init := range p.Spec.InitContainers {
+		if init.Name != "configure" {
+			continue
+		}
+		for _, raw := range init.Env {
+			var setting struct{ Name, Value string }
+			if json.Unmarshal(raw, &setting) != nil {
+				return time.Time{}
+			}
+			if setting.Name != maildrift.WriterUntilEnv {
+				continue
+			}
+			if !expiry.IsZero() || strictJSON(raw, &setting) != nil {
+				return time.Time{}
+			}
+			parsed, err := time.Parse(time.RFC3339, setting.Value)
+			if err != nil || parsed.IsZero() || parsed.UTC().Format(time.RFC3339) != setting.Value {
+				return time.Time{}
+			}
+			expiry = parsed
+		}
+	}
+	return expiry
+}
+
 type driftJMAP struct {
-	run           executor
-	send          inputExecutor
-	image         string
-	binding       driftPodBinding
-	authorization []byte
-	clientID      string
-	expiresAt     time.Time
+	run       executor
+	send      inputExecutor
+	image     string
+	binding   driftPodBinding
+	clientID  string
+	expiresAt time.Time
 }
 
 func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.RawMessage, error) {
 	bad := errors.New("mail administration response could not be verified")
 	current, err := readDriftPod(ctx, client.run, client.image)
-	if err != nil || current != client.binding {
+	if err != nil || current != client.binding || current.stagedWriterExpiry.IsZero() {
 		return nil, bad
 	}
 	body, err := json.Marshal(map[string]any{
@@ -78,12 +162,15 @@ func (client driftJMAP) request(ctx context.Context, calls [][]any) ([][]json.Ra
 		return nil, bad
 	}
 	var input bytes.Buffer
-	_, _ = fmt.Fprintf(&input, "header = \"Authorization: Bearer %s\"\ndata = %s\n", client.authorization, strconv.Quote(string(body)))
-	defer clear(input.Bytes())
-	raw, err := client.send(ctx, input.Bytes(), "--context", "admin@prod", "--request-timeout=10s", "exec",
+	args := []string{"--context", "admin@prod", "--request-timeout=10s", "exec",
 		"-i", "-n", "private-mail", "private-mail-0", "-c", "private-mail", "--", "/usr/bin/curl", "--disable",
+		"--config", maildrift.WriterConfig}
+	_, _ = fmt.Fprintf(&input, "data = %s\n", strconv.Quote(string(body)))
+	defer clear(input.Bytes())
+	args = append(args,
 		"--config", "-", "--noproxy", "*", "--proto", "=http", "--silent", "--fail", "--connect-timeout", "2",
 		"--max-time", "5", "--max-filesize", "65536", "--header", "Content-Type: application/json", "http://127.0.0.1:8080/jmap")
+	raw, err := client.send(ctx, input.Bytes(), args...)
 	defer clear(raw)
 	var response struct{ MethodResponses [][]json.RawMessage }
 	if err != nil || uniqueJSON(raw) != nil || json.Unmarshal(raw, &response) != nil || len(response.MethodResponses) != len(calls) {

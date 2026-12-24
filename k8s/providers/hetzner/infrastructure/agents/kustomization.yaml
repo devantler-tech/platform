@@ -6,8 +6,8 @@ resources:
   - claude-api/
   - shared/
   - claude-subscription/
-  # Register the Actor-authenticated endpoint before attaching it to schedules.
-  - portfolio-memory/remote-mcp-server.yaml
+  # Provision the shared memory backend before attaching it to schedules.
+  - portfolio-memory/
   # One memory store per role, shared by every provider of that role.
   - role-stores/agentic-engineer/
   - role-stores/agent-improver/
@@ -18,10 +18,12 @@ resources:
   - worker-pool.yaml
   # The Codex harness every OpenAI provider's Agents share.
   - harness-openai.yaml
+  # Retain the former canary's namespace and sign-in claim.
   - codex-subscription/
   - model-proxy/
   - openai-api/
   - openai-subscription/
+  - github-upstream/
 replacements:
   # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
   - source:
@@ -41,16 +43,13 @@ replacements:
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
-  # Keep the protection metadata on the live placeholders while the token
-  # refresher remains the only writer of their data.
   - target:
-      kind: Secret
+      group: api.kagent.dev
+      version: v1alpha3
+      kind: Agent
       namespace: agentic-engineer
-      name: brokered-(claude-)?github-token
     patch: |-
-      - op: test
-        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
-        value: IfNotPresent
-      - op: replace
-        path: /metadata/annotations/kustomize.toolkit.fluxcd.io~1ssa
-        value: Merge
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: github-upstream

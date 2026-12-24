@@ -22,7 +22,7 @@ import (
 
 const (
 	bookkeeperRepo = "devantler-tech/bookkeeper"
-	candidate      = "2788c9398bb19638a1d648e89015559e75e702ed"
+	candidate      = "031c0f87efbe29e89b13c17303891df39735d08a"
 	workflowRef    = "devantler-tech/platform/.github/workflows/verify-bookkeeper-stripe-sandbox.yaml@refs/heads/main"
 	projection     = "bookkeeper-stripe-sandbox"
 	keyName        = "stripe-sandbox-api-key"
@@ -65,16 +65,20 @@ func verify(ctx context.Context) error {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	image := "bookkeeper-stripe-verification:" + runID
-	if err := buildImage(ctx, dir, image); err != nil {
-		return err
-	}
 	container := "bookkeeper-stripe-verification-" + runID
+	probe := container + "-probe"
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _ = command(cleanup, "", nil, "docker", "container", "rm", "--force", container)
+		_, _ = command(cleanup, "", nil, "docker", "container", "rm", "--force", container, probe)
 		_, _ = command(cleanup, "", nil, "docker", "image", "rm", image)
 	}()
+	if err := buildImage(ctx, dir, image); err != nil {
+		return err
+	}
+	if _, err := runScanner(ctx, nil, image, probe, true, "sync-stripe-fees", "--help"); err != nil {
+		return errors.New("could not launch the sandbox scanner before credential access")
+	}
 
 	if err := verifyCandidate(ctx); err != nil {
 		return err
@@ -84,10 +88,8 @@ func verify(ctx context.Context) error {
 		return err
 	}
 	defer clear(key)
-	output, err := command(ctx, "", bytes.NewReader(key),
-		"docker", "run", "--rm", "--interactive", "--name", container, "--log-driver", "none",
-		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "65532:65532", image, "sync-stripe-fees", "--stripe-key-file", "/dev/stdin",
+	output, err := runScanner(ctx, bytes.NewReader(key), image, container, false,
+		"sync-stripe-fees", "--stripe-key-file", "/dev/stdin",
 		"--since", since, "--until", until,
 	)
 	if err != nil {
@@ -214,18 +216,44 @@ func buildImage(ctx context.Context, dir, image string) error {
 	if err != nil {
 		return errors.New("runner CA bundle unavailable")
 	}
-	if err := os.WriteFile(filepath.Join(build, "ca-certificates.crt"), ca, 0o644); err != nil {
-		return err
-	}
-	const dockerfile = "FROM scratch\nCOPY bookkeeper /bookkeeper\n" +
-		"COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt\nENTRYPOINT [\"/bookkeeper\"]\n"
-	if err := os.WriteFile(filepath.Join(build, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
+	if err := writeScannerContext(build, ca); err != nil {
 		return err
 	}
 	if _, err := command(ctx, "", nil, "docker", "build", "--network", "none", "--tag", image, build); err != nil {
 		return errors.New("could not build the disposable scanner image")
 	}
 	return nil
+}
+
+func writeScannerContext(build string, ca []byte) error {
+	// The production workflow has umask 077. Docker COPY preserves the
+	// source modes, and the scratch image runs as a different, non-root UID.
+	if err := os.Chmod(filepath.Join(build, "bookkeeper"), 0o555); err != nil {
+		return errors.New("could not set the scanner executable permissions")
+	}
+	certificates := filepath.Join(build, "ca-certificates.crt")
+	if err := os.WriteFile(certificates, ca, 0o600); err != nil {
+		return errors.New("could not prepare the scanner CA bundle")
+	}
+	if err := os.Chmod(certificates, 0o444); err != nil {
+		return errors.New("could not set the scanner CA bundle permissions")
+	}
+	const dockerfile = "FROM scratch\nCOPY bookkeeper /bookkeeper\n" +
+		"COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt\nENTRYPOINT [\"/bookkeeper\"]\n"
+	if err := os.WriteFile(filepath.Join(build, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
+		return err
+	}
+	return nil
+}
+
+func runScanner(ctx context.Context, stdin io.Reader, image, name string, offline bool, args ...string) ([]byte, error) {
+	options := []string{"run", "--rm", "--interactive", "--name", name, "--log-driver", "none",
+		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65532:65532"}
+	if offline {
+		options = append(options, "--network", "none")
+	}
+	options = append(options, image)
+	return command(ctx, "", stdin, "docker", append(options, args...)...)
 }
 
 func command(ctx context.Context, dir string, stdin io.Reader, executable string, args ...string) ([]byte, error) {

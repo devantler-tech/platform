@@ -36,7 +36,7 @@ func nativeRestoreConsumerFixture(t *testing.T, reattached bool) (benchmarkRecor
 	digest := strings.Repeat("a", 64)
 	if !reattached {
 		security := maps.Clone(valueObject(value(pod, "spec", "containers").([]any)[0].(object), "securityContext"))
-		valueObject(pod, "spec")["initContainers"] = []any{object{"name": "restore-wait", "image": "velero/velero:v1.18.4", "command": []any{"/velero-restore-helper"}, "args": []any{state.Resources["Restore"].UID}, "securityContext": security,
+		valueObject(pod, "spec")["initContainers"] = []any{object{"name": "restore-wait", "image": "velero/velero:v1.18.5", "command": []any{"/velero-restore-helper"}, "args": []any{state.Resources["Restore"].UID}, "securityContext": security,
 			"env":          []any{object{"name": "POD_NAMESPACE", "valueFrom": object{"fieldRef": object{"apiVersion": "v1", "fieldPath": "metadata.namespace"}}}, object{"name": "POD_NAME", "valueFrom": object{"fieldRef": object{"apiVersion": "v1", "fieldPath": "metadata.name"}}}},
 			"resources":    object{"requests": object{"cpu": "100m", "memory": "128Mi"}, "limits": object{"cpu": "100m", "memory": "128Mi"}},
 			"volumeMounts": []any{object{"name": "data", "mountPath": "/restores/data"}}}}

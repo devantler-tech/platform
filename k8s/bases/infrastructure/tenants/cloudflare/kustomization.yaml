@@ -8,7 +8,8 @@ resources:
   - role-binding.yaml
   - network-policy.yaml
   - secret-store.yaml
-  - external-secret.yaml
+  - external-secret-provider-token.yaml
+  - external-secret-tenant-variables.yaml
   - cluster-provider-config.yaml
   - oci-repository.yaml
   - flux-kustomization.yaml

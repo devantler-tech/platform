@@ -93,43 +93,26 @@ infrastructure. Its credential destination is the `secret/` mount under
 `infrastructure/email/agent`. Retained namespace, datastore and image identifiers
 keep their existing `private-mail` names during this migration.
 
-The main-only **Verify Email Credential Custody** workflow runs the canonical
-`scripts/prepare-email-credentials.sh` in fixed `plan` mode. Dispatch it on `main`
-with confirmation `verify-email-credential-custody`. It reads the current durable records under `apps/private-mail/`,
-compares any existing destination, and reports pending copies without changing
-credentials or consumer paths. It reuses the existing recovery credential over
-a loopback connection, with private memory-backed scratch space; credentials and API
-responses are never logged. Missing or unreadable data is distinguished from a
-valid plan, and a different destination fails closed. The workflow rejects an
-unseeded or incomplete result and exposes only validated counters for all three
-records. It has no copy input and cannot activate migration. No credential-handling
-program is embedded in a Kubernetes ConfigMap or added to the configuration Job.
+The read-only **Verify Email Credential Custody** workflow runs
+`scripts/prepare-email-credentials.sh`. Dispatch it on `main` with confirmation
+`verify-email-credential-custody`. It compares the retained records under
+`apps/private-mail/` with their destinations and reports missing destinations.
+It uses the recovery credential over a loopback connection, keeps credentials
+and responses in memory-backed scratch space, and emits validated counters for
+all three records. An unreadable record, a changed source, a different
+destination or an incomplete inventory causes the verification to fail.
 
-After snapshot recovery has been verified, a separate reviewed revision may
-activate `copy` mode. Creation uses KV v2 compare-and-set with version zero and
-copies the complete current data object. It reads back and compares the result,
-rechecks the source, and verifies a same-value creation race rather than
-overwriting it. Numeric extra fields are refused to avoid JSON precision loss.
-An uncertain result remains retryable. Existing source records
-and their history remain intact. Only a native production `VERIFIED` result for
-all three records permits a later consumer-path switch. A plan or an `UNSEEDED`
-result is not proof of migration.
-
-Consumer changes, exact-path authorization and readback must land after the copy
-is verified. Readers and non-overwriting seed writers use the same three
+Readers and non-overwriting seed writers use the same three
 `infrastructure/email/` records. Their Kubernetes Secret names and generator
 caches remain unchanged. The synchronizer has no write grant for the retained
 legacy records, and no list, delete or wildcard Email grant.
 
 The independent recovery workflow compares the canonical records using its fixed
-`collect-email` and `verify-email` modes. Its legacy modes remain available to
-the guarded one-time copy workflow and retained-history recovery; the canonical
-mode never falls back to a legacy record when a canonical record is absent.
+`collect-email` and `verify-email` modes. Legacy modes support retained-history
+recovery. Canonical verification requires the canonical records.
 Retire the old active keys only after the consumers and recovery
 path are proven; preserve recoverable versions rather than destroying metadata.
-The preparation mechanism can then be removed. Rebuilding from an empty store
-is distinct from moving existing credentials and must not replace restored
-credentials with a generator cache.
+Disaster recovery restores saved credentials before serving mail.
 
 ## Activation and completion
 

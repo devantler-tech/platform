@@ -1,0 +1,14 @@
+# shellcheck shell=bash
+
+require_stage_rehearsal_workflow() {
+  case "${GITHUB_WORKFLOW_REF:-}" in
+    devantler-tech/platform/.github/workflows/rehearse-stage-infrastructure.yaml@refs/heads/main | \
+      devantler-tech/platform/.github/workflows/rehearse-stage-rebuild.yaml@refs/heads/main) ;;
+    *) return 1 ;;
+  esac
+  [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == workflow_dispatch &&
+    ${GITHUB_REPOSITORY:-} == devantler-tech/platform && ${GITHUB_REF:-} == refs/heads/main &&
+    ${GITHUB_REF_PROTECTED:-} == true && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
+    ${GITHUB_ACTOR_ID:-} == 26203420 && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
+    ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,14}$ ]]
+}

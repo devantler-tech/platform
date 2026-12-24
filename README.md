@@ -79,3 +79,8 @@ or a managed-service equivalent.
 - [Production recovery](docs/operations/production-recovery.md)
 
 More topic-specific guides and design decisions live in [docs/](docs).
+
+## License
+
+All rights reserved: you can read this repository, but it is not open source. See the
+[copyright notice](LICENSE.md), which also covers third-party material.

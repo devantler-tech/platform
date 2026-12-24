@@ -237,7 +237,8 @@ go test -mod=readonly -modfile=scripts/replace-wedding-standby/cas-test.mod \
   -tags=apiserverpatch -race -count=1 ./scripts/replace-wedding-standby
 ```
 
-The workflow runs the complete tagged suite on its pull request, merge group and
-explicit dispatch before any production credentials are restored. The test-only
+The workflow runs the complete tagged suite on a pull request that changes it, and
+before every explicit dispatch restores production credentials. It does not run in the
+merge queue. The test-only
 module pins the API server's JSON-patch implementation for the real conditional
 PATCH fixture without changing dependencies of platform validation or deploy tools.

@@ -67,7 +67,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud", "stalwart", "company-stripe-test"} {
+	for _, provider := range []string{"google", "icloud", iCloudAcceptanceProvider, "stalwart", "company-stripe-test"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -76,21 +76,30 @@ func TestProbeUsesOnlyOwnedResources(t *testing.T) {
 
 func testProbeResources(t *testing.T, provider string) {
 	t.Helper()
-	check, err := selectProviderCheck(provider)
+	check, err := selectProviderCheck(provider, fixtureDigest())
 	if err != nil {
 		t.Fatal(err)
 	}
 	check.image = fixtureImage()
 	operation := provider + "-calendar"
-	diagnosticPrefix := "could not verify Google Calendar free/busy: "
+	diagnostic := "could not verify Google Calendar free/busy: availability query failed"
 	detail := "availability query failed"
 	switch provider {
-	case "icloud":
-		diagnosticPrefix = "could not verify iCloud Calendar free/busy: "
+	case "icloud", iCloudAcceptanceProvider:
+		operation = "icloud-calendar"
+		detail = "availability access refused"
+		diagnostic = "could not verify iCloud Calendar free/busy: " + detail
+	case "stalwart":
+		diagnostic = "could not confirm cleanup of the Stalwart test appointment"
+		detail = "Stalwart test appointment cleanup unconfirmed"
 	case "company-stripe-test":
 		operation = provider
-		diagnosticPrefix = "could not verify company Stripe Test mode: "
 		detail = "test tax rate unavailable or unsuitable"
+		diagnostic = "could not verify company Stripe Test mode: " + detail
+	}
+	command := operation
+	if provider == iCloudAcceptanceProvider {
+		command = "icloud-calendar-acceptance"
 	}
 	fixtureName := operation + "-check-108"
 	policyName := "business-site-" + operation + "-verifier"
@@ -99,7 +108,7 @@ func testProbeResources(t *testing.T, provider string) {
 	podsURL := "/api/v1/namespaces/business-site/pods"
 	podName := fixtureName + "-abcde"
 	logURL := podsURL + "/" + podName + "/log"
-	diagnostic := diagnosticPrefix + detail + "\n"
+	diagnostic += "\n"
 	for _, trial := range []struct {
 		name           string
 		jobState       string
@@ -168,7 +177,7 @@ func testProbeResources(t *testing.T, provider string) {
 					_, _ = fmt.Fprintf(w, `{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":%q,"namespace":"business-site"},"spec":{"endpointSelector":{"matchLabels":{"app.kubernetes.io/name":%q}}}}`, policyName, selector)
 				case req.Method == http.MethodPost && path == jobsURL:
 					obj := readFixtureObject(t, req)
-					assertFixtureJob(t, obj, operation, fixtureName, policyName)
+					assertFixtureJob(t, obj, operation, command, fixtureName, policyName)
 					obj.SetUID(fixtureJobUID)
 					_ = json.NewEncoder(w).Encode(obj)
 				case req.Method == http.MethodPost && path == projectionsURL:
@@ -178,6 +187,33 @@ func testProbeResources(t *testing.T, provider string) {
 						len(owners) != 1 || string(owners[0].UID) != fixtureJobUID || owners[0].Name != fixtureName ||
 						owners[0].Kind != "Job" || owners[0].BlockOwnerDeletion == nil || !*owners[0].BlockOwnerDeletion {
 						t.Error("dependent is missing the exact Job's foreground ownership")
+					}
+					if provider == iCloudAcceptanceProvider {
+						store, _, _ := unstructured.NestedString(obj.Object, "spec", "secretStoreRef", "name")
+						data, _, _ := unstructured.NestedSlice(obj.Object, "spec", "data")
+						wantData := []any{
+							map[string]any{
+								"secretKey": "enrollment",
+								"remoteRef": map[string]any{
+									"key": "apps/business-site/portal-calendar-icloud", "property": "verification-json",
+								},
+							},
+							map[string]any{
+								"secretKey": "markers",
+								"remoteRef": map[string]any{
+									"key": "apps/business-site/portal-calendar-icloud", "property": "acceptance-markers-json",
+								},
+							},
+						}
+						if store != "business-site-icloud-calendar" || !reflect.DeepEqual(data, wantData) {
+							t.Error("acceptance must read enrollment and markers from the same confined iCloud record")
+						}
+						engine, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "template", "engineVersion")
+						merge, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "template", "mergePolicy")
+						files, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "target", "template", "data")
+						if engine != "v2" || merge != "Replace" || len(files) != 1 || files["icloud-calendar.json"] == "" {
+							t.Error("acceptance must mount only the merged iCloud verification file")
+						}
 					}
 					obj.SetUID(fixtureESOUID)
 					createdProjection = true
@@ -349,9 +385,69 @@ func TestGoogleCredentialFailureReportsOnlyAnExactFieldVerdict(t *testing.T) {
 	}
 }
 
+func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
+	const prefix = "could not verify iCloud Calendar free/busy: "
+	const generic = "portal provider check failed"
+	for _, verdict := range []string{
+		"availability endpoint resolution failed",
+		"availability connection failed",
+		"availability access refused",
+		"availability report unsupported",
+		"availability report rejected",
+		"availability response unreadable",
+		"availability response invalid",
+		"expected busy interval absent",
+		"availability query failed",
+	} {
+		t.Run(verdict, func(t *testing.T) {
+			err := providerFailureMessage("icloud", prefix+verdict+"\n")
+			if !errors.Is(err, errProviderCheckFailed) || err.Error() != generic+": "+verdict {
+				t.Fatal("wrong protected iCloud failure verdict")
+			}
+		})
+	}
+	for _, trial := range []struct {
+		name, provider, log string
+	}{
+		{"another provider", "google", prefix + "availability access refused\n"},
+		{"altered provider prefix", "icloud", "could not verify Google Calendar free/busy: availability access refused\n"},
+		{"extended verdict", "icloud", prefix + "availability access refused: private fixture value\n"},
+		{"additional line", "icloud", prefix + "availability access refused\nprivate fixture value\n"},
+		{"unknown verdict", "icloud", prefix + "private fixture value\n"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			if err := providerFailureMessage(trial.provider, trial.log); err != errProviderCheckFailed {
+				t.Fatal("unexpected output escaped the protected iCloud failure verdict")
+			}
+		})
+	}
+}
+
+func TestStalwartFailureDistinguishesUnconfirmedAppointmentCleanup(t *testing.T) {
+	const verify = "could not verify Stalwart booking calendar"
+	const cleanup = "could not confirm cleanup of the Stalwart test appointment"
+	const generic = "portal provider check failed"
+	for _, trial := range []struct {
+		name, provider, log, want string
+	}{
+		{"verification", "stalwart", verify + "\n", generic + ": Stalwart booking calendar verification failed"},
+		{"cleanup", "stalwart", cleanup + "\n", generic + ": Stalwart test appointment cleanup unconfirmed"},
+		{"private detail", "stalwart", cleanup + ": private fixture value\n", generic},
+		{"additional line", "stalwart", cleanup + "\nprivate fixture value\n", generic},
+		{"other provider", "icloud", cleanup + "\n", generic},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			got := providerFailureMessage(trial.provider, trial.log)
+			if !errors.Is(got, errProviderCheckFailed) || got.Error() != trial.want {
+				t.Fatal("wrong protected Stalwart failure verdict")
+			}
+		})
+	}
+}
+
 func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 	const name = "google-calendar-check-108"
-	check, err := selectProviderCheck("google")
+	check, err := selectProviderCheck("google", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +474,7 @@ func TestGoogleProbeKeepsTheOriginalConnection(t *testing.T) {
 func TestDedicatedCalendarProbesUseOnlyTheirOwnCredential(t *testing.T) {
 	for _, provider := range []string{"icloud", "stalwart"} {
 		t.Run(provider, func(t *testing.T) {
-			check, err := selectProviderCheck(provider)
+			check, err := selectProviderCheck(provider, fixtureDigest())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -400,7 +496,7 @@ func assertDedicatedProjection(t *testing.T, check providerCheck) {
 		t.Fatal(err)
 	}
 	job, projection := resources[0], resources[1]
-	assertFixtureJob(t, job, check.provider+"-calendar", name, storeName+"-verifier")
+	assertFixtureJob(t, job, check.provider+"-calendar", check.provider+"-calendar", name, storeName+"-verifier")
 	store, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "name")
 	kind, _, _ := unstructured.NestedString(projection.Object, "spec", "secretStoreRef", "kind")
 	immutable, _, _ := unstructured.NestedBool(projection.Object, "spec", "target", "immutable")
@@ -419,10 +515,10 @@ func assertDedicatedProjection(t *testing.T, check providerCheck) {
 }
 
 func TestProbeRejectsAnUnapprovedProviderOrImageBeforeAccess(t *testing.T) {
-	if _, err := selectProviderCheck("../other"); err == nil {
+	if _, err := selectProviderCheck("../other", ""); err == nil {
 		t.Fatal("unknown calendar provider was selected")
 	}
-	check, err := selectProviderCheck("icloud")
+	check, err := selectProviderCheck("icloud", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,10 +536,14 @@ func TestCalendarJobTemplatePinsItsImage(t *testing.T) {
 }
 
 func fixtureImage() string {
-	return "ghcr.io/devantler-tech/business-site@sha256:" + strings.Repeat("a", 64)
+	return "ghcr.io/devantler-tech/business-site@" + fixtureDigest()
 }
 
-func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, operation, fixtureName, policyName string) {
+func fixtureDigest() string {
+	return "sha256:" + strings.Repeat("a", 64)
+}
+
+func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, operation, command, fixtureName, policyName string) {
 	t.Helper()
 	pod := []string{"spec", "template", "spec"}
 	token, tokenConfigured, tokenErr := unstructured.NestedBool(obj.Object, append(pod, "automountServiceAccountToken")...)
@@ -480,7 +580,7 @@ func assertFixtureJob(t *testing.T, obj *unstructured.Unstructured, operation, f
 	if !reflect.DeepEqual(volumes, wantVolumes) || !reflect.DeepEqual(mounts, wantMounts) || container["env"] != nil || container["envFrom"] != nil {
 		t.Error("the verifier must receive only its own read-only projection")
 	}
-	if !reflect.DeepEqual(args, []string{"--verify-" + operation + "-projection", "/run/provider-check/" + file}) ||
+	if !reflect.DeepEqual(args, []string{"--verify-" + command + "-projection", "/run/provider-check/" + file}) ||
 		image != fixtureImage() || ttl <= 0 {
 		t.Error("the Job does not run the pinned verifier with automatic cleanup")
 	}

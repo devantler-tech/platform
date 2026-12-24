@@ -108,8 +108,8 @@ failed, which are opposite problems with opposite fixes — refresh the head, or
 ⚠️ **Both queries key on `.path`, which does not prove PROVENANCE.** A PR that itself adds or edits
 the selected workflow path produces runs carrying that exact path from the PR's own
 copy — so the count comes back positive while the org-injected required workflow is still
-unsatisfied, and the PR stays un-enqueueable for the very reason the query just said was fine. On any
-PR that touches that file, confirm the file is **absent from the PR's own tree** before trusting
+unsatisfied and GitHub keeps the PR out of the queue. On any PR that touches that file, confirm
+the file is **absent from the PR's own tree** before trusting
 either count (the same provenance collision `scripts/check-megalinter-version-drift.sh` documents and
 checks for), and otherwise fail closed and read the rejection reason from the mutation instead.
 
@@ -117,11 +117,11 @@ checks for), and otherwise fail closed and read the rejection reason from the mu
 on it.** Run creation and indexing lag behind the push, so the count comes back `0` while the required
 workflow is merely still being created, and that `0` is **indistinguishable** from the one this section
 is about. What makes it expensive rather than merely wrong is the answer it selects: the fix below is a
-**write** that moves the head, so an unwaited read buys an unnecessary branch update — and on this repo
-auto-merge may already be armed, which sends a revision nobody diagnosed toward the production-deploying
-merge queue. Give the current head the **same bounded poll and the same UNKNOWN-on-timeout treatment**
-the post-update poll below uses. This applies to **any** head you have not already watched a run appear
-on — not just one you moved yourself.
+**write** that moves the head. A read before the workflow has time to appear can trigger an
+unnecessary branch update. On this repo auto-merge may already be armed, which sends that revision
+toward the production-deploying merge queue. Use the same bounded poll for the current head as for
+the post-update poll below, and report `UNKNOWN` on timeout. Apply that treatment to every head
+whose run you have yet to see, including heads moved by another actor.
 
 ⚠️ **An exhausted bound is UNKNOWN here too — a `0` surviving the poll is NOT by itself the
 "predates the requirement" case.** The two reads differ in what a timeout can mean, and that is the
@@ -197,8 +197,9 @@ fi
 # moved the head first. Unguarded, the sequence falls straight through into the poll below
 # and starts interpreting a head THIS REQUEST NEVER CREATED. The downstream checks do not
 # save you: if that actor's commit is a direct child carrying `base_tip`, it passes the
-# ancestry test AND the parent test, so an uninspected revision is accepted as GitHub's
-# update — and on this repo auto-merge may already be armed. Abort and re-pin instead.
+# ancestry test AND the parent test, so the check can accept that revision as GitHub's
+# update before anyone has inspected it. Auto-merge may already be armed on this repo.
+# Abort and re-pin instead.
 if ! gh api --method PUT "repos/devantler-tech/platform/pulls/<n>/update-branch" \
     -f expected_head_sha=<head>; then
   echo "update-branch refused (head moved, or the request failed) - re-pin and restart" >&2

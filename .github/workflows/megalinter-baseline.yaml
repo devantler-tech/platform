@@ -1,0 +1,44 @@
+---
+name: MegaLinter baseline on main
+
+"on":
+  workflow_dispatch:
+
+concurrency:
+  group: "megalinter-baseline-${{ github.ref }}-${{ github.sha }}"
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  verify-main:
+    name: Require protected Platform main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Verify the dispatch repository and ref
+        shell: bash
+        env:
+          SCAN_REPOSITORY_ID: ${{ github.repository_id }}
+          SCAN_REF: ${{ github.ref }}
+          SCAN_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          if [[ "$SCAN_REPOSITORY_ID" != 494599576 || "$SCAN_REF" != refs/heads/main || "$SCAN_PROTECTED" != true ]]; then
+            echo '::error::Run the baseline on the protected main branch of Platform.'
+            exit 1
+          fi
+
+  scan:
+    name: Run full MegaLinter scan
+    needs: verify-main
+    permissions:
+      contents: read
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ab2b3e3c2b8e77595d8e6694341adee4cb61ad77 # v26.21.40
+    with:
+      flavor: go
+      validate-workflow-queues: true

@@ -8,17 +8,61 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 const (
-	servingOverlay = "k8s/providers/hetzner/infrastructure/stalwart/server"
-	overlay1x      = "k8s/providers/hetzner/infrastructure/stalwart"
-	image1x        = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
+	servingOverlay        = "k8s/providers/hetzner/infrastructure/stalwart/server"
+	overlay1x             = "k8s/providers/hetzner/infrastructure/stalwart"
+	image1x               = "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:"
+	excludedBackupVolumes = "backup.velero.io/backup-volumes-excludes"
 )
+
+func mailPodTemplate(t *testing.T, objects []map[string]any) map[string]any {
+	t.Helper()
+	return mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])
+}
 
 func mailPod(t *testing.T, objects []map[string]any) map[string]any {
 	t.Helper()
-	return mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
+	return mapping(t, mailPodTemplate(t, objects)["spec"])
+}
+
+func temporaryDriftWriter(t *testing.T, objects []map[string]any) bool {
+	t.Helper()
+	template := mailPodTemplate(t, objects)
+	annotations, _ := mapping(t, template["metadata"])["annotations"].(map[string]any)
+	setup := mailContainer(t, objects, "initContainers", "configure")
+	var volume map[string]any
+	for _, item := range sequence(t, mailPod(t, objects)["volumes"]) {
+		candidate := mapping(t, item)
+		if candidate["name"] == maildrift.WriterVolume {
+			if volume != nil {
+				t.Fatal("the drift exercise must use exactly one writer volume")
+			}
+			volume = candidate
+		}
+	}
+	if volume == nil && setup["env"] == nil && annotations[excludedBackupVolumes] != maildrift.WriterVolume {
+		return false
+	}
+	want := map[string]any{"name": maildrift.WriterVolume, "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Mi"}}
+	if annotations[excludedBackupVolumes] != maildrift.WriterVolume || !reflect.DeepEqual(volume, want) {
+		t.Fatal("the drift exercise must exclude only its memory-backed writer volume from backups")
+	}
+	env := sequence(t, setup["env"])
+	if len(env) != 1 {
+		t.Fatal("the drift exercise must add exactly one setup environment entry")
+	}
+	expiry := mapping(t, env[0])
+	value := stringField(t, expiry, "value")
+	until, err := time.Parse(time.RFC3339, value)
+	if len(expiry) != 2 || expiry["name"] != maildrift.WriterUntilEnv || err != nil || until.UTC().Format(time.RFC3339) != value {
+		t.Fatal("the drift exercise must declare its writer expiry as an absolute UTC timestamp")
+	}
+	return true
 }
 
 // mounts are the paths of a container's volumes, with the claims seen whole.
@@ -44,6 +88,7 @@ func mounts(t *testing.T, container map[string]any) map[string]string {
 func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 	objects := render(t, overlay1x)
 	pod := mailPod(t, objects)
+	armed := temporaryDriftWriter(t, objects)
 	claims := map[string]string{}
 	for _, item := range sequence(t, pod["volumes"]) {
 		volume := mapping(t, item)
@@ -58,15 +103,21 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 		t.Errorf("the Pod mounts %v", claims)
 	}
 	arguments := []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
-		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}", "--portal-booking-account"}
+		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}",
+		"--portal-booking-account", "--bookkeeper-sandbox-mailbox"}
 	initializers := sequence(t, pod["initContainers"])
 	if len(initializers) != 1 {
 		t.Fatalf("%d containers run before the server", len(initializers))
 	}
 	setup := mapping(t, initializers[0])
 	if setup["name"] != "configure" || setup["restartPolicy"] != "Never" || setup["terminationMessagePolicy"] != "FallbackToLogsOnError" ||
-		setup["command"] != nil || !reflect.DeepEqual(setup["args"], arguments) {
+		!reflect.DeepEqual(setup["args"], arguments) {
 		t.Errorf("the setup runs %v %v", setup["command"], setup["args"])
+	}
+	command := sequence(t, setup["command"])
+	if len(command) != 5 || !slices.Equal(command[:3], []any{"/usr/bin/sh", "-eu", "-c"}) ||
+		command[4] != "configure-private-mail" {
+		t.Fatalf("the setup uses an unexpected command: %v", command)
 	}
 	for name, want := range map[string]map[string]string{
 		"configure": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/private-mail": "private-inputs ro",
@@ -76,6 +127,12 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 		group := "initContainers"
 		if name == "private-mail" {
 			group = "containers"
+		}
+		if armed {
+			want[maildrift.WriterDir] = maildrift.WriterVolume
+			if name == "private-mail" {
+				want[maildrift.WriterDir] += " ro"
+			}
 		}
 		if found := mounts(t, mailContainer(t, objects, group, name)); !maps.Equal(found, want) {
 			t.Errorf("%s mounts %v, want %v", name, found, want)
@@ -115,10 +172,38 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 	}
 }
 
-// The overlay changes the server's Pod, the earlier claims' health and backup markers,
-// and the drift check's arguments.
+// The overlay adds the booking inputs and changes the server's Pod,
+// the earlier claims' health and backup markers, and the drift check's arguments.
+// The temporary writer, when armed, adds one backup exclusion to that Pod.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
+	if temporaryDriftWriter(t, overlay) {
+		metadata := mapping(t, mailPodTemplate(t, overlay)["metadata"])
+		annotations := mapping(t, metadata["annotations"])
+		delete(annotations, excludedBackupVolumes)
+		if len(annotations) == 0 {
+			delete(metadata, "annotations")
+		}
+	}
+	const selectionName = "private-mail-portal-booking-selection"
+	selection := object(t, overlay, "Secret", selectionName)
+	calendar := stringField(t, mapping(t, selection["stringData"]), "portal-booking-source-calendar")
+	if mapping(t, selection["metadata"])["namespace"] != "private-mail" ||
+		!strings.HasPrefix(calendar, "ENC[AES256_GCM,") {
+		t.Fatal("the 1.x overlay must project the encrypted calendar selection into private mail")
+	}
+	proofs := 0
+	overlay = slices.DeleteFunc(overlay, func(resource map[string]any) bool {
+		name := stringField(t, mapping(t, resource["metadata"]), "name")
+		if resource["kind"] == "ConfigMap" && strings.HasPrefix(name, "private-mail-portal-booking-proof-") {
+			proofs++
+			return true
+		}
+		return resource["kind"] == "Secret" && name == selectionName
+	})
+	if proofs != 1 {
+		t.Fatal("the 1.x overlay must render exactly one working-hours proof")
+	}
 	if len(today) != len(overlay) {
 		t.Fatalf("the overlay has %d objects, want %d", len(overlay), len(today))
 	}
@@ -173,8 +258,13 @@ func TestProductionSelectsOneServerGeneration(t *testing.T) {
 		}
 		overlay = overlay1x
 	}
-	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, render(t, overlay))["initContainers"]) {
-		t.Fatal("production changes the overlay's Pod")
+	expected := render(t, overlay)
+	if adopts {
+		setup := mailContainer(t, expected, "initContainers", "configure")
+		setup["args"] = append(sequence(t, setup["args"]), bookkeeperEnrollmentArg)
+	}
+	if !reflect.DeepEqual(mailPod(t, objects)["initContainers"], mailPod(t, expected)["initContainers"]) {
+		t.Fatal("production initializer differs from the overlay with its approved enrollment argument")
 	}
 }
 
