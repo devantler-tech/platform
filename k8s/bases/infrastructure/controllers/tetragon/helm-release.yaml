@@ -5,7 +5,6 @@ metadata:
   name: tetragon
   namespace: kube-system
   labels:
-    helm.toolkit.fluxcd.io/crds: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   chart:
@@ -53,10 +52,9 @@ spec:
     podAnnotations:
       coroot.com/scrape-metrics: "true"
       coroot.com/metrics-port: "2112"
-    # CRDs (TracingPolicy, ...) are rendered by the chart and applied by Flux
-    # (the helm.toolkit.fluxcd.io/crds label above) at release install, instead
-    # of the chart default of the operator installing them at runtime. This
-    # makes the CRD deterministically present before the `infrastructure` Flux
+    # CRDs (TracingPolicy, ...) are ordinary templates of the chart, so Helm
+    # installs and updates them with the release, instead of the chart default of
+    # the operator installing them at runtime. This makes the CRD deterministically present before the `infrastructure` Flux
     # layer (dependsOn infrastructure-controllers, wait:true) applies the
     # enforce-protect-system-files TracingPolicy -- avoiding a CRD-not-found
     # race on first reconcile.
