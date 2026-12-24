@@ -27,6 +27,8 @@ assert_bilingual_guidance() {
     and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
       and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))
     and (.passwordText.description | contains("Indtast din adgangskode"))
+    and (.initializeUserText.description | contains("Press Send a new code") and contains("Tryk på Send ny kode"))
+    and (.initializeUserText.resendButtonText == "Send a new code / Send ny kode")
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))
     and (.initMfaPromptText.description | contains("bekræfte dit login"))

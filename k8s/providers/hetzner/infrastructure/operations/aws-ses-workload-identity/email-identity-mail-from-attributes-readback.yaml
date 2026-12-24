@@ -1,0 +1,16 @@
+---
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: EmailIdentityMailFromAttributes
+metadata:
+  name: platform-ses-identity-readback
+  namespace: aws
+  annotations:
+    crossplane.io/external-name: devantler.tech
+spec:
+  managementPolicies:
+    - Observe
+  forProvider:
+    region: eu-central-1
+  providerConfigRef:
+    kind: ProviderConfig
+    name: ses-workload-identity-canary

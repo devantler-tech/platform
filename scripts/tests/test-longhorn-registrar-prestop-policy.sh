@@ -88,7 +88,7 @@ rendered="$(mktemp)"
 trap 'rm -rf "${out_dir}"; rm -f "${rendered}"' EXIT
 kubectl kustomize "${longhorn_dir}" >"${rendered}" || fail 'the Longhorn controller layer must render'
 
-if yq -r '
+cluster_writers="$(yq -r '
   select(.kind == "ClusterRole")
   | select([.rules[]?
       | select([.apiGroups[]? | select(test("^(apps|\\*)$"))] | length > 0)
@@ -96,9 +96,9 @@ if yq -r '
       | select([.verbs[]? | select(test("^(create|delete|deletecollection|patch|update|\\*)$"))] | length > 0)
     ] | length > 0)
   | .metadata.name
-' "${rendered}" | grep -q .; then
+' "${rendered}")" || fail 'the rendered cluster roles must be readable'
+[[ -z "${cluster_writers}" ]] ||
   fail 'the Longhorn layer must not grant Kyverno cluster-wide DaemonSet writes'
-fi
 
 [[ "$(yq -r "select(.kind == \"Role\" and .metadata.name == \"${grant_name}\") | .metadata.namespace" "${rendered}")" == 'longhorn-system' ]] ||
   fail 'the background mutation grant must be a namespaced Longhorn Role'

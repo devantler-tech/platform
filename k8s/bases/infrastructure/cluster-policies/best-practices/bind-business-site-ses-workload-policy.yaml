@@ -1,0 +1,7 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: business-site-ses-workload
+spec:
+  policyName: business-site-ses-workload
+  validationActions: [Deny]

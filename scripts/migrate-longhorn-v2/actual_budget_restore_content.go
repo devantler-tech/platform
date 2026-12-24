@@ -6,7 +6,7 @@ package main
 // SQLite can replay the archive without writing to the recovered volume.
 const actualBudgetProofImage = "docker.io/actualbudget/actual-server:26.10.0@sha256:24645e971da6bb1a1f953d6859e307a0b29be1e8b4130a35b3220c209b5b860c"
 
-const actualBudgetProofCode = `
+const actualBudgetProofCodeStart = `
 'use strict';
 const fs = require('node:fs');
 const zlib = require('node:zlib');
@@ -131,12 +131,15 @@ try {
     fs.unlinkSync(budget);
   }
   process.stdout.write('ACTUAL_BUDGET_RESTORED_CONTENT=VERIFIED\n');
-  setTimeout(() => {}, 240000);
-} catch (_) {
+`
+
+const actualBudgetProofCodeEnd = `} catch (_) {
   process.stderr.write('ACTUAL_BUDGET_RESTORED_CONTENT=UNVERIFIED\n');
   process.exitCode = 1;
 }
 `
+
+const actualBudgetProofCode = actualBudgetProofCodeStart + "  setTimeout(() => {}, 240000);\n" + actualBudgetProofCodeEnd
 
 func actualBudgetProofPod(namespace, run string) object {
 	return object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"namespace": namespace, "name": "verify-restored-budget",

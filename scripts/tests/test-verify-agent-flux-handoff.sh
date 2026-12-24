@@ -3,7 +3,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REAL_KUBECTL="$(command -v kubectl)"
-export REAL_KUBECTL
+REAL_SLEEP="$(command -v sleep)"
+export REAL_KUBECTL REAL_SLEEP
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/bin"
@@ -23,7 +24,8 @@ case "${1}" in
         printf '%s\n' '---' 'apiVersion: vault.m.upbound.io/v1beta1' 'kind: ProviderConfig' \
           "metadata: {namespace: openbao, name: infrastructure-tenants, annotations: ${pruning}}"
       fi
-      if [[ "${ADOPTION_CASE}" == handoff-tenant-added* ]]; then
+      if [[ "${ADOPTION_CASE}" == handoff-tenant-added* ||
+        ("${ADOPTION_PHASE}" == before-publish && "${ADOPTION_RACE}" == parallel-*) ]]; then
         printf '%s\n' '---' 'apiVersion: v1' 'kind: Namespace' "metadata: {name: new-tenant, annotations: ${pruning}}"
       fi
     elif [[ "${2}" == */testkube/runtime ]]; then
@@ -47,10 +49,36 @@ case "${1}" in
         [[ "${ADOPTION_PHASE}" == after-reconcile ]]
         ;;
       *' go-template='*'metadata.uid'*)
+        # Arguments: --context admin@prod --request-timeout=10s get <type> <name> ...
+        if [[ "${5}" =~ \.v[0-9] ]]; then
+          # The cluster does not serve the rendered API version yet.
+          if [[ "${ADOPTION_RACE}" == version-unserved ]]; then
+            printf 'error: the server does not have a resource type\n' >&2
+            exit 1
+          fi
+        elif [[ "${5}" == *.* ]]; then
+          printf '%s\n' "${5}" >>"${STUB_READS}/reads-without-version"
+        fi
         case "${*}" in
           *' handoff-example '*)
             stage=apps
-            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure-tenants; fi
+            if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then
+              stage=infrastructure-tenants
+            fi
+            if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+              for ((attempt = 0; attempt < 100; attempt++)); do
+                [[ ! -e "${STUB_READS}/provider-started" ]] || break
+                "${REAL_SLEEP}" 0.05
+              done
+              if [[ ! -e "${STUB_READS}/provider-started" ]]; then
+                printf 'The second named read did not start alongside the first\n' >&2
+                exit 1
+              fi
+              if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                printf 'Forced first named read failure\n' >&2
+                exit 1
+              fi
+            fi
             printf 'handoff-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
           *' crossplane-token-minter '*)
@@ -58,7 +86,7 @@ case "${1}" in
             if [[ "${ADOPTION_PHASE}" == after-reconcile ]]; then stage=infrastructure; fi
             printf 'token-minter-uid|flux-system|%s|disabled\n' "${stage}"
             ;;
-          *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
+          *' get helmrelease.v2.helm.toolkit.fluxcd.io testkube '* | *' get helmrelease.helm.toolkit.fluxcd.io testkube '*)
             stage=apps
             testkube_uid=testkube-uid
             protection=disabled
@@ -69,10 +97,29 @@ case "${1}" in
               handoff-testkube-unprotected) protection='<no value>' ;;
               handoff-testkube-unexpected-owner) stage=infrastructure-tenants ;;
               handoff-testkube-replaced) testkube_uid=replacement-uid ;;
+              handoff-testkube-rollback*)
+                if [[ "${ADOPTION_PHASE}" == before-publish ]]; then stage=infrastructure-operations; fi
+                if [[ "${ADOPTION_CASE}" == handoff-testkube-rollback-unprotected ]]; then protection='<no value>'; fi
+                if [[ "${ADOPTION_CASE}" == handoff-testkube-rollback-replaced ]]; then testkube_uid=replacement-uid; fi
+                ;;
             esac
             printf '%s|flux-system|%s|%s\n' "${testkube_uid}" "${stage}" "${protection}"
             ;;
-          *' get providerconfig.vault.m.upbound.io infrastructure-tenants '*)
+          *' get providerconfig.v1beta1.vault.m.upbound.io infrastructure-tenants '*)
+            if [[ "${ADOPTION_RACE}" == parallel-* ]]; then
+              if [[ "${ADOPTION_PHASE}" == before-publish && -e "${STUB_READS}/provider-started" ]]; then
+                if [[ ! -e "${STUB_READS}/provider-inventory-checked" ]]; then
+                  printf 'Re-read the absent ProviderConfig before checking its inventory\n' >&2
+                  exit 1
+                fi
+                : >"${STUB_READS}/provider-reread"
+              fi
+              : >"${STUB_READS}/provider-started"
+              if [[ "${ADOPTION_RACE}" == parallel-first-read-fails ]]; then
+                "${REAL_SLEEP}" 0.25
+              fi
+              : >"${STUB_READS}/provider-finished"
+            fi
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
               [[ "${*}" == *' --ignore-not-found '* ]]
             else
@@ -82,6 +129,10 @@ case "${1}" in
           *' get namespace new-tenant '*)
             if [[ "${ADOPTION_PHASE}" == before-publish ]]; then
               [[ "${*}" == *' --ignore-not-found '* ]]
+              if [[ "${ADOPTION_RACE}" == parallel-* && ! -e "${STUB_READS}/provider-reread" ]]; then
+                printf 'Read a third object before finishing the first pair\n' >&2
+                exit 1
+              fi
             else
               printf 'new-tenant-uid|flux-system|infrastructure-tenants|disabled\n'
             fi
@@ -158,13 +209,28 @@ case "${1}" in
             conditions:[{type:"SourceVerified",status:$signature,observedGeneration:$signature_generation},
                         {type:"Ready",status:"True",observedGeneration:1}]}}'
         ;;
+      *' get kustomization/infrastructure-operations '*)
+        [[ "${ADOPTION_CASE}" == handoff-testkube-rollback* ]]
+        # An older revision without the entry, the restored revision before its
+        # prune, then the finished handback. Only the last one is proof.
+        printf 'read\n' >>"${STUB_READS}/operations-inventory"
+        jq -cn --argjson read "$(wc -l <"${STUB_READS}/operations-inventory")" --arg revision "${revision}" '
+          {metadata:{name:"infrastructure-operations"},
+           status:{
+             lastAttemptedRevision:(if $read == 1 then "latest@sha256:older" else $revision end),
+             inventory:{entries:(if $read == 2 then [{id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"}] else [] end)}}}'
+        ;;
       *' get kustomizations.kustomize.toolkit.fluxcd.io '*)
         if [[ "${ADOPTION_CASE}" == handoff-* ]]; then
+          if [[ "${ADOPTION_PHASE}" == before-publish && "${ADOPTION_RACE}" == parallel-* ]]; then
+            [[ -e "${STUB_READS}/provider-finished" ]] || exit 1
+            : >"${STUB_READS}/provider-inventory-checked"
+          fi
           jq -n --arg revision "${revision}" --arg test "${ADOPTION_CASE}" '
             "apps" as $previous |
             ($test|startswith("handoff-testkube-")) as $testkube |
             (if $testkube then "infrastructure-services" else "infrastructure-tenants" end) as $stage |
-            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers"] |
+            {items: ([$previous, $stage, "infrastructure", "infrastructure-controllers", "infrastructure-operations"] |
               map(. as $name | {
               metadata:{name:$name, namespace:"flux-system", generation:2},
               status:{observedGeneration:2,
@@ -173,7 +239,8 @@ case "${1}" in
                 conditions:[{type:"Ready", status:"True", observedGeneration:2}],
                 inventory:{entries:[
                   {id:"baseline"},
-                  (if $testkube and ($name==$stage or ($name==$previous and $test=="handoff-testkube-duplicate"))
+                  (if $testkube and ($name==$stage or ($name==$previous and $test=="handoff-testkube-duplicate") or
+                      ($name=="infrastructure-operations" and $test=="handoff-testkube-rollback-duplicate"))
                    then {id:"testkube_testkube_helm.toolkit.fluxcd.io_HelmRelease"} else empty end),
                   (if ($testkube|not) and (($name==$stage and $test!="handoff-missing") or
                       ($name==$previous and $test=="handoff-duplicate") or
@@ -485,6 +552,7 @@ verify() {
   mkdir "${work}/reads"
   local cohort="${4:-agents}"
   ADOPTION_PHASE="${1}" ADOPTION_CASE="${2}" ADOPTION_RACE="${3:-}" STUB_READS="${work}/reads" \
+    RECOVERY_SOURCE_SHA="${5:-}" \
     bash "${root}/scripts/verify-flux-handoff.sh" \
     "${1}" "${work}/snapshot" "${cohort}"
 }
@@ -504,6 +572,46 @@ done
 verify before-publish handoff-testkube-settled '' testkube
 verify before-publish handoff-testkube-valid '' testkube
 verify after-reconcile handoff-testkube-valid '' testkube
+# Naming the API version spares kubectl a full discovery download per read.
+if [[ -e "${work}/reads/reads-without-version" ]]; then
+  printf 'Read a type without its API version\n' >&2
+  exit 1
+fi
+# A version the cluster does not serve yet is read by its group instead.
+verify before-publish handoff-testkube-valid version-unserved testkube
+verify after-reconcile handoff-testkube-valid version-unserved testkube
+if [[ "$(<"${work}/reads/reads-without-version")" != helmrelease.helm.toolkit.fluxcd.io ]]; then
+  printf 'Did not read an unserved API version by its group\n' >&2
+  exit 1
+fi
+if verify before-publish handoff-testkube-rollback '' testkube; then
+  printf 'Accepted the rollback Testkube owner outside signed recovery\n' >&2
+  exit 1
+fi
+recovery_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+verify before-publish handoff-testkube-rollback '' testkube "$recovery_sha"
+if verify after-reconcile handoff-testkube-rollback '' testkube; then
+  printf 'Accepted Testkube rollback without the recovery source after reconciliation\n' >&2
+  exit 1
+fi
+verify after-reconcile handoff-testkube-rollback '' testkube "$recovery_sha"
+[[ $(<"${work}/reads/inventory-retry-delays") == $'5\n5' ]]
+# A retried recovery can first see the destination label, before Operations finishes.
+verify before-publish handoff-testkube-settled '' testkube "$recovery_sha"
+verify after-reconcile handoff-testkube-rollback '' testkube "$recovery_sha"
+[[ $(<"${work}/reads/inventory-retry-delays") == $'5\n5' ]]
+if verify before-publish handoff-testkube-rollback-unprotected '' testkube "$recovery_sha"; then
+  printf 'Accepted the rollback Testkube owner without pruning protection\n' >&2
+  exit 1
+fi
+verify before-publish handoff-testkube-rollback '' testkube "$recovery_sha"
+for bad in duplicate replaced; do
+  if verify after-reconcile "handoff-testkube-rollback-${bad}" '' testkube "$recovery_sha"; then
+    printf 'Accepted an unsafe Testkube rollback: %s\n' "$bad" >&2
+    exit 1
+  fi
+done
+verify before-publish handoff-testkube-valid '' testkube
 for bad in unprotected unexpected-owner; do
   if verify before-publish "handoff-testkube-${bad}" '' testkube; then
     printf 'Accepted an unsafe Testkube predecessor: %s\n' "${bad}" >&2
@@ -517,7 +625,30 @@ for bad in duplicate stale replaced; do
   fi
 done
 verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
-verify after-reconcile handoff-tenant-binding-new '' infrastructure-tenants
+verify before-publish handoff-tenant-binding-new parallel-reads infrastructure-tenants
+if [[ ! -e "${work}/reads/provider-reread" ]]; then
+  printf 'The handoff did not re-read the absent ProviderConfig after the inventory\n' >&2
+  exit 1
+fi
+cp "${work}/snapshot" "${work}/previous-snapshot"
+if verify before-publish handoff-tenant-binding-new parallel-first-read-fails infrastructure-tenants; then
+  printf 'Accepted a pre-publication handoff after a named object read failed\n' >&2
+  exit 1
+fi
+if [[ ! -e "${work}/reads/provider-finished" ]] || ! cmp -s "${work}/previous-snapshot" "${work}/snapshot"; then
+  printf 'A failed pre-publication read left a worker running or replaced the snapshot\n' >&2
+  exit 1
+fi
+verify before-publish handoff-tenant-binding-new '' infrastructure-tenants
+verify after-reconcile handoff-tenant-binding-new parallel-reads infrastructure-tenants
+if verify after-reconcile handoff-tenant-binding-new parallel-first-read-fails infrastructure-tenants; then
+  printf 'Accepted a handoff after a named object read failed\n' >&2
+  exit 1
+fi
+if [[ ! -e "${work}/reads/provider-finished" ]]; then
+  printf 'A failed named read ended the handoff before its sibling finished\n' >&2
+  exit 1
+fi
 if verify before-publish handoff-tenant-binding-inventoried '' infrastructure-tenants; then
   printf 'Accepted a missing tenant ProviderConfig already recorded in Flux inventory\n' >&2
   exit 1

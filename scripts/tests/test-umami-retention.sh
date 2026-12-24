@@ -108,7 +108,7 @@ for resource in password-db-retention external-secret-db-retention service-accou
 done
 pass 'the managed role, its Secret and the CronJob are declared and composed'
 
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "${alert_bundle}/role-cronjob-failure-alert-umami.yaml")" = umami-provision-tenants,umami-retention ] ||
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "${alert_bundle}/role-cronjob-failure-alert-umami.yaml")" = umami-provision-tenants,umami-retention,umami-usage-report ] ||
   fail 'the failure alert must be able to read umami-retention'
 watch="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "WATCH") | .value' "${alert_bundle}/cron-job-cronjob-failure-alert.yaml")"
 case " ${watch} " in *' umami/umami-retention:1:93600 '*) ;; *) fail 'the failure alert must watch umami/umami-retention (first failure, 26h)' ;; esac

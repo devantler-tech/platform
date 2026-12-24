@@ -139,6 +139,9 @@ func commandWithJournal(args []string, input io.Reader, output io.Writer, factor
 		if errors.Is(err, errStore) || errors.Is(err, errFull) || errors.Is(err, errInput) {
 			return report(2, err)
 		}
+		if errors.As(err, new(*heldError)) {
+			return report(0, err)
+		}
 		return report(3, err)
 	}
 	return report(0, "Observation processed; confirmed receipts are recorded in the journal.")

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"reflect"
-	"time"
 )
 
 func rustFSReplayRestoreMatches(restore, desired object, owner string, id benchmarkResource) bool {
@@ -67,22 +66,9 @@ func (c client) rustFSReadCompletedReplay(ctx context.Context, run, helper strin
 	node := text(recovered, "spec", "nodeName")
 	expected, err := c.expectedCopyPodTopology(ctx, recovered, rustFSReplayTransferPod(run, helper, scope, restore), node)
 	if err != nil || node == "" || !matchStorageCopyVolumePodShape(recovered, expected, namespace, rustFSReplayOwner) ||
-		!rustFSReplayFinishedProcess(recovered, "initContainerStatuses", "restore-wait", helper) ||
-		!rustFSReplayFinishedProcess(recovered, "containerStatuses", "verify", openBaoCopyImage) {
+		!filesystemReplayFinishedProcess(recovered, "initContainerStatuses", "restore-wait", helper) ||
+		!filesystemReplayFinishedProcess(recovered, "containerStatuses", "verify", openBaoCopyImage) {
 		return zero, errRustFSReplayScope
 	}
 	return transfer, nil
-}
-
-func rustFSReplayFinishedProcess(pod object, field, name, image string) bool {
-	known, _ := value(pod, "status", field).([]any)
-	if len(known) != 1 {
-		return false
-	}
-	status, _ := known[0].(object)
-	ended := valueObject(status, "state", "terminated")
-	_, err := time.Parse(time.RFC3339, text(ended, "finishedAt"))
-	return err == nil && value(ended, "exitCode") == float64(0) && text(ended, "reason") == "Completed" &&
-		text(status, "name") == name && value(status, "restartCount") == float64(0) &&
-		text(status, "imageID") == image
 }

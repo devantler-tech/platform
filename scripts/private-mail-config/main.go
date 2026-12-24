@@ -52,7 +52,26 @@ func privateInput(dir, name string, limit int64) (data []byte, result error) {
 }
 
 // loadInputs validates the settings and credential files needed for configuration.
-func loadInputs(dir string) (inputs, error) { return readInputs(dir, nil) }
+func loadInputs(dir string) (inputs, error) { return loadDeploymentInputs(dir, deploymentNames{}) }
+
+func loadDeploymentInputs(dir string, names deploymentNames) (inputs, error) {
+	var placeholders map[string]string
+	if names.oidcIssuer.value != "" {
+		// The initial validation checks the stored local settings, even when
+		// deployment flags override them. The OIDC plan omits account passwords.
+		placeholders = map[string]string{
+			"administrator-password": strings.Repeat("administratorplaceholder", 2),
+			"maintainer-password":    checkPlaceholders["maintainer-password"],
+			"agent-password":         checkPlaceholders["agent-password"],
+		}
+	}
+	v, err := readInputs(dir, placeholders)
+	if err != nil {
+		return inputs{}, err
+	}
+	names.apply(&v)
+	return v, nil
+}
 
 // readInputs is loadInputs, except that a credential named in placeholders takes
 // that value and its file is never opened.
@@ -241,7 +260,7 @@ func command(args []string, log io.Writer) int {
 	if f.Parse(args) != nil || f.NArg() != 0 || !filepath.IsAbs(*dir) || !filepath.IsAbs(*output) {
 		return fail()
 	}
-	v, err := loadInputs(*dir)
+	v, err := loadDeploymentInputs(*dir, names)
 	if err != nil {
 		return fail()
 	}
@@ -249,7 +268,6 @@ func command(args []string, log io.Writer) int {
 		v.UseProxyClientIP = *proxy.value
 	}
 	v.mailProxySource = mailProxy.value
-	names.apply(&v)
 	inventory, err := privateInput(*dir, "listener-inventory.json", 65536)
 	if err != nil || validateInventoryFor(inventory, v.RuntimeVersion) != nil || validateRecipientOwnership(inventory, v) != nil {
 		return fail()

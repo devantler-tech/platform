@@ -4,7 +4,8 @@
 # The node CIDR covers cross-node scrapes (Cilium masquerades pod->node-IP to
 # the source node IP); same-node scrapes are NOT masqueraded, so kubelet /
 # node-exporter see the raw pod IP and the pod CIDR must be allowed too.
-#   kubelet 10250, hubble-peer 4244, node-exporter 9100
+#   Tetragon metrics 2112 (Coroot), kubelet 10250, hubble-peer 4244,
+#   node-exporter 9100
 #
 # Keep the rule COUNT low — add ports to this rule when the subnet set
 # matches, don't add new rules (see the ENOBUFS note in
@@ -14,6 +15,7 @@ kind: NetworkRuleConfig
 name: control-plane-internal-nodepod-ingress
 portSelector:
   ports:
+    - 2112
     - 4244
     - 9100
     - 10250

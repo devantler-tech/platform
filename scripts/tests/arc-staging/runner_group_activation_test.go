@@ -55,7 +55,7 @@ func TestActivatedRunnerGroupKeepsSyncExporterCoverage(t *testing.T) {
 	if count != 1 {
 		t.Fatal("RunnerGroup needs exactly one condition collector")
 	}
-	want := map[string]any{"apiGroups": []any{"actions.github.m.upbound.io"}, "resources": []any{"repositorypermissions", "runnergroups"}, "verbs": []any{"get", "list", "watch"}}
+	want := map[string]any{"apiGroups": []any{"actions.github.m.upbound.io"}, "resources": []any{"actionsvariables", "organizationactionsvariables", "repositorypermissions", "runnergroups"}, "verbs": []any{"get", "list", "watch"}}
 	count = 0
 	for _, rule := range field(t, readYAML(t, component+"cluster-role.yaml"), "rules").([]any) {
 		if reflect.DeepEqual(rule, want) {
