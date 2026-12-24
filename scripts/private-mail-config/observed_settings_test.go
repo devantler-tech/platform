@@ -401,6 +401,8 @@ func observedPaths(t *testing.T) []string {
 func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	deployment, domain := observedDeployment(t)
 	deployment.MaintainerAliases = []string{"former-a", "former-b"}
+	// Production's private settings keep the agent's account without aliases.
+	deployment.AgentAliases = []string{}
 	aliasesSecret, aliases := renderedAliases(t, deployment.Maintainer, "former-a@"+deployment.Domain+",former-b@"+deployment.Domain)
 	plan, names := planned(planObjectsFor(t, deployment))
 	filled := strings.NewReplacer("${domain}", domain, "${private_mail_administrator}", deployment.Administrator,

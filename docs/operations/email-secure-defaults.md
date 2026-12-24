@@ -471,8 +471,8 @@ status whether the server differs from the declared value. It writes none of
 them, so the setup still sets them. This check stays the authority on drift. The
 `Setting`s cover the server's single settings objects, and each listener, route,
 limit, certificate, account and other list entry the setup declares. The
-maintainer's receiving aliases come from the list in OpenBao. The provider does
-not check for aliases on the agent's account.
+maintainer's receiving aliases come from the list in OpenBao. The agent's
+account must have none.
 Flux fills the three private account names into the `Setting`s from an
 encrypted Secret; after a name changes, run
 `scripts/write-private-mail-variables.sh` and commit the file it writes. The
