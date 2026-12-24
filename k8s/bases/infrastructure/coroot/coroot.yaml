@@ -238,7 +238,7 @@ spec:
     # default (512Mi limit) applies, and this agent's observed live range is
     # 369–695Mi/node — a 512Mi limit would OOM-crashloop the hotter nodes.
     # request ≈ typical per-node usage (~450Mi live median); the limit covers
-    # the observed peak with headroom. CPU request is just the VPA floor —
+    # the observed peak with headroom. CPU request is just a starting point —
     # VPA still right-sizes CPU above it.
     resources:
       requests:

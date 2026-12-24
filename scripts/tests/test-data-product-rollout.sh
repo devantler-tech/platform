@@ -6,7 +6,7 @@ readonly script="${root_dir}/scripts/verify-data-product-rollout.sh"
 # shellcheck source=scripts/tests/lib/fixture-workers.shlib
 source "${root_dir}/scripts/tests/lib/fixture-workers.shlib"
 scratch="$(mktemp -d)"
-fixture_pool_init "$scratch" 2
+fixture_pool_init "$scratch" 4
 # cleanup joins pending workers before deleting shared scratch and preserves the original failure.
 cleanup() {
   local result=$? workers_result=0
@@ -262,29 +262,29 @@ fi
 resource=$1 name=${2:-}
 key=''
 case "$namespace:$resource:$name" in
-  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
-  flux-system:kustomizations.kustomize.toolkit.fluxcd.io:apps-tests) key=apps-tests ;;
-  flux-system:ocirepositories.source.toolkit.fluxcd.io:flux-system) key=root ;;
-  data-product-controller:ocirepositories.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
-  data-product-controller:helmreleases.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
-  data-product-controller:dataproducts.data.devantler.tech:harbour-observations) key=product ;;
-  data-product-controller:dataproducts.data.devantler.tech:ksail-releases) key=release-product ;;
+  flux-system:kustomizations.v1.kustomize.toolkit.fluxcd.io:infrastructure) key=infrastructure ;;
+  flux-system:kustomizations.v1.kustomize.toolkit.fluxcd.io:apps-tests) key=apps-tests ;;
+  flux-system:ocirepositories.v1.source.toolkit.fluxcd.io:flux-system) key=root ;;
+  data-product-controller:ocirepositories.v1.source.toolkit.fluxcd.io:data-product-controller) key=chart ;;
+  data-product-controller:helmreleases.v2.helm.toolkit.fluxcd.io:data-product-controller) key=helm ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:harbour-observations) key=product ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:ksail-releases) key=release-product ;;
   data-product-controller:services:data-product-controller-harbour) key=service-harbour ;;
   data-product-controller:services:data-product-controller-publisher-review) key=service-publisher-review ;;
-  data-product-controller:endpointslices.discovery.k8s.io:-o) key=endpoints ;;
+  data-product-controller:endpointslices.v1.discovery.k8s.io:-o) key=endpoints ;;
   data-product-controller:deployments.apps:data-product-controller) key=deployment-controller ;;
   data-product-controller:deployments.apps:data-product-controller-harbour) key=deployment-harbour ;;
   data-product-controller:deployments.apps:data-product-controller-publisher-review) key=deployment-publisher-review ;;
   data-product-controller:deployments.apps:data-product-controller-contract-probe) key=deployment-probe ;;
   data-product-controller:serviceaccounts:data-product-controller-contract-probe) key=probe-account ;;
-  data-product-controller:roles.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-role ;;
-  data-product-controller:rolebindings.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-binding ;;
-  data-product-controller:ciliumnetworkpolicies.cilium.io:allow-data-product-controller-contract-probe) key=probe-policy ;;
-  data-product-controller:dataproducts.data.devantler.tech:--all-namespaces) key=all-products ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-registry) key=route-registry ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-harbour) key=route-harbour ;;
-  data-product-controller:httproutes.gateway.networking.k8s.io:data-product-controller-publisher-review) key=route-publisher-review ;;
-  kube-system:gateways.gateway.networking.k8s.io:platform) key=gateway ;;
+  data-product-controller:roles.v1.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-role ;;
+  data-product-controller:rolebindings.v1.rbac.authorization.k8s.io:data-product-readiness-observer) key=observer-binding ;;
+  data-product-controller:ciliumnetworkpolicies.v2.cilium.io:allow-data-product-controller-contract-probe) key=probe-policy ;;
+  data-product-controller:dataproducts.v1alpha1.data.devantler.tech:--all-namespaces) key=all-products ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-registry) key=route-registry ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-harbour) key=route-harbour ;;
+  data-product-controller:httproutes.v1.gateway.networking.k8s.io:data-product-controller-publisher-review) key=route-publisher-review ;;
+  kube-system:gateways.v1.gateway.networking.k8s.io:platform) key=gateway ;;
   data-product-controller:replicasets.apps:-o) key=replicasets ;;
   data-product-controller:pods:-o) key=pods ;;
   *) exit 93 ;;
@@ -530,7 +530,7 @@ expected_urls=11
 # run_case exercises one fixture and checks its verdict, cleanup and sanitized output.
 # run_case drains independent mutations before exercising a foreground verifier scenario.
 run_case() {
-  # Foreground cases and shared-input changes never overlap the two workers.
+  # Foreground cases and shared-input changes never overlap the workers.
   # The child deliberately reads its own exported flag; the parent stays unset.
   # shellcheck disable=SC2031
   if [[ ${FIXTURE_POOL_WORKER:-0} != 1 ]]; then fixture_pool_drain; fi

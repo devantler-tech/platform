@@ -521,8 +521,25 @@ minutes past every hour. It notices a change made in the web interface that is
 still there at a run; a start before that run reverts the change unseen. The
 kustomization copies the setup's flags and the server's image digest onto it, so
 neither can differ. Its pods reach the server's management port through the
-`private-mail-management` Service, without DNS, and nothing else; no other source
-reaches that port. To run it now, and follow it to its one line:
+`private-mail-management` Service, without DNS, and nothing else. The only other
+source admitted to that Service is the Crossplane provider for the server's
+settings, `devantler-tech-provider-stalwart` (monorepo#5328). It signs in with
+this check's read-only key and observes the settings in
+`k8s/bases/infrastructure/stalwart/settings`: each `Setting` there reports in its
+status whether the server differs from the declared value. It writes none of
+them, so the setup still sets them. This check stays the authority on drift. The
+`Setting`s cover the server's single settings objects, and each listener, route,
+limit, certificate, account and other list entry the setup declares. The
+administrator's account is not covered, because Flux does not know its private
+name. The maintainer's receiving aliases come from the list in OpenBao. The
+provider does not check for aliases on the agent's account.
+Flux fills the two private account names into the recipient rules from an
+encrypted Secret; after a name changes, run
+`scripts/write-private-mail-variables.sh` and commit the file it writes. The
+provider reads the relay's user name from the `private-mail-relay` Secret, as the
+setup does. Only the relay's password is left out, because the server hides it. A
+`Setting` does not notice an entry the setup does not declare, such as another
+listener. To run the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"
@@ -588,9 +605,14 @@ mailboxes, find and read messages, download attachments, and mark handled
 receipts. The candidate rehearsal checks that company-mailbox access and
 message deletion are refused.
 
-Use a protected fixture import to seed fictional receipts for the development
-collector. The account disables SMTP delivery and the candidate rehearsal
-reads back that policy before importing a fictional message through JMAP.
+Use `--bookkeeper-sandbox-fixture` alongside the sandbox enrollment directory
+in a protected rollout to seed the fictional receipt for the development
+collector. The initializer checks the mailbox revision when importing and
+verifies the PDF before reporting `BOOKKEEPER_SANDBOX_FIXTURE=VERIFIED`.
+It records that verification on the mail volume so a restart can find the
+same receipt, and a later deletion does not cause a second import. The sandbox
+mailbox disables SMTP delivery and the collector keeps its read and mark
+permissions. An unverified fixture leaves mail service available.
 
 The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
 for one app password while the initializer owns the recovery process. The
@@ -613,8 +635,16 @@ Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calen
 after the mail rollout is Ready. The protected workflow moves the staged record
 into OpenBao and removes the staging file after matching the stored record. Run
 the protected Stalwart calendar verification separately before enabling booking.
+Supply the digest of the approved serving Business Site release. The verifier
+checks the serving replicas against that digest before projecting the calendar
+credential and again after appointment cleanup.
 
 ## Recover portal booking enrollment
+
+The mail initializer reports `PORTAL_BOOKING_ENROLLMENT=STAGED` when it writes the
+credential projection. If it reports `UNVERIFIED`, use the fixed `stage` field to distinguish
+availability, discovery, credential, and staging failures. The output contains
+no account identifiers, credential values, or raw provider errors.
 
 The initializer uses the company mailbox’s Copenhagen working hours for
 availability verification. It configures the approved weekday and weekend

@@ -9,6 +9,7 @@ resources:
   - network-policy.yaml
   - secret-store.yaml
   - external-secret.yaml
+  - push-secret-model-proxy-ids.yaml
   - cluster-provider-config.yaml
   - oci-repository.yaml
   - flux-kustomization.yaml

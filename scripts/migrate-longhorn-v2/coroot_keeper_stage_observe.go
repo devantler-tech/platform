@@ -17,8 +17,8 @@ const observeKeeperStageOperation = "observe-coroot-keeper-stage-retirement"
 var errKeeperStageRetirement = errors.New("retained Keeper pre-copy staging ownership or detachment is unverified")
 
 type keeperStageRetirementInput struct {
-	Ordinal                 int
-	Run, Source, ArchiveUID string
+	Ordinal                        int
+	Run, Source, ArchiveCommitment string
 }
 
 func authorizeKeeperStageObservation(getenv func(string) string) (keeperStageRetirementInput, error) {
@@ -26,7 +26,7 @@ func authorizeKeeperStageObservation(getenv func(string) string) (keeperStageRet
 	fields := strings.Split(raw, ":")
 	if len(fields) != 5 || getenv("LONGHORN_V2_OPERATION") != observeKeeperStageOperation ||
 		fields[0] != observeKeeperStageOperation || !validBenchmarkOwner(fields[2], fields[3]) ||
-		!isolationUID.MatchString(fields[4]) || getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
+		!retentionDigest.MatchString(fields[4]) || getenv("LONGHORN_V2_NODE") != "" || getenv("LONGHORN_V2_DATABASE") != "" {
 		return keeperStageRetirementInput{}, errKeeperStageRetirement
 	}
 	ordinal, err := strconv.Atoi(fields[1])
@@ -43,9 +43,11 @@ func (input keeperStageRetirementInput) archiveName() string {
 func bindUnwrittenKeeperStage(archive object, input keeperStageRetirementInput) (corootKeeperCutoverRecord, error) {
 	var record corootKeeperCutoverRecord
 	raw := text(archive, "data", "record")
+	uid := text(archive, "metadata", "uid")
 	emptyAsset := benchmarkResource{}
 	if !recoveredNativeObject(archive, "v1", "ConfigMap", "longhorn-system") ||
-		text(archive, "metadata", "name") != input.archiveName() || text(archive, "metadata", "uid") != input.ArchiveUID ||
+		text(archive, "metadata", "name") != input.archiveName() || !isolationUID.MatchString(uid) ||
+		historicalCommitment(observeKeeperStageOperation, uid) != input.ArchiveCommitment ||
 		value(archive, "metadata", "ownerReferences") != nil || value(archive, "immutable") != true ||
 		!isolationUID.MatchString(text(archive, "data", "originalJournalUID")) || len(raw) > 256<<10 ||
 		strictjson.Validate([]byte(raw), nil) != nil ||
@@ -66,7 +68,7 @@ func bindUnwrittenKeeperStage(archive object, input keeperStageRetirementInput) 
 		!isolationUID.MatchString(target.Volume.UID) {
 		return corootKeeperCutoverRecord{}, errKeeperStageRetirement
 	}
-	ids := []string{input.ArchiveUID, claim.UID, pod.UID, target.PV.UID, target.Volume.UID}
+	ids := []string{uid, claim.UID, pod.UID, target.PV.UID, target.Volume.UID}
 	slices.Sort(ids)
 	if len(slices.Compact(ids)) != 5 || !matchesUnwrittenKeeperStage(record) {
 		return corootKeeperCutoverRecord{}, errKeeperStageRetirement

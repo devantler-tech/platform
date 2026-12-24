@@ -57,13 +57,13 @@ fail() {
 
 require_text() {
   local haystack="$1" needle="$2" what="$3"
-  printf '%s' "${haystack}" | grep -qF -- "${needle}" ||
+  grep -qF -- "${needle}" <<<"${haystack}" ||
     fail "${what}: expected output to contain '${needle}'. Got: ${haystack}"
 }
 
 refute_text() {
   local haystack="$1" needle="$2" what="$3"
-  printf '%s' "${haystack}" | grep -qF -- "${needle}" &&
+  grep -qF -- "${needle}" <<<"${haystack}" &&
     fail "${what}: expected output NOT to contain '${needle}'. Got: ${haystack}"
   return 0
 }

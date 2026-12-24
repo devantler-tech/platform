@@ -43,40 +43,8 @@ run_guard() { # <root>
   fi
 }
 
-assert_rc() { # <label> <expected-rc> <actual-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$3" ]; then
-    printf '  ok   %s (exit %s)\n' "$1" "$3"
-  else
-    printf '  FAIL %s: expected exit %s, got %s\n' "$1" "$2" "$3"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, NOT a pipe: `grep -q` exits on the first match, and the SIGPIPE
-  # that gives the upstream `printf` becomes the pipeline status under `pipefail`.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  ok   %s\n' "$1"
-  else
-    printf '  FAIL %s: output did not contain %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-assert_not_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  FAIL %s: output unexpectedly contained %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  else
-    printf '  ok   %s\n' "$1"
-  fi
-}
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$repo_root/scripts/tests/lib/guard-assertions.shlib" || exit 1
 
 # new_tree <name> -> echoes a root with the exception list present but EMPTY of
 # crossplane entries; callers add providers and the matching exception lines.
@@ -115,7 +83,7 @@ t="$(new_tree clean)"
 add_provider "$t" upbound-provider-family-aws xpkg.upbound.io/upbound/provider-family-aws:v2.6.1
 add_exception "$t" upbound-provider-family-aws
 run_guard "$t"
-assert_rc 'canonical name with its exception passes' 0 "$GUARD_RC"
+assert_rc 'canonical name with its exception passes' 0
 assert_contains 'reports the number checked' '1 Crossplane Provider(s) checked'
 
 # --- 2. the platform#3454 drift: a shortened alias, exceptions consistent ------
@@ -125,7 +93,7 @@ t="$(new_tree alias)"
 add_provider "$t" provider-family-aws xpkg.upbound.io/upbound/provider-family-aws:v2.6.1
 add_exception "$t" provider-family-aws
 run_guard "$t"
-assert_rc 'a shortened alias is refused' 1 "$GUARD_RC"
+assert_rc 'a shortened alias is refused' 1
 assert_contains 'names the derived name it expected' 'upbound-provider-family-aws'
 assert_contains 'explains the lock-poisoning consequence' 'poisoning the lock dependency graph'
 
@@ -133,7 +101,7 @@ assert_contains 'explains the lock-poisoning consequence' 'poisoning the lock de
 t="$(new_tree orphan-secret-reader)"
 add_provider "$t" upbound-provider-orphan-a xpkg.upbound.io/upbound/provider-orphan-a:v1.0.0
 run_guard "$t"
-assert_rc 'a missing secret-reader entry is refused' 1 "$GUARD_RC"
+assert_rc 'a missing secret-reader entry is refused' 1
 assert_contains 'names the secret-reader list' 'secret-reader-rbac.yaml'
 
 # --- 4. the Flux Provider kind is not a Crossplane Provider --------------------
@@ -150,13 +118,13 @@ spec:
   type: slack
 YAML
 run_guard "$t"
-assert_rc 'a Flux alert Provider does not make the tree fail' 0 "$GUARD_RC"
+assert_rc 'a Flux alert Provider does not make the tree fail' 0
 assert_contains 'and is not counted as a Crossplane provider' '1 Crossplane Provider(s) checked'
 
 # --- 5. anti-vacuity: no Crossplane Provider at all ----------------------------
 t="$(new_tree empty)"
 run_guard "$t"
-assert_rc 'a tree with no Crossplane Provider is exit 2, never a clean pass' 2 "$GUARD_RC"
+assert_rc 'a tree with no Crossplane Provider is exit 2, never a clean pass' 2
 assert_contains 'says it refused to pass vacuously' 'refusing to pass vacuously'
 
 # --- 6. fail closed on an unreadable exception list ----------------------------
@@ -165,25 +133,25 @@ add_provider "$t" upbound-provider-family-aws xpkg.upbound.io/upbound/provider-f
 add_exception "$t" upbound-provider-family-aws
 rm -f "$t/bases/infrastructure/cluster-security-exceptions/secret-reader-rbac.yaml"
 run_guard "$t"
-assert_rc 'a missing exception list is exit 2, not a drift verdict' 2 "$GUARD_RC"
+assert_rc 'a missing exception list is exit 2, not a drift verdict' 2
 
 # --- 7. fail closed on a root that does not exist ------------------------------
 run_guard "$scratch/does-not-exist"
-assert_rc 'a missing root is exit 2' 2 "$GUARD_RC"
+assert_rc 'a missing root is exit 2' 2
 
 # --- 8. an empty exception list is not silently "no entries to check" ----------
 t="$(new_tree empty-exception)"
 add_provider "$t" upbound-provider-family-aws xpkg.upbound.io/upbound/provider-family-aws:v2.6.1
 : >"$t/bases/infrastructure/cluster-security-exceptions/secret-reader-rbac.yaml"
 run_guard "$t"
-assert_rc 'an empty exception list is exit 2' 2 "$GUARD_RC"
+assert_rc 'an empty exception list is exit 2' 2
 
 # --- 9. a dispositioned non-canonical name passes, but says so -----------------
 t="$(new_tree dispositioned)"
 add_provider "$t" provider-upjet-github ghcr.io/crossplane-contrib/provider-upjet-github:v0.19.1
 add_exception "$t" provider-upjet-github
 run_guard "$t"
-assert_rc 'a reviewed non-canonical name passes' 0 "$GUARD_RC"
+assert_rc 'a reviewed non-canonical name passes' 0
 assert_contains 'but is reported rather than hidden' 'is not canonically named'
 
 # --- 10. the failure names the file the provider is IN --------------------------
@@ -197,7 +165,7 @@ add_exception "$t" provider-family-aws
 add_provider "$t" upbound-provider-zzz-later xpkg.upbound.io/upbound/provider-zzz-later:v1.0.0
 add_exception "$t" upbound-provider-zzz-later
 run_guard "$t"
-assert_rc 'still refuses the aliased provider alongside a correct one' 1 "$GUARD_RC"
+assert_rc 'still refuses the aliased provider alongside a correct one' 1
 assert_contains 'blames the file the aliased provider is in' 'crossplane/provider-family-aws.yaml'
 assert_not_contains 'does not blame the innocent later file' 'crossplane/upbound-provider-zzz-later.yaml ('
 
@@ -213,7 +181,7 @@ add_exception "$t" upbound-provider-family-aws
 run_guard "$t"
 # Negative control FIRST: without the unreadable document this very tree passes, so
 # the assertion below can only be satisfied by the document the case is about.
-assert_rc 'control: the same tree without the unreadable document passes' 0 "$GUARD_RC"
+assert_rc 'control: the same tree without the unreadable document passes' 0
 cat >"$t/providers/hetzner/infrastructure/crossplane/flow-style.yaml" <<'YAML'
 apiVersion: pkg.crossplane.io/v1
 kind: Provider
@@ -221,7 +189,7 @@ metadata: {}
 spec: { package: xpkg.upbound.io/upbound/provider-family-aws:v2.6.1 }
 YAML
 run_guard "$t"
-assert_rc 'an unreadable Provider is exit 2, not a silent skip' 2 "$GUARD_RC"
+assert_rc 'an unreadable Provider is exit 2, not a silent skip' 2
 assert_contains 'blames the file it could not read' 'flow-style.yaml'
 assert_contains 'names the field it could not read' 'metadata.name'
 
@@ -256,7 +224,7 @@ for shape in flow whole-flow alias merge; do
       ;;
   esac
   run_guard "$t"
-  assert_rc "$shape canonical Provider is checked" 0 "$GUARD_RC"
+  assert_rc "$shape canonical Provider is checked" 0
   assert_contains "$shape canonical Provider has a nonzero checked count" 'Crossplane Provider(s) checked'
 done
 
@@ -269,7 +237,7 @@ metadata: { name: shortened }
 spec: { package: xpkg.upbound.io/upbound/provider-family-aws:v2.6.1 }
 YAML
 run_guard "$t"
-assert_rc 'a readable flow alias is drift rather than unreadable' 1 "$GUARD_RC"
+assert_rc 'a readable flow alias is drift rather than unreadable' 1
 assert_contains 'flow drift names the derived name' 'upbound-provider-family-aws'
 
 for field in name package; do
@@ -284,7 +252,7 @@ for field in name package; do
     expected_field=spec.package
   fi
   run_guard "$t"
-  assert_rc "a nonstring $field is unreadable" 2 "$GUARD_RC"
+  assert_rc "a nonstring $field is unreadable" 2
   assert_contains "the nonstring $field refusal identifies the field" "$expected_field"
 done
 
@@ -293,7 +261,7 @@ add_provider "$t" upbound-provider-family-aws xpkg.upbound.io/upbound/provider-f
 add_exception "$t" upbound-provider-family-aws
 printf '%s\n' 'apiVersion: pkg.crossplane.io/v1' 'kind: Provider' 'metadata: {' >"$t/providers/broken.yaml"
 run_guard "$t"
-assert_rc 'a malformed Provider is unreadable beside a valid one' 2 "$GUARD_RC"
+assert_rc 'a malformed Provider is unreadable beside a valid one' 2
 assert_contains 'the malformed input identifies its file' 'broken.yaml'
 
 t="$(new_tree unsupported-yq)"
@@ -311,7 +279,7 @@ if GUARD_OUT="$(PATH="$scratch/old-yq-bin:$PATH" "$guard" "$t" 2>&1)"; then
 else
   GUARD_RC=$?
 fi
-assert_rc 'an incompatible YAML parser is unreadable' 2 "$GUARD_RC"
+assert_rc 'an incompatible YAML parser is unreadable' 2
 assert_contains 'tool incompatibility identifies the required parser capability' 'yq with --yaml-fix-merge-anchor-to-spec support is required'
 assert_not_contains 'tool incompatibility is not reported as malformed input' 'cannot parse YAML input'
 

@@ -8,9 +8,32 @@ import (
 	"testing"
 )
 
+func TestKeeperStageConfirmationUsesArchiveCommitmentOnly(t *testing.T) {
+	const uid = "b5e7cc19-14cb-41aa-8d49-980285af0bed"
+	env := map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_REPOSITORY": "devantler-tech/platform", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_WORKFLOW_REF": "devantler-tech/platform/.github/workflows/prepare-longhorn-v2-node.yaml@refs/heads/main",
+		"GITHUB_SHA":          strings.Repeat("b", 40), "GITHUB_RUN_ID": "432", "LONGHORN_V2_OPERATION": observeKeeperStageOperation,
+	}
+	prefix := observeKeeperStageOperation + ":1:431:" + strings.Repeat("a", 40) + ":"
+	getenv := func(key string) string { return env[key] }
+
+	env["LONGHORN_V2_CONFIRM"] = prefix + uid
+	if _, err := authorizeKeeperStageObservation(getenv); err == nil {
+		t.Error("accepted a raw archive UID in the workflow input")
+	}
+	env["LONGHORN_V2_CONFIRM"] = prefix + historicalCommitment(observeKeeperStageOperation, uid)
+	if _, err := authorizeKeeperStageObservation(getenv); err != nil {
+		t.Errorf("refused the archive UID commitment: %v", err)
+	}
+}
+
 func TestKeeperStageObservationRequiresTheOriginalPrecopyReceipt(t *testing.T) {
+	const archiveUID = "b5e7cc19-14cb-41aa-8d49-980285af0bed"
 	input := keeperStageRetirementInput{
-		Ordinal: 1, Run: "431", Source: strings.Repeat("a", 40), ArchiveUID: "b5e7cc19-14cb-41aa-8d49-980285af0bed",
+		Ordinal: 1, Run: "431", Source: strings.Repeat("a", 40),
+		ArchiveCommitment: historicalCommitment(observeKeeperStageOperation, archiveUID),
 	}
 	stage := benchmarkResource{corootKeeperStagingPrefix + input.Run, corootKeeperNamespace, "dee1be27-27da-4dae-ad83-ae7e6ed69510"}
 	record := corootKeeperCutoverRecord{
@@ -70,7 +93,7 @@ func TestKeeperStageObservationRequiresTheOriginalPrecopyReceipt(t *testing.T) {
 			observed := record
 			archive := object{
 				"apiVersion": "v1", "kind": "ConfigMap", "immutable": true,
-				"metadata": object{"name": input.archiveName(), "namespace": "longhorn-system", "uid": input.ArchiveUID, "resourceVersion": "14"},
+				"metadata": object{"name": input.archiveName(), "namespace": "longhorn-system", "uid": archiveUID, "resourceVersion": "14"},
 				"data":     object{"originalJournalUID": "7ef7ab60-72ac-46cd-8e15-32a879dd70a8"},
 			}
 			if trial.change != nil {

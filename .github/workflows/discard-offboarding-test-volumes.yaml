@@ -1,0 +1,28 @@
+---
+name: Discard the Offboarding Trial Volumes
+
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: discard-offboarding-test-volumes"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  discard:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: discard-offboarding-test-volumes
+      confirm: ${{ inputs.confirm }}
+      program: scripts/discard-offboarding-test-volumes
+      args: apply
+      timeout-minutes: 10

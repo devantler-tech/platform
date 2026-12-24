@@ -166,7 +166,7 @@ unscanned_count=0
 
 while IFS=' ' read -r ns file; do
   [ -n "$ns" ] || continue
-  printf '%s\n' "$excluded" | grep -qxF -- "$ns" || continue
+  grep -qxF -- "$ns" <<<"$excluded" || continue
   unscanned_count=$((unscanned_count + 1))
   if declares_caveat "$ns" "$file"; then
     printf 'guard-baseline-context-optin-scan-scope: %s is opted in and unscanned, and declares it\n' "$ns"

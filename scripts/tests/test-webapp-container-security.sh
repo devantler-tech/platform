@@ -18,7 +18,7 @@ expected="$(sed -n 's/^release=v//p' "$scratch/version")"
 # would conceal a changed projection or security expression from this policy.
 # The compiler job judges the Tenant API against its base revision; this policy
 # check needs only the compiled output, so it compares the commit with itself.
-KRO_API_BASE="${KRO_API_BASE:-HEAD}" PLATFORM_COMPILED_WEBAPP_DIR="$scratch/compiled" bash "$root/scripts/tests/test-webapp-compiler.sh" >"$scratch/compiler.log" 2>&1 || {
+KRO_API_BASE="${KRO_API_BASE:-HEAD}" PLATFORM_COMPILED_WEBAPP_DIR="$scratch/compiled" bash "$root/scripts/tests/test-webapp-compiler.sh" --compiled-webapp-only >"$scratch/compiler.log" 2>&1 || {
   cat "$scratch/compiler.log" >&2
   exit 1
 }

@@ -192,7 +192,7 @@ func TestHistoricalRootRestoreReplacesArchivedExecutionAndStorage(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	patch := rustFSReplayFixturePatch(t, rule)
+	patch := filesystemReplayFixturePatch(t, rule)
 	result, err := patch.Apply(encoded)
 	if err != nil {
 		t.Fatal(err)

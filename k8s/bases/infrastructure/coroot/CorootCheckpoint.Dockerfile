@@ -5,7 +5,7 @@ RUN npm ci
 COPY front/ ./
 RUN npm run build-prod
 
-FROM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
+FROM docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS builder
 RUN apt-get update && apt-get install --yes --no-install-recommends liblz4-dev=1.9.4-1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -16,7 +16,7 @@ RUN go test ./...
 ARG VERSION=unknown
 RUN go build -mod=readonly -ldflags "-X main.version=$VERSION" -o /out/coroot .
 
-FROM ghcr.io/coroot/coroot:1.30.2@sha256:55a93f6467792ae96302a2ef635ea9b4bfd798019bbbb97720d233a866132383
+FROM ghcr.io/coroot/coroot:1.30.4@sha256:7cf605c73046049aac1562fb8b00732b707d91e050122e318b6a334cd093b440
 COPY --from=builder --chmod=0755 /out/coroot /usr/bin/coroot
 # Restate the upstream image's own non-root identity; its config User is 65534:65534.
 USER 65534:65534

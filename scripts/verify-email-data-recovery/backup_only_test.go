@@ -64,7 +64,7 @@ func TestMailboxBackupOnlyUsesLiveVolumeWithoutMailboxCredential(t *testing.T) {
 			}
 			api := &mailboxBackupAPI{sourceAPI: sourceAPI{objects: map[string]object{
 				"Pod": pod, "PersistentVolumeClaim": claim, "PersistentVolume": pv,
-				"Deployment":                       object{"metadata": object{"name": "velero"}, "spec": object{"template": object{"spec": object{"containers": []any{object{"name": "velero", "image": "velero/velero:v1.18.4"}}}}}},
+				"Deployment":                       object{"metadata": object{"name": "velero"}, "spec": object{"template": object{"spec": object{"containers": []any{object{"name": "velero", "image": "velero/velero:v1.18.5"}}}}}},
 				"backupstoragelocations.velero.io": object{"metadata": object{"name": "default"}, "status": object{"phase": "Available"}},
 				"backuprepositories.velero.io": object{"metadata": object{"name": "private-mail-default-kopia"}, "spec": object{
 					"volumeNamespace": "private-mail", "backupStorageLocation": "default", "repositoryType": "kopia",

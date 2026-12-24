@@ -8,20 +8,16 @@ import (
 	"testing"
 )
 
-// This is a composed synthetic API fixture, not captured deployment evidence.
+// Read each case from a copy of the same completed synthetic creation fixture.
 func recoveredStorageObservationFixture(t *testing.T, base recoveredStorageFixture, scenario string) (*cnpgProofRun, map[string]int) {
 	t.Helper()
 	f := base.copyBindingObjects(t)
-	p := *base.p
-	// Each scenario owns its journal record and mutable API objects.
-	raw, err := encodeCNPGProofRecord(base.p.record)
+	p := *f.p
+	_, record, err := readCNPGProof(t.Context(), p.c, p.record.Target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.record = cnpgProofRecord{}
-	if err := json.Unmarshal([]byte(raw), &p.record); err != nil {
-		t.Fatal(err)
-	}
+	p.record = record
 	ns := p.record.Resources["Namespace"].Name
 	namespace := object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": ns, "uid": p.record.Resources["Namespace"].UID, "resourceVersion": "10", "labels": object{"pod-security.kubernetes.io/enforce": "restricted", "storage.platform.devantler.tech/recovery-run": p.record.Run, "app.kubernetes.io/managed-by": "github-actions"}}}
 	objects := map[string][]object{

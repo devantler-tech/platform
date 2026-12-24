@@ -1,0 +1,29 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: OAuthClient
+  name: oauth-client-company-mail-admin
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      clientId: company-mail-admin
+    object: OAuthClient
+    value:
+      description: Company Email administration
+      expiresAt: null
+      grantTypes:
+        authorizationCode: true
+      postLogoutRedirectUris: {}
+      redirectUris:
+        https://stalwart.${domain}/account/oauth/callback: true
+        https://stalwart.${domain}/admin/oauth/callback: true
+      scopes:
+        full: true
+      secret: null
+  managementPolicies:
+    - Observe

@@ -9,6 +9,8 @@ data:
     entryPoints:
       web:
         address: ":8080"
+      mail:
+        address: ":8081"
     providers:
       file:
         filename: /etc/traefik/dynamic.yaml
@@ -103,7 +105,7 @@ data:
         # the real scheme.
         bulwark:
           rule: "Host(`mail.${domain}`)"
-          entryPoints: ["web"]
+          entryPoints: ["web", "mail"]
           middlewares: ["forwarded-proto-https"]
           service: bulwark
         # The mail server's own pages: sign-in, device sign-in, account and
@@ -117,7 +119,7 @@ data:
         # inert on local/CI.
         stalwart:
           rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?|ui-[0-9a-f]+[.](css|js)|auth/logout)?$`)"
-          entryPoints: ["web"]
+          entryPoints: ["web", "mail"]
           service: private-mail
       middlewares:
         longhorn-read-only-headers:

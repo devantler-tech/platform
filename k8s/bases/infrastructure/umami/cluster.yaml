@@ -167,6 +167,15 @@ spec:
         connectionLimit: 2
         passwordSecret:
           name: umami-db-retention
+      # Website-usage login (cron-job-usage-report.yaml, platform#8380). It may read
+      # five columns of `website_event`, which the CronJob's init container grants. It
+      # converges on first rollout the way `umami_retention` does.
+      - name: umami_usage_report
+        ensure: present
+        login: true
+        connectionLimit: 2
+        passwordSecret:
+          name: umami-db-usage-report
   resources:
     requests:
       cpu: 50m
@@ -189,3 +198,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: umami-db
+        # A protected rebuild assigns a new archive before recovering data.
+        # The original archive remains a recovery source for later rebuilds.
+        serverName: ${umami_backup_server:=umami-db}
