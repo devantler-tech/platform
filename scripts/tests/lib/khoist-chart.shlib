@@ -7,7 +7,7 @@
 # version. The tests render this reviewed one, which Renovate raises in its own
 # pull request: a new release never fails an unrelated change here.
 # Needs helm-pull.shlib. KHOIST_CHART can name a local chart archive instead.
-readonly khoist_chart_version='11.3.0'
+readonly khoist_chart_version='11.5.0'
 
 # khoist_pull_chart <directory>: prints the path of the chart archive.
 khoist_pull_chart() {
