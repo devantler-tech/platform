@@ -424,6 +424,70 @@ bootstrap shutdown. Retirement uses the verified promotion ticket and fails
 the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
 confirm that the store is released before resuming the serving workload.
 
+Deploy a signed bootstrap image with both credential rotation modes before
+starting the first rotation. Staging checks both modes on the serving image
+before pausing mail, using a local container without mounted data or network
+access. Retirement checks its own mode on the image serving mail at that
+time.
+
+The protected launcher uses `scripts/fence-agent-mail-rotation.sh` with the
+recorded run, source revision, workload and storage UIDs, and suspended Job UID.
+Install the admission policy and binding produced by `render` before `pause`.
+The fence checks rejection of an unrelated Pod and admission of the exact
+Job-owned Pod on every serving API instance. Wait for `detached` before
+starting the worker. After removing the Job, wait for `released` while the
+admission fence is still in place. Remove the run-owned policy, binding, and
+input Secret, then call `resume` and check `ready`. The StatefulSet annotation
+preserves the approved owner and workload spec digest if an API response is
+interrupted.
+
+Dispatch **Maintain Agent Mail Credential** from main with `stage` and
+`stage-agent-mail`. The approval contains the account ID, predecessor ID,
+rotation ID, approved recipient fingerprint and current OpenBao version. The
+run takes custody of the staged replacement in OpenBao and resumes serving mail.
+Before Stalwart issues the replacement, the worker records the exact pre-issue
+inventory on the encrypted store. It seals the one-time receipt to the approved
+post-quantum recovery recipient before returning it to the protected runner. The
+existing production SOPS identity opens that receipt in runner memory. The
+approved host recipient fingerprint stays bound to the later host handoff.
+
+An interrupted transfer can resume with the same stage approval once mail is
+serving. An existing OpenBao record is read back. If no pending record has ever
+existed and the approved current version still matches, the worker retries
+from the sealed receipt on the store. A lost native creation response can be
+retried only if the inventory proves the exact orphan and all pre-existing
+credentials. Retirement removes the sealed receipt after the promoted OpenBao
+and native credentials are verified.
+
+Pipe the successful signed host install into
+`scripts/prepare-agent-mail-promotion.sh <local-approval.json>` with Bash
+`pipefail` enabled. The helper reads the production post-quantum recipient
+from the signed main revision and emits only the protected dispatch JSON.
+Use that output with `gh workflow run maintain-agent-mail-credential.yaml
+--repo devantler-tech/platform --ref main --json` after the install and
+preparation pipeline has succeeded. The predecessor fingerprint stays in the
+local approval file. The protected runner uses the existing production SOPS
+identity and verifies the original signed publisher and the host's receipt
+before updating the OpenBao generation.
+
+After promotion passes, dispatch `retire` with `retire-agent-mail` and the
+same promotion approval. Retirement verifies the current generation and its
+signed host receipt before it pauses mail. The dispatch approval carries only
+identifiers, version numbers and fingerprints.
+
+The protected operation records its run, source revision, rotation and resource
+identities in an immutable ConfigMap before pausing mail. If the run ends while
+its fence remains, dispatch **Maintain Agent Mail Credential** with `recover`
+and confirmation `recover-agent-mail`. Supply the original `phase`, `run`,
+`source` and `rotation` in the approval JSON. The operation confirms the
+original dispatch is terminal, removes only the resources it owns, and checks
+that the same volume serves mail again before removing the recovery record.
+
+Do not re-run a failed run: a re-run stops at its first check and restores nothing.
+Dispatch `recover` instead, also after a cancelled or timed-out run. It works when
+`main` has moved on since the interrupted run. It tries three times. If it still
+refuses, dispatch it again: every step can be repeated.
+
 ## Drift check
 
 `private-mail-bootstrap check --api-key --url http://<host>:8080` reads the serving

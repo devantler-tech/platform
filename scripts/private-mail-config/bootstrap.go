@@ -26,6 +26,7 @@ const bootstrapRecoveryPort = "18080"
 
 type bootstrapRuntime struct {
 	agentRotationStagingDir            string
+	agentRotationRecoverable           bool
 	agentRotationStaged                *bool
 	agentRotationRetirementDir         string
 	agentRotationRetired               *bool
@@ -49,6 +50,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	f := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	agentRotation := f.String("agent-rotation-staging-dir", "", "memory-backed staging directory for an agent app-password replacement")
+	agentRotationRecoverable := f.Bool("agent-rotation-recoverable", false, "seal the staged agent replacement to its approved recovery recipient")
 	agentRetirement := f.String("agent-rotation-retirement-dir", "", "private memory-backed directory containing the promoted agent retirement ticket")
 	var agentRotationStaged bool
 	var agentRotationRetired bool
@@ -70,7 +72,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
 	}
-	if (*agentRotation != "" && !filepath.IsAbs(*agentRotation)) ||
+	if (*agentRotation != "" && !filepath.IsAbs(*agentRotation)) || (*agentRotationRecoverable && *agentRotation == "") ||
 		(*agentRetirement != "" && (!filepath.IsAbs(*agentRetirement) || *agentRotation != "")) {
 		_, _ = fmt.Fprintln(log, "Email bootstrap refused invalid arguments.")
 		return 2
@@ -91,7 +93,7 @@ func bootstrapCommand(args []string, log io.Writer) int {
 	var driftWriterStaged bool
 	driftWriterUntil := os.Getenv(maildrift.WriterUntilEnv)
 	runtime := bootstrapRuntime{
-		agentRotationStagingDir: *agentRotation, agentRotationStaged: &agentRotationStaged,
+		agentRotationStagingDir: *agentRotation, agentRotationRecoverable: *agentRotationRecoverable, agentRotationStaged: &agentRotationStaged,
 		agentRotationRetirementDir: *agentRetirement, agentRotationRetired: &agentRotationRetired,
 		server: "/usr/local/bin/stalwart", cli: "/usr/local/bin/stalwart-cli", url: "http://127.0.0.1:" + bootstrapRecoveryPort,
 		dataDir: "/var/lib/stalwart", serverArgs: []string{"--config", "/etc/stalwart/config.json"},
@@ -367,8 +369,14 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		accounts, _, err := managedAccountIDs(inventory, v)
 		if err == nil {
 			stageCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			*runtime.agentRotationStaged = m.stageAgentRotation(stageCtx, inputDir, runtime.agentRotationStagingDir,
-				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+			address, account := v.Agent+"@"+v.Domain, accounts[v.Agent]
+			if runtime.agentRotationRecoverable {
+				*runtime.agentRotationStaged = m.stageRecoverableAgentRotation(stageCtx, inputDir, runtime.agentRotationStagingDir,
+					runtime.dataDir, address, account) == nil
+			} else {
+				*runtime.agentRotationStaged = m.stageAgentRotation(stageCtx, inputDir, runtime.agentRotationStagingDir,
+					address, account) == nil
+			}
 			cancel()
 		}
 	}
@@ -377,7 +385,7 @@ func bootstrap(ctx context.Context, inputDir string, runtime bootstrapRuntime) (
 		if err == nil {
 			retireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			*runtime.agentRotationRetired = m.retireAgentRotation(retireCtx, runtime.agentRotationRetirementDir,
-				v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
+				runtime.dataDir, v.Agent+"@"+v.Domain, accounts[v.Agent]) == nil
 			cancel()
 		}
 	}
