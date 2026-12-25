@@ -4,14 +4,21 @@
 # curl. A refused or lost download is tried again for about 50 seconds, so a
 # short outage does not fail a required check (#8513). A download that still
 # fails, or a file with another digest, stops the test and names the address. A
-# wrong digest is never downloaded again.
+# wrong digest is never downloaded again. A transfer that stands still for 30
+# seconds counts as lost. One download ends within about four minutes.
 # Usage: pinned_download URL SHA256 OUTPUT [CURL_ARGUMENT...]
 pinned_download() {
-  local url="${1:?address required}" expected="${2:?digest required}" output="${3:?output required}"
-  local actual status=0
+  local url="${1:-}" expected="${2:-}" output="${3:-}" actual status=0
+  # `${2:?}` would end macOS's bash 3.2 with status 0 when the test has an EXIT trap.
+  if [ -z "${url}" ] || [ -z "${expected}" ] || [ -z "${output}" ]; then
+    printf 'FAIL: pinned_download needs an address, a digest and an output, not "%s" "%s" "%s"\n' \
+      "${url}" "${expected}" "${output}" >&2
+    return 2
+  fi
   shift 3
   curl --disable --fail --silent --show-error --location --tlsv1.2 \
-    --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 \
+    --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
+    --speed-limit 1024 --speed-time 30 \
     --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
     "$@" --output "${output}" "${url}" || status=$?
   if [ "${status}" -ne 0 ]; then

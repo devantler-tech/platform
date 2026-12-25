@@ -49,7 +49,7 @@ download 0 "${actual_digest}"
 [ $(($(value --retry) * $(value --retry-delay))) -ge 45 ] || fail 'retries must last at least 45 seconds'
 [ "$(value --retry-max-time)" -le 300 ] || fail 'retries must stop within 300 seconds'
 [ "$(value --max-filesize)" -eq 1000 ] || fail 'further arguments must reach curl'
-for option in --fail --location --retry-all-errors --max-time --connect-timeout; do
+for option in --fail --location --retry-all-errors --max-time --connect-timeout --speed-time; do
   grep -qxF -- "${option}" "${scratch}/arguments" || fail "curl must get ${option}"
 done
 [ "$(value --proto)$(value --proto-redir)" = '=https=https' ] || fail 'only HTTPS is allowed'
@@ -64,6 +64,13 @@ download 0 "${other_digest}"
 grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a wrong digest must name its address'
 [ ! -e "${scratch}/tool" ] || fail 'a file with another digest must not stay'
 
+# A missing digest must fail before anything is downloaded, also in bash 3.2 with a trap.
+status=0
+bash -c 'set -Eeuo pipefail; trap true EXIT; source "$1"; pinned_download "$2" "" "$3"; echo reached' _ \
+  "${library}" "${address}" "${scratch}/tool" >"${scratch}/stdout" 2>/dev/null || status=$?
+[ "${status}" -eq 2 ] || fail 'a missing digest must fail'
+[ ! -s "${scratch}/stdout" ] || fail 'a test must not continue without a digest'
+
 # A caller's own `set -e` must stop on a lost download.
 if bash -c 'set -euo pipefail; source "$1"; curl() { return 22; }; pinned_download "$2" x "$3"; echo reached' _ \
   "${library}" "${address}" "${scratch}/tool" >"${scratch}/stdout" 2>/dev/null; then
@@ -71,13 +78,48 @@ if bash -c 'set -euo pipefail; source "$1"; curl() { return 22; }; pinned_downlo
 fi
 [ ! -s "${scratch}/stdout" ] || fail 'a test must not continue without its file'
 
-# Every test downloads from the internet through the helper. A command can span
-# lines. The two excluded tests only quote a download that another check must refuse.
-unguarded="$(
-  for test in "${root_dir}"/scripts/tests/test-*.sh; do
-    sed -e ':join' -e '/\\$/{N;s/\\\n//;b join' -e '}' "${test}" |
-      grep -E "^[^#]*(^|[[:space:]])(curl|wget)[[:space:]].*(--proto '?=https|https://)" | sed "s|^|${test##*/}: |" || true
-  done | grep -vE '^test-(github-broker-independence|setup-talosctl)\.sh: ' || true
-)"
+# Print the commands in the shell files under $1 that download from the internet
+# without the helper: curl or wget with an https address, an HTTPS-only rule, or
+# permission to follow redirects. Commands can span lines. Calls to a
+# test's own local server have none of these.
+direct_downloads() {
+  find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
+    ! -name test-pinned-download-lib.sh | sort | while IFS= read -r file; do
+    awk -v file="${file#"$1"/}" '
+      { line = line $0 }
+      /\\$/ { sub(/\\$/, " ", line); next }
+      { if (line !~ /^[[:space:]]*#/) print file ": " line; line = "" }
+    ' "${file}"
+  done | grep -E ':(.*[^[:alnum:]_./-])?(curl|wget)[[:space:]]' |
+    grep -E 'https://|--proto(-redir)?[ =]["'"'"']?=https|--location|[[:space:]]-[[:alpha:]]*L' || true
+}
+
+# The scan must find each way to write a download, and leave local calls alone.
+mkdir -p "${scratch}/planted/lib" "${scratch}/local"
+planted=0
+while IFS= read -r command; do
+  planted=$((planted + 1))
+  printf '%s\n' "${command}" >"${scratch}/planted/lib/${planted}.sh"
+  [ -n "$(direct_downloads "${scratch}/planted")" ] || fail "the scan misses: ${command}"
+  rm "${scratch}/planted/lib/${planted}.sh"
+done <<'PLANTED'
+curl --fail "https://x.invalid/a" -o a
+curl -fsSL "$url" -o a
+curl --proto "=https" "$url" -o a
+curl --proto '=https' "$url" -o a
+x="$(curl -fs https://x.invalid/a)"
+echo ${#a}; curl -fs https://x.invalid/a
+if ! wget -q https://x.invalid/a; then
+PLANTED
+[ "${planted}" -eq 7 ] || fail 'the planted downloads were not read'
+printf 'curl --fail %s\n  "https://x.invalid/a" -o a\n' "\\" >"${scratch}/planted/lines.sh"
+[ -n "$(direct_downloads "${scratch}/planted")" ] || fail 'the scan misses a command that spans lines'
+printf '%s\n' '# curl https://x.invalid/a' 'curl -sS --max-time 5 "http://127.0.0.1:8080/a"' \
+  'curl --proto "=http" http://127.0.0.1:8080/jmap' >"${scratch}/local/a.sh"
+[ -z "$(direct_downloads "${scratch}/local")" ] || fail 'the scan must leave local calls alone'
+
+# The excluded tests only quote a download that another check must refuse.
+unguarded="$(direct_downloads "${root_dir}/scripts/tests" |
+  grep -vE '^test-(github-broker-independence|setup-talosctl)\.sh: ' || true)"
 [ -z "${unguarded}" ] || fail "download files with pinned_download: ${unguarded}"
 printf 'PASS: downloads are retried for 50 seconds, and a lost one fails its test by address\n'
