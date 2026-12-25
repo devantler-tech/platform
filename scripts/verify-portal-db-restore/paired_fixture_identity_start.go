@@ -135,9 +135,11 @@ func (k client) checkFixtureIdentity(identity pairedFixtureIdentityStart) error 
 	}
 	namespace := pairedRestoreNamespace + binding.Run
 	live, err := k.get(namespace, "deployments.apps", pairedIdentityServiceName)
-	if err != nil || !pairedFixtureDeploymentMatches(live, items[3], binding, identity.Deployment) ||
-		!fixtureDeploymentAvailable(live, identity.Deployment) {
+	if err != nil || !pairedFixtureDeploymentMatches(live, items[3], binding, identity.Deployment) {
 		return refuseObject("identity-deployment", err)
+	}
+	if !fixtureDeploymentAvailable(live, identity.Deployment) {
+		return refusal{"identity-not-available"}
 	}
 	spec, _ := value(live, "spec", "template", "spec").(object)
 	podUID, err := k.verifyHeldFixturePod(binding, pairedIdentityWorkload, identity.Deployment, spec)
