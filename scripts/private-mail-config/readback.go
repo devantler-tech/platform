@@ -315,8 +315,8 @@ func (m management) verify(ctx context.Context, plan []byte) error {
 	}
 	ids := map[string]string{}
 	for _, op := range ops {
-		// The hourly check's key cannot read this setting. A change to it only fills
-		// the log, and the next start restores it.
+		// The hourly check's key cannot read this setting, so it misses a change made
+		// by hand. The next start restores the declared value.
 		if op.Object == "Asn" && m.apiKey != "" {
 			continue
 		}
