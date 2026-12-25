@@ -22,7 +22,8 @@ fail() {
 org_label() { printf '%s' "$1"; }
 assert_bilingual_guidance() {
   jq -e '
-    (.loginText.description | contains("Log ind") and contains("Need help? / Brug for hjælp? ned@devantler.tech"))
+    (.loginText.description | contains("Log ind"))
+    and (.loginText | .description + (.userMustBeMemberOfOrg // "") | contains("Need help? / Brug for hjælp? ned@devantler.tech"))
     and (.selectAccountText.otherUser == "Use another account / Brug en anden konto")
     and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
       and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))
@@ -32,7 +33,7 @@ assert_bilingual_guidance() {
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))
     and (.verifyMfaOtpText.description | contains("koden fra din godkendelsesapp"))
-    and (.loginText | .loginNameLabel == "Email / E-mail" and .loginNamePlaceholder == "name@example.com"
+    and (.loginText | .loginNameLabel == "Email / E-mail" and .loginNamePlaceholder == "name@example.com" and .userNamePlaceholder == "name@example.com"
       and .externalUserDescription == "Or sign in with / Eller log ind med")
     and (.initializeUserText.title == "Choose your password / Vælg din adgangskode")
     and (.initializeUserText.description | contains("Already have a password?") and contains("Har du allerede en adgangskode?"))
@@ -84,7 +85,7 @@ api() {
       assert_bilingual_guidance "$body"
       jq -e '.footerText.help == "Back to website (opens in a new tab)"
         and (.loginText.description | contains("The portal is invitation-only.") and contains("kun adgang med invitation"))
-        and .loginText.userMustBeMemberOfOrg == "Sign in with the account from your invitation email."' <<<"$body" >/dev/null || fail 'Wrong login text'
+        and .loginText.userMustBeMemberOfOrg == "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"' <<<"$body" >/dev/null || fail 'Wrong login text'
       printf '%s\n' "$body" >"$scratch/texts.json"
       printf 'texts\n' >>"$scratch/writes"
       ;;

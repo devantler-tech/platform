@@ -1637,6 +1637,7 @@ spec:
                     loginText: {
                       loginNameLabel: "Email / E-mail",
                       loginNamePlaceholder: "name@example.com",
+                      userNamePlaceholder: "name@example.com",
                       externalUserDescription: "Or sign in with / Eller log ind med"
                     },
                     selectAccountText: {
@@ -1701,8 +1702,8 @@ spec:
                   # write by a moment; then the next run only writes the same texts again.
                   desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
                     title: "Sign in to your client portal",
-                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation. Need help? / Brug for hjælp? ned@devantler.tech",
-                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
+                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
+                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"},
                     footerText: {help: "Back to website (opens in a new tab)"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
                     jq -cS '.customText | del(.details, .isDefault, .language)

@@ -74,8 +74,8 @@ data:
         ("Press the button below to confirm that this email address is yours." | p)
         + code
         + ("If you did not add this address, you can ignore this email." | p)),
-      message("password_change"; "Your password is saved"; "Account settings";
-        ("A password was just chosen for your Devantler Tech account. If that was you, you are all set." | p)
-        + ("Your projects are at portal.devantler.tech. The button below opens your account settings." | p)
-        + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p))
+      message("password_change"; "A password was chosen for your account"; "Account settings";
+        ("If you just chose a password for your Devantler Tech account, you are all set." | p)
+        + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p)
+        + ("Your projects are at portal.devantler.tech. The button below opens your account settings." | p))
     ]
