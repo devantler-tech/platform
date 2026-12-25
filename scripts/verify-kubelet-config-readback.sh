@@ -8,7 +8,7 @@ set -euo pipefail
 # configuration and requires every declared setting to be present in it.
 #
 # Declared settings come from the cluster-wide patches and the supported
-# worker-only image garbage collection overrides.
+# worker-only image garbage collection and soft memory eviction overrides.
 # The comparison is literal and one-directional: a declared key must exist
 # live with exactly the declared value, and anything else the kubelet reports
 # is ignored. Every setting declared today is a number, a boolean or a string
@@ -92,11 +92,14 @@ if ((${#worker_patches[@]} > 0)); then
     give_up 2 "could not read $talos_dir/workers to rule out per-role kubelet settings"
 fi
 jq -e 'type == "object" and
-  all(to_entries[]; (.key == "imageGCHighThresholdPercent" or .key == "imageGCLowThresholdPercent") and (.value | type == "number"))' \
+  all(to_entries[];
+    ((.key == "imageGCHighThresholdPercent" or .key == "imageGCLowThresholdPercent") and (.value | type == "number")) or
+    ((.key == "evictionSoft" or .key == "evictionSoftGracePeriod") and
+      (.value | type == "object" and keys == ["memory.available"] and (.["memory.available"] | type == "string"))))' \
   <<<"$worker_overrides" >/dev/null 2>&1 ||
   give_up 2 "per-role kubelet settings under $talos_dir/workers are not modelled by this check"
-worker_declared=$(jq -c --argjson overrides "$worker_overrides" '. + $overrides' <<<"$declared") ||
-  give_up 2 "could not combine the declared worker image GC settings"
+worker_declared=$(jq -c --argjson overrides "$worker_overrides" '. * $overrides' <<<"$declared") ||
+  give_up 2 "could not combine the declared worker settings"
 if [[ "$worker_overrides" != '{}' ]]; then
   jq -e '
     .imageGCLowThresholdPercent as $low | .imageGCHighThresholdPercent as $high |

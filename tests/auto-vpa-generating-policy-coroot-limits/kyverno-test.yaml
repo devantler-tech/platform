@@ -1,0 +1,42 @@
+---
+# The Coroot server and ClickHouse keep their written memory limit: the VPA sets only
+# their request. Every other StatefulSet, also a same-named one elsewhere, keeps the
+# common behavior.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: auto-vpa-generating-policy-coroot-limits
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-statefulset.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-coroot
+    generatedResource: generated-vpa-coroot.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-clickhouse-shard-0
+    generatedResource: generated-vpa-clickhouse.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-clickhouse-keeper
+    generatedResource: generated-vpa-keeper.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - apps-ns/coroot-coroot
+    generatedResource: generated-vpa-other-namespace.yaml
+    kind: StatefulSet
+    result: pass

@@ -4,7 +4,10 @@
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-statefulset naming and namespace exclusion.
 # The upstream required-UID expression is inlined so the existing closed producer
-# contract still permits no CEL variables. Sizing and update modes are unchanged.
+# contract still permits no CEL variables. Update modes are unchanged. The one sizing
+# change: the Coroot server and ClickHouse keep the memory limit that
+# coroot/patches/enable-ha.yaml writes. Raised together with the request, their limits
+# grew past the memory of a whole worker, and a limit that high stops nothing.
 # scripts/tests/crossplane-egress-policy-rules.yaml pins the complete resulting expression.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -77,7 +80,11 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
+                      "controlledValues": dyn(
+                        string(object.metadata.namespace) == "observability" &&
+                        (string(object.metadata.name) == "coroot-coroot" ||
+                         string(object.metadata.name).startsWith("coroot-clickhouse-shard-")) ?
+                          "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
                     }

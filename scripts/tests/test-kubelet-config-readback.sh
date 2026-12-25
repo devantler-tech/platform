@@ -218,6 +218,26 @@ run "$tmp_dir/custom" TALOS_CONFIG_DIR="$tmp_dir/talos-custom"
 expect 'a live default cannot hide drift from an explicit custom threshold' 1 \
   'evictionHard: imagefs.inodesFree: declared "7%", live "5%"'
 
+# Workers evict earlier, because the kubelet does not count their huge pages.
+mkdir -p "$tmp_dir/talos-worker-eviction/workers"
+cp -R "$tmp_dir/talos-baseline/cluster" "$tmp_dir/talos-worker-eviction/"
+cp "$root_dir/talos/workers/evict-pods-with-huge-pages-reserved.yaml" "$tmp_dir/talos-worker-eviction/workers/"
+new_fixture "$tmp_dir/worker-eviction"
+for node in prod-worker-1 autoscale-cx43-example; do
+  jq '.kubeletconfig.evictionSoft["memory.available"] = "3584Mi" | .kubeletconfig.evictionSoftGracePeriod["memory.available"] = "30s"' \
+    <<<"$healthy" >"$tmp_dir/worker-eviction/$node.json"
+done
+run "$tmp_dir/worker-eviction" TALOS_CONFIG_DIR="$tmp_dir/talos-worker-eviction"
+expect 'workers use their own soft eviction threshold and control planes the default' 0 'PASS: 3 node(s)'
+printf '%s\n' "$healthy" >"$tmp_dir/worker-eviction/autoscale-cx43-example.json"
+run "$tmp_dir/worker-eviction" TALOS_CONFIG_DIR="$tmp_dir/talos-worker-eviction"
+expect 'an autoscaled worker with the default soft threshold fails' 1 \
+  'autoscale-cx43-example: evictionSoft: declared {"memory.available":"3584Mi"}, live {"memory.available":"500Mi"}'
+printf 'machine:\n  kubelet:\n    extraConfig:\n      evictionSoft:\n        nodefs.available: 20%%\n' \
+  >"$tmp_dir/talos-worker-eviction/workers/other-signal.yaml"
+run "$tmp_dir/worker-eviction" TALOS_CONFIG_DIR="$tmp_dir/talos-worker-eviction"
+expect 'another worker eviction signal is refused, not half-compared' 2 'are not modelled by this check'
+
 new_fixture "$tmp_dir/drift"
 printf '%s\n' "$drifted" >"$tmp_dir/drift/autoscale-cx43-example.json"
 run "$tmp_dir/drift"

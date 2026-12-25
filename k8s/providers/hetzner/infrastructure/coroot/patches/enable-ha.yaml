@@ -98,15 +98,15 @@ spec:
   # With no explicit resources it gets the default ~4:1 limit:request, so the
   # VPA-set ~1Gi request lands a ~4.1Gi limit -- which a node-churn ingestion
   # spike blew through, OOMKilling coroot-coroot-0 twice on 2026-06-16. Pin an
-  # explicit block (same pattern as clickhouse below): the request stays ~1Gi
-  # (no extra reservation on this memory-tight cluster) but the limit rises to
-  # 6Gi (the VPA's existing maxAllowed), giving ~50% more burst headroom before
-  # the OOM kill. auto-vpa runs controlledValues:RequestsAndLimits, so it
-  # preserves this 6:1 ratio when it sets the request from live usage.
+  # explicit block (same pattern as clickhouse below): the limit is
+  # 6Gi, giving ~50% more burst headroom before the OOM kill. auto-vpa sets only the
+  # request here (controlledValues: RequestsOnly), so 6Gi stays 6Gi. When it also
+  # raised the limit, six times the request was more than a whole worker has. The
+  # request below keeps the ratio small in case the VPA still scales both.
   resources:
     requests:
       cpu: 250m
-      memory: 1Gi
+      memory: 4Gi
     limits:
       cpu: "2"
       memory: 6Gi
@@ -154,18 +154,17 @@ spec:
     # floor (≈128Mi req / 512Mi limit) that ceiling lands at ~224 MiB, and
     # ClickHouse then throws "Code 241: memory limit exceeded" on every
     # background merge and on Coroot's own trace ingestion — by far the largest
-    # source of Coroot's self-reported error logs/alerts. Pin a generous
-    # limit:request ratio: the auto-vpa generated VPA runs in
-    # controlledValues:RequestsAndLimits, so it preserves this 4:1 ratio when it
-    # sets the request from live usage — keeping the limit (and thus ClickHouse's
-    # memory ceiling) ~4x the request instead of clamping it back to the floor.
+    # source of Coroot's self-reported error logs/alerts. Pin the
+    # limit: auto-vpa sets only the request here (controlledValues: RequestsOnly),
+    # so ClickHouse sizes itself for 4Gi. When auto-vpa also raised the limit,
+    # ClickHouse could plan with almost all memory of a worker.
     resources:
       requests:
         cpu: 250m
-        memory: 512Mi
+        memory: 3Gi
       limits:
         cpu: "2"
-        memory: 2Gi
+        memory: 4Gi
     storage:
       className: hcloud
       # The approved two-day window needs room for yesterday and today before

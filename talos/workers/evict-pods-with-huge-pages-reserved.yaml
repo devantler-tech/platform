@@ -1,0 +1,24 @@
+---
+# Start evicting while a worker still has free memory (#8661).
+#
+# The kubelet computes memory.available as all memory minus program memory and
+# active file cache. On cgroup v2 it does not count huge pages or most kernel
+# memory as used. enable-longhorn-v2.yaml sets 2Gi of huge pages aside, so a worker
+# with nothing left still reports more than 2Gi available. The cluster-wide 500Mi
+# threshold is then never reached, and the worker stalls instead of evicting pods.
+#
+# 3584Mi = 2048Mi huge pages, about 1Gi for the kernel, and 500Mi that is really
+# free. The kernel share is an estimate; compare it with MemAvailable before
+# changing it. Control planes have no huge pages and keep the cluster-wide value.
+#
+# Only the soft threshold moves: a higher evictionHard would also be taken out of
+# the memory that pods can request. Lower this value together with the huge pages.
+#
+# Reference: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+machine:
+  kubelet:
+    extraConfig:
+      evictionSoft:
+        memory.available: 3584Mi
+      evictionSoftGracePeriod:
+        memory.available: 30s
