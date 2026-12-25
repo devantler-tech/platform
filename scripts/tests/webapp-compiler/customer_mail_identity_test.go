@@ -144,6 +144,9 @@ func TestCustomerMailIdentityAdmission(t *testing.T) {
 		t.Fatalf("the admission policy refused a restart: %v", err)
 	}
 	for name, change := range map[string]func(*corev1.PodSpec){
+		"relay arguments": func(spec *corev1.PodSpec) {
+			spec.InitContainers[0].Args = append(spec.InitContainers[0].Args, "--added")
+		},
 		"image": func(spec *corev1.PodSpec) { spec.Containers[0].Image = "example.invalid/other:v1" },
 		"environment": func(spec *corev1.PodSpec) {
 			spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: "ADDED"})

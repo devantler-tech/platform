@@ -64,7 +64,8 @@ spec:
         variables.podSpec.?dnsPolicy == variables.oldPodSpec.?dnsPolicy &&
         variables.podSpec.?dnsConfig == variables.oldPodSpec.?dnsConfig &&
         variables.podSpec.?runtimeClassName == variables.oldPodSpec.?runtimeClassName &&
-        variables.podSpec.?nodeName == variables.oldPodSpec.?nodeName
+        variables.podSpec.?nodeName == variables.oldPodSpec.?nodeName &&
+        variables.podSpec.?enableServiceLinks == variables.oldPodSpec.?enableServiceLinks
     - name: identityVolume
       expression: "'ses-identity'"
     - name: volumes
