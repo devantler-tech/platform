@@ -255,6 +255,8 @@ patches:
   # docker/local-path provider cannot snapshot.
   - path: velero/patches/enable-csi-snapshots.yaml
   - path: velero/patches/prioritise-node-agent.yaml
+  # TEMPORARY (#8632): run the database backup plugin where its image can be downloaded.
+  - path: plugin-barman-cloud/patches/require-autoscaled-nodes.yaml
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
   # so they reach the alert publisher and Coroot — see file.

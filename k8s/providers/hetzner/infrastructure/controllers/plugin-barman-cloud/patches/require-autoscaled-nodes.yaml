@@ -1,0 +1,12 @@
+# TEMPORARY, remove when #8632 is fixed: the baseline workers cannot download
+# this image from ghcr.io. Without this plugin no database can replace a member
+# or promote another one, so it must run where the image can be downloaded.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  values:
+    nodeSelector:
+      ksail.io/autoscaled: "true"
