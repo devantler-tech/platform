@@ -99,7 +99,11 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   after the manifests are live, so a stopped deploy fails with the servers untouched. On the merge queue the heal
   job then restores the manifests of `main` before it reaches its own plan check. **To continue after a stop:** read
   the log. It names what was refused, and the lines to add if the change is planned. If it is not planned, find out
-  why KSail plans it; do not run KSail directly to get past the check.
+  why KSail plans it; do not run KSail directly to get past the check. **If a deploy fails after it already
+  changed a named setting,** its line never reaches `main`, so the heal and every later deploy stop at the way
+  back. Queue the corrected pull request again, or merge one that names the setting: both pass the check.
+  In a production update on 18 December 2026 KSail needed about two minutes to work out its changes; the check
+  stops after five.
 - **Production inputs** — [`scripts/production-inputs/inputs.txt`](../scripts/production-inputs/inputs.txt)
   lists every path a production deploy can read: the manifests, the Talos and cluster configuration, the
   workflows and deploy action, and each script, library, data file and Go program the deploy runs. The

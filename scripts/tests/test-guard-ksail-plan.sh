@@ -104,7 +104,8 @@ for list in rebootRequired recreateRequired rollingRecreate wipeRequired unknown
   stops "a change in ${list}" "$(plan "${list}" machine.config aa bb)"
 done
 stops 'two missing workers' "$(plan inPlaceChanges workers 1 3)"
-grep -Fq 'replace it first: docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'two missing workers did not lead to the runbook'
+grep -Fq 'More than one worker is missing, or the count was changed. Ask a maintainer.' "${tmp_dir}/output" || fail 'two missing workers did not lead to a maintainer'
+if grep -Fq 'scenario 1' "${tmp_dir}/output"; then fail 'two missing workers led to the steps for one'; fi
 if grep -Fq 'setting workers' "${tmp_dir}/output"; then fail 'the stop offered to name missing workers'; fi
 stops 'one missing worker and a raised count' "$(plan inPlaceChanges workers 2 4)"
 goes 'a refreshed registry login' "$(plan inPlaceChanges cluster.localRegistry.credentials old new)"
@@ -120,7 +121,9 @@ stops 'two plans' "${none}${none}"
 stops 'a plan without its lists' '{"totalChanges":0}'
 stops 'a total that does not match' "$(jq -c '.totalChanges = 1' <<<"${none}")"
 FAKE_PLAN_EXIT=3 stops 'a failed plan' "${none}"
+grep -Fq 'does not respond, see docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'a failed plan did not lead to the runbook'
 FAKE_HANG=1 KSAIL_PLAN_SECONDS=1 stops 'a plan that takes too long' "${none}"
+grep -Fq 'does not respond, see docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'a slow plan did not lead to the runbook'
 KSAIL_PLAN_SECONDS=never stops 'a time limit that is no number' "${none}"
 
 # A stop prints the lines that would name the changes, and nothing for a removal.
@@ -131,6 +134,15 @@ done
 if grep -Fq 'setting cluster.cni' "${tmp_dir}/output"; then fail 'the stop offered to name a replacement'; fi
 stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 2 3)"
 if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail 'the stop offered to name a control plane'; fi
+
+# The printed lines work as they are, whatever KSail calls the setting.
+pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v2].max' 1 2 \
+  inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.csi.chartValues aa bb)"
+stops 'changed autoscaler pools' "${pools}" "${config}${talos}${kubernetes}${image}"
+grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' "${tmp_dir}/output" >"${planned}"
+[[ "$(wc -l <"${planned}")" -eq 6 ]] || fail 'the stop did not print one line for each change'
+goes 'the changes that a stop printed' "${pools}" "${config}${talos}${kubernetes}${image}"
+stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v1].max' 1 2)"
 
 # Named changes. Each name permits its own change at its own version only.
 printf '%s talos v0.2.0\n' "$(day 0)" >"${planned}"
@@ -171,7 +183,7 @@ goes 'an empty plan with a new KSail version' "${none}"
 stops 'settings with a new KSail version' "${settings}" "${config}${diff_text}"
 grep -Fq 'KSail is 7.1.0 and main had 7.0.0' "${tmp_dir}/output" || fail 'the version change was not explained'
 stops 'a missing worker with a new KSail version' "$(plan inPlaceChanges workers 2 3)"
-grep -Fq 'replace it first: docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'the stop did not point to the runbook'
+grep -Fq 'Replace it first: docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'the stop did not point to the runbook'
 stops 'a skipped downgrade with a new KSail version' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 printf '%s setting machine.config\n' "$(day 1)" >"${planned}"
 goes 'named settings with a new KSail version' "${settings}" "${config}${diff_text}"

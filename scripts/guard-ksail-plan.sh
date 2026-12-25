@@ -41,6 +41,8 @@ stop() {
 
 [[ "${plan_seconds}" =~ ^[1-9][0-9]*$ ]] || stop "KSAIL_PLAN_SECONDS is not a number of seconds."
 
+readonly no_answer="If a server does not respond, see docs/dr/runbook.md, scenario 1."
+
 work_dir="$(mktemp -d)"
 plan_pid=""
 cleanup() {
@@ -55,7 +57,7 @@ ksail --config ksail.prod.yaml cluster update --dry-run --output json >"${plan}"
 plan_pid=$!
 deadline=$((SECONDS + plan_seconds))
 while kill -0 "${plan_pid}" 2>/dev/null; do
-  ((SECONDS < deadline)) || stop "KSail did not finish its plan within ${plan_seconds} seconds."
+  ((SECONDS < deadline)) || stop "KSail did not finish its plan within ${plan_seconds} seconds. ${no_answer}"
   sleep 0.2
 done
 code=0
@@ -63,7 +65,7 @@ wait "${plan_pid}" || code=$?
 plan_pid=""
 if ((code != 0)); then
   cat "${messages}" >&2
-  stop "KSail could not make a plan (exit code ${code})."
+  stop "KSail could not make a plan (exit code ${code}). ${no_answer}"
 fi
 
 # In the merge queue, the version main had before this merge is the one at the queue's
@@ -85,7 +87,7 @@ named=""
 while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
   [[ -n "${last_day}" && "${last_day}" != \#* ]] || continue
   if [[ ! "${last_day}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || -n "${rest}" ||
-    ! "${kind} ${name}" =~ ^((talos|kubernetes|image)\ v[0-9]+\.[0-9]+\.[0-9]+|setting\ [A-Za-z][A-Za-z.]*)$ ]]; then
+    ! "${kind} ${name}" =~ ^((talos|kubernetes|image)\ v[0-9]+\.[0-9]+\.[0-9]+|setting\ [A-Za-z][A-Za-z.]*(\[[A-Za-z0-9.-]+\](\.[A-Za-z]+)?)?)$ ]]; then
     stop "${planned_file} has a line that cannot be read: ${last_day} ${kind} ${name} ${rest}"
   fi
   if [[ "${last_day}" < "${today}" ]]; then
@@ -183,8 +185,11 @@ done < <(sed $'s/\x1b\\[[0-9;]*m//g' "${messages}")
 
 if [[ -n "${refused}" ]]; then
   printf 'Not allowed:\n%s' "${refused}" >&2
-  if [[ $'\n'"${refused}" =~ $'\n'(cluster\.)?workers: ]]; then
-    echo "The number of workers differs. If a worker is missing, replace it first: docs/dr/runbook.md, scenario 1." >&2
+  if [[ $'\n'"${refused}" =~ $'\n'(cluster\.)?workers:\ ([0-9]+)\ -\>\ ([0-9]+)\  ]] &&
+    ((10#${BASH_REMATCH[3]} - 10#${BASH_REMATCH[2]} == 1)); then
+    echo "A worker is missing. Replace it first: docs/dr/runbook.md, scenario 1." >&2
+  elif [[ $'\n'"${refused}" =~ $'\n'(cluster\.)?workers: ]]; then
+    echo "More than one worker is missing, or the count was changed. Ask a maintainer." >&2
   fi
   if [[ -n "${missing_lines}" ]]; then
     echo "If these changes are planned, add to ${planned_file} in the same pull request:" >&2

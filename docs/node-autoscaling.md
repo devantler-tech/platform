@@ -181,9 +181,10 @@ spec:
 
 ### Adding more pools
 
-Add a new entry to the `pools` list in `ksail.prod.yaml`, name
-`setting cluster.autoscaler.node.chartValues` in `scripts/planned-server-changes.txt` and run
-`ksail cluster update`. KSail updates the Helm release automatically.
+Add a new entry to the `pools` list in `ksail.prod.yaml` and name
+`setting cluster.autoscaler.node.pools[<pool>]` in `scripts/planned-server-changes.txt`. The deploy
+then updates the Helm release. To change a pool, add the field to that name, such as
+`setting cluster.autoscaler.node.pools[<pool>].max`. A deploy that stops prints the exact lines.
 
 ---
 
