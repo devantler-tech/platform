@@ -188,7 +188,8 @@ limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) inst
 
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
 named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.
-Ask the maintainer.
+They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
+reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 
 ---
 

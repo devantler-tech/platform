@@ -95,7 +95,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **Must be named** in [`scripts/planned-server-changes.txt`](../scripts/planned-server-changes.txt), in the
     pull request that makes the change: a Kubernetes upgrade, also from Renovate, and any other KSail setting. A line
     ends by itself on its last day. For autoscaler pools that covers a new pool and a higher `min`, `max` or
-    `maxNodesTotal`, which also change `cluster.autoscaler.node.chartValues`.
+    `maxNodesTotal`, which also change `cluster.autoscaler.node.chartValues`. That
+    setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
+    it needs a reviewed change of the check.
   - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
     down; fewer workers; another number of control planes; any other pool change; another network plugin, disk quota or
     disk encryption. A settings diff that KSail cuts off stops too: split the change.
@@ -106,7 +108,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
-    up to date. That touches no server.
+    up to date. That touches no server. In the settings diff it judges each changed line by itself, so a new URL
+    under `cni:` or another key slot under `encryption:` passes. It compares the servers' Talos version, not the
+    extensions in their image.
 
   **To continue after a stop:** read the log. It names what was refused, and the lines to add if the change is planned
   and may be named. If it is not planned, find out why KSail plans it; do not run KSail directly to get past the check.

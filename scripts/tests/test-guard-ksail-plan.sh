@@ -115,6 +115,7 @@ stops 'only the line that announces an upgrade path' "${none}" "${config}ℹ dis
 stops 'a search for newer versions' "${none}" "${config}► discovering available distribution versions from ghcr.io/siderolabs/installer\n"
 stops 'the sentence that nothing changed' "${none}" "${config}ℹ No changes detected\n"
 
+stops 'a new message right after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}  Would replace server worker-1\n"
 stops 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
 grep -Fq 'Split the change' "${tmp_dir}/output" || fail 'the cut-off diff was not explained'
 
@@ -203,7 +204,7 @@ for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'p
   setting="cluster.autoscaler.node.${setting}"
   printf '%s setting %s\n%s setting cluster.autoscaler.node.chartValues\n' "$(day 1)" "${setting}" "$(day 1)" >"${planned}"
   stops "a named pool change: ${change}" "$(plan inPlaceChanges "${setting}" "${old}" "${new}")"
-  grep -Fq 'Not allowed:' "${tmp_dir}/output" || fail "the pool change was not the reason: ${change}"
+  grep -Fq 'A pool change may only add capacity' "${tmp_dir}/output" || fail "the pool change was not explained: ${change}"
   if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
 done
 
@@ -294,6 +295,7 @@ guard "$(plan rollingRecreate "${type}" cx33 cx43)" "${config}${talos}"
 [[ "${code}" != 0 ]] || fail 'the resize went on with a waiting Talos upgrade'
 stops 'the same resize in a deploy' "$(plan rollingRecreate "${type}" cx33 cx43)"
 resize_workflow="${repo_root}/.github/workflows/resize-control-planes.yaml"
+# shellcheck disable=SC2016 # yq's variables, not the shell's
 yq -e '[.jobs.resize.steps[].run // ""] as $runs
   | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
   | ($runs | to_entries | map(select(.value | contains("cluster update --yes"))) | .[0].key) as $update

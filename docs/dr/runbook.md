@@ -174,9 +174,15 @@ If anything reports `maxUnavailable` other than `0`, that workload was
 either added without an HA configuration or has a chart limitation — fix
 before upgrading.
 
-> **If a rolling upgrade is interrupted**, re-run the production `cluster update`
-> command above. The pinned KSail release resumes upgrades of lagging static
-> nodes; a mixed version alone does not indicate that the rollout completed.
+> **If a Talos upgrade stops halfway**, the servers run different versions and every
+> later `cluster update` stops, the heal's included. Leave the servers as they are and
+> ask the maintainer: the way back is a reviewed pull request that changes the rule in
+> `scripts/guard-ksail-plan.sh` for exactly that step.
+>
+> **If a Kubernetes upgrade is interrupted**, re-run the production `cluster update`
+> command above, with the upgrade still named. The pinned KSail release resumes
+> upgrades of lagging static nodes; a mixed version alone does not indicate that the
+> rollout completed.
 > Check both static-node convergence and autoscaler replacement before declaring
 > recovery. If a static node is genuinely stuck and cannot recover through the
 > normal update, upgrade it directly, one at a time, preserving etcd quorum:

@@ -183,6 +183,7 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
   stop "KSail's plan cannot be read."
 
 readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
+readonly pools_wait="A pool change may only add capacity for now, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {
@@ -201,6 +202,7 @@ done <<<"${rows}"
 # one failed, KSail does not always say how the last one went, so that stops.
 readonly retry='^  [A-Za-z][A-Za-z -]* attempt ([0-9]+)/([0-9]+) failed on (<address hidden>|[A-Za-z0-9.:-]+) \(retrying in [0-9a-z.]+\): '
 readonly restarts='^[-+].*(cni:|name: (none|flannel)|[Ff]lannel|diskQuotaSupport|[Ee]ncryption|provider: luks|nodeID:)'
+# A line of the diff has one character of its own before the YAML; a message has two spaces.
 in_diff=false
 while IFS= read -r line || [[ -n "${line}" ]]; do
   if [[ "${line}" == "  Machine config drift (secrets redacted):" ]]; then
@@ -216,7 +218,7 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     refuse - "a setting that restarts or replaces servers: ${line}"
     continue
   fi
-  if [[ "${in_diff}" == true && ! "${line}" =~ ${retry} && "${line}" =~ ^([-+\ @]|\\\ No\ newline) &&
+  if [[ "${in_diff}" == true && ! "${line}" =~ ^\ \ [^\ ] && "${line}" =~ ^([-+\ @]|\\\ No\ newline) &&
     "${line}" != *⚠* && "${line}" != *✗* && "${line}" != *ℹ* ]]; then
     continue
   fi
@@ -242,6 +244,9 @@ if [[ -n "${refused}" ]]; then
     echo "More than one worker is missing, or the count was changed. Ask a maintainer." >&2
   fi
   if [[ "${refused}" =~ cluster\.talos\.|distribution|skipping\ downgrade ]]; then echo "${talos_waits}" >&2; fi
+  if [[ $'\n'"${refused}" == *$'\n'cluster.autoscaler.node.* && "${missing_lines}" != *cluster.autoscaler.node.* ]]; then
+    echo "${pools_wait}" >&2
+  fi
   if [[ "${refused}" == *"more diff lines)"* ]]; then
     echo "KSail cut the settings diff off, so a restart could be hidden in the rest. Split the change." >&2
   fi
