@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: umami
-      version: 2.3.0
+      version: 2.4.11
       sourceRef:
         kind: HelmRepository
         name: umami
@@ -40,11 +40,12 @@ spec:
               # Flagger primary (umami-umami-primary); Flagger does NOT carry this
               # annotation onto the primary (it freezes/filters primary metadata
               # at creation — fluxcd/flagger#1032), so the
-              # propagate-reloader-to-flagger-primary ClusterPolicy copies it
-              # across. The annotation here also keeps the canary source itself
-              # reloadable. Until the canary promotes, the copied annotation sits
-              # on a primary whose old spec still reads umami-db-rotated, so any
-              # reload it triggers restarts that primary with valid credentials.
+              # propagate-reloader-to-flagger-primary policy sets the same value
+              # there. Change both together. The annotation here also keeps the
+              # canary source itself reloadable. Until the canary promotes, the
+              # annotation sits on a primary whose old spec still reads
+              # umami-db-rotated, so any reload it triggers restarts that primary
+              # with valid credentials.
               - op: add
                 path: /metadata/annotations/secret.reloader.stakater.com~1reload
                 value: umami-db-active

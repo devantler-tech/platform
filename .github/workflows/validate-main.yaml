@@ -219,9 +219,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for chart admission
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces
         # Direct pushes must prove the same exact staged-off chart property as
@@ -240,6 +241,17 @@ jobs:
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
           ksail --config ksail.prod.yaml workload validate
+
+      - name: 📤 Share the downloaded schemas with merge-queue runs
+        # A merge-queue run can only restore caches that main saved. Without this copy it
+        # downloads every schema again, and one failed download drops a good change (#5012).
+        # This job never restores the copy itself. Cached schemas are not refreshed, so main
+        # has to download them again to pick up upstream changes.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-main-${{ github.run_id }}
 
   # ci.yaml judges OCIRepository signers on `pull_request` and `merge_group`; this is the same
   # guard on the push itself, for this workflow's header reason: a source signer widened by a
@@ -289,7 +301,9 @@ jobs:
   # command steps can be subverted by one of them.
   validate-talos-kubernetes-compatibility:
     name: 🧪 Validate Kubernetes/Talos Pin Compatibility
-    runs-on: ubuntu-latest
+    # Arm64 like the same check in ci.yaml, so that merge groups can reuse the Go modules cache
+    # that main saves here.
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -312,7 +326,9 @@ jobs:
   # still reach the manual CD path, so main must exercise the identical behavioral contract.
   validate-rgd-templates:
     name: 🔬 Validate Nested RGD Workload Templates
-    runs-on: ubuntu-latest
+    # Arm64 like the same check in ci.yaml, so that merge groups can reuse the Trivy cache
+    # that main saves here.
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:

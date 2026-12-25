@@ -477,6 +477,15 @@
       "automerge": false
     },
     {
+      "description": "The base of the patched Longhorn retirement image. The binary inside is built from the v1.13.0 source, so the base moves only together with that source, its patch and the publish workflow. #8260 moved the base alone and broke publication. Nothing runs this image today; #6073 tracks its removal, and this rule goes with it.",
+      "matchPackageNames": ["docker.io/longhornio/longhorn-instance-manager"],
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": [
+        "k8s/providers/hetzner/infrastructure/controllers/longhorn/InstanceManagerRetirement.Dockerfile"
+      ],
+      "enabled": false
+    },
+    {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
       "matchPackageNames": [
         "alex1989hu/kubelet-serving-cert-approver",
@@ -534,7 +543,10 @@
       "description": "Review the Kyverno chart and CI policy engine together. Grouping can produce a one-sided update because their releases are independent; require the chart appVersion to match the shared CLI pin before merging. automerge:false follows the broad controller and major-update rules so they cannot bypass this comparison.",
       "matchPackageNames": ["kyverno", "kyverno/kyverno"],
       "groupName": "kyverno",
-      "automerge": false
+      "automerge": false,
+      "prBodyNotes": [
+        "A new CLI version also needs both SHA-256 pins and their asset names in `.github/scripts/setup-kyverno-cli.sh`. Copy them from the `checksums.txt` of the new release. CI stays red until they match."
+      ]
     },
     {
       "description": "Hold the Kyverno images our own builds start from below 1.20.0, for the same reason and with the same removal condition as the chart and CLI rules below (#4994). Until #7374 only the missing release dates of this registry kept 1.20 away.",
