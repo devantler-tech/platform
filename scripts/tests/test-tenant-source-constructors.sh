@@ -33,6 +33,10 @@ check_guards() {
 }
 new_case committed
 check_guards 'complete constrained graph' accept
+new_case emergency-pin
+# shellcheck disable=SC2016 # Literal KRO expression, never shell expansion.
+yq -i '(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}"' "$case_root/$graph"
+check_guards 'one tenant pinned to one stable release' accept
 
 # A plausible complete document followed by a failed reader is not evidence.
 # Invoke the library without caller pipefail so its own failure boundary is tested.
@@ -72,6 +76,13 @@ tag-constructor	(.spec.resources[] | select(.id == "ociRepository").template.spe
 digest-constructor	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref) = {"digest": "${schema.spec.source.version}"}
 prerelease-filter	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semverFilter) = ".*"
 narrow-release-range	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "3.12.0"
+pin-to-a-range	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \">=3.12.0\" : \">=0.0.0\"}"
+pin-to-a-prerelease	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0-rc.1\" : \">=0.0.0\"}"
+pin-moves-other-tenants	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \"3.12.0\"}"
+pin-to-an-invalid-name	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"Business.Site\" ? \"3.12.0\" : \">=0.0.0\"}"
+pin-for-every-tenant	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${true ? \"3.12.0\" : \">=0.0.0\"}"
+pin-with-a-tag	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref) |= (.semver = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}" | .tag = "3.12.0")
+pin-without-stable-filter	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref) = {"semver": "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}"}
 no-stable-filter	del(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semverFilter)
 wildcard-subject	(.spec.resources[] | select(.id == "ociRepository").template.spec.verify.matchOIDCIdentity[0].subject) += "|.*"
 shared-publisher-again	(.spec.resources[] | select(.id == "ociRepository").template.spec.verify.matchOIDCIdentity[0].subject) |= sub("devantler-tech/\" [+]"; "devantler-tech/(\\\\.github/\\\\.github/workflows/publish-app\\\\.yaml@a76d5df9371cf712a8f60307fde060825a34cf35|\" +")

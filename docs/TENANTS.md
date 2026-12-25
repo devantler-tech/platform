@@ -227,7 +227,24 @@ old revision reads waits for a later release.
 - **Recover from a bad release:** publish a fixed release with a new signed tag. If the
   maintainer suspends the tenant Kustomization during recovery, resume it after the
   OCIRepository reports Ready with the fixed version.
-- **API compatibility:** the selector uses a fixed stable range. The API retains
+- **Hold one tenant at an older release:** use this only when a fixed release can't come soon
+  enough. First check that the older release works with the tenant's current database: a pin
+  restores the package, not the data. In the
+  [Tenant graph](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml),
+  change `ociRepository`'s `semver` in a pull request:
+
+  ```yaml
+  semver: '${schema.spec.name == "business-site" ? "3.12.0" : ">=0.0.0"}'
+  ```
+
+  The exact `X.Y.Z` must be an existing signed release. Production and preview of that tenant move
+  to it, and every other tenant keeps following its releases. The pull request also updates the
+  graph's line in `scripts/validate-eks-ci-role-policy/approved-surface.txt` and its records in
+  `scripts/rgd-template-static-scan-baseline.tsv`; both checks print what they expect. Revert the
+  pull request to follow stable releases again. CI rehearses the pin and its removal on the
+  deployed KRO version.
+- **API compatibility:** a pin lives in the graph, not in a Tenant field, because KRO refuses to
+  remove a field again and that would block recovery. The API retains
   `spec.source.digest` and `spec.source.publisherRevision` for schema compatibility.
   The source validation accepts only empty values for these retired fields.
 - **Changing the Tenant API:** KRO updates the installed API only when its compatibility check
