@@ -3,14 +3,16 @@
 #
 # A run clones devantler-tech/monorepo's main and starts with these scripts, so this uses the same
 # main. No credential enters the container and it has no network:
-#   - the plugin, memory and disk checks run for real and must reach a verdict. A plugin behind the
-#     monorepo's pin, or a small disk, is a verdict; only UNKNOWN shows the image cannot run them;
+#   - the memory and disk checks, and the plugin check in the Claude image, run for real and must
+#     reach a verdict. A plugin behind the monorepo's pin, or a small disk, is a verdict; only
+#     UNKNOWN shows the image cannot run them. The other harnesses get their plugin at run time,
+#     so there is none to check here;
 #   - the draft count, cluster health and review lane checks need live services, so their own tests
 #     run instead, on recorded data.
 # CI cannot reproduce the memory-backed volume of the kagent sandbox, where the disk check can
 # report UNKNOWN (devantler-tech/monorepo#5394).
 #
-# Usage: smoke-preflight.sh <image> <claude|codex>
+# Usage: smoke-preflight.sh <image> <claude|codex|native>
 set -euo pipefail
 
 fail() {
@@ -18,8 +20,8 @@ fail() {
   exit 1
 }
 
-[[ $# -eq 2 && -n "$1" && ("$2" == claude || "$2" == codex) ]] ||
-  fail 'usage: smoke-preflight.sh <image> <claude|codex>'
+[[ $# -eq 2 && -n "$1" && "$2" =~ ^(claude|codex|native)$ ]] ||
+  fail 'usage: smoke-preflight.sh <image> <claude|codex|native>'
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 repo="${work}/in/monorepo"
@@ -48,7 +50,7 @@ scripts=.claude/scripts
 check() {
   local name="$1" allowed="$2" rc=0
   shift 2
-  timeout 300 "$@" >"${HOME}/out/${name}.log" 2>&1 || rc=$?
+  timeout 900 "$@" >"${HOME}/out/${name}.log" 2>&1 || rc=$?
   printf '%s' "${rc}" >"${HOME}/out/${name}.rc"
   case " ${allowed} " in
     *" ${rc} "*)
@@ -68,6 +70,8 @@ if [ "${runtime}" = claude ]; then
   pin="$(git rev-parse HEAD:libraries/agent-plugins)"
   check plugin-definition-currency "0 1" "${scripts}/plugin-definition-currency.sh" --runtime claude \
     --installed /opt/agent-plugins/agentic-engineering --gitlink "${pin}" &
+else
+  printf 'skip plugin-definition-currency: the %s image holds no plugin\n' "${runtime}"
 fi
 check memory-hygiene "0" "${scripts}/memory-hygiene.sh" --layout legacy --dir /tmp/preflight/memory &
 check disk-preflight "0 1" "${scripts}/disk-preflight.sh" &

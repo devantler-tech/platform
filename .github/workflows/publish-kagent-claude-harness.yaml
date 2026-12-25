@@ -9,6 +9,8 @@ name: Publish kagent harnesses and plugins
   pull_request:
     branches: [main]
     paths:
+      # An accepted vulnerability is scanned here; merging it publishes nothing.
+      - .trivyignore.yaml
       - .github/workflows/publish-kagent-claude-harness.yaml
       - scripts/kagent-harness/**
   push:
@@ -63,9 +65,7 @@ jobs:
       # The same scan the publisher runs before it signs, so a pull request that
       # adds a blocking vulnerability fails before it merges.
       - name: Scan the image
-        env:
-          CONTENT_ONLY: ${{ matrix.target == 'agent-plugin' && '--content-only' || '' }}
-        run: scripts/kagent-harness/scan-image.sh "kagent-${BUILD_TARGET}:pr" ${CONTENT_ONLY:+"${CONTENT_ONLY}"}
+        run: scripts/kagent-harness/scan-image.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
 
       - name: Verify the shared plugin package
         if: matrix.target == 'agent-plugin'
@@ -161,7 +161,7 @@ jobs:
             check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
 
       - name: Run the pre-flight scripts in the harness
-        if: matrix.target == 'claude' || matrix.target == 'codex'
+        if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
         run: scripts/kagent-harness/smoke-preflight.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
 
       - name: Smoke-test the native kagent harness
@@ -292,11 +292,11 @@ jobs:
       - name: Scan the pushed digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          CONTENT_ONLY: ${{ matrix.target == 'agent-plugin' && '--content-only' || '' }}
+          BUILD_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           test -n "${DIGEST}"
-          scripts/kagent-harness/scan-image.sh "${IMAGE}@${DIGEST}" ${CONTENT_ONLY:+"${CONTENT_ONLY}"}
+          scripts/kagent-harness/scan-image.sh "${IMAGE}@${DIGEST}" "${BUILD_TARGET}"
 
       - name: Set up Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

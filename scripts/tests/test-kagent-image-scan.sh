@@ -4,7 +4,7 @@
 # A stub Trivy supplies reports, so this needs no network: a critical vulnerability with a fix
 # blocks, anything else is counted, and a failed, malformed or empty scan is UNKNOWN. The workflow
 # half checks that every published digest is scanned before it is signed, that a pull request runs
-# the same scan, and that the pre-flight scripts run in both harnesses that start with them.
+# the same scan, and that the pre-flight scripts run in every harness.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -39,38 +39,51 @@ STUB
 chmod +x "${work}/bin/trivy"
 export STUB_ARGS="${work}/args" STUB_REPORT="${work}/report"
 
-# expect <label> <exit code> <text> <report> [scan options...]
+# expect <label> <exit code> <text> <report> [build target]
 expect() {
-  local label="$1" want="$2" text="$3" rc=0 out
+  local label="$1" want="$2" text="$3" target="${5:-claude}" rc=0 out
   printf '%s' "$4" >"${STUB_REPORT}"
-  shift 4
-  out="$(PATH="${work}/bin:${PATH}" "${scan}" example.test/image@sha256:1 "$@" 2>&1)" || rc=$?
+  out="$(PATH="${work}/bin:${PATH}" "${scan}" example.test/image@sha256:1 "${target}" 2>&1)" || rc=$?
   [[ "${rc}" == "${want}" ]] || fail "${label}: expected exit ${want}, got ${rc}: ${out}"
   [[ "${out}" == *"${text}"* ]] || fail "${label}: missing '${text}' in: ${out}"
 }
-# report <vulnerabilities json>: one scanned package with these vulnerabilities
-report() { printf '{"ArtifactName":"x","Results":[{"Packages":[{"Name":"p"}],"Vulnerabilities":%s}]}' "$1"; }
+os='{"Class":"os-pkgs","Packages":[{"Name":"p"}]}'
+binary='{"Class":"lang-pkgs","Packages":[{"Name":"p"}]}'
+# results <result...>: a report with these results
+results() {
+  local IFS=,
+  printf '{"ArtifactName":"x","Results":[%s]}' "$*"
+}
+# report <vulnerabilities>: a harness report with these vulnerabilities
+report() { results "${os}" "{\"Class\":\"lang-pkgs\",\"Packages\":[{\"Name\":\"p\"}],\"Vulnerabilities\":[$1]}"; }
 critical='{"VulnerabilityID":"CVE-1","Severity":"CRITICAL","FixedVersion":"2"}'
 critical_unfixed='{"VulnerabilityID":"CVE-2","Severity":"CRITICAL"}'
 high='{"VulnerabilityID":"CVE-3","Severity":"HIGH","FixedVersion":"2"}'
 
-expect 'no vulnerability' 0 '1 packages, 0 vulnerabilities' "$(report '[]')"
-expect 'critical with a fix' 1 BLOCKED "$(report "[${high},${critical}]")"
-expect 'critical without a fix' 0 '1 critical without one' "$(report "[${critical_unfixed}]")"
-expect 'high with a fix' 0 '1 high with a fix' "$(report "[${high}]")"
-expect 'block found in a later result' 1 BLOCKED \
-  "{\"ArtifactName\":\"x\",\"Results\":[{\"Packages\":[{\"Name\":\"p\"}]},{\"Vulnerabilities\":[${critical}]}]}"
-expect 'nothing examined' 2 'no package to examine' '{"ArtifactName":"x"}'
-expect 'content-only image' 0 '0 packages' '{"ArtifactName":"x"}' --content-only
-expect 'content-only does not excuse a block' 1 BLOCKED "$(report "[${critical}]")" --content-only
+expect 'no vulnerability' 0 '1 system and 1 binary packages, 0 vulnerabilities' "$(report '')"
+expect 'critical with a fix' 1 BLOCKED "$(report "${high},${critical}")"
+expect 'critical without a fix' 0 '1 critical without one' "$(report "${critical_unfixed}")"
+expect 'high with a fix' 0 '1 high with a fix' "$(report "${high}")"
+for target in claude codex native; do
+  expect "${target} without system packages" 2 'no operating system package' "$(results "${binary}")" "${target}"
+  expect "${target} without binaries" 2 'no binary' "$(results "${os}")" "${target}"
+done
+expect 'memory service' 0 '0 system and 1 binary' "$(results "${binary}")" portfolio-memory
+expect 'memory service without its binary' 2 'no binary' "$(results)" portfolio-memory
+expect 'plugin package' 0 '0 system and 0 binary' '{"ArtifactName":"x"}' agent-plugin
+expect 'plugin package with a blocked binary' 1 BLOCKED "$(report "${critical}")" agent-plugin
+expect 'nothing examined' 2 'no operating system package' '{"ArtifactName":"x"}'
 expect 'empty report' 2 'not usable' ''
 expect 'malformed report' 2 'not usable' '{"ArtifactName":'
 expect 'another shape' 2 'not usable' '[]'
-expect 'unknown option' 2 'unknown option' "$(report '[]')" --skip
-STUB_RC=1 expect 'failed scan' 2 'the scan failed' "$(report '[]')"
-expect 'arguments' 0 '' "$(report '[]')"
-[[ "$(<"${STUB_ARGS}")" == *"--ignorefile ${root}/.trivyignore.yaml"*" example.test/image@sha256:1" ]] ||
-  fail 'the scan does not use the reviewed ignore file on the named image'
+expect 'unknown target' 2 'unknown build target' "$(report '')" other
+STUB_RC=1 expect 'failed scan' 2 'the scan failed' "$(report '')"
+
+# Any option that narrows the scan would hide a blocking vulnerability, so the call is exact.
+expect 'arguments' 0 '' "$(report '')"
+arguments="$(sed -E 's#--config [^ ]+/trivy\.yaml#--config EMPTY#; s#--output [^ ]+#--output REPORT#' "${STUB_ARGS}")"
+[[ "${arguments}" == "image --config EMPTY --quiet --scanners vuln --pkg-types os,library --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --list-all-pkgs --format json --exit-code 0 --ignorefile ${root}/.trivyignore.yaml --output REPORT example.test/image@sha256:1" ]] ||
+  fail "the scan was called with: ${arguments}"
 
 # index <job> <step name>: the step's position, which must exist exactly once
 index() {
@@ -79,24 +92,45 @@ index() {
   [[ "${found}" =~ ^[0-9]+$ ]] || fail "$1 needs exactly one step named '$2'"
   printf '%s' "${found}"
 }
+# exact <job> <step name> <expected JSON>: the whole step, so no condition, option or
+# `|| true` can be added to it unseen
+exact() {
+  local at actual
+  at="$(index "$1" "$2")"
+  actual="$(yq -o=json "del(.jobs[\"$1\"].steps[${at}].name) | .jobs[\"$1\"].steps[${at}]" "${publisher}" | jq -cS .)"
+  [[ "${actual}" == "$(jq -cS . <<<"$3")" ]] || fail "$1 step '$2' is not the reviewed one: ${actual}"
+}
 build="$(index publish 'Build and push image')"
 scanned="$(index publish 'Scan the pushed digest')"
 signed="$(index publish 'Sign and verify published digest')"
 ((build < scanned && scanned < signed)) || fail 'the pushed digest is not scanned before it is signed'
-step="$(yq ".jobs.publish.steps[${scanned}]" "${publisher}")"
+(($(index build 'Scan the image') > $(index build 'Build image'))) || fail 'the pull request scan runs before the build'
 # shellcheck disable=SC2016 # Literal workflow text.
-[[ "${step}" == *'scan-image.sh "${IMAGE}@${DIGEST}"'* && "${step}" == *'steps.build.outputs.digest'* ]] ||
-  fail 'the publisher does not scan the digest it signs'
-pr_scan="$(index build 'Scan the image')"
-preflight="$(index build 'Run the pre-flight scripts in the harness')"
-((pr_scan > $(index build 'Build image'))) || fail 'the pull request scan runs before the build'
-for gate in ".jobs.publish.steps[${scanned}]" ".jobs.build.steps[${pr_scan}]"; do
-  [[ "$(yq "${gate} | (has(\"if\") or has(\"continue-on-error\"))" "${publisher}")" == false ]] ||
-    fail "${gate} can be skipped or ignored"
-done
-[[ "$(yq ".jobs.build.steps[${preflight}].if" "${publisher}")" == "matrix.target == 'claude' || matrix.target == 'codex'" &&
-"$(yq ".jobs.build.steps[${preflight}] | has(\"continue-on-error\")" "${publisher}")" == false ]] ||
-  fail 'the pre-flight scripts do not run in the Claude and Codex images'
+{
+  exact publish 'Scan the pushed digest' '{
+    "env": {"DIGEST": "${{ steps.build.outputs.digest }}", "BUILD_TARGET": "${{ matrix.target }}"},
+    "run": "set -euo pipefail\ntest -n \"${DIGEST}\"\nscripts/kagent-harness/scan-image.sh \"${IMAGE}@${DIGEST}\" \"${BUILD_TARGET}\"\n"}'
+  exact build 'Scan the image' '{
+    "run": "scripts/kagent-harness/scan-image.sh \"kagent-${BUILD_TARGET}:pr\" \"${BUILD_TARGET}\""}'
+  exact build 'Run the pre-flight scripts in the harness' '{
+    "if": "matrix.target == '\''claude'\'' || matrix.target == '\''codex'\'' || matrix.target == '\''native'\''",
+    "run": "scripts/kagent-harness/smoke-preflight.sh \"kagent-${BUILD_TARGET}:pr\" \"${BUILD_TARGET}\""}'
+  sign="$(yq -o=json ".jobs.publish.steps[${signed}]" "${publisher}")"
+  jq -e '(keys == ["env", "name", "run"]) and .env == {"DIGEST": "${{ steps.build.outputs.digest }}"}
+    and ([.run | split("\n")[] | select(test("cosign +sign"))] == ["cosign sign --yes \"${IMAGE}@${DIGEST}\""])' \
+    <<<"${sign}" >/dev/null || fail 'the signing step can run without the scan, or signs something else'
+}
+# Signing happens in that one step, and no job or earlier step ignores a failure.
+[[ "$(yq -o=json '.' "${publisher}" | jq '[.jobs[].steps[]? | select((.run // "") | test("cosign +sign"))] | length')" == 1 ]] ||
+  fail 'an image is signed outside the reviewed step'
+[[ "$(yq -o=json '.' "${publisher}" | jq '[.jobs[] | ., .steps[]? | select(has("continue-on-error"))] | length')" == 0 ]] ||
+  fail 'the publisher ignores a failure'
+# This test runs when only the publisher changes, and an accepted vulnerability is scanned.
+ci="${root}/.github/workflows/ci.yaml"
+yq -e '.jobs.changes.steps[] | select(.with.filters) | .with.filters | from_yaml | .k8s[] | select(. == ".github/workflows/publish-kagent-claude-harness.yaml")' "${ci}" >/dev/null 2>&1 ||
+  fail 'a change to the publisher alone does not run this test'
+yq -e '.on.pull_request.paths[] | select(. == ".trivyignore.yaml")' "${publisher}" >/dev/null 2>&1 ||
+  fail 'an accepted vulnerability is not scanned on its pull request'
 
 completed=1
 printf 'PASS: kagent image scan\n'
