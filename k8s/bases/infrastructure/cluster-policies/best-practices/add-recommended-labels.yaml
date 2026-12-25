@@ -15,8 +15,8 @@
 # (Deployment/StatefulSet/DaemonSet).
 #
 # insert-pod-antiaffinity and spread-pods act on app.kubernetes.io/name, so this
-# policy has to run first. It does: Kyverno gives each of these policies its own
-# webhook, and the webhooks run in the order of the policy names.
+# policy has to run first. It does: Kyverno sorts its webhooks by name, and this
+# policy's webhook sorts before theirs.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:

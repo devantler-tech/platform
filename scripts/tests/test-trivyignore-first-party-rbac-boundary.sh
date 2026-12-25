@@ -285,8 +285,8 @@ while IFS= read -r rule; do
 done < <(yq -N '.rules[] | ((.resourceNames // []) | join(",")) + "|" + ((.verbs // []) | join(","))' "$repo_root/$vault_config_role")
 
 # 5. The single-rule namespaced Roles dispositioned after #2990 (Longhorn retrofit, orphan alert,
-#    World at Ruin trial). Each disposition rests on the same three facts as the umami Kyverno role
-#    above: a namespaced Role, exactly one rule over the reviewed group/resources, pinned to the
+#    World at Ruin trial). Each disposition rests on the same three
+#    facts: a namespaced Role, exactly one rule over the reviewed group/resources, pinned to the
 #    reviewed resourceNames, with verbs drawn only from the reviewed set. A whitelist under
 #    `set -f`, for the reason the vault-config check gives: a literal `*` must not glob away.
 # args: <check> <role path> <namespace> <group/resources> <resourceNames csv, empty = unpinned> <verbs>

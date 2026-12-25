@@ -23,7 +23,10 @@
 #
 # The annotation's value is the one umami's HelmRelease puts on the source
 # (k8s/bases/infrastructure/umami/helm-release.yaml).
-# scripts/tests/test-umami-rendered-placement.sh fails when the two differ.
+# scripts/tests/test-umami-rendered-placement.sh compares that chart value with the
+# expected result in tests/propagate-reloader-to-flagger-primary, and the fixture
+# there compares this policy with the same result. One of them fails on a change to
+# only one side.
 #
 # The policy acts only on the request that writes the primary. Kyverno's
 # background controller therefore needs no write access to any Deployment. Keep
