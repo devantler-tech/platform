@@ -24,8 +24,8 @@ resources:
   # The hourly comparison of the serving configuration with the declared one
   # (#6802), its path to the management port, and the alert's read of its runs.
   - ../../../../../bases/infrastructure/stalwart/drift-check
-  # The settings devantler-tech-provider-stalwart observes with the drift
-  # check's read-only key (monorepo#5328). It writes none of them.
+  # The settings devantler-tech-provider-stalwart manages or observes with its
+  # own key (monorepo#5328).
   - ../../../../../bases/infrastructure/stalwart/settings
   # The private relay is selected by clusters that need it for Dex.
   - ../../../../../bases/infrastructure/stalwart/dex-relay

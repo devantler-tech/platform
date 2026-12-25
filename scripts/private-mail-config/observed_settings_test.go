@@ -434,9 +434,12 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		if manifest.Metadata.Annotations["crossplane.io/external-name"] != object {
 			t.Errorf("%s: the external name must be the object, or the provider creates instead of adopting", path)
 		}
-		// Nothing may write or delete until the startup apply stops owning it.
-		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) {
-			t.Errorf("%s: managementPolicies = %v, want only Observe", path, manifest.Spec.ManagementPolicies)
+		// A Setting may write what the startup apply writes too, since both have
+		// the same value. None may delete, and the provider's key cannot change
+		// an account.
+		manages := reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe", "Create", "Update"})
+		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) && (!manages || object == "Account") {
+			t.Errorf("%s: managementPolicies = %v", path, manifest.Spec.ManagementPolicies)
 		}
 		planned, ok := plan[key]
 		if !ok {
