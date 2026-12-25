@@ -486,6 +486,10 @@ assert_accepted 'memory-ratio-no-resources' \
   "$(memory_workload Deployment apps app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources)')"
 assert_accepted 'memory-ratio-no-defaults-namespace' \
   "$(memory_workload Deployment kubescape app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources.requests)')"
+# kubescape gets the default limit, but not the default request.
+assert_rejected 'memory-ratio-default-limit-kubescape' \
+  "$(memory_workload Deployment kubescape app 64Mi 512Mi | yq 'del(.spec.template.spec.containers[0].resources.limits)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
 assert_rejected 'memory-limit-cronjob-init-container' 'apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -511,8 +515,11 @@ for kind in deployment statefulset daemonset; do
   auto_vpa_policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-${kind}.yaml"
   assert_accepted "auto-vpa-${kind}-committed" "$(cat "${auto_vpa_policy}")"
   [[ "${kind}" == daemonset ]] && continue
-  assert_rejected "auto-vpa-${kind}-higher-cap" "$(sed 's/"2Gi"/"6Gi"/' "${auto_vpa_policy}")" \
-    'keep-autoscaler-memory-cap'
+  for cap in 6Gi 2.5G 2049Mi 6144Mi 6442450944; do
+    assert_rejected "auto-vpa-${kind}-cap-${cap}" "$(sed "s/\"2Gi\"/\"${cap}\"/" "${auto_vpa_policy}")" \
+      'keep-autoscaler-memory-cap'
+  done
+  assert_accepted "auto-vpa-${kind}-cap-2048Mi" "$(sed 's/"2Gi"/"2048Mi"/' "${auto_vpa_policy}")"
 done
 
 printf 'PASS: effective authorization rules reject privilege paths and rule-less Cilium policies, accept the data-product controller RBAC and valid Cilium policies, and keep memory limits below the size of a server\n'

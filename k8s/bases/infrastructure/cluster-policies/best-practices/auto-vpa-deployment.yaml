@@ -4,10 +4,11 @@
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
 # Memory is capped at 2Gi, not the 6Gi of the catalog. The limit follows the request, so a
-# limit of up to 4 times the request stops at 8Gi, below the size of a server. The rule
-# keep-memory-limits-below-a-server in scripts/tests/production-authorization-rules.yaml
-# checks the cap and the written limits. FleetDM and Velero have a much higher limit than
-# request, so they get RequestsOnly: their limit stays as written (#8675).
+# limit of up to 4 times the request stops at 8Gi, below the size of a server. In
+# scripts/tests/production-authorization-rules.yaml, keep-autoscaler-memory-cap checks
+# the cap and keep-autoscaled-memory-limits-below-a-server checks the ratio. FleetDM and
+# Velero have a much higher limit than request, so they get RequestsOnly: their limit
+# stays as written (#8675).
 # There is also a lower memory ceiling for the pods in crossplane-system that
 # run beside the API server on the control planes (#7922): 640Mi for the three AWS
 # providers and 1280Mi for Crossplane itself. The limit follows the request, so

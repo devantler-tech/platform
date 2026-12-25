@@ -213,8 +213,9 @@ rules:
   # The autoscaler raises a request to at most 2Gi and moves the limit along in the
   # written ratio. Up to 4 times the request, that limit stops at 8Gi. Where a container
   # has no requests or no memory limit, the rule uses the 128Mi and 512Mi that
-  # add-resource-defaults and the default LimitRange add. Both leave out three namespaces. The first two
-  # names below keep their written limit (RequestsOnly in auto-vpa-deployment.yaml).
+  # add-resource-defaults and the default LimitRange add. Neither covers kube-system and
+  # longhorn-system; kubescape gets only the limit. The first two names below keep their
+  # written limit (RequestsOnly in auto-vpa-deployment.yaml).
   # The others had a higher ratio before this rule and get the same treatment in #8675.
   - name: keep-autoscaled-memory-limits-below-a-server
     expression: >-
@@ -241,8 +242,10 @@ rules:
        ]) ||
       object.spec.template.spec.containers.all(container,
         [{
-          'defaults': !has(object.metadata.namespace) ||
+          'defaultRequest': !has(object.metadata.namespace) ||
             !(object.metadata.namespace in ['kube-system', 'longhorn-system', 'kubescape']),
+          'defaultLimit': !has(object.metadata.namespace) ||
+            !(object.metadata.namespace in ['kube-system', 'longhorn-system']),
           'requests': has(container.resources) && container.resources != null &&
             has(container.resources.requests) && container.resources.requests != null ?
             dyn(container.resources.requests) : dyn(null),
@@ -250,7 +253,8 @@ rules:
             has(container.resources.limits) && container.resources.limits != null &&
             'memory' in container.resources.limits ? dyn(container.resources.limits) : dyn(null)
         }].all(written,
-          (!written.defaults && (written.requests == null || written.limits == null)) ||
+          (!written.defaultRequest && written.requests == null) ||
+          (!written.defaultLimit && written.limits == null) ||
           (written.requests != null && !('memory' in written.requests)) ||
           [[written.limits == null ? '512Mi' : string(written.limits.memory),
             written.requests == null ? '128Mi' : string(written.requests.memory)].map(memory,
@@ -270,7 +274,7 @@ rules:
     expression: >-
       !has(object.kind) || object.kind != 'GeneratingPolicy' ||
       !object.metadata.name.startsWith('auto-vpa-') ||
-      object.spec.generate.all(rule, !rule.expression.matches('"([3-9]|[0-9]{2,})(\\.[0-9]+)?(Gi|G)"|"2\\.[0-9]+Gi"|"[0-9.]+Ti?"'))
+      object.spec.generate.all(rule, !rule.expression.matches('"([3-9]|[0-9]{2,})(\\.[0-9]+)?(Gi|G)"|"2\\.[0-9]+(Gi|G)"|"(20(49|[5-9][0-9])|2[1-9][0-9]{2}|[3-9][0-9]{3}|[0-9]{5,})(\\.[0-9]+)?(Mi|M)"|"[0-9.]+(Ti?|Ki|k)"|"[0-9]{10,}"'))
     message: >-
       the autoscaler may raise a memory request to at most 2Gi, so that a limit of 4
       times the request stays below the size of a server
