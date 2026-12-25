@@ -28,6 +28,9 @@ var layers = []string{
 	"k8s/providers/hetzner/apps",
 }
 
+// healthPath is the Flux Kustomization that lists every health-checked resource.
+const healthPath = "k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml"
+
 type validatorFixture struct {
 	workspace string
 	script    string
@@ -195,6 +198,98 @@ func TestKroTenantDeclaresItsKustomizationNamespace(t *testing.T) {
 	}
 }
 
+// Several Tenants must each keep their own name and settings.
+func TestKroTenantsAreReadSeparately(t *testing.T) {
+	fixture := newValidatorFixture(t)
+	for _, tenant := range []struct{ instance, name, source string }{
+		{instance: "tenant-c", name: "tenant-c"},
+		{instance: "tenant-d-dev", name: "tenant-d", source: "  source:\n    reconcileApplication: false\n"},
+		{instance: "tenant-e", name: "tenant-e", source: "  source:\n    reconcileApplication: false\n"},
+	} {
+		fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tenant.instance+"\n  namespace: flux-system\nspec:\n  name: "+tenant.name+"\n"+tenant.source)
+	}
+	for _, source := range []string{
+		"Kustomization/tenant-c", "OCIRepository/tenant-c", "OCIRepository/tenant-d-dev", "OCIRepository/tenant-e",
+	} {
+		kind, namespace, _ := strings.Cut(source, "/")
+		eventSource := fmt.Sprintf("- kind: %s\n      name: \"*\"\n      namespace: %s\n", kind, namespace)
+		fixture.requireFailure(t, eventSource)
+		appendFixture(t, fixture.alertPath(), "    "+eventSource)
+	}
+	result := fixture.runValidator(t, nil)
+	if output := result.stdout + result.stderr; result.exitCode != 0 || strings.Contains(output, "dead entries") {
+		t.Fatalf("validator exit code = %d, want 0 and no dead entries; output = %q", result.exitCode, output)
+	}
+}
+
+// Flux checks Providers and databases from a fixed list of names (#6269), so one
+// that is rendered but not listed must fail, naming exactly the missing one.
+func TestRenderedProviderOrDatabaseMustBeHealthChecked(t *testing.T) {
+	const cluster = "---\napiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: %s\n  namespace: %s\n"
+	tests := []struct {
+		name, resource, listed, missing string
+	}{
+		{
+			name:     "provider",
+			resource: "---\napiVersion: pkg.crossplane.io/v1\nkind: Provider\nmetadata:\n  name: provider-new\n",
+			listed:   "    - apiVersion: pkg.crossplane.io/v1\n      kind: Provider\n      name: provider-new\n",
+			missing:  "- Provider -/provider-new\n",
+		},
+		{
+			name:     "database",
+			resource: fmt.Sprintf(cluster, "new-db", "tenant-c"),
+			listed:   "    - apiVersion: postgresql.cnpg.io/v1\n      kind: Cluster\n      name: new-db\n      namespace: tenant-c\n",
+			missing:  "- Cluster tenant-c/new-db\n",
+		},
+		{
+			name:     "same database name in another namespace",
+			resource: fmt.Sprintf(cluster, "db-0", "tenant-c"),
+			listed:   "    - apiVersion: postgresql.cnpg.io/v1\n      kind: Cluster\n      name: db-0\n      namespace: tenant-c\n",
+			missing:  "- Cluster tenant-c/db-0\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			fixture.appendAppResource(t, tt.resource)
+			result := fixture.runValidator(t, nil)
+			output := result.stdout + result.stderr
+			if result.exitCode == 0 || !strings.HasSuffix(output, "yaml:\n    "+tt.missing) {
+				t.Fatalf("validator exit code = %d, output = %q, want a failure naming only %q", result.exitCode, output, tt.missing)
+			}
+
+			appendFixture(t, filepath.Join(fixture.workspace, healthPath), tt.listed)
+			if result := fixture.runValidator(t, nil); result.exitCode != 0 {
+				t.Fatalf("validator exit code = %d after listing it, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
+			}
+		})
+	}
+}
+
+// A build that renders no Provider or no database proves nothing.
+func TestNoRenderedProviderOrDatabaseFailsClosed(t *testing.T) {
+	for _, group := range []string{"pkg.crossplane.io", "postgresql.cnpg.io"} {
+		t.Run(group, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			path := filepath.Join(fixture.workspace, layers[0], "resources.yaml")
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read fixture layer: %v", err)
+			}
+			writeFile(t, path, strings.ReplaceAll(string(contents), "apiVersion: "+group+"/v1", "apiVersion: example.com/v1"), 0o600)
+			fixture.requireFailure(t, "Rendered no "+group)
+		})
+	}
+}
+
+func TestMissingHealthCheckListFailsClosed(t *testing.T) {
+	fixture := newValidatorFixture(t)
+	if err := os.Remove(filepath.Join(fixture.workspace, healthPath)); err != nil {
+		t.Fatalf("remove health check list: %v", err)
+	}
+	fixture.requireFailure(t, "the health check list cannot be read")
+}
+
 // Only Flux's source API counts: another group's OCIRepository is not a Flux
 // source and must neither need nor satisfy coverage.
 func TestOCIRepositoryOfAnotherAPIGroupIsIgnored(t *testing.T) {
@@ -281,6 +376,36 @@ func newValidatorFixture(t *testing.T) validatorFixture {
 	for index, layer := range layers {
 		fixture.writeLayer(t, layer, index)
 	}
+	appendFixture(t, filepath.Join(workspace, layers[0], "resources.yaml"), `---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-0
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: db-0
+  namespace: flux-system
+`)
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(workspace, healthPath)), 0o700); err != nil {
+		t.Fatalf("create fixture cluster directory: %v", err)
+	}
+	writeFile(t, filepath.Join(workspace, healthPath), `apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: operations
+  namespace: flux-system
+spec:
+  healthChecks:
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: provider-0
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db-0
+      namespace: flux-system
+`, 0o600)
 	fixture.writeAlert(t, true)
 	return fixture
 }

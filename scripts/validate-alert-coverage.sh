@@ -122,8 +122,10 @@ for kind in HelmRelease Kustomization OCIRepository GitRepository; do
   # Count that namespace too, and refuse a Tenant without spec.name.
   # The graph also generates a Kustomization, except for a "-dev" instance and
   # while spec.source.reconcileApplication is false (it defaults to true).
+  # Read one document at a time (`yq e`): `yq ea` can combine values
+  # from different documents.
   if [[ "${kind}" == OCIRepository || "${kind}" == Kustomization ]]; then
-    unnamed_tenants="$(yq ea -r '
+    unnamed_tenants="$(yq e -r '
       select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
       | select((.spec.name // "") == "")
       | (.metadata.name // "<unnamed>")
@@ -134,14 +136,14 @@ for kind in HelmRelease Kustomization OCIRepository GitRepository; do
     fi
   fi
   if [[ "${kind}" == Kustomization ]]; then
-    yq ea -r '
+    yq e -r '
       select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
       | select(.metadata.name != (.spec.name + "-dev"))
       | select(.spec.source.reconcileApplication != false)
       | .spec.name
     ' "${rendered}" >>"${declared_raw}"
   elif [[ "${kind}" == OCIRepository ]]; then
-    yq ea -r '
+    yq e -r '
       select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
       | (
           (select(.metadata.name == (.spec.name + "-dev")) | .metadata.name),
@@ -187,4 +189,54 @@ for kind in HelmRelease Kustomization OCIRepository GitRepository; do
   fi
 
   echo "✅ Alert covers all $(wc -l <"${declared}" | tr -d ' ') namespaces holding ${article} ${kind}."
+done
+
+# Flux reports the health of Crossplane Providers and CloudNativePG databases from
+# a fixed list of names (#6269), so a new one is watched only once it is listed.
+# A database that a tenant defines in its own repository is not rendered here and
+# has to be added to the list by hand.
+readonly HEALTH_FILE="k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml"
+[[ -f "${HEALTH_FILE}" ]] || {
+  echo "::error::${HEALTH_FILE} not found, so the health check list cannot be read."
+  exit 64
+}
+for kind in Provider Cluster; do
+  declared="${work_dir}/health-declared-${kind}.txt"
+  listed="${work_dir}/health-listed-${kind}.txt"
+  case "${kind}" in
+    Provider) group="pkg.crossplane.io" ;;
+    Cluster) group="postgresql.cnpg.io" ;;
+    *)
+      echo "::error::Unknown health-checked kind ${kind}."
+      exit 64
+      ;;
+  esac
+  # Providers have no namespace; "-" keeps both sides of the comparison alike.
+  # `yq e` reads one document at a time, so a name keeps its own namespace.
+  yq e -r "
+    select(.kind == \"${kind}\" and (.apiVersion | test(\"^${group}/\")))
+    | ((.metadata.namespace // \"-\") + \"/\" + .metadata.name)
+  " "${rendered}" >"${declared}.raw"
+  yq e -r "
+    .spec.healthChecks[]
+    | select(.kind == \"${kind}\" and (.apiVersion | test(\"^${group}/\")))
+    | ((.namespace // \"-\") + \"/\" + .name)
+  " "${HEALTH_FILE}" >"${listed}.raw"
+  awk 'NF && $0 != "---"' "${declared}.raw" | LC_ALL=C sort -u >"${declared}"
+  awk 'NF && $0 != "---"' "${listed}.raw" | LC_ALL=C sort -u >"${listed}"
+
+  if [[ ! -s "${declared}" ]]; then
+    echo "::error::Rendered no ${group} ${kind} at all, so its health coverage cannot be proven. Failing closed."
+    exit 1
+  fi
+  unlisted="$(comm -23 "${declared}" "${listed}")"
+  if [[ -n "${unlisted}" ]]; then
+    echo "::error::Flux does not check the health of every ${group} ${kind}."
+    echo "Add a healthChecks entry for each one below (namespace/name) to ${HEALTH_FILE}:"
+    while read -r resource; do
+      echo "    - ${kind} ${resource}"
+    done <<<"${unlisted}"
+    exit 1
+  fi
+  echo "✅ Flux checks the health of all $(wc -l <"${declared}" | tr -d ' ') rendered ${group} ${kind}s."
 done
