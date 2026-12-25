@@ -56,25 +56,34 @@ these simultaneously and you cannot recover.
 
 ## Scenario 1 — Single node loss
 
-Expected behaviour: PDBs keep every multi-replica workload serving traffic.
-Re-scale workers or re-run `ksail cluster update` to replace the lost node.
+Workloads with more than one replica keep serving. A workload with one replica
+and a volume waits until its server returns or is removed.
 
-```bash
-# Inspect state
-kubectl get nodes
-kubectl get pods -A --field-selector=status.phase!=Running
-kubectl get pdb -A    # all should show ALLOWED-DISRUPTIONS=1
+These steps are for one failed worker. For a lost control plane see
+[Scenario 3](#scenario-3--etcd-corruption--control-plane-loss), and for a lost
+cluster [Scenario 4](#scenario-4--full-cluster-rebuild-from-zero).
 
-# Replace the failed node (re-runs Hetzner provisioning for missing members)
-./scripts/run-ksail-prod.sh cluster update
-```
+1. Confirm that exactly one worker is `NotReady` and that no volume is `faulted`:
 
-If any workload is stuck in Pending because all replicas were on the dead
-node and the PDB is blocking eviction on the new one, force a rollout:
+   ```bash
+   kubectl get nodes
+   kubectl get pods -A --field-selector=status.phase!=Running
+   kubectl -n longhorn-system get volumes.longhorn.io
+   ```
 
-```bash
-kubectl -n <ns> rollout restart deployment/<name>
-```
+2. Hold the merge queue, so that no other change deploys meanwhile.
+3. Restart the server from the provider console and wait 10 minutes.
+4. If it does not return, delete that server, and only that server, in the
+   provider console. Keep its volumes. `ksail cluster update` replaces a missing
+   server, not one that still exists but does not respond.
+5. Dispatch the `CD` workflow on `main`. Its cluster update creates the missing
+   worker.
+6. Wait until every node is `Ready` and every attached volume is `healthy` before
+   any other maintenance. Check each affected application through its real user
+   path, not only its health endpoint.
+
+Do not change the worker count, pass `--yes` to `cluster update`, or run the full
+rebuild workflow for a single worker.
 
 ---
 
