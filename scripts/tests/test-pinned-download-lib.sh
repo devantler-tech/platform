@@ -122,6 +122,7 @@ net/http: request canceled (Client.Timeout exceeded while awaiting headers)
 context deadline exceeded
 dial tcp 10.0.0.2:443: i/o timeout
 dial tcp 10.0.0.2:443: connect: connection refused
+dial tcp 10.0.0.2:443: connect: connection timed out
 read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer
 write tcp 10.0.0.1:1->10.0.0.2:443: write: broken pipe
 use of closed network connection
@@ -141,6 +142,7 @@ done <<'FINAL'
 ERROR: failed to solve: digest mismatch for https://x.invalid/a: sha256:0 (expected: sha256:1) after status 503
 unexpected commit digest sha256:0, expected sha256:1 after status 503
 filesystem layer verification failed for digest sha256:0 after status 503
+failed size validation: 1 != 2 after status 503
 failed to solve: process "/bin/sh -c false" did not complete successfully: exit code: 1
 invalid response status 404
 Error response from daemon: manifest unknown
@@ -151,10 +153,15 @@ FINAL
 # without the helper. The Coroot proof is left out: its workflow does not run
 # when only the helper changes. `docker run` can still pull by itself.
 direct_images() {
+  local option='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
   find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
-    ! -name test-pinned-download-lib.sh ! -path '*/coroot-security-native/*' -exec \
-    grep -HnE '(^|[^_[:alnum:]])docker[[:space:]]+(image[[:space:]]+|buildx[[:space:]]+)?(pull|build)[[:space:]]' {} + |
-    grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' || true
+    ! -name test-pinned-download-lib.sh ! -path '*/coroot-security-native/*' | sort | while IFS= read -r file; do
+    awk -v file="${file#"$1"/}" '
+      { line = line $0 }
+      /\\$/ { sub(/\\$/, " ", line); next }
+      { if (line !~ /^[[:space:]]*#/) print file ": " line; line = "" }
+    ' "${file}"
+  done | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:]]|\$)" || true
 }
 mkdir -p "${scratch}/images"
 planted=0
@@ -167,9 +174,16 @@ docker pull "$image" >/dev/null
   docker  build --network none .
 echo ${#a}; docker image pull x
 if ! docker buildx build .; then
+docker --context a pull x
+docker --debug pull x
+docker buildx --builder=b build .
+docker buildx --builder b build .
+docker compose -f a.yaml pull
 PLANTED
-[ "${planted}" -eq 4 ] || fail 'the planted image commands were not read'
-printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' >"${scratch}/images/a.shlib"
+[ "${planted}" -eq 9 ] || fail 'the planted image commands were not read'
+printf "docker %s\n  pull x\n" "\\" >"${scratch}/images/a.shlib"
+[ -n "$(direct_images "${scratch}/images")" ] || fail "the image scan misses a command that spans lines"
+printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker run --name a pull x' >"${scratch}/images/a.shlib"
 [ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
 unguarded="$(direct_images "${root_dir}/scripts/tests")"
 [ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
