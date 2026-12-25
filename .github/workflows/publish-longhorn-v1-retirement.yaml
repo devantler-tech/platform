@@ -42,6 +42,7 @@ jobs:
     outputs:
       binary_sha: ${{ steps.build.outputs.binary_sha }}
       artifact_name: ${{ steps.build.outputs.artifact_name }}
+      base_image: ${{ steps.base.outputs.base_image }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -52,6 +53,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The patched binary is built from v1.13.0, so it must run in the v1.13.0 image. This
+      # runs on pull requests too: publication happens only after a merge, which is too late.
+      - name: Check that the base image matches the patched release
+        id: base
+        run: |
+          set -euo pipefail
+          base_image="$(awk 'NR == 1 && $1 == "FROM" { print $2 }' "${BUILD_FILES}/InstanceManagerRetirement.Dockerfile")"
+          if [[ ! "${base_image}" =~ ^docker\.io/longhornio/longhorn-instance-manager:v1\.13\.0@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error file=${BUILD_FILES}/InstanceManagerRetirement.Dockerfile,line=1::The first line must use docker.io/longhornio/longhorn-instance-manager:v1.13.0 with a digest, because the patched binary is built from v1.13.0. Found: ${base_image:-no FROM instruction}"
+            exit 1
+          fi
+          printf 'base_image=%s\n' "${base_image}" >> "${GITHUB_OUTPUT}"
 
       - name: Check out the exact Longhorn release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -198,18 +212,18 @@ jobs:
 
       - name: Publish, sign, and verify the immutable digest
         env:
+          BASE_IMAGE: ${{ needs.verify.outputs.base_image }}
           BINARY_SHA: ${{ needs.verify.outputs.binary_sha }}
         run: |
           set -euo pipefail
+          : "${BASE_IMAGE:?the verify job did not report the checked base image}"
           docker push "${IMAGE}:${IMAGE_TAG}"
           digest_ref="$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE}:${IMAGE_TAG}" | jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous image digest") end')"
           identity=https://github.com/devantler-tech/platform/.github/workflows/publish-longhorn-v1-retirement.yaml@refs/heads/main
           issuer=https://token.actions.githubusercontent.com
           receipt_type=https://devantler.tech/attestations/longhorn-retirement-build/v1
-          base_image="$(awk 'NR == 1 && $1 == "FROM" { print $2 }' "${BUILD_FILES}/InstanceManagerRetirement.Dockerfile")"
-          [[ "${base_image}" =~ ^docker\.io/longhornio/longhorn-instance-manager:v1\.13\.0@sha256:[0-9a-f]{64}$ ]]
           jq -n --arg revision "${GITHUB_SHA}" --arg upstream "${UPSTREAM_SOURCE}" --arg libqcow "${LIBQCOW_SOURCE}" \
-            --arg base "${base_image}" --arg binary "${BINARY_SHA}" --arg run "${GITHUB_RUN_ID}" --arg attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg base "${BASE_IMAGE}" --arg binary "${BINARY_SHA}" --arg run "${GITHUB_RUN_ID}" --arg attempt "${GITHUB_RUN_ATTEMPT}" \
             '{sourceRevision:$revision,upstreamRevision:$upstream,libqcowRevision:$libqcow,baseImage:$base,binarySha256:$binary,workflowRunId:$run,workflowRunAttempt:$attempt}' \
             > "${RUNNER_TEMP}/longhorn-build.json"
           cosign sign --yes "${digest_ref}"
