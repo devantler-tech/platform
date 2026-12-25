@@ -82,7 +82,7 @@ func TestDepartureAroundTheTurn(t *testing.T) {
 			{"still queued under the lock", check, []string{turn}, nil},
 			{"left between its turn and the lock", check, []string{gone}, errNotQueued},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
+			t.Run(tc.name+" (ref deleted: "+strconv.FormatBool(refDeleted)+")", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 				reads := 0

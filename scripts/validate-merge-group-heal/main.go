@@ -101,8 +101,6 @@ func validateWorkflowContract(workflow string) error {
 		line        string
 		description string
 	}{
-		{line: "      group: prod-deploy", description: "shared production lock"},
-		{line: "      cancel-in-progress: false", description: "non-preempting production lock"},
 		{line: "          ref: main", description: "current-main checkout"},
 	}
 	for _, requirement := range requirements {
@@ -141,6 +139,9 @@ func validateWorkflowContract(workflow string) error {
 		{"heal-prod-on-failure", "heal"},
 	} {
 		if err := validateReachesDeploy(workflow, target.key, target.label); err != nil {
+			return err
+		}
+		if err := validateProductionLock(workflow, target.key, target.label); err != nil {
 			return err
 		}
 	}
@@ -267,6 +268,32 @@ func validateReachesDeploy(workflow, jobKey, label string) error {
 	}
 	if _, ok := extractDeployStep(job); !ok {
 		return fmt.Errorf("%s job does not reach the shared deploy composite", label)
+	}
+	return nil
+}
+
+// validateProductionLock keeps two production jobs from running at once. Each must take the
+// shared lock, never cancel the job that holds it, and queue rather than replace a waiting job.
+func validateProductionLock(workflow, jobKey, label string) error {
+	job, _ := extractJob(workflow, jobKey)
+	var parsed struct {
+		Concurrency struct {
+			Group  string `yaml:"group"`
+			Cancel *bool  `yaml:"cancel-in-progress"`
+			Queue  string `yaml:"queue"`
+		} `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal([]byte(job), &parsed); err != nil {
+		return fmt.Errorf("%s job has invalid YAML: %w", label, err)
+	}
+	lock := parsed.Concurrency
+	switch {
+	case lock.Group != "prod-deploy":
+		return fmt.Errorf("%s job is missing shared production lock", label)
+	case lock.Cancel == nil || *lock.Cancel:
+		return fmt.Errorf("%s job is missing non-preempting production lock", label)
+	case lock.Queue != "max":
+		return fmt.Errorf("%s job is missing queued production lock", label)
 	}
 	return nil
 }
