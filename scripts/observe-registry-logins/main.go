@@ -55,7 +55,7 @@ func inspect(provider config.Provider) finding {
 			}
 		}
 
-		for _, file := range raw.MachineConfig.MachineFiles {
+		for _, file := range raw.MachineConfig.MachineFiles { //nolint:staticcheck // As above: an old configuration can still hold one.
 			if file != nil && (strings.HasPrefix(file.FilePath, "/etc/cri/") || strings.Contains(file.FileContent, registry)) {
 				found.other = true
 			}
