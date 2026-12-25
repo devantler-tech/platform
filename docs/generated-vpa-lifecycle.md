@@ -8,8 +8,10 @@ owner. No controller or blockOwnerDeletion permission is added.
 
 The ownership change is backported from reviewed kyverno-policies revision
 8a36995dcf62df42448f494e024681533ebbe48a. The Platform keeps its existing
-name formula, namespace exclusions, update modes and resource bounds, except for a
-640Mi memory ceiling on the two AWS providers (#7922). Both consumer discovery
+name formula, namespace exclusions, update modes and resource bounds, except for
+lower memory ceilings on Crossplane and its AWS providers (#7922), and for the Coroot
+server and its ClickHouse database: there the autoscaler sets only the request, up to
+1920Mi, and the authored limit stays below the size of a server. Both consumer discovery
 guards allow only the complete reviewed generators, without CEL variables, arbitrary
 resource reads or additional generated objects.
 
