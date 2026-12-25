@@ -1,0 +1,56 @@
+---
+name: Rehearse Portal Restore on a Test Cluster
+
+# Runs the protected portal rehearsal's own steps on a throwaway cluster inside
+# the runner. It has no secret and never reaches production.
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/rehearse-portal-restore-on-test-cluster.yaml
+      - .github/workflows/verify-paired-portal-restore-fixture.yaml
+      - k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml
+      - scripts/prepare-paired-portal-restore-source.sh
+      - scripts/rehearse-portal-restore-on-test-cluster.sh
+      - scripts/verify-portal-db-restore/**
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    name: Rehearse the portal restore on a test cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Find the newest portal release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/devantler-tech/business-site/releases/latest --jq .tag_name)
+          source=$(gh api "repos/devantler-tech/business-site/commits/$tag" --jq .sha)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $source =~ ^[0-9a-f]{40}$ ]]
+          printf 'PORTAL_PAIRED_RELEASE_VERSION=%s\nPORTAL_PAIRED_RELEASE_SOURCE=%s\n' "${tag#v}" "$source" >>"$GITHUB_ENV"
+
+      - name: Rehearse the restore
+        run: ./scripts/rehearse-portal-restore-on-test-cluster.sh

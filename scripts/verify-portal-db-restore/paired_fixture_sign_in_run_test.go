@@ -154,7 +154,7 @@ func TestRestoredSignInPodReadbackAcceptsOnlyThePlannedPod(t *testing.T) {
 		{name: "altered security context", change: func(spec object) {
 			spec["securityContext"].(object)["runAsUser"] = 2000
 		}},
-		{name: "altered deadline", change: func(spec object) { spec["activeDeadlineSeconds"] = 600 }},
+		{name: "altered deadline", change: func(spec object) { spec["activeDeadlineSeconds"] = 601 }},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			live := normalizePairedFixture(t, plan)
