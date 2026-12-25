@@ -1,0 +1,70 @@
+# ZITADEL's mail relay (platform#8075): a loopback SMTP listener beside ZITADEL
+# that sends through SES with the pod's own short-lived identity.
+#
+# Only the server Deployment changes. The chart's init and setup Jobs keep the
+# chart's account, because admission reserves customer-identity-ses to the
+# Deployment (restrict-customer-identity-ses-workload.yaml).
+#
+# Kubernetes counts a sidecar towards pod readiness, so a pod whose relay is not
+# running takes no sign-in traffic either. A rollout with a broken relay stops at
+# the first new pod while the old ones keep serving. The relay has no probes on
+# purpose: a failing probe would turn a mail problem into a sign-in problem.
+- op: add
+  path: /spec/postRenderers
+  value:
+    - kustomize:
+        patches:
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: zitadel
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: zitadel
+              spec:
+                template:
+                  spec:
+                    serviceAccountName: customer-identity-ses
+                    automountServiceAccountToken: false
+                    initContainers:
+                      - name: ses-relay
+                        image: ghcr.io/devantler-tech/platform-zitadel-ses-relay@sha256:ba548d1896e749b4cf9e50449f1b799cfa3e39de8d6145b0c8fbd94e1a071267
+                        restartPolicy: Always
+                        args:
+                          - --region=eu-central-1
+                          - --role-arn=arn:aws:iam::939001610192:role/customer-identity-ses
+                          - --token-file=/var/run/secrets/aws/token
+                        resources:
+                          requests:
+                            cpu: 10m
+                            memory: 32Mi
+                          limits:
+                            cpu: 200m
+                            memory: 128Mi
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          runAsNonRoot: true
+                          runAsUser: 65532
+                          runAsGroup: 65532
+                          capabilities:
+                            drop:
+                              - ALL
+                          seccompProfile:
+                            type: RuntimeDefault
+                        volumeMounts:
+                          - name: ses-identity
+                            mountPath: /var/run/secrets/aws
+                            readOnly: true
+                    volumes:
+                      - name: ses-identity
+                        projected:
+                          defaultMode: 288
+                          sources:
+                            - serviceAccountToken:
+                                audience: sts.amazonaws.com
+                                expirationSeconds: 3600
+                                path: token

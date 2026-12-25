@@ -28,7 +28,7 @@ FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
-FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
+FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-toolchain
 
 FROM go-toolchain AS portfolio-memory-build
 WORKDIR /src
@@ -150,7 +150,7 @@ COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
 
 # Match the built-in kagent image in the 1.0.1 chart's harness catalog.
-FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
+FROM ghcr.io/kagent-dev/kagent/golang-adk:1.0.1@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
 
 USER 0
 # The rebuilt harness takes the base image's place at its entrypoint, and runs
