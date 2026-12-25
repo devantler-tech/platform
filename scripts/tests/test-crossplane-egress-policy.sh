@@ -566,12 +566,14 @@ if [[ "${helm_validation}" != *'observe-crossplane-chart-deployment'* ]] ||
   fail 'KSail must prove it inspected the rendered Crossplane chart'
 fi
 
+# A run can also fail because a download was refused, so every caller names the rule
+# that must reject its fixture.
 assert_helm_rules_reject() {
   local fixture_name="$1"
   local fixture_body="$2"
   local failure_message="$3"
   local fixture_path="${test_temp_root}/${fixture_name}.yaml"
-  local expected_rule="${4:-}"
+  local expected_rule="${4:?name the rule that must reject this fixture}"
   local validation_output
 
   printf '%s\n' "${fixture_body}" >"${fixture_path}"
@@ -580,9 +582,8 @@ assert_helm_rules_reject() {
     --rules "${helm_policy_rules}")"; then
     fail "${failure_message}"
   fi
-  if [ -n "${expected_rule}" ] &&
-    { [[ "${validation_output}" != *"rule \"${expected_rule}\" violated"* ]] ||
-      [[ "${validation_output}" == *'rule evaluation failed:'* ]]; }; then
+  if [[ "${validation_output}" != *"rule \"${expected_rule}\" violated"* ]] ||
+    [[ "${validation_output}" == *'rule evaluation failed:'* ]]; then
     printf '%s\n' "${validation_output}" >&2
     fail "${failure_message}: expected a policy rejection without evaluation errors"
   fi
@@ -606,7 +607,8 @@ helm_network_policy_fixture=$'apiVersion: networking.k8s.io/v1\nkind: NetworkPol
 assert_helm_rules_reject \
   'helm-network-policy' \
   "${helm_network_policy_fixture}" \
-  'the Helm-render guard must reject an additional Crossplane NetworkPolicy'
+  'the Helm-render guard must reject an additional Crossplane NetworkPolicy' \
+  'restrict-crossplane-chart-network-policies'
 
 helm_foreign_static_policy_fixture=$'apiVersion: example.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: foreign-network-policy\n  namespace: crossplane-system\nspec:\n  egress:\n  - {}\n---\napiVersion: example.io/v1\nkind: CiliumClusterwideNetworkPolicy\nmetadata:\n  name: foreign-cilium-policy\nspec:\n  endpointSelector: {}\n  egress:\n  - {}'
 assert_helm_rules_accept \
@@ -636,7 +638,8 @@ helm_egress_deny_cilium_policy_fixture=$'apiVersion: cilium.io/v2\nkind: CiliumN
 assert_helm_rules_reject \
   'helm-egress-deny-cilium-policy' \
   "${helm_egress_deny_cilium_policy_fixture}" \
-  'the Helm-render guard must reject explicit Crossplane egress denies'
+  'the Helm-render guard must reject explicit Crossplane egress denies' \
+  'restrict-crossplane-chart-network-policies'
 
 helm_cilium_specs_fixture=$'apiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: chart-specs-world-egress\n  namespace: crossplane-system\nspec:\n  endpointSelector: {}\n  ingress:\n  - {}\nspecs:\n- endpointSelector: {}\n  egress:\n  - toEntities: [world]'
 assert_helm_rules_reject \
@@ -673,7 +676,8 @@ helm_widened_allow_policy_fixture=$'apiVersion: cilium.io/v2\nkind: CiliumNetwor
 assert_helm_rules_reject \
   'helm-widened-allow-policy' \
   "${helm_widened_allow_policy_fixture}" \
-  'the Helm-render guard must validate the complete allow-crossplane policy'
+  'the Helm-render guard must validate the complete allow-crossplane policy' \
+  'restrict-crossplane-chart-network-policies'
 
 helm_unrelated_clusterwide_policy_fixture=$'apiVersion: cilium.io/v2\nkind: CiliumClusterwideNetworkPolicy\nmetadata:\n  name: chart-monitoring-egress\nspec:\n  endpointSelector:\n    matchLabels:\n      k8s:io.kubernetes.pod.namespace: monitoring\n  egress:\n  - toEntities: [world]'
 assert_helm_rules_accept \
@@ -691,7 +695,8 @@ helm_foreach_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\
 assert_helm_rules_reject \
   'helm-foreach-generator' \
   "${helm_foreach_generator_fixture}" \
-  'the Helm-render guard must reject a Kyverno foreach network-policy generator'
+  'the Helm-render guard must reject a Kyverno foreach network-policy generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_unrelated_ingress_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-monitoring-ingress-generator\nspec:\n  rules:\n  - name: chart-monitoring-ingress-generator\n    match:\n      resources:\n        kinds: [ConfigMap]\n    generate:\n      apiVersion: networking.k8s.io/v1\n      kind: NetworkPolicy\n      name: monitoring-ingress\n      namespace: monitoring\n      data:\n        spec:\n          podSelector: {}\n          policyTypes: [Ingress]\n          ingress:\n          - {}'
 assert_helm_rules_accept \
@@ -703,13 +708,15 @@ helm_spoofed_approved_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: Polic
 assert_helm_rules_reject \
   'helm-spoofed-approved-generator' \
   "${helm_spoofed_approved_generator_fixture}" \
-  'the Helm-render guard must validate the complete approved Kyverno generator'
+  'the Helm-render guard must validate the complete approved Kyverno generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_duplicate_approved_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: add-default-deny\nspec:\n  rules:\n  - &duplicate-rule\n    name: generate-default-deny\n    match:\n      any:\n      - resources:\n          kinds: [Namespace]\n    exclude:\n      any:\n      - resources:\n          names: [kube-system, kube-public, kube-node-lease]\n    generate:\n      generateExisting: true\n      apiVersion: cilium.io/v2\n      kind: CiliumNetworkPolicy\n      name: default-deny\n      synchronize: true\n      namespace: "{{request.object.metadata.name}}"\n      data:\n        spec:\n          endpointSelector: {}\n          enableDefaultDeny:\n            ingress: true\n            egress: true\n  - *duplicate-rule\n  - *duplicate-rule'
 assert_helm_rules_reject \
   'helm-duplicate-approved-generator' \
   "${helm_duplicate_approved_generator_fixture}" \
-  'the Helm-render guard must require each exact approved generator once'
+  'the Helm-render guard must require each exact approved generator once' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_apply_one_generator_fixture="$(
   yq e '.spec.applyRules = "One"' \
@@ -718,7 +725,8 @@ helm_apply_one_generator_fixture="$(
 assert_helm_rules_reject \
   'helm-apply-one-generator' \
   "${helm_apply_one_generator_fixture}" \
-  'the Helm-render guard must reject policy-level changes to the approved generator'
+  'the Helm-render guard must reject policy-level changes to the approved generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_client_side_apply_generator_fixture="$(
   yq e '.spec.useServerSideApply = false' \
@@ -727,49 +735,57 @@ helm_client_side_apply_generator_fixture="$(
 assert_helm_rules_reject \
   'helm-client-side-apply-generator' \
   "${helm_client_side_apply_generator_fixture}" \
-  'the Helm-render guard must require server-side apply on the approved generator'
+  'the Helm-render guard must require server-side apply on the approved generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_clone_list_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-clone-list-network-policy\nspec:\n  rules:\n  - name: chart-clone-list-network-policy\n    match:\n      resources:\n        kinds: [ConfigMap]\n    generate:\n      namespace: crossplane-system\n      cloneList:\n        namespace: attacker\n        kinds: [cilium.io/v2/CiliumNetworkPolicy]'
 assert_helm_rules_reject \
   'helm-clone-list-generator' \
   "${helm_clone_list_generator_fixture}" \
-  'the Helm-render guard must reject a Kyverno cloneList network-policy generator'
+  'the Helm-render guard must reject a Kyverno cloneList network-policy generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_foreach_clone_list_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-foreach-clone-list-network-policy\nspec:\n  rules:\n  - name: chart-foreach-clone-list-network-policy\n    match:\n      resources:\n        kinds: [ConfigMap]\n    generate:\n      foreach:\n      - list: "[request.object.metadata.name]"\n        namespace: crossplane-system\n        cloneList:\n          namespace: attacker\n          kinds: [networking.k8s.io/v1/NetworkPolicy]'
 assert_helm_rules_reject \
   'helm-foreach-clone-list-generator' \
   "${helm_foreach_clone_list_generator_fixture}" \
-  'the Helm-render guard must reject a Kyverno foreach cloneList network-policy generator'
+  'the Helm-render guard must reject a Kyverno foreach cloneList network-policy generator' \
+  'restrict-kyverno-network-policy-generators'
 
 helm_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-network-policy-mutation\nspec:\n  rules:\n  - name: chart-network-policy-mutation\n    match:\n      resources:\n        kinds: [CiliumNetworkPolicy]\n    mutate:\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
 assert_helm_rules_reject \
   'helm-policy-mutation' \
   "${helm_mutation_fixture}" \
-  'the Helm-render guard must reject a Kyverno network-policy mutation'
+  'the Helm-render guard must reject a Kyverno network-policy mutation' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_generated_policy_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-generated-policy-mutation\nspec:\n  rules:\n  - name: chart-generated-policy-mutation\n    match:\n      resources:\n        kinds: [CiliumNetworkPolicy]\n        names: [allow-dns]\n        namespaces: [crossplane-system]\n    mutate:\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
 assert_helm_rules_reject \
   'helm-generated-policy-mutation' \
   "${helm_generated_policy_mutation_fixture}" \
-  'the Helm-render guard must protect the generated Crossplane allow policies too'
+  'the Helm-render guard must protect the generated Crossplane allow policies too' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_dynamic_target_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-dynamic-target-mutation\nspec:\n  rules:\n  - name: chart-dynamic-target-mutation\n    match:\n      resources:\n        kinds: [ConfigMap]\n    mutate:\n      targets:\n      - apiVersion: cilium.io/v2\n        kind: "{{request.object.data.kind}}"\n        name: allow-crossplane\n        namespace: crossplane-system\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
 assert_helm_rules_reject \
   'helm-dynamic-target-mutation' \
   "${helm_dynamic_target_mutation_fixture}" \
-  'the Helm-render guard must reject a dynamic Kyverno mutation target kind'
+  'the Helm-render guard must reject a dynamic Kyverno mutation target kind' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_dynamic_match_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-dynamic-match-mutation\nspec:\n  rules:\n  - name: chart-dynamic-match-mutation\n    match:\n      resources:\n        kinds: ["{{request.object.data.kind}}"]\n    mutate:\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
 assert_helm_rules_reject \
   'helm-dynamic-match-mutation' \
   "${helm_dynamic_match_mutation_fixture}" \
-  'the Helm-render guard must reject a dynamic Kyverno mutation match kind'
+  'the Helm-render guard must reject a dynamic Kyverno mutation match kind' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_missing_kind_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-missing-kind-mutation\nspec:\n  rules:\n  - name: chart-missing-kind-mutation\n    match:\n      resources:\n        names: [allow-crossplane]\n        namespaces: [crossplane-system]\n    mutate:\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
 assert_helm_rules_reject \
   'helm-missing-kind-mutation' \
   "${helm_missing_kind_mutation_fixture}" \
-  'the Helm-render guard must reject a Kyverno mutation match without resource kinds'
+  'the Helm-render guard must reject a Kyverno mutation match without resource kinds' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_safe_all_match_mutation_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-safe-all-match-mutation\nspec:\n  rules:\n  - name: chart-safe-all-match-mutation\n    match:\n      all:\n      - resources:\n          kinds: [Deployment]\n      - resources:\n          namespaces: [monitoring]\n    mutate:\n      patchStrategicMerge:\n        metadata:\n          labels:\n            chart.example.com/reviewed: "true"'
 assert_helm_rules_accept \
@@ -793,7 +809,8 @@ helm_subject_scoped_exclusion_fixture=$'apiVersion: kyverno.io/v1\nkind: Cluster
 assert_helm_rules_reject \
   'helm-subject-scoped-exclusion' \
   "${helm_subject_scoped_exclusion_fixture}" \
-  'a subject-scoped exclusion must not prove that all Crossplane mutations are excluded'
+  'a subject-scoped exclusion must not prove that all Crossplane mutations are excluded' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_foreign_policy_fixture=$'apiVersion: policy.example.com/v1\nkind: Policy\nmetadata:\n  name: foreign-policy-kind\nspec:\n  rules:\n  - generate:\n      kind: CiliumNetworkPolicy\n  - mutate:\n      targets:\n      - kind: CiliumNetworkPolicy'
 assert_helm_rules_accept \
@@ -817,13 +834,15 @@ helm_cleanup_policy_fixture=$'apiVersion: kyverno.io/v2\nkind: ClusterCleanupPol
 assert_helm_rules_reject \
   'helm-crossplane-cleanup-policy' \
   "${helm_cleanup_policy_fixture}" \
-  'the Helm-render guard must reject a cleanup policy that can delete allow-crossplane'
+  'the Helm-render guard must reject a cleanup policy that can delete allow-crossplane' \
+  'reject-kyverno-cleanup-policy-producers'
 
 helm_deleting_policy_fixture=$'apiVersion: policies.kyverno.io/v1\nkind: DeletingPolicy\nmetadata:\n  name: delete-crossplane-egress-policy\nspec:\n  matchConstraints:\n    resourceRules:\n    - apiGroups: [cilium.io]\n      apiVersions: [v2]\n      operations: [DELETE]\n      resources: [ciliumnetworkpolicies]\n  schedule: "*/5 * * * *"'
 assert_helm_rules_reject \
   'helm-crossplane-deleting-policy' \
   "${helm_deleting_policy_fixture}" \
-  'the Helm-render guard must require explicit review for CEL deleting policies'
+  'the Helm-render guard must require explicit review for CEL deleting policies' \
+  'reject-cel-policy-producers'
 
 # The reviewed exception (#2573): a DeletingPolicy confined to Kyverno's own
 # report objects cannot delete egress. Each reject below widens exactly one
@@ -1526,7 +1545,8 @@ helm_admin_network_policy_fixture=$'apiVersion: policy.networking.k8s.io/v1alpha
 assert_helm_rules_reject \
   'helm-crossplane-admin-network-policy' \
   "${helm_admin_network_policy_fixture}" \
-  'the Helm-render guard must reject administrative policy egress selecting Crossplane'
+  'the Helm-render guard must reject administrative policy egress selecting Crossplane' \
+  'reject-crossplane-administrative-network-policies'
 
 helm_unrelated_admin_network_policy_fixture=$'apiVersion: policy.networking.k8s.io/v1alpha1\nkind: BaselineAdminNetworkPolicy\nmetadata:\n  name: monitoring-egress\nspec:\n  subject:\n    namespaces:\n      matchLabels:\n        kubernetes.io/metadata.name: monitoring\n  egress:\n  - name: allow-world\n    action: Allow\n    to:\n    - networks: [0.0.0.0/0]'
 assert_helm_rules_accept \
@@ -1538,7 +1558,8 @@ helm_target_with_irrelevant_exclusion_fixture=$'apiVersion: kyverno.io/v1\nkind:
 assert_helm_rules_reject \
   'helm-target-with-irrelevant-exclusion' \
   "${helm_target_with_irrelevant_exclusion_fixture}" \
-  'an exclusion on the trigger must not hide an unsafe mutate-existing target'
+  'an exclusion on the trigger must not hide an unsafe mutate-existing target' \
+  'reject-kyverno-network-policy-mutations'
 
 helm_unrelated_mutate_target_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-unrelated-mutate-target\nspec:\n  rules:\n  - name: chart-unrelated-mutate-target\n    match:\n      resources:\n        kinds: [CiliumNetworkPolicy]\n        names: [allow-crossplane]\n        namespaces: [crossplane-system]\n    mutate:\n      targets:\n      - apiVersion: v1\n        kind: ConfigMap\n        name: chart-state\n        namespace: monitoring\n      patchStrategicMerge:\n        metadata:\n          labels:\n            chart.example.com/reviewed: "true"'
 assert_helm_rules_accept \
@@ -1550,7 +1571,8 @@ helm_clusterwide_namespace_exclusion_fixture=$'apiVersion: kyverno.io/v1\nkind: 
 assert_helm_rules_reject \
   'helm-clusterwide-namespace-exclusion' \
   "${helm_clusterwide_namespace_exclusion_fixture}" \
-  'a namespace exclusion must not suppress checks for cluster-wide policy mutations'
+  'a namespace exclusion must not suppress checks for cluster-wide policy mutations' \
+  'reject-kyverno-network-policy-mutations'
 
 render_with_cleanup_policy="${effective_policy_render}"$'\n---\n'"${helm_cleanup_policy_fixture}"
 if (assert_generated_policy_contract "${render_with_cleanup_policy}") >/dev/null 2>&1; then
