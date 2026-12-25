@@ -81,7 +81,7 @@ func (k client) executeRestoredSignInProbe(run, source, uid string, program []by
 		return restoredSignInResult{}, refusal{"fixture-sign-in-exec-binding"}
 	}
 	digest := sha256.Sum256(program)
-	out, err := k.call(pairedRestoreNamespace+run, program, "exec", "--request-timeout=90s",
+	out, err := k.call(pairedRestoreNamespace+run, program, "exec", "--request-timeout=240s",
 		"--stdin", "pod/"+pairedFixtureSignInProbe, "-c", "probe", "--",
 		"sh", "-ec", restoredSignInExec, "fixture-sign-in", uid, hex.EncodeToString(digest[:]))
 	var result restoredSignInResult

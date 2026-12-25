@@ -9,9 +9,19 @@ name: Rehearse Portal Restore on a Test Cluster
       - .github/workflows/rehearse-portal-restore-on-test-cluster.yaml
       - .github/workflows/verify-paired-portal-restore-fixture.yaml
       - k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml
+      - k8s/bases/infrastructure/controllers/cilium/helm-*.yaml
+      - k8s/bases/infrastructure/controllers/cloudnative-pg/helm-*.yaml
+      - k8s/bases/infrastructure/controllers/kyverno/helm-*.yaml
+      - scripts/portal-journal-stand-in/**
+      - scripts/prepare-paired-portal-rehearsal-session.sh
       - scripts/prepare-paired-portal-restore-source.sh
+      - scripts/rehearsal-session-handoff.shlib
       - scripts/rehearse-portal-restore-on-test-cluster.sh
       - scripts/verify-portal-db-restore/**
+  # The portal is released from another repository. A daily run with its newest
+  # release fails when a changed page no longer matches the sign-in check.
+  schedule:
+    - cron: "17 4 * * *" # Daily at 04:17 UTC
   workflow_dispatch:
 
 permissions: {}

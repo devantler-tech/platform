@@ -75,7 +75,7 @@ func TestRestoredSignInExecutionBindsTheProgramAndSuccessReceipt(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
-				expected := []string{"--namespace", fixturePairedNamespace, "exec", "--request-timeout=90s",
+				expected := []string{"--namespace", fixturePairedNamespace, "exec", "--request-timeout=240s",
 					"--stdin", "pod/" + pairedFixtureSignInProbe, "-c", "probe", "--",
 					"sh", "-ec", restoredSignInExec, "fixture-sign-in", podUID, hex.EncodeToString(hash[:])}
 				if len(args) < 3 || !slices.Equal(args[3:], expected) || !slices.Equal(input, program) {
@@ -154,7 +154,7 @@ func TestRestoredSignInPodReadbackAcceptsOnlyThePlannedPod(t *testing.T) {
 		{name: "altered security context", change: func(spec object) {
 			spec["securityContext"].(object)["runAsUser"] = 2000
 		}},
-		{name: "altered deadline", change: func(spec object) { spec["activeDeadlineSeconds"] = 601 }},
+		{name: "altered deadline", change: func(spec object) { spec["activeDeadlineSeconds"] = 600 }},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			live := normalizePairedFixture(t, plan)
