@@ -49,11 +49,17 @@ fleetctl user create --name 'Configuration job' --api-only --global-role admin
 
 Store the printed key in OpenBao, in the secret `apps/fleetdm/config` under the
 property `api-token`. The cluster reads it within the hour. Then start a run and
-read its result:
+read its result. If the log says that the container is still being created, ask
+for it again:
 
 ```sh
 kubectl --context oidc@prod -n fleet-config create job fleet-config-manual --from=cronjob/fleet-config
 kubectl --context oidc@prod -n fleet-config logs -f job/fleet-config-manual
+```
+
+Delete the job once you have read its result:
+
+```sh
 kubectl --context oidc@prod -n fleet-config delete job fleet-config-manual
 ```
 
@@ -70,10 +76,12 @@ After a rebuild without the old key, only this job waits for a new one.
 ### Stop the job before a repair by hand
 
 Flux restores the schedule, so suspend Flux first, then the schedule. A running
-job keeps its settings, so delete it too:
+job keeps its settings, so delete it too. The first command needs its
+`--field-manager`: without it, the platform's own Flux stage undoes the
+suspension at its next run:
 
 ```sh
-kubectl --context oidc@prod -n fleet-config patch kustomization fleet-config --type merge -p '{"spec":{"suspend":true}}'
+kubectl --context oidc@prod -n fleet-config patch kustomization fleet-config --field-manager=flux-client-side-apply --type merge -p '{"spec":{"suspend":true}}'
 kubectl --context oidc@prod -n fleet-config patch cronjob fleet-config --type merge -p '{"spec":{"suspend":true}}'
 kubectl --context oidc@prod -n fleet-config get jobs
 kubectl --context oidc@prod -n fleet-config delete job <fleet-config-number>
