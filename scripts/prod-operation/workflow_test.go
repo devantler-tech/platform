@@ -694,6 +694,12 @@ func TestPinnedDownloadsPassOnlyOneURLToCurl(t *testing.T) {
 var operationName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 
+// talosCallers names the only workflows that may take the Talos administrator
+// credential, each with its one program.
+var talosCallers = map[string]string{
+	"observe-registry-logins.yaml": "scripts/observe-registry-logins",
+}
+
 // Every caller is a thin dispatch wrapper: it passes only the named production
 // secrets, grants only contents: read, and names a reviewed program that exists.
 func TestCallersAreThinDispatchWrappers(t *testing.T) {
@@ -739,6 +745,9 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			if talos, declared := j.With["talos-config"]; declared {
 				if talos != true {
 					t.Fatalf("%s: talos-config must be literally true or left out", name)
+				}
+				if talosCallers[name] == "" || talosCallers[name] != j.With["program"] {
+					t.Fatalf("%s: this workflow is not reviewed for the Talos administrator credential", name)
 				}
 				wantSecrets["TALOS_CONFIG"] = "${{ secrets.TALOS_CONFIG }}"
 			}

@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/cri"
 	configresource "github.com/siderolabs/talos/pkg/machinery/resources/config"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 const registry = "ghcr.io"
@@ -29,7 +31,8 @@ type node struct{ name, address string }
 // of the active or of the persistent one.
 type reader func(ctx context.Context, address, id string) (config.Provider, error)
 
-// finding says which logins one configuration holds.
+// finding says which logins one configuration holds. The last field also covers a
+// file written for containerd, which can hold a login of its own.
 type finding struct{ machine, document, mirror, other bool }
 
 // inspect uses the presence of a login alone. No value leaves this function.
@@ -48,6 +51,12 @@ func inspect(provider config.Provider) finding {
 			if host == registry {
 				found.machine = true
 			} else {
+				found.other = true
+			}
+		}
+
+		for _, file := range raw.MachineConfig.MachineFiles {
+			if file != nil && (strings.HasPrefix(file.FilePath, "/etc/cri/") || strings.Contains(file.FileContent, registry)) {
 				found.other = true
 			}
 		}
@@ -108,11 +117,20 @@ func nodes(raw []byte) ([]node, error) {
 
 // report writes two lines per node and returns the exit status. A configuration
 // that cannot be read is unknown and never counts as one without a login. The
-// error is not printed, because a parser may quote the configuration in it.
+// error is not printed, because a parser may quote the configuration in it; only
+// the name of its gRPC status is.
+//
+// Every line is padded to one width: the encrypted output is public, and its
+// length would otherwise tell how many logins were found.
 func report(ctx context.Context, all []node, read reader, out io.Writer) int {
 	status := 0
+	line := func(name, label, result string) {
+		_, _ = fmt.Fprintf(out, "%s %-10s %-52s\n", name, label, result)
+	}
 
 	for _, target := range all {
+		var active config.Provider
+
 		for _, id := range []string{configresource.ActiveID, configresource.PersistentID} {
 			label := "active"
 			if id == configresource.PersistentID {
@@ -120,17 +138,26 @@ func report(ctx context.Context, all []node, read reader, out io.Writer) int {
 			}
 
 			provider, err := read(ctx, target.address, id)
+			if id == configresource.ActiveID {
+				active = provider
+			} else if state.IsNotFoundError(err) {
+				// Talos lists the saved copy only after a change since the node
+				// started. Without one, it still runs exactly what it saved. A
+				// short trial change (talosctl --mode=try) is the one exception.
+				provider, err = active, nil
+			}
+
 			if err != nil || provider == nil {
 				status = 3
 
-				_, _ = fmt.Fprintf(out, "%s %s unknown\n", target.name, label)
+				line(target.name, label, "unknown "+grpcstatus.Code(err).String())
 
 				continue
 			}
 
 			found := inspect(provider)
-			_, _ = fmt.Fprintf(out, "%s %s machine=%s document=%s mirror=%s other=%s\n", target.name, label,
-				yesNo(found.machine), yesNo(found.document), yesNo(found.mirror), yesNo(found.other))
+			line(target.name, label, fmt.Sprintf("machine=%s document=%s mirror=%s other=%s",
+				yesNo(found.machine), yesNo(found.document), yesNo(found.mirror), yesNo(found.other)))
 		}
 	}
 
@@ -145,12 +172,19 @@ func yesNo(value bool) string {
 	return "no"
 }
 
-func run(ctx context.Context, out io.Writer) int {
+func run(ctx context.Context, out io.Writer) (status int) {
 	unknown := func(reason string) int {
 		_, _ = fmt.Fprintln(out, "REGISTRY_LOGINS=UNKNOWN", reason)
 
 		return 3
 	}
+
+	// What a panic prints can hold a part of the configuration.
+	defer func() {
+		if recover() != nil {
+			status = unknown("the program failed")
+		}
+	}()
 
 	path := os.Getenv("TALOSCONFIG")
 	if os.Getenv("PROD_OPERATION") != "observe-registry-logins" || path == "" {

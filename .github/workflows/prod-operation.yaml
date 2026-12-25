@@ -173,10 +173,10 @@ jobs:
           tar -xzf "${age_archive}" -C "${RUNNER_TEMP}" age/age
           install -m 0755 "${RUNNER_TEMP}/age/age" "${RUNNER_TEMP}/prod-operation-tools/age"
 
-      # The prod environment holds KUBE_CONFIG and HCLOUD_TOKEN. A called workflow
-      # sees an environment secret only when its caller passes it on (callers name
-      # both); otherwise it is an empty string, which the empty
-      # check below refuses as UNVERIFIED before anything runs.
+      # The prod environment holds these credentials. A called workflow sees an
+      # environment secret only when its caller passes it on (callers name the first
+      # two, a Talos program all three); otherwise it is an empty string, which the
+      # checks below refuse as UNVERIFIED before anything runs.
       # The only step that sees a credential. The kubeconfig lives in memory and
       # is removed on exit; HCLOUD_TOKEN is dropped before the program runs
       # unless the caller declared a provider read. The program's stdout and stderr
