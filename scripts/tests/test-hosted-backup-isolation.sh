@@ -353,7 +353,10 @@ mkdir -p "$words/k8s/bases/infrastructure" "$words/k8s/bases/apps/tenants/harbou
 printf 'metadata: {name: harbour}\n' >"$words/k8s/bases/apps/tenants/harbour/tenant.yaml"
 printf 'labels: {role: berth, zone: harbour-side}\n' >"$words/k8s/bases/infrastructure/other.yaml"
 bash "$root/scripts/new-hosted-backup.sh" harbour "$words" >/dev/null ||
-  { printf 'FAIL: a free name is refused\n' >&2; exit 1; }
+  {
+    printf 'FAIL: a free name is refused\n' >&2
+    exit 1
+  }
 if output="$(bash "$root/scripts/new-hosted-backup.sh" berth "$words" 2>&1)" || [[ "$output" != *'already use the word "berth"'* ]]; then
   printf 'FAIL: a name that is an ordinary word is accepted\n%s\n' "$output" >&2
   exit 1

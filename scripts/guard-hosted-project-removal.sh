@@ -8,7 +8,10 @@
 # It compares the rendered production apps of the base with those of this checkout.
 set -euo pipefail
 
-[[ "$#" -eq 1 && "$1" =~ ^[0-9a-f]{40}$ ]] || { echo 'usage: guard-hosted-project-removal.sh <base commit>' >&2; exit 2; }
+[[ "$#" -eq 1 && "$1" =~ ^[0-9a-f]{40}$ ]] || {
+  echo 'usage: guard-hosted-project-removal.sh <base commit>' >&2
+  exit 2
+}
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 record=scripts/offboard-hosted-project/ended.yaml
 work="$(mktemp -d)"

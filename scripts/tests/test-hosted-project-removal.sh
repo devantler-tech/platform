@@ -21,10 +21,20 @@ days_ago() { # <days>: that day in Denmark
 save() { git -C "$repo" add -A . && git -C "$repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm "$1"; }
 back() { git -C "$repo" checkout -q -f "$1" && git -C "$repo" clean -qfd; }
 guard() { bash "$repo/scripts/guard-hosted-project-removal.sh" "$1" >"$work/out" 2>&1; }
-allowed() { guard "$1" || { cat "$work/out" >&2; fail "$2"; }; passed=$((passed + 1)); printf 'PASS %s\n' "$2"; }
+allowed() {
+  guard "$1" || {
+    cat "$work/out" >&2
+    fail "$2"
+  }
+  passed=$((passed + 1))
+  printf 'PASS %s\n' "$2"
+}
 refused() { # <base> <what> <text>
   ! guard "$1" || fail "$2: went through"
-  grep -qF -- "$3" "$work/out" || { cat "$work/out" >&2; fail "$2: refused for another reason"; }
+  grep -qF -- "$3" "$work/out" || {
+    cat "$work/out" >&2
+    fail "$2: refused for another reason"
+  }
   passed=$((passed + 1))
   printf 'PASS %s\n' "$2"
 }
@@ -95,7 +105,10 @@ allowed "$start" 'ending the hosting'
 [[ "$(kubectl kustomize "$repo/k8s/providers/hetzner/apps" | yq -N 'select(.metadata.name == "hosting-ended") | .metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] + " " + .metadata.namespace')" == 'disabled harbour' ]] || fail 'the project comes back online when it leaves Git'
 grep -qxF "      - s3://harbour-db-backups/harbour-db" "$repo/scripts/offboard-hosted-project/ended.yaml" || fail "the record lacks the place of the backups"
 kubectl kustomize "$repo/k8s/providers/hetzner/apps" | yq -N 'select(.kind != "CiliumNetworkPolicy" or .metadata.name != "hosting-ended")' >"$work/after"
-diff <(yq -N '.' "$work/before") "$work/after" >"$work/out" || { cat "$work/out" >&2; fail 'ending the hosting changed something else'; }
+diff <(yq -N '.' "$work/before") "$work/after" >"$work/out" || {
+  cat "$work/out" >&2
+  fail 'ending the hosting changed something else'
+}
 ! bash "$root/scripts/end-hosted-project.sh" harbour "$(days_ago 5)" "$repo" >/dev/null 2>&1 || fail 'the hosting was ended twice'
 save ended
 ended="$(git -C "$repo" rev-parse HEAD)"
