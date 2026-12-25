@@ -1980,6 +1980,28 @@ jobs:
           KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
         run: bash .github/scripts/setup-kyverno-cli.sh
 
+      - name: 📥 Restore kubeconform schema cache
+        # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
+        # fail here and drop a good change from the merge queue (#5012). This job still asks for a
+        # type without a schema, such as CustomResourceDefinition, in every run.
+        # Merge queue only: such a run can read main's caches but never those of a pull request
+        # run. A schema that is missing from the copy is still downloaded.
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-authorization-${{ github.run_id }}
+          restore-keys: |
+            kubeconform-schema-cache-v1-main-
+
+      - name: 🔎 Forget which schemas were missing
+        # From 7.225.25, KSail also saves which types had no schema and then skips their schema
+        # check for a day. One wrong answer on main must not carry over, so this job asks again.
+        if: github.event_name == 'merge_group'
+        run: |
+          mkdir -p ~/.cache/ksail/kubeconform
+          find ~/.cache/ksail/kubeconform -name '*.missing' -delete
+
       - name: 🔐 Validate isolated chart child namespaces
         # Render the immutable chart explicitly so its actual children satisfy
         # both namespace containment and production workload admission before
