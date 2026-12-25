@@ -18,7 +18,7 @@ fail() {
 [[ "$(yq -r '.jobs.publish.if' "$workflow")" == "github.event_name == 'push' && github.ref == 'refs/heads/main'" &&
 "$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
 [[ "$(yq -r '.env.SOURCE_COMMIT' "$workflow")" == e63308f1e16c05cd009ac4864be6ec25c66b49be &&
-"$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 2f78c4e761acd903000ec117f0f508f41da04186 &&
+"$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == cb430a6b7514bcd06572e74205d3b14803c22ce9 &&
 "$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-reports ]] || fail 'source or destination changed'
 # shellcheck disable=SC2016
 [[ "$(yq -r '.env.IMAGE_TAG' "$workflow")" == 'v1.19.2-watch-plan.2-${{ github.sha }}' ]] || fail 'immutable image tag missing'

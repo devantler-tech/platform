@@ -24,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: 2f78c4e761acd903000ec117f0f508f41da04186
+  PATCHED_SOURCE_TREE: cb430a6b7514bcd06572e74205d3b14803c22ce9
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-reports
   IMAGE_TAG: v1.19.2-watch-plan.2-${{ github.sha }}
 
