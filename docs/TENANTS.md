@@ -487,10 +487,9 @@ namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-cov
 ## 9. Offboarding a tenant
 
 When hosting for a project ends, follow
-[Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
-request, remove the tenant through Git and delete what production does not prune, check that the
-project's database backups expire, and send the confirmation. Removing the tenant directory alone can
-leave its data in the cluster.
+[Offboard a hosted project](operations/offboard-hosted-project.md). It takes the project offline first and
+keeps its data until the customer's 30 days are over. CI refuses to remove a tenant from Git before that.
+Removing the tenant directory alone can leave its data in the cluster.
 
 ## 10. Backups of a hosted project's database
 

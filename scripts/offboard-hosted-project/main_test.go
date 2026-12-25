@@ -53,7 +53,7 @@ type platform struct {
 
 func (p *platform) put(path string, fields map[string]any) {
 	name := path[strings.LastIndex(path, "/")+1:]
-	metadata := map[string]any{"name": name, "uid": "uid-" + strings.NewReplacer("/", "-").Replace(path), "resourceVersion": "1", "creationTimestamp": "2027-03-30T02:17:00Z"}
+	metadata := map[string]any{"name": name, "uid": "uid-" + strings.NewReplacer("/", "-").Replace(path), "resourceVersion": "1", "creationTimestamp": "2027-01-01T00:00:00Z"}
 	if _, rest, ok := strings.Cut(path, "/namespaces/"); ok && strings.Contains(rest, "/") {
 		metadata["namespace"], _, _ = strings.Cut(rest, "/")
 	}
@@ -72,7 +72,6 @@ const (
 	core     = "/api/v1/"
 	database = "/apis/postgresql.cnpg.io/v1/namespaces/%[1]s/clusters/%[1]s-db"
 	storage  = "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes/"
-	bucket   = "/apis/cloudflare.m.crossplane.io/v1alpha1/namespaces/cloudflare/r2buckets/"
 	rule     = "/apis/cloudflare.m.crossplane.io/v1alpha1/namespaces/cloudflare/r2bucketlifecycles/"
 	velero   = "/apis/velero.io/v1/namespaces/velero/"
 	binding  = "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/"
@@ -100,7 +99,7 @@ func newPlatform() *platform {
 	p := &platform{objects: map[string]map[string]any{}}
 	for _, project := range []string{leaving, staying} {
 		p.put(core+"namespaces/"+project, map[string]any{"labels": map[string]any{"app.kubernetes.io/managed-by": "kro"}})
-		p.put(fmt.Sprintf(database, project), map[string]any{})
+		p.put(fmt.Sprintf(database, project), map[string]any{"spec": map[string]any{"plugins": []any{map[string]any{"name": "barman-cloud.cloudnative-pg.io"}}}})
 		p.put(core+"namespaces/"+project+"/persistentvolumeclaims/"+project+"-db-1", nil)
 		p.put(core+"namespaces/"+project+"/persistentvolumeclaims/uploads", nil)
 		p.put(core+"namespaces/"+project+"/secrets/"+project+"-db-backup-r2", nil)
@@ -114,7 +113,6 @@ func newPlatform() *platform {
 		p.put(role+project+"-external-dns", map[string]any{"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "external-dns", "namespace": project}}})
 		p.put(fmt.Sprintf(objectStore, project), map[string]any{"spec": map[string]any{"configuration": map[string]any{"destinationPath": "s3://" + project + "-db-backups/" + project + "-db"}}})
 		p.put(binding+project+"-external-dns", map[string]any{"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "external-dns", "namespace": project}}})
-		p.put(bucket+project+"-db-backups", map[string]any{"spec": map[string]any{"forProvider": map[string]any{"name": project + "-db-backups"}}})
 		p.put(rule+project+"-db-backups", map[string]any{
 			"spec": map[string]any{"forProvider": map[string]any{"bucketName": project + "-db-backups", "rules": []any{map[string]any{
 				"id": "expire-backups", "enabled": true,
@@ -129,7 +127,7 @@ func newPlatform() *platform {
 	}
 	p.put(velero+"backups/daily", map[string]any{
 		"spec":   map[string]any{"includedNamespaces": []any{"*"}},
-		"status": map[string]any{"expiration": "2027-04-13T02:17:00Z"},
+		"status": map[string]any{"startTimestamp": "2027-03-30T02:17:00Z", "expiration": "2027-04-13T02:17:00Z"},
 	})
 	return p
 }
@@ -213,7 +211,7 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				found = append(found, p.objects[key])
 			}
 		}
-		if known := regexp.MustCompile(`^(namespaces|rolebindings|objectstores|persistentvolumeclaims|persistentvolumes|volumeattachments|clusterrolebindings|clusters|volumes|tenants|r2buckets|r2bucketlifecycles|backups|backuprepositories|deployments|statefulsets|secrets|configmaps)$`); !known.MatchString(resource) {
+		if known := regexp.MustCompile(`^(namespaces|rolebindings|objectstores|persistentvolumeclaims|persistentvolumes|volumeattachments|clusterrolebindings|clusters|volumes|tenants|r2bucketlifecycles|backups|backuprepositories|deployments|statefulsets|secrets|configmaps)$`); !known.MatchString(resource) {
 			refuse(http.StatusNotFound, "NotFound")
 			return
 		}
@@ -302,7 +300,18 @@ func setup(t *testing.T) *fixture {
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants/kustomization.yaml"), "resources:\n  - "+staying+"/\n")
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants", staying, "tenant.yaml"), "name: "+staying+"\n")
 	write(t, filepath.Join(root, "scripts/migrate-longhorn-v2/host_reboot.go"), "\""+staying+"/"+staying+"-db\": {},\n")
-	return &fixture{newPlatform(), t, root, func() time.Time { return today }}
+	f := &fixture{newPlatform(), t, root, func() time.Time { return today }}
+	f.end(ended, "")
+	return f
+}
+
+func (f *fixture) end(lastDay, requested string) {
+	f.t.Helper()
+	record := "projects:\n  - project: " + leaving + "\n    lastDay: \"" + lastDay + "\"\n    backups:\n      - s3://harbour-db-backups/harbour-db\n"
+	if requested != "" {
+		record += "    deletionRequested: \"" + requested + "\"\n"
+	}
+	write(f.t, filepath.Join(f.root, recordPath), record)
 }
 
 func write(t *testing.T, path, content string) {
@@ -364,7 +373,7 @@ func (f *fixture) code() string {
 func (f *fixture) goes() []string {
 	var left []string
 	for path := range f.objects {
-		if strings.Contains(path, leaving) && !strings.HasPrefix(path, bucket) && !strings.HasPrefix(path, rule) && !strings.HasPrefix(path, velero) {
+		if strings.Contains(path, leaving) && !strings.HasPrefix(path, rule) && !strings.HasPrefix(path, velero) {
 			left = append(left, path)
 		}
 	}
@@ -391,7 +400,7 @@ func TestOneProjectGoesAndTheOtherStays(t *testing.T) {
 		t.Errorf("the list names the other project:\n%s", shown)
 	}
 	code := f.code()
-	if out := f.must("delete", leaving, ended, code); !strings.Contains(out, "Deletion date: 2027-03-31") {
+	if out := f.must("delete", leaving, code); !strings.Contains(out, "Deletion date: 2027-03-31") {
 		t.Error(out)
 	}
 	if left := f.goes(); len(left) > 0 {
@@ -401,7 +410,7 @@ func TestOneProjectGoesAndTheOtherStays(t *testing.T) {
 		t.Fatal("the other project changed")
 	}
 	out := f.must("check", leaving, "2027-03-31")
-	for _, want := range []string{"harbour-db-backups is empty by 2027-04-30", "daily expires on 2027-04-13", "gone: 2027-04-30 at the latest", "allows until 2027-04-30"} {
+	for _, want := range []string{"harbour-db-backups/harbour-db is empty by 2027-04-30", "daily expires on 2027-04-13", "gone: 2027-04-30 at the latest", "allows until 2027-04-30"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check lacks %q:\n%s", want, out)
 		}
@@ -409,7 +418,7 @@ func TestOneProjectGoesAndTheOtherStays(t *testing.T) {
 
 	// A second run changes nothing, whatever code it is given.
 	after, writes := f.of(""), f.writes
-	f.must("delete", leaving, ended, code)
+	f.must("delete", leaving, code)
 	f.must("list", leaving)
 	if f.of("") != after || f.writes != writes {
 		t.Fatal("a second run changed something")
@@ -420,7 +429,7 @@ func TestOneProjectGoesAndTheOtherStays(t *testing.T) {
 // the leftovers are reported, a new list finishes the job and the other project is the same.
 func TestStoppingAnywhereIsNoticedAndCanBeFinished(t *testing.T) {
 	complete := setup(t)
-	complete.must("delete", leaving, ended, complete.code())
+	complete.must("delete", leaving, complete.code())
 	if complete.writes < 7 {
 		t.Fatalf("only %d writes", complete.writes)
 	}
@@ -429,7 +438,7 @@ func TestStoppingAnywhereIsNoticedAndCanBeFinished(t *testing.T) {
 			f := setup(t)
 			before, code := f.of(staying), f.code()
 			f.failWrite, f.afterward = stop, afterward
-			if out, err := f.run("delete", leaving, ended, code); err == nil || !strings.Contains(err.Error(), "run list again") {
+			if out, err := f.run("delete", leaving, code); err == nil || !strings.Contains(err.Error(), "run list again") {
 				t.Fatalf("stop %d (%t) went unnoticed: %v\n%s", stop, afterward, err, out)
 			}
 			left := f.goes()
@@ -440,11 +449,11 @@ func TestStoppingAnywhereIsNoticedAndCanBeFinished(t *testing.T) {
 			if len(left) > 0 {
 				if stop > 1 || afterward {
 					writes := f.writes
-					if _, err := f.run("delete", leaving, ended, code); err == nil || f.writes != writes {
+					if _, err := f.run("delete", leaving, code); err == nil || f.writes != writes {
 						t.Fatalf("stop %d (%t): the old code still works", stop, afterward)
 					}
 				}
-				f.must("delete", leaving, ended, f.code())
+				f.must("delete", leaving, f.code())
 			}
 			if left := f.goes(); len(left) > 0 {
 				t.Fatalf("stop %d (%t): left behind %v", stop, afterward, left)
@@ -460,7 +469,7 @@ func TestStorageThatDoesNotGoIsNoticed(t *testing.T) {
 	f := setup(t)
 	f.stuck = true
 	code := f.code()
-	if _, err := f.run("delete", leaving, ended, code); err == nil {
+	if _, err := f.run("delete", leaving, code); err == nil {
 		t.Fatal("storage that stayed was reported as gone")
 	}
 	if _, err := f.run("check", leaving, "2027-03-31"); err == nil {
@@ -472,22 +481,30 @@ func TestNothingGoesWithoutTheShownListOrTooEarly(t *testing.T) {
 	f := setup(t)
 	code := f.code()
 	f.refused("want:", "delete", leaving)
-	f.refused("want:", "delete", leaving, ended)
-	f.refused("want:", "delete", leaving, ended, "yes")
-	f.refused("want:", "delete", leaving, ended, code, "now")
+	f.refused("want:", "delete", leaving, "yes")
+	f.refused("want:", "delete", leaving, code, "now")
 	f.refused("", "delete", code)
-	f.refused("not the list that was shown", "delete", leaving, ended, "0123456789abcdef")
-	f.refused("Git still name", "delete", staying, ended, code)
-	f.refused("has not ended", "delete", leaving, "2027-04-01", code)
-	f.refused("can ask for a copy until 2027-04-01", "delete", leaving, "2027-03-02", code)
+	f.refused("not the list that was shown", "delete", leaving, "0123456789abcdef")
+	f.refused("has not ended", "delete", staying, code)
+	f.end("2027-04-05", "")
+	f.refused("may go before 2027-05-06", "delete", leaving, code)
+	f.end("2027-03-01", "")
+	f.refused("can ask for a copy until 2027-03-31", "delete", leaving, code)
+	f.end("2027-03-01", "2027-04-01")
+	f.refused("in the future", "delete", leaving, code)
+	if err := os.Remove(filepath.Join(f.root, recordPath)); err != nil {
+		t.Fatal(err)
+	}
+	f.refused("cannot be read", "delete", leaving, code)
+	f.end("2027-03-01", "2027-03-05")
 	for _, name := range []string{"", "*", "Harbour", "harbour/orchard", "kube-system", "default", "har--bour", "-a"} {
 		if _, err := f.run("list", name); err == nil {
 			t.Errorf("%q was accepted", name)
 		}
 	}
 	f.volume("pvc-new", leaving, "new", "Released")
-	f.refused("not the list that was shown", "delete", leaving, ended, code)
-	f.must("delete", leaving, "2027-03-02", f.code(), "on-request")
+	f.refused("not the list that was shown", "delete", leaving, code)
+	f.must("delete", leaving, f.code())
 }
 
 func TestAProjectStillInUseIsRefused(t *testing.T) {
@@ -512,7 +529,7 @@ func TestAnUnreadableAnswerIsNeverAnEmptyOne(t *testing.T) {
 	for _, resource := range []string{
 		"/rolebindings", "/objectstores",
 		"/namespaces/" + leaving, "/namespaces/" + leaving + "-dev", "/clusters", "/clusterrolebindings", "/persistentvolumes",
-		"/longhorn-system/volumes", "/tenants", "/r2buckets", "/r2bucketlifecycles", "/velero.io/v1/backups", "/backuprepositories", "/secrets",
+		"/longhorn-system/volumes", "/tenants", "/r2bucketlifecycles", "/velero.io/v1/backups", "/backuprepositories", "/secrets",
 	} {
 		f := setup(t)
 		f.failRead = resource
@@ -536,27 +553,23 @@ func TestBackupsThatWouldOutliveTheAgreementStopTheDeletion(t *testing.T) {
 			f.objects[path]["status"].(map[string]any)["atProvider"] = map[string]any{"ruleIds": []any{}}
 		},
 		"not in sync": func(f *fixture) { f.objects[path]["status"].(map[string]any)["conditions"] = []any{} },
-		"no bucket or rule": func(f *fixture) {
-			delete(f.objects, path)
-			delete(f.objects, bucket+leaving+"-db-backups")
-		},
 	} {
 		f := setup(t)
 		code := f.code()
 		change(f)
 		t.Log(name)
-		f.refused("its backups would stay", "delete", leaving, ended, code)
+		f.refused("its backups would stay", "delete", leaving, code)
 	}
 	f := setup(t)
 	code := f.code()
 	f.put(velero+"backups/kept", map[string]any{"status": map[string]any{"expiration": "2027-05-01T00:00:00Z"}})
-	f.refused("more than 30 days", "delete", leaving, ended, code)
+	f.refused("more than 30 days", "delete", leaving, code)
 	f.put(velero+"backups/kept", map[string]any{})
-	f.refused("no expiry", "delete", leaving, ended, code)
+	f.refused("no expiry", "delete", leaving, code)
 	f.put(velero+"backups/kept", map[string]any{"spec": map[string]any{"includedNamespaces": []any{staying}}, "status": map[string]any{"expiration": "2028-05-01T00:00:00Z"}})
-	f.must("delete", leaving, ended, code)
+	f.must("delete", leaving, code)
 	// Made after the deletion, so it cannot hold the project.
-	f.put(velero+"backups/later", map[string]any{"creationTimestamp": "2027-04-20T02:17:00Z", "status": map[string]any{"expiration": "2027-05-04T02:17:00Z"}})
+	f.put(velero+"backups/later", map[string]any{"status": map[string]any{"startTimestamp": "2027-04-20T02:17:00Z", "expiration": "2027-05-04T02:17:00Z"}})
 	f.must("check", leaving, "2027-03-31")
 }
 
@@ -609,15 +622,12 @@ func TestSimilarNamesAreShownAndDoNotBlock(t *testing.T) {
 	}
 }
 
-// Without a word that there was no database, check does not accept a missing bucket: its
-// rule may have been removed too early, and then the backups stay for good.
+// Without its rule the backups stay for good, also after the project is gone.
 func TestCheckNoticesABucketThatWentTooEarly(t *testing.T) {
 	f := setup(t)
-	f.must("delete", leaving, ended, f.code())
-	delete(f.objects, bucket+leaving+"-db-backups")
+	f.must("delete", leaving, f.code())
 	delete(f.objects, rule+leaving+"-db-backups")
 	f.refused("its backups would stay", "check", leaving, "2027-03-31")
-	f.must("check", leaving, "2027-03-31", "no-database")
 }
 
 // A kro project's namespace goes when its removal from Git is deployed. Its volumes stay.
@@ -632,7 +642,7 @@ func TestAProjectWhoseNamespaceIsAlreadyGone(t *testing.T) {
 	delete(f.objects, rule+leaving+"-db-backups")
 	f.refused("its backups would stay", "list", leaving)
 	f.objects[rule+leaving+"-db-backups"] = newPlatform().objects[rule+leaving+"-db-backups"]
-	f.must("delete", leaving, ended, f.code())
+	f.must("delete", leaving, f.code())
 	if left := f.goes(); len(left) > 0 {
 		t.Fatalf("left behind: %v", left)
 	}
@@ -652,7 +662,7 @@ func TestAProjectWithASimilarNameStays(t *testing.T) {
 	if out := f.must("list", leaving); strings.Contains(out, "two") {
 		t.Fatalf("the list names the similar project:\n%s", out)
 	}
-	f.must("delete", leaving, ended, f.code())
+	f.must("delete", leaving, f.code())
 	if f.of("two") != before {
 		t.Fatal("the similar project changed")
 	}
@@ -663,14 +673,14 @@ func TestAnObjectMadeAgainNeedsANewList(t *testing.T) {
 	f := setup(t)
 	code := f.code()
 	f.objects[core+"persistentvolumes/pvc-harbour-old"]["metadata"].(map[string]any)["uid"] = "made-again"
-	f.refused("not the list that was shown", "delete", leaving, ended, code)
+	f.refused("not the list that was shown", "delete", leaving, code)
 }
 
 func TestStorageThatTakesTimeIsWaitedFor(t *testing.T) {
 	f := setup(t)
 	code := f.code()
 	f.slow = 60
-	f.must("delete", leaving, ended, code)
+	f.must("delete", leaving, code)
 	if left := f.goes(); len(left) > 0 {
 		t.Fatalf("left behind: %v", left)
 	}
@@ -690,7 +700,7 @@ func meanwhile(t *testing.T, prepare func(*fixture), after int, change func(*fix
 			change(f)
 		}
 	}
-	out, err := f.run("delete", leaving, ended, code)
+	out, err := f.run("delete", leaving, code)
 	f.onRead = nil
 	return f, out, err
 }
@@ -776,7 +786,7 @@ func TestSomethingNewDuringTheDeletionIsNoticed(t *testing.T) {
 			f.volume("pvc-late", leaving, "late", "Released")
 		}
 	}
-	if _, err := f.run("delete", leaving, ended, code); err == nil || !strings.Contains(err.Error(), "appeared during the deletion") {
+	if _, err := f.run("delete", leaving, code); err == nil || !strings.Contains(err.Error(), "appeared during the deletion") {
 		t.Fatal(err)
 	}
 }
@@ -795,7 +805,7 @@ func TestAPreviewLeftBehindIsNoticed(t *testing.T) {
 		},
 	} {
 		f := setup(t)
-		f.must("delete", leaving, ended, f.code())
+		f.must("delete", leaving, f.code())
 		add(f)
 		t.Log(name)
 		f.refused("preview harbour-dev is still there", "check", leaving, "2027-03-31")
@@ -825,7 +835,7 @@ func TestBackupsElsewhereStopTheDeletion(t *testing.T) {
 
 func TestCheckLooksAtTheDatesOfTheCopies(t *testing.T) {
 	f := setup(t)
-	f.must("delete", leaving, ended, f.code())
+	f.must("delete", leaving, f.code())
 	f.refused("in the future", "check", leaving, "2027-04-01")
 	out := f.must("check", leaving, "2027-03-01")
 	if !strings.Contains(out, "daily was made on 2027-03-30, after the deletion date") {
@@ -847,18 +857,19 @@ func TestTheDeletionDateIsWhenEverythingWasGone(t *testing.T) {
 		}
 		return today
 	}
-	if out := f.must("delete", leaving, ended, code); !strings.Contains(out, "Deletion date: 2027-04-01") {
+	if out := f.must("delete", leaving, code); !strings.Contains(out, "Deletion date: 2027-04-01") {
 		t.Error(out)
 	}
 }
 
 func TestALateDeletionSaysSo(t *testing.T) {
 	f := setup(t)
-	if out := f.must("delete", leaving, "2027-02-20", f.code()); !strings.Contains(out, "8 days ago") {
+	f.end("2027-02-20", "")
+	if out := f.must("delete", leaving, f.code()); !strings.Contains(out, "8 days ago") {
 		t.Error(out)
 	}
 	f = setup(t)
-	if out := f.must("delete", leaving, ended, f.code()); strings.Contains(out, "Late") {
+	if out := f.must("delete", leaving, f.code()); strings.Contains(out, "Late") {
 		t.Error(out)
 	}
 }
@@ -874,4 +885,96 @@ func TestAVolumeThatIsReleasedLateIsWaitedFor(t *testing.T) {
 	if err != nil || len(f.goes()) > 0 {
 		t.Fatalf("a volume that was released late was not deleted: %v\n%s", err, out)
 	}
+}
+
+// The 30th day is the customer's until midnight in Denmark, in winter and in summer.
+func TestTheLastDayBelongsToTheCustomer(t *testing.T) {
+	for lastDay, first := range map[string]time.Time{
+		"2027-01-10": time.Date(2027, 2, 9, 23, 0, 0, 0, time.UTC),
+		"2027-03-01": time.Date(2027, 3, 31, 22, 0, 0, 0, time.UTC),
+	} {
+		f := setup(t)
+		f.end(lastDay, "")
+		f.now = func() time.Time { return first.Add(-time.Second) }
+		code := f.code()
+		f.refused("can ask for a copy", "delete", leaving, code)
+		f.now = func() time.Time { return first }
+		if out, err := f.run("delete", leaving, code); err != nil && !strings.Contains(err.Error(), "Velero") {
+			t.Errorf("%s: %v\n%s", lastDay, err, out)
+		}
+	}
+}
+
+func TestTwoVolumesOnOneStorageStopTheDeletion(t *testing.T) {
+	for _, other := range []string{staying, leaving} {
+		f := setup(t)
+		f.volume("pvc-twin", other, "twin", "Released")
+		f.objects[core+"persistentvolumes/pvc-twin"]["spec"].(map[string]any)["csi"].(map[string]any)["volumeHandle"] = "pvc-harbour-old"
+		f.refused("share one storage", "list", leaving)
+	}
+	f := setup(t)
+	f.volume("pvc-twin", staying, "twin", "Released")
+	f.objects[core+"persistentvolumes/pvc-twin"]["spec"].(map[string]any)["csi"].(map[string]any)["volumeHandle"] = "pvc-orchard-old"
+	f.must("list", leaving)
+}
+
+// Velero makes a record again when it reads a backup back, so its own age says nothing.
+func TestABackupReadBackLaterStillCounts(t *testing.T) {
+	f := setup(t)
+	f.must("delete", leaving, f.code())
+	for _, start := range []string{"2027-03-20T02:17:00Z", ""} {
+		f.put(velero+"backups/again", map[string]any{
+			"creationTimestamp": "2027-04-20T02:17:00Z",
+			"status":            map[string]any{"startTimestamp": start, "expiration": "2027-05-20T02:17:00Z"},
+		})
+		f.refused("more than 30 days", "check", leaving, "2027-03-31")
+	}
+}
+
+func (f *fixture) backups(lines string) {
+	f.t.Helper()
+	write(f.t, filepath.Join(f.root, recordPath), "projects:\n  - project: "+leaving+"\n    lastDay: \""+ended+"\"\n"+lines)
+}
+
+// Flux may have removed the store already while the database still runs.
+func TestTheRecordKnowsTheBackupsWhenTheStoreIsGone(t *testing.T) {
+	f := setup(t)
+	delete(f.objects, fmt.Sprintf(objectStore, leaving))
+	f.backups("")
+	f.refused("the record says there are none", "list", leaving)
+	f.backups("    backups:\n      - s3://platform-backups/cnpg/harbour-db\n")
+	f.refused("no active rule deletes s3://platform-backups/cnpg/harbour-db", "list", leaving)
+	f.backups("    backups:\n      - s3://harbour-db-backups/harbour-db\n      - s3://elsewhere/harbour\n")
+	f.refused("no active rule deletes s3://elsewhere/harbour", "list", leaving)
+}
+
+// A shared bucket is fine when a rule covers the project's own folder there.
+func TestARuleForOneFolderCoversOnlyThatFolder(t *testing.T) {
+	for prefix, covered := range map[string]bool{"cnpg/harbour-db/": true, "cnpg/": true, "cnpg/orchard-db/": false, "cnpg/harbour-db/base/": false} {
+		f := setup(t)
+		delete(f.objects, fmt.Sprintf(objectStore, leaving))
+		f.backups("    backups:\n      - s3://orchard-db-backups/cnpg/harbour-db\n")
+		f.objects[rule+staying+"-db-backups"]["spec"].(map[string]any)["forProvider"].(map[string]any)["rules"].([]any)[0].(map[string]any)["conditions"] = map[string]any{"prefix": prefix}
+		if _, err := f.run("list", leaving); (err == nil) != covered {
+			t.Errorf("%s: %v", prefix, err)
+		}
+	}
+}
+
+func TestAProjectWithoutADatabase(t *testing.T) {
+	f := setup(t)
+	delete(f.objects, fmt.Sprintf(objectStore, leaving))
+	delete(f.objects, fmt.Sprintf(database, leaving))
+	delete(f.objects, rule+leaving+"-db-backups")
+	f.backups("")
+	f.must("delete", leaving, f.code())
+	if out := f.must("check", leaving, "2027-03-31"); !strings.Contains(out, "gone: 2027-04-13 at the latest") {
+		t.Error(out)
+	}
+}
+
+func TestNothingGoesOnTheLastDayItself(t *testing.T) {
+	f := setup(t)
+	f.end("2027-03-31", "2027-03-31")
+	f.refused("is not over yet", "delete", leaving, f.code())
 }

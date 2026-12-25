@@ -26,7 +26,7 @@ name: Offboard a Hosted Project
         required: true
         type: string
       details:
-        description: "delete: <end date> <code from list> [on-request]. check: <deletion date> [no-database]. list: empty."
+        description: "delete: <code from list>. check: <deletion date>. list: empty."
         required: false
         type: string
         default: ""

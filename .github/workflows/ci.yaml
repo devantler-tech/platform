@@ -1401,6 +1401,26 @@ jobs:
           fi
           bash scripts/guard-homepage-route-groups.sh --base "$base"
 
+      - name: 🗝️ Keep a hosted project's data until the customer's days are over
+        # A queued candidate is deployed before it merges, and removing a project
+        # from Git can delete its data. So this has no path filter and runs before
+        # every deploy (#7926). It compares with the point where the change left main.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          shellcheck scripts/end-hosted-project.sh scripts/guard-hosted-project-removal.sh scripts/tests/test-hosted-project-removal.sh
+          case "$EVENT_NAME" in
+            pull_request) refspec="refs/heads/${PR_BASE_REF:?no base branch}" ;;
+            merge_group) refspec="${MERGE_GROUP_BASE_SHA:?no base commit}" ;;
+            *) echo "::error::no base revision is defined for the ${EVENT_NAME} event"; exit 1 ;;
+          esac
+          git fetch --no-tags --quiet origin "$refspec"
+          base="$(git merge-base FETCH_HEAD HEAD)"
+          bash scripts/guard-hosted-project-removal.sh "$base"
+          bash scripts/tests/test-hosted-project-removal.sh
+
       - name: ✂️ Validate every Flux Kustomization prunes
         # Flux defaults spec.prune to false, so an omitted field silently opts a
         # whole tree out of deletion (#3373). The unifi tree prunes too and keeps

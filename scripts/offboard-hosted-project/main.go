@@ -3,11 +3,13 @@
 // docs/operations/offboard-hosted-project.md.
 //
 //	list <project>                                  shows what would go, and a code for that list
-//	delete <project> <end> <code> [on-request]      deletes exactly the list with that code
-//	check <project> <deleted> [no-database]                       shows what is left, and when the backups are gone
+//	delete <project> <code>                         deletes exactly the list with that code
+//	check <project> <deleted>                                       shows what is left, and when the backups are gone
 //
-// Dates are YYYY-MM-DD, in UTC. Nothing is ever deleted without the project's name and the
-// code of a list that was shown first. If anything changed since, the code no longer fits
+//	guard <base> <its record> <head> <its record>   refuses a removal from Git that comes too early
+//
+// Dates are YYYY-MM-DD, in Danish time. Nothing is ever deleted before the customer's days are
+// over (ended.yaml), or without the project's name and the code of a list that was shown first. If anything changed since, the code no longer fits
 // and nothing is deleted. No state is kept: every run reads what is there, so a run that
 // stopped halfway shows up in the next list and in check.
 package main
@@ -65,7 +67,6 @@ var (
 	databases   = schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
 	longhorn    = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
 	tenants     = schema.GroupVersionResource{Group: "kro.run", Version: "v1alpha1", Resource: "tenants"}
-	buckets     = schema.GroupVersionResource{Group: "cloudflare.m.crossplane.io", Version: "v1alpha1", Resource: "r2buckets"}
 	lifecycles  = schema.GroupVersionResource{Group: "cloudflare.m.crossplane.io", Version: "v1alpha1", Resource: "r2bucketlifecycles"}
 	backups     = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}
 	archives    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backuprepositories"}
@@ -93,6 +94,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 5 && args[0] == "guard" {
+		return guardFiles(args[1:], time.Now())
+	}
 	if os.Getenv("KUBECONFIG") == "" {
 		return errors.New("run through the protected offboard-hosted-project workflow")
 	}
@@ -107,7 +111,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return offboarding{kube: kube, root: ".", out: os.Stdout, now: func() time.Time { return time.Now().UTC() }, poll: 2 * time.Second}.run(ctx, args)
+	return offboarding{kube: kube, root: ".", out: os.Stdout, now: func() time.Time { return time.Now().In(denmark()) }, poll: 2 * time.Second}.run(ctx, args)
 }
 
 type offboarding struct {
@@ -148,7 +152,7 @@ func code(project string, items []item) string {
 }
 
 func (o offboarding) run(ctx context.Context, args []string) error {
-	usage := errors.New("want: list <project> | delete <project> <end date> <code> [on-request] | check <project> <deletion date> [no-database]")
+	usage := errors.New("want: list <project> | delete <project> <code> | check <project> <deletion date>")
 	if len(args) < 2 {
 		return usage
 	}
@@ -159,23 +163,23 @@ func (o offboarding) run(ctx context.Context, args []string) error {
 	switch {
 	case command == "list" && len(rest) == 0:
 		return o.list(ctx, project)
-	case command == "delete" && (len(rest) == 2 || len(rest) == 3 && rest[2] == "on-request") && codeShape.MatchString(rest[1]):
-		end, err := time.Parse(time.DateOnly, rest[0])
+	case command == "delete" && len(rest) == 1 && codeShape.MatchString(rest[0]):
+		return o.delete(ctx, project, rest[0])
+	case command == "check" && len(rest) == 1:
+		deleted, err := date(rest[0])
 		if err != nil {
 			return usage
 		}
-		return o.delete(ctx, project, end, rest[1], len(rest) == 3)
-	case command == "check" && (len(rest) == 1 || len(rest) == 2 && rest[1] == "no-database"):
-		deleted, err := time.Parse(time.DateOnly, rest[0])
-		if err != nil {
-			return usage
-		}
-		return o.check(ctx, project, deleted, len(rest) == 1)
+		return o.check(ctx, project, deleted)
 	}
 	return usage
 }
 
 func (o offboarding) list(ctx context.Context, project string) error {
+	entry, err := o.ending(project)
+	if err != nil {
+		return err
+	}
 	if err := o.removed(ctx, project); err != nil {
 		return err
 	}
@@ -193,18 +197,18 @@ func (o offboarding) list(ctx context.Context, project string) error {
 		return err
 	}
 	o.say("\nNothing was changed. To delete exactly this list, give delete the code %s\n", code(project, items))
-	return o.expire(ctx, project, o.now(), hasDatabase(project, items))
+	return o.expire(ctx, entry, o.now())
 }
 
-func (o offboarding) delete(ctx context.Context, project string, end time.Time, shown string, onRequest bool) error {
-	if end.After(o.now()) {
-		return errors.New("the hosting has not ended yet")
+func (o offboarding) delete(ctx context.Context, project, shown string) error {
+	entry, err := o.ending(project)
+	if err != nil {
+		return err
 	}
-	// The end date is the last day of hosting, so 30 days after the end is the start of day 31.
-	last := end.Add(exportDays * day)
-	if first := last.Add(day); o.now().Before(first) && !onRequest {
-		return fmt.Errorf("the customer can ask for a copy until %s; add on-request only if the customer asked for an earlier deletion", last.Format(time.DateOnly))
-	} else if late := int(o.now().Sub(first) / day); late > 0 {
+	if err := entry.mayGo(o.now()); err != nil {
+		return err
+	}
+	if late := int(o.now().Sub(entry.firstDay()) / day); late > 0 {
 		o.say("Late: the agreement says 30 days after the end, and that was %d days ago.\n", late)
 	}
 	if err := o.removed(ctx, project); err != nil {
@@ -222,7 +226,7 @@ func (o offboarding) delete(ctx context.Context, project string, end time.Time, 
 		o.print(items)
 		return errors.New("this is not the list that was shown; nothing was changed. Run list again and read it")
 	}
-	if err := o.expire(ctx, project, o.now(), hasDatabase(project, items)); err != nil {
+	if err := o.expire(ctx, entry, o.now()); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	o.say("Deleting:\n")
@@ -242,7 +246,28 @@ func (o offboarding) delete(ctx context.Context, project string, end time.Time, 
 	return nil
 }
 
-func (o offboarding) check(ctx context.Context, project string, deleted time.Time, hasDatabase bool) error {
+// ending reads the project's entry from the record on main.
+func (o offboarding) ending(project string) (ending, error) {
+	data, err := os.ReadFile(filepath.Join(o.root, recordPath))
+	if err != nil {
+		return ending{}, errors.New("the record of ended projects cannot be read")
+	}
+	projects, err := parseEnded(data)
+	if err != nil {
+		return ending{}, err
+	}
+	entry, ok := endingOf(projects, project)
+	if !ok {
+		return ending{}, fmt.Errorf("%s has no entry for %s, so its hosting has not ended", recordPath, project)
+	}
+	return entry, nil
+}
+
+func (o offboarding) check(ctx context.Context, project string, deleted time.Time) error {
+	entry, err := o.ending(project)
+	if err != nil {
+		return err
+	}
 	if deleted.After(o.now()) {
 		return errors.New("the deletion date is in the future")
 	}
@@ -259,7 +284,7 @@ func (o offboarding) check(ctx context.Context, project string, deleted time.Tim
 	}
 	o.say("Nothing of %s is left in the cluster.\n", project)
 	o.say("The deletion date %s must be the one that delete printed.\n", deleted.Format(time.DateOnly))
-	if err := o.expire(ctx, project, deleted.Add(day-time.Second), hasDatabase); err != nil {
+	if err := o.expire(ctx, entry, deleted.AddDate(0, 0, 1).Add(-time.Second)); err != nil {
 		return err
 	}
 	o.say(`
@@ -268,7 +293,7 @@ Not visible from here, so check by hand (docs/operations/offboard-hosted-project
   - DNS records of the project
   - volumes in the Hetzner project that no PersistentVolume names
   - the backup key in Cloudflare, revoked
-  - after the last date above: the bucket %[1]s-db-backups and the folder kopia/%[1]s/ are empty
+  - after the last date above: every place above and the folder kopia/%[1]s/ are empty
 `, project)
 	return nil
 }
@@ -436,10 +461,16 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list volumes: %w", err)
 	}
-	present := map[string]bool{}
+	present, owners := map[string]string{}, map[string]string{}
 	for i := range all.Items {
 		pv := &all.Items[i]
-		present[text(pv, "spec", "csi", "volumeHandle")] = true
+		if handle := text(pv, "spec", "csi", "volumeHandle"); handle != "" {
+			if other, twice := present[handle]; twice && slices.Contains([]string{owners[other], text(pv, "spec", "claimRef", "namespace")}, project) {
+				return nil, fmt.Errorf("the volumes %s and %s share one storage, so neither can be deleted safely", other, pv.GetName())
+			}
+			present[handle] = pv.GetName()
+			owners[pv.GetName()] = text(pv, "spec", "claimRef", "namespace")
+		}
 		switch text(pv, "spec", "claimRef", "namespace") {
 		case project + "-dev":
 			return nil, previewLeft(project, "volume "+pv.GetName())
@@ -453,7 +484,7 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 	}
 	for i := range storage.Items {
 		v := &storage.Items[i]
-		if present[v.GetName()] {
+		if present[v.GetName()] != "" {
 			continue
 		}
 		// Storage whose PersistentVolume is gone: nothing else would ever name it again.
@@ -583,40 +614,29 @@ func (o offboarding) gone(ctx context.Context, resource schema.GroupVersionResou
 	})
 }
 
-// hasDatabase says whether the project had a database. Once its namespace is gone, only the
-// volumes still tell.
-func hasDatabase(project string, items []item) bool {
-	return slices.ContainsFunc(items, func(i item) bool {
-		return i.resource == databases || strings.Contains(i.note, " from the claim "+project+"-db-")
-	})
-}
-
 // expire shows when the last backup copy is gone if the platform data goes at the given
 // time. It fails if a copy would outlive the agreement's 30 days or never expire.
-func (o offboarding) expire(ctx context.Context, project string, deleted time.Time, hasDatabase bool) error {
-	limit := deleted.Add(backupDays * day)
+func (o offboarding) expire(ctx context.Context, entry ending, deleted time.Time) error {
+	project := entry.Project
+	limit := deleted.AddDate(0, 0, backupDays)
 	last := deleted
-	bucket := project + "-db-backups"
-	declared, err := o.named(ctx, buckets, "name", bucket)
-	if err != nil {
+	if err := o.stored(ctx, entry); err != nil {
 		return err
 	}
-	rules, err := o.named(ctx, lifecycles, "bucketName", bucket)
+	rules, err := o.kube.Resource(lifecycles).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return err
+		return fmt.Errorf("list the rules of the backup buckets: %w", err)
 	}
 	o.say("\nBackups:\n")
-	switch {
-	case len(declared) == 0 && len(rules) == 0 && !hasDatabase:
-		o.say("  - no bucket %s and no sign of a database here; step 0 of the runbook says whether there was one\n", bucket)
-	case len(declared) != 1 || len(rules) != 1 || !expires(&rules[0]):
-		return fmt.Errorf("no active rule deletes everything in the bucket %s after 29 days, so its backups would stay. If the project had no database, or its bucket was already emptied and removed, use check with no-database", bucket)
-	default:
-		last = deleted.Add(backupDays * day)
-		o.say("  - the bucket %s is empty by %s\n", bucket, last.Format(time.DateOnly))
+	if len(entry.Backups) == 0 {
+		o.say("  - the record says that the project had no database backups\n")
 	}
-	if err := o.stored(ctx, project, bucket); err != nil {
-		return err
+	for _, path := range entry.Backups {
+		if !slices.ContainsFunc(rules.Items, func(rule unstructured.Unstructured) bool { return expires(&rule, path) }) {
+			return fmt.Errorf("no active rule deletes %s after 29 days, so its backups would stay", path)
+		}
+		last = limit
+		o.say("  - %s is empty by %s\n", path, last.Format(time.DateOnly))
 	}
 	copies, err := o.kube.Resource(backups).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -624,12 +644,14 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 	}
 	for i := range copies.Items {
 		b := &copies.Items[i]
-		started := b.GetCreationTimestamp().Time
+
 		if !covers(b, project) {
 			continue
 		}
-		if started.After(deleted) {
-			o.say("  - the Velero backup %s was made on %s, after the deletion date, so it is taken not to hold the project\n", b.GetName(), started.Format(time.DateOnly))
+		// Velero makes the record again when it reads a backup back from the bucket, so the
+		// record's own age says nothing. A backup without a start time counts.
+		if started, err := time.Parse(time.RFC3339, text(b, "status", "startTimestamp")); err == nil && started.After(deleted) {
+			o.say("  - the Velero backup %s was made on %s, after the deletion date, so it is taken not to hold the project\n", b.GetName(), started.In(denmark()).Format(time.DateOnly))
 			continue
 		}
 		expiry, err := time.Parse(time.RFC3339, text(b, "status", "expiration"))
@@ -637,15 +659,15 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 			return fmt.Errorf("the Velero backup %s has no expiry", b.GetName())
 		}
 		if o.now().After(expiry.Add(day)) {
-			return fmt.Errorf("the Velero backup %s expired on %s but is still there", b.GetName(), expiry.Format(time.DateOnly))
+			return fmt.Errorf("the Velero backup %s expired on %s but is still there", b.GetName(), expiry.In(denmark()).Format(time.DateOnly))
 		}
 		if expiry.After(limit) {
-			return fmt.Errorf("the Velero backup %s expires on %s, more than %d days after the deletion", b.GetName(), expiry.Format(time.DateOnly), backupDays)
+			return fmt.Errorf("the Velero backup %s expires on %s, more than %d days after the deletion", b.GetName(), expiry.In(denmark()).Format(time.DateOnly), backupDays)
 		}
 		if expiry.After(last) {
 			last = expiry
 		}
-		o.say("  - the Velero backup %s expires on %s\n", b.GetName(), expiry.Format(time.DateOnly))
+		o.say("  - the Velero backup %s expires on %s\n", b.GetName(), expiry.In(denmark()).Format(time.DateOnly))
 	}
 	repositories, err := o.kube.Resource(archives).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -661,14 +683,14 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 	return nil
 }
 
-// stored refuses a project whose database, while it is still here, is backed up anywhere but
-// in the bucket whose rule was checked.
-func (o offboarding) stored(ctx context.Context, project, bucket string) error {
-	found, err := o.kube.Resource(stores).Namespace(project).List(ctx, metav1.ListOptions{})
+// stored refuses a project whose database, while it is still here, has backups that the
+// record does not know.
+func (o offboarding) stored(ctx context.Context, entry ending) error {
+	found, err := o.kube.Resource(stores).Namespace(entry.Project).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list object stores: %w", err)
 	}
-	clusters, err := o.kube.Resource(databases).Namespace(project).List(ctx, metav1.ListOptions{})
+	clusters, err := o.kube.Resource(databases).Namespace(entry.Project).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list databases: %w", err)
 	}
@@ -677,30 +699,30 @@ func (o offboarding) stored(ctx context.Context, project, bucket string) error {
 		paths = append(paths, text(&found.Items[i], "spec", "configuration", "destinationPath"))
 	}
 	for i := range clusters.Items {
-		if path := text(&clusters.Items[i], "spec", "backup", "barmanObjectStore", "destinationPath"); path != "" {
+		cluster := &clusters.Items[i]
+		if path := text(cluster, "spec", "backup", "barmanObjectStore", "destinationPath"); path != "" {
 			paths = append(paths, path)
+		}
+		// Its store may be gone already. Then only the record tells where the backups are.
+		plugins, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "plugins")
+		if len(plugins) > 0 && len(entry.Backups) == 0 {
+			return fmt.Errorf("the database %s has backups, but the record says there are none", cluster.GetName())
 		}
 	}
 	for _, path := range paths {
-		if !strings.HasPrefix(path, "s3://"+bucket+"/") {
-			return fmt.Errorf("the project is also backed up to %q, where nothing is known to delete it", path)
+		if !slices.Contains(entry.Backups, path) {
+			return fmt.Errorf("the project is also backed up to %q, which the record does not say", path)
 		}
 	}
 	return nil
 }
 
-func (o offboarding) named(ctx context.Context, resource schema.GroupVersionResource, field, bucket string) ([]unstructured.Unstructured, error) {
-	objects, err := o.kube.Resource(resource).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", resource.Resource, err)
+// expires says whether an active rule deletes every object under the path at 29 days or less.
+func expires(lifecycle *unstructured.Unstructured, path string) bool {
+	bucket, folder, _ := strings.Cut(strings.TrimPrefix(path, "s3://"), "/")
+	if text(lifecycle, "spec", "forProvider", "bucketName") != bucket {
+		return false
 	}
-	return slices.DeleteFunc(objects.Items, func(object unstructured.Unstructured) bool {
-		return text(&object, "spec", "forProvider", field) != bucket
-	}), nil
-}
-
-// expires says whether an active rule deletes every object of the bucket at 29 days or less.
-func expires(lifecycle *unstructured.Unstructured) bool {
 	conditions, _, _ := unstructured.NestedSlice(lifecycle.Object, "status", "conditions")
 	if !slices.ContainsFunc(conditions, func(c any) bool {
 		fields, _ := c.(map[string]any)
@@ -716,7 +738,7 @@ func expires(lifecycle *unstructured.Unstructured) bool {
 		prefix, _, _ := unstructured.NestedString(rule, "conditions", "prefix")
 		kind, _, _ := unstructured.NestedString(rule, "deleteObjectsTransition", "condition", "type")
 		age, found, _ := unstructured.NestedInt64(rule, "deleteObjectsTransition", "condition", "maxAge")
-		return rule["enabled"] == true && slices.Contains(active, id) && prefix == "" && kind == "Age" && found && age <= expiryAge
+		return rule["enabled"] == true && slices.Contains(active, id) && strings.HasPrefix(folder+"/", prefix) && kind == "Age" && found && age <= expiryAge
 	})
 }
 
