@@ -1971,6 +1971,19 @@ jobs:
           KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
         run: bash .github/scripts/setup-kyverno-cli.sh
 
+      - name: 📥 Restore kubeconform schema cache
+        # Main runs the same two suites and saves the schemas they need. Without that copy,
+        # one failed download fails this job and drops a good change from the merge queue (#5012).
+        # Merge queue only: such a run can read main's caches but never a pull request's, so a
+        # pull request cannot supply the schemas used here. A missing schema is still downloaded.
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ksail/kubeconform
+          key: kubeconform-schema-cache-v1-authorization-${{ github.run_id }}
+          restore-keys: |
+            kubeconform-schema-cache-v1-main-
+
       - name: 🔐 Validate isolated chart child namespaces
         # Render the immutable chart explicitly so its actual children satisfy
         # both namespace containment and production workload admission before
