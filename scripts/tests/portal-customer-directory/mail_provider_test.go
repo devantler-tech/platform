@@ -26,6 +26,7 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 		legacyReady bool
 		rotated     bool
 		updateError bool
+		testError   bool
 	}
 	for _, test := range []scenario{
 		{name: "default keeps existing sender", mode: "off", legacyReady: true},
@@ -38,7 +39,9 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 			writes: "PUT /admin/v1/email/smtp/101\nrecord credential fingerprint\n"},
 		{name: "preserve the active relay when updating fallback credentials fails", mode: "stage", candidates: active, reported: 1,
 			rotated: true, updateError: true, writes: "PUT /admin/v1/email/smtp/101\n", failure: "fallback update rejected"},
-		{name: "activate staged provider", mode: "active", candidates: candidate, reported: 1, current: "202", writes: "POST /admin/v1/email/202/_activate\n"},
+		{name: "activate staged provider", mode: "active", candidates: candidate, reported: 1, current: "202", writes: "POST /admin/v1/smtp/202/_test\nPOST /admin/v1/email/202/_activate\n"},
+		{name: "keep the existing sender when the relay cannot deliver", mode: "active", candidates: candidate, reported: 1, current: "101", testError: true,
+			writes: "POST /admin/v1/smtp/202/_test\n", failure: "relay test refused"},
 		{name: "accept active provider without writes", mode: "active", candidates: active, reported: 1, current: "202"},
 		{name: "require the staged provider", mode: "active", failure: "must be staged before activation"},
 		{name: "refuse unexpected credentials", mode: "active", candidates: wrongAuth, reported: 1, failure: "configuration has drifted"},
@@ -58,7 +61,7 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 			}
 			registry := fmt.Sprintf(`{"details":{"totalResult":"%d"},"result":[%s]}`, test.reported, test.candidates)
 			cmd := exec.CommandContext(t.Context(), "bash", "-s", "--", test.mode, registry, test.current, legacyState, path,
-				fmt.Sprint(test.rotated), fmt.Sprint(test.updateError))
+				fmt.Sprint(test.rotated), fmt.Sprint(test.updateError), fmt.Sprint(test.testError))
 			cmd.Stdin = strings.NewReader(mailProviderHarness +
 				producerFunction(t, "reconcile_shared_smtp") + "\n" +
 				producerFunction(t, "reconcile_mail_relay") + "\n" +
@@ -89,6 +92,7 @@ legacy_state=$4
 writes=$5
 rotated=$6
 update_error=$7
+test_error=$8
 changes=()
 smtp_sender=sender@example.invalid
 smtp_sender_name="Fixture Sender"
@@ -138,6 +142,12 @@ api() {
         senderAddress:"sender@example.invalid",senderName:"Fixture Sender",tls:false,none:{}}' <<<"$3" >/dev/null ||
         fail "wrong relay provider payload"
       printf '%s\n' '{"id":"202"}'
+      ;;
+    'POST /admin/v1/smtp/202/_test')
+      printf '%s %s\n' "$1" "$2" >> "$writes"
+      [[ $3 == '{"receiverAddress":"success@simulator.amazonses.com"}' ]] || fail "wrong test recipient"
+      [[ $test_error != true ]] || fail "relay test refused"
+      printf '%s\n' '{}'
       ;;
     'POST /admin/v1/smtp/101/_activate'|'POST /admin/v1/email/202/_activate')
       printf '%s %s\n' "$1" "$2" >> "$writes"

@@ -4,3 +4,11 @@ resources:
   - ../../../../bases/apps/customer-identity
 patches:
   - path: patches/place-database.yaml
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: zitadel
+      namespace: customer-identity
+    path: patches/run-mail-relay.yaml
+  - path: patches/stage-mail-relay.yaml

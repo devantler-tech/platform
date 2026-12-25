@@ -1,0 +1,17 @@
+# Registers the relay in ZITADEL without using it: the existing sender keeps
+# delivering. `active` switches to the relay, and `stage` switches back.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: customer-identity-setup
+  namespace: customer-identity
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: setup
+              env:
+                - name: ZITADEL_MAIL_RELAY_MODE
+                  value: stage
