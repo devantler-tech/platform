@@ -45,12 +45,17 @@ spec:
       dataEngineInterruptModeEnabled: '{"v2":"false"}'
       dataEngineHugepageEnabled: '{"v2":"true"}'
       dataEngineMemorySize: '{"v2":"2048"}'
+      # The value production runs. 1.13.1 raises the default to 6144 for new
+      # clusters only, and the migration tools check this one.
+      dataEngineIobufLargePoolSize: '{"v2":"1024"}'
       # Move running V2 volumes onto the engine of the installed release, one node
-      # at a time, without detaching them. Every volume must be healthy first. The
-      # nightly backup (02:17 UTC) deletes V2 snapshots, so never merge a Longhorn
-      # update shortly before it: an engine restart during a deletion can damage a
-      # volume. The upgrade keeps each pod and its arguments, so do not change a
-      # data engine setting together with a Longhorn version.
+      # at a time, without detaching them. Every node must finish before the
+      # nightly backup (02:17 UTC): it deletes V2 snapshots, which an engine
+      # restart can turn into damage, and it attaches single-replica volumes,
+      # which use up a node's upgrade retries and leave it on the old engine.
+      # The upgrade keeps each pod and its arguments, so do not change a data
+      # engine setting together with a Longhorn version. Removing this line does
+      # not stop an upgrade; set it to '{"v2":"false"}' instead.
       allowInstanceManagerAutomaticUpgrade: '{"v2":"true"}'
       # Match the number of workers so every volume is replicated across
       # all available nodes.
