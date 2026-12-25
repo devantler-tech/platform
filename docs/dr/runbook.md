@@ -99,9 +99,9 @@ These steps are only for one failed permanent worker, which carries the label
    ./scripts/run-ksail-prod.sh cluster update
    ```
 
-   Both ways first read KSail's plan. The missing worker is allowed. If the update
-   stops because the plan holds something else, do not work around it: ask a
-   maintainer.
+   The update first shows its plan and stops if it would replace, remove or
+   re-image a server. Do not work around a stop; ask a maintainer. The manual
+   command needs the KSail version that `main` pins, or it stops as well.
 
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user

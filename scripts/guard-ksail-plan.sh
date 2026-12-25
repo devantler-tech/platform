@@ -15,6 +15,10 @@
 # Everything else stops it, and so does a plan that is missing, cannot be read or
 # takes too long. A dry run changes nothing in the cluster.
 #
+# In a merge that also brings another KSail version, the list is shorter: an empty
+# plan or changes named in that file, nothing else. A new version may do something
+# in the real update that its plan does not show.
+#
 # One thing the plan does not show: a changed network plugin or disk quota restarts
 # servers as part of an in-place update.
 
@@ -25,9 +29,12 @@ readonly planned_file="scripts/planned-server-changes.txt"
 readonly plan_seconds="${KSAIL_PLAN_SECONDS:-300}"
 readonly longest_days=14
 
+# The KSail version a commit pins for the deploy.
+pinned_ksail() { git show "$1:.github/actions/deploy-prod/action.yml" 2>/dev/null | sed -nE 's/^ +KSAIL_VERSION: "([0-9.]+)"$/\1/p'; }
+
 stop() {
   echo "::error::Stopped before cluster update: $1" >&2
-  echo "No server was changed. See docs/ci-cd.md, 'The plan check before cluster update'." >&2
+  echo "The update did not start, so every server stays as it is. See docs/ci-cd.md, 'The plan check before cluster update'." >&2
   exit 1
 }
 
@@ -58,6 +65,16 @@ if ((code != 0)); then
   stop "KSail could not make a plan (exit code ${code})."
 fi
 
+# In the merge queue, the version main had before this merge is the one at the queue's
+# base. Every other run, the heal included, deploys main itself.
+base="$(jq -r '.merge_group.base_sha // empty' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)"
+before="$(pinned_ksail "${base:-HEAD}" || true)"
+running="$(ksail --version 2>/dev/null | sed -nE 's/^ksail version v?([0-9.]+).*/\1/p' || true)"
+strict=true
+if [[ -n "${before}" && "${before}" == "${running}" ]]; then strict=false; fi
+[[ "${strict}" == false ]] ||
+  echo "KSail is ${running:-unknown} and main had ${before:-unknown}, so only an empty plan or named changes pass."
+
 # One "<kind> <name>" line for each change that is named and still valid today.
 [[ -f "${planned_file}" ]] || stop "${planned_file} is missing."
 today="$(date -u +%Y-%m-%d)"
@@ -85,18 +102,20 @@ jq -es 'length == 1 and (.[0] |
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
-refused="$(jq -r --arg named "${named}" '
+refused="$(jq -r --arg named "${named}" --argjson strict "${strict}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def upgrade($kind): (.newValue | version) as $to | any($named[]; . == "\($kind) \($to)");
   def allowed:
-    if .field == "machine.config" or .field == "autoscalerWorkerTemplate" then true
-    elif .field == "workers" or .field == "cluster.workers" then
-      ([.oldValue, .newValue] | all(test("^[0-9]+$"))) and (.newValue | tonumber) > (.oldValue | tonumber)
+    if .field | test("controlPlanes$") then false
+    elif .field as $field | any($named[]; . == "setting \($field)") then true
     elif .field == "cluster.talos.version" then upgrade("talos")
     elif .field == "cluster.kubernetesVersion" then upgrade("kubernetes")
-    elif .field | test("controlPlanes$") then false
-    else .field as $field | any($named[]; . == "setting \($field)") end;
+    elif $strict then false
+    elif .field == "machine.config" or .field == "autoscalerWorkerTemplate" then true
+    elif .field == "workers" or .field == "cluster.workers" then
+      ([.oldValue, .newValue] | all(test("^[0-9]+$"))) and (.newValue | tonumber) > (.oldValue | tonumber)
+    else false end;
   [.inPlaceChanges[] | select(allowed | not)] +
     .rebootRequired + .recreateRequired + .rollingRecreate + .wipeRequired + .unknownBaseline
   | .[] | "\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
@@ -112,14 +131,14 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     continue
   fi
   [[ -n "${line//[[:space:]]/}" ]] || continue
-  if [[ "${in_diff}" == true && "${line}" =~ ^([-+\ @]|\\\ No\ newline) &&
+  if [[ "${in_diff}" == true && "${line}" =~ ^([-+\ @]|\\\ No\ newline|\.\.\.\ \([0-9]+\ more\ diff\ lines\)$) &&
     "${line}" != *⚠* && "${line}" != *✗* && "${line}" != *ℹ* ]]; then
     continue
   fi
   in_diff=false
   if [[ "${line}" =~ ^(⏳\ Load\ config\.\.\.|►\ loading\ ksail\ config|►\ \'[^\']*\'\ found|✔\ config\ loaded)$ ]] ||
     [[ "${line}" == "  ✓ No stray floating IPs labelled for this cluster" ]] ||
-    [[ "${line}" =~ ^ℹ\ cluster\ is\ at\ [^\ ]+\ which\ is\ newer\ than\ pinned\ version\ [^\ ]+\;\ skipping\ downgrade$ ]]; then
+    [[ "${strict}" == false && "${line}" =~ ^ℹ\ cluster\ is\ at\ [^\ ]+\ which\ is\ newer\ than\ pinned\ version\ [^\ ]+\;\ skipping\ downgrade$ ]]; then
     continue
   fi
   if [[ "${line}" =~ ^ℹ\ (distribution|Kubernetes)\ upgrade\ capped\ at\ pinned\ version\ (v[0-9.]+)\ \(current:\ [^\ ]+\)$ ]] ||
@@ -138,6 +157,7 @@ if [[ -n "${refused}" ]]; then
   stop "the plan holds a change that was not named in advance."
 fi
 
+# KSail shows settings as fingerprints and hides secrets, so this may be public.
 jq -r '"The plan is clear to apply: \(.totalChanges) setting change(s).",
   (.inPlaceChanges[] | "  \(.field): \(.oldValue) -> \(.newValue)")' "${plan}"
 [[ -z "${named}" ]] || printf 'Named server changes:\n%s' "${named}"

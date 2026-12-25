@@ -12,6 +12,10 @@ planned="${tmp_dir}/repo/scripts/planned-server-changes.txt"
 
 cat >"${tmp_dir}/bin/ksail" <<'FAKE'
 #!/usr/bin/env bash
+if [[ "$*" == '--version' ]]; then
+  printf 'ksail version %s (Built on 2026-12-25T00:00:00Z from Git SHA 0)\n' "${FAKE_VERSION-7.1.0}"
+  exit
+fi
 if [[ "$*" == '--config ksail.prod.yaml cluster update --dry-run --output json' ]]; then
   [[ -z "${FAKE_HANG:-}" ]] || exec sleep 60
   printf '%s' "${FAKE_PLAN}"
@@ -22,7 +26,18 @@ printf '%s\n' "$*" >>"${FAKE_UPDATES}"
 FAKE
 chmod +x "${tmp_dir}/bin/ksail"
 export PATH="${tmp_dir}/bin:${PATH}" FAKE_UPDATES="${tmp_dir}/updates"
-unset KSAIL_PROD_TRACES GITHUB_OUTPUT
+unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH
+
+# Two commits: main pinned KSail 7.0.0 and then 7.1.0.
+git_test() { git -C "${tmp_dir}/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
+git_test init -q
+mkdir -p "${tmp_dir}/repo/.github/actions/deploy-prod"
+for version in 7.0.0 7.1.0; do
+  printf '        KSAIL_VERSION: "%s"\n' "${version}" >"${tmp_dir}/repo/.github/actions/deploy-prod/action.yml"
+  git_test add .github/actions/deploy-prod/action.yml
+  git_test commit -qm "${version}"
+done
+queue_event() { printf '{"merge_group":{"base_sha":"%s"}}' "$1" >"${tmp_dir}/event"; }
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -70,6 +85,8 @@ goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inP
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
 goes 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v1.14.0 which is newer than pinned version v1.13.12; skipping downgrade\n"
 
+goes 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
+stops 'an upgrade after a diff that was cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n${image}"
 stops 'a Talos upgrade' "${none}" "${config}${talos}"
 stops 'a Kubernetes upgrade' "${none}" "${config}${kubernetes}"
 stops 'a new boot image' "${none}" "${config}${image}"
@@ -120,6 +137,28 @@ printf '%s talos everything\n' "$(day 1)" >"${planned}"
 stops 'a line that cannot be read' "${none}"
 rm "${planned}"
 stops 'a missing list' "${none}"
+
+# Another KSail version than main had: only an empty plan or named changes pass.
+printf '# nothing planned\n' >"${planned}"
+settings="$(plan inPlaceChanges machine.config aa bb)"
+queue_event "$(git_test rev-parse HEAD^)"
+export GITHUB_EVENT_PATH="${tmp_dir}/event"
+goes 'an empty plan with a new KSail version' "${none}"
+stops 'settings with a new KSail version' "${settings}" "${config}${diff_text}"
+grep -Fq 'KSail is 7.1.0 and main had 7.0.0' "${tmp_dir}/output" || fail 'the version change was not explained'
+stops 'a missing worker with a new KSail version' "$(plan inPlaceChanges workers 2 3)"
+stops 'a skipped downgrade with a new KSail version' "${none}" "${config}ℹ cluster is at v1.14.0 which is newer than pinned version v1.13.12; skipping downgrade\n"
+printf '%s setting machine.config\n' "$(day 1)" >"${planned}"
+goes 'named settings with a new KSail version' "${settings}" "${config}${diff_text}"
+stops 'a named setting that needs a replacement with a new KSail version' "$(plan rollingRecreate machine.config aa bb)"
+printf '# nothing planned\n' >"${planned}"
+queue_event 0000000000000000000000000000000000000000
+stops 'settings when the queue base cannot be read' "${settings}"
+queue_event "$(git_test rev-parse HEAD)"
+goes 'settings with the same KSail version' "${settings}" "${config}${diff_text}"
+FAKE_VERSION='' stops 'settings when the KSail version cannot be read' "${settings}"
+unset GITHUB_EVENT_PATH
+FAKE_VERSION=7.0.0 stops 'settings from an older KSail on a workstation' "${settings}"
 
 # The list in the repository can be read as it is.
 cp "${repo_root}/scripts/planned-server-changes.txt" "${planned}"

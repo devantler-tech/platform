@@ -93,7 +93,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   be named in [`scripts/planned-server-changes.txt`](../scripts/planned-server-changes.txt), in the pull request
   that makes the change. That includes a Renovate update of a version in `ksail.prod.yaml`. A line ends by itself
   on its last day. Replacing or removing servers cannot be named there. A missing plan, an unknown line and a
-  timeout stop the update too. The check runs after the manifests are live, so a stopped deploy fails with the
+  timeout stop the update too. **A merge that also brings another KSail version** passes only with an empty plan or
+  with named changes, `setting machine.config` included, because a new version may do more than its plan shows. The
+  check runs after the manifests are live, so a stopped deploy fails with the
   servers untouched. On the merge queue the heal job then restores the manifests of `main` before it reaches its
   own plan check. **To continue after a stop:** read the refused lines in the log. If the change is wanted, name it
   and queue again. If it is not, find out why KSail plans it; do not run KSail directly to get past the check.
