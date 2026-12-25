@@ -227,7 +227,34 @@ old revision reads waits for a later release.
 - **Recover from a bad release:** publish a fixed release with a new signed tag. If the
   maintainer suspends the tenant Kustomization during recovery, resume it after the
   OCIRepository reports Ready with the fixed version.
-- **API compatibility:** the selector uses a fixed stable range. The API retains
+- **Hold one tenant at an older release:** use this only when a fixed release can't come soon
+  enough. First check that the older release works with the tenant's current database: a pin
+  restores the package, not the data. In the
+  [Tenant graph](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml),
+  change `ociRepository`'s `semver` in a pull request:
+
+  ```yaml
+  semver: '${schema.spec.name == "business-site" ? "3.133.1" : ">=0.0.0"}'
+  ```
+
+  Use an existing release, as an exact `X.Y.Z`, that the tenant's own release workflow signed.
+  Business Site releases before 3.16.0 were signed by the shared publisher, so Flux refuses them.
+  Every other tenant keeps following its releases. The pull request also updates three records of
+  the graph; the checks print the new values:
+
+  - the `tenant.kro.run` hash in `scripts/validate-eks-ci-role-policy/main.go`
+  - the graph's line in `scripts/validate-eks-ci-role-policy/approved-surface.txt`
+  - the graph's records in `scripts/rgd-template-static-scan-baseline.tsv`
+
+  After the merge, check that the pin took hold: the command under **What runs** must show the
+  pinned version and Ready for both objects. CI can't see a misspelled tenant name, a version that
+  doesn't exist or a refused signature. In all three cases the bad release keeps running.
+
+  Revert the pull request to follow stable releases again. CI compiles the graph with a pin and
+  without one on the deployed KRO version, and checks that only the named tenant is held and that
+  the Tenant API stays the same. It does not run the downgrade in Flux.
+- **API compatibility:** a pin lives in the graph, not in a Tenant field, because KRO refuses to
+  remove a field again and that would block recovery. The API retains
   `spec.source.digest` and `spec.source.publisherRevision` for schema compatibility.
   The source validation accepts only empty values for these retired fields.
 - **Changing the Tenant API:** KRO updates the installed API only when its compatibility check

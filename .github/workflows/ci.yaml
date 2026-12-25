@@ -4216,7 +4216,7 @@ jobs:
         env:
           # This job needs Flux coverage checks introduced in KSail 7.218.0.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.218.0"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
