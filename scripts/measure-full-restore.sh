@@ -100,11 +100,20 @@ values() {
 }
 
 case ${1:-} in
-objects) objects "${2:-25000}"; exit ;;
-applications) applications; exit ;;
-values) values "${2:-8Gi}"; exit ;;
-'') ;;
-*) fail "unknown argument $1" ;;
+  objects)
+    objects "${2:-25000}"
+    exit
+    ;;
+  applications)
+    applications
+    exit
+    ;;
+  values)
+    values "${2:-8Gi}"
+    exit
+    ;;
+  '') ;;
+  *) fail "unknown argument $1" ;;
 esac
 
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_TEMP:-} == /* ]] || fail 'run the measurement only inside a GitHub Actions runner'
