@@ -1,0 +1,64 @@
+---
+name: Rehearse PostgreSQL Major Upgrade
+
+# Upgrades a disposable copy of a Barman-backed database on every change to a
+# PostgreSQL, operator or plugin pin. It holds no credentials and never reaches
+# production. See docs/dr/postgres-major-upgrade.md.
+"on":
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/rehearse-postgres-major-upgrade.yaml
+      - scripts/rehearse-postgres-major-upgrade.sh
+      - scripts/guard-postgres-major-archive.sh
+      - scripts/tests/lib/helm-pull.shlib
+      - k8s/**/cluster.yaml
+      - k8s/bases/apps/tenants/business-site/cluster-portal-db.yaml
+      - k8s/providers/hetzner/infrastructure/coroot/object-store.yaml
+      - k8s/bases/infrastructure/controllers/cloudnative-pg/**
+      - k8s/bases/infrastructure/controllers/plugin-barman-cloud/**
+      - k8s/providers/docker/infrastructure/controllers/minio/**
+
+permissions: {}
+concurrency:
+  group: rehearse-postgres-major-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    name: Upgrade a disposable database and restore both archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CLUSTER_NAME: postgres-rehearsal
+    steps:
+      - name: 🛡️ Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out platform
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the disposable Kubernetes cluster
+        env:
+          KUBECONFIG: ${{ runner.temp }}/postgres-rehearsal/kubeconfig
+        run: |
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name "$CLUSTER_NAME" --kubeconfig "$KUBECONFIG" \
+            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
+
+      - name: Rehearse the upgrade, both backups and all three restores
+        env:
+          KUBE_CONTEXT: kind-${{ env.CLUSTER_NAME }}
+        run: REPORT_FILE="$GITHUB_STEP_SUMMARY" bash scripts/rehearse-postgres-major-upgrade.sh
+
+      - name: Delete the disposable Kubernetes cluster
+        if: always()
+        run: kind delete cluster --name "$CLUSTER_NAME"

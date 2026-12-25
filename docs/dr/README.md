@@ -12,6 +12,7 @@ specific layers it references.
 | [velero-cnpg.md](./velero-cnpg.md)             | Apps + PVs           |
 | [alerting.md](./alerting.md)                   | Detection            |
 | [restore-drill.md](./restore-drill.md)         | CI verification      |
+| [postgres-major-upgrade.md](./postgres-major-upgrade.md) | PostgreSQL majors |
 
 Three further documents record one-off work rather than a standing procedure:
 
