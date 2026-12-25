@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -94,14 +95,14 @@ func earliest(encoded []string) (time.Time, error) {
 	var first time.Time
 
 	for _, value := range encoded {
-		rest, err := base64.StdEncoding.DecodeString(value)
+		text, err := base64.StdEncoding.DecodeString(value)
 		if err != nil {
 			return time.Time{}, errUnreadable
 		}
 
-		found := false
+		parsed := 0
 
-		for block, tail := pem.Decode(rest); block != nil; block, tail = pem.Decode(tail) {
+		for block, tail := pem.Decode(text); block != nil; block, tail = pem.Decode(tail) {
 			certificate, err := x509.ParseCertificate(block.Bytes)
 			if err != nil {
 				return time.Time{}, errUnreadable
@@ -111,10 +112,11 @@ func earliest(encoded []string) (time.Time, error) {
 				first = certificate.NotAfter
 			}
 
-			found = true
+			parsed++
 		}
 
-		if !found {
+		// pem.Decode skips a damaged block without an error, so count them.
+		if parsed == 0 || parsed != bytes.Count(text, []byte("-----BEGIN")) {
 			return time.Time{}, errUnreadable
 		}
 	}
@@ -147,7 +149,7 @@ func check(now time.Time, kube, talos string, out io.Writer) int {
 		case err != nil:
 			status, verdict = 1, "UNKNOWN, its certificates cannot be read"
 		case end.Before(now.Add(margin)):
-			status, verdict = 1, "RENEW NOW, a certificate has less than 60 days left; see docs/ci-cd.md"
+			status, verdict = 1, "RENEW NOW, a certificate has less than 60 days left; see docs/talos-access.md"
 		}
 
 		_, _ = fmt.Fprintf(out, "%s: %s\n", config.name, verdict)

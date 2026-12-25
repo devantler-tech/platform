@@ -57,6 +57,27 @@ func talosConfig(ca, client string) string {
 func TestCheck(t *testing.T) {
 	long, soon, over := certificate(t, 61*day), certificate(t, 59*day), certificate(t, -time.Hour)
 
+	join := func(parts ...string) string {
+		var all []byte
+
+		for _, part := range parts {
+			text, err := base64.StdEncoding.DecodeString(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			all = append(all, text...)
+		}
+
+		return base64.StdEncoding.EncodeToString(all)
+	}
+	damaged := base64.StdEncoding.EncodeToString([]byte("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n"))
+	soonText, err := base64.StdEncoding.DecodeString(soon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := base64.StdEncoding.EncodeToString(soonText[:len(soonText)-30])
+
 	for name, tc := range map[string]struct {
 		kube, talos         string
 		kubeWant, talosWant string
@@ -69,6 +90,11 @@ func TestCheck(t *testing.T) {
 		"empty secrets":          {"", "", "UNKNOWN", "UNKNOWN", 1},
 		"no client certificate":  {kubeConfig(long, ""), talosConfig(long, ""), "UNKNOWN", "UNKNOWN", 1},
 		"no matching context":    {strings.ReplaceAll(kubeConfig(long, long), "admin@prod", "x"), "context: x\n", "UNKNOWN", "UNKNOWN", 1},
+		"good then damaged":      {kubeConfig(long, join(long, damaged)), talosConfig(long, join(long, damaged)), "UNKNOWN", "UNKNOWN", 1},
+		"damaged then good":      {kubeConfig(long, join(damaged, long)), talosConfig(long, join(damaged, long)), "UNKNOWN", "UNKNOWN", 1},
+		"good then cut off":      {kubeConfig(long, join(long, cut)), talosConfig(long, join(long, cut)), "UNKNOWN", "UNKNOWN", 1},
+		"two that last":          {kubeConfig(long, join(long, long)), talosConfig(join(long, long), long), "OK", "OK", 0},
+		"second one ends soon":   {kubeConfig(long, join(long, soon)), talosConfig(join(long, soon), long), "RENEW NOW", "RENEW NOW", 1},
 		"text that is not a key": {kubeConfig(long, "private-value"), "private-value: [", "UNKNOWN", "UNKNOWN", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
