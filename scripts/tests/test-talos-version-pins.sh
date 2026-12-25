@@ -14,9 +14,10 @@
 # It also holds the server image at what production runs today (devantler-tech/ksail#9151).
 # When the Talos version, the extensions or the kernel arguments change, KSail deletes the
 # autoscaler pool servers one after another without waiting for their storage copies, and
-# three of those servers hold every copy of production's Longhorn volumes. Whoever updates
-# Talos after that is fixed removes the image hold, its cases and its line in the Renovate
-# checklist, in the same pull request.
+# three of those servers hold every copy of production's Longhorn volumes. The fix makes KSail
+# stop there instead, so on its own it is not enough. The hold stays until production runs a
+# KSail with that fix and every start condition on #8273 is met. The pull request that then
+# updates Talos also removes the hold, its cases and its line in the Renovate checklist.
 
 set -euo pipefail
 
@@ -198,6 +199,20 @@ check_image_hold() {
     findings=$((findings + 1))
   done <<<"$files"
 
+  # KSail also reads any setting from the environment, over the files above.
+  rc=0
+  files="$(cd "$dir" && grep -rlE 'KSAIL_SPEC_CLUSTER_(TALOS_|DISTRIBUTIONCONFIG)' \
+    --exclude-dir=tests .github scripts)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo 'cannot search .github and scripts for KSail settings'
+    return 2
+  fi
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    echo "$file sets a Talos setting through the environment, which replaces ksail.prod.yaml"
+    findings=$((findings + 1))
+  done <<<"$files"
+
   [ "$findings" -eq 0 ] || return 1
 }
 
@@ -301,7 +316,7 @@ expect no-rule 2 'exactly one siderolabs/talos rule'
 # The image hold, on copies of the files KSail reads. Each case changes one thing.
 hold_case() {
   local dir="$scratch/hold-$1"
-  mkdir -p "$dir"
+  mkdir -p "$dir/.github" "$dir/scripts"
   cp "$root_dir/ksail.prod.yaml" "$dir/"
   cp -R "$root_dir/talos" "$dir/talos"
   printf '%s\n' "$dir"
@@ -343,6 +358,10 @@ dir="$(hold_case kernel-argument-elsewhere)"
 printf 'machine:\n  install:\n    extraKernelArgs:\n      - quiet\n' >"$dir/talos/workers/quiet.yaml"
 expect_hold "$dir" 1 'talos/workers/quiet.yaml changes the install section'
 
+dir="$(hold_case environment)"
+printf 'KSAIL_SPEC_CLUSTER_TALOS_VERSION: v1.13.14\n' >"$dir/.github/deploy.yaml"
+expect_hold "$dir" 1 '.github/deploy.yaml sets a Talos setting through the environment'
+
 # Changes that leave the image alone pass.
 dir="$(hold_case unchanged)"
 expect_hold "$dir" 0 ''
@@ -376,6 +395,10 @@ expect_hold "$dir" 2 "cannot read the kernel arguments from $kernel_args_file"
 dir="$(hold_case no-patches)"
 rm -r -- "$dir/talos/workers"
 expect_hold "$dir" 2 'cannot read the Talos patches'
+
+dir="$(hold_case no-workflows)"
+rm -r -- "$dir/.github"
+expect_hold "$dir" 2 'cannot search .github and scripts'
 
 printf 'PASS: the Talos version, extensions and kernel arguments match production\n'
 printf 'PASS: every file naming the Talos version is moved by Renovate or on the Talos checklist\n'
