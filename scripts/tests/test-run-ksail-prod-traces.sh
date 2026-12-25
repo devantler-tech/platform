@@ -12,7 +12,7 @@ cat >"${tmp_dir}/ksail" <<'EOF'
 #!/usr/bin/env bash
 # The plan check has its own test; here the plan is always empty.
 if [[ "$*" == *--dry-run* ]]; then
-  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[]}'
+  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
   exit 0
 fi
 printf 'ran %s\n' "$*"
@@ -85,7 +85,7 @@ cat >"${tmp_dir}/ksail" <<'EOF'
 #!/usr/bin/env bash
 # The plan check has its own test; here the plan is always empty.
 if [[ "$*" == *--dry-run* ]]; then
-  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[]}'
+  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
   exit 0
 fi
 printf '%b' "${FAKE_KSAIL_OUTPUT}"

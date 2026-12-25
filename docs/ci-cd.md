@@ -104,7 +104,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **Every server must run the pinned Talos version,** and both versions must be pinned in `ksail.prod.yaml`. KSail
     can replace a pool server on another version without saying so.
   - **A merge that also brings another KSail version** passes only with an empty plan or with named changes,
-    `setting machine.config` included, because a new version may do more than its plan shows.
+    `setting machine.config` included, because a new version may do more than its plan shows. A Kubernetes upgrade in
+    such a merge needs that line too.
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings

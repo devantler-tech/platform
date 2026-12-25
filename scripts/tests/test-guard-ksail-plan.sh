@@ -115,11 +115,27 @@ stops 'an indented message after a settings diff' "$(plan inPlaceChanges machine
 # output is from a trial on Hetzner, the second from Docker (ksail#8542).
 stops 'a Talos upgrade that KSail does not count' "${none}" "${config}ℹ distribution upgrade path: v1.12.4 → v1.14.6 (28 step(s))\nℹ Dry run complete. No distribution upgrades applied.\nℹ No changes detected\n"
 stops 'a Kubernetes upgrade that KSail does not count' "${none}" "${config}ℹ Kubernetes upgrade path: v1.36.0 → v1.36.8 (1 step(s))\nℹ No changes detected\n"
+# A byte that is no valid text, and a reader that breaks: the lines after it still count.
+utf8="$(locale -a 2>/dev/null | grep -iE '^(en_US|C)\.utf-?8$' | sed -n 1p || true)"
+LC_ALL="${utf8:-C}" stops 'a message after a byte that is no text' "${none}" "${config}\xff\xfe\nWould replace server worker-1\n"
+grep -Fq 'Would replace server worker-1' "${tmp_dir}/output" || fail 'the message after the byte was lost'
+mkdir "${tmp_dir}/broken"
+real_sed="$(command -v sed)"
+# shellcheck disable=SC2016 # for the fake, not this shell
+printf '#!/usr/bin/env bash\nif [[ "${*: -1}" == */messages ]]; then exit 1; fi\nexec "%s" "$@"\n' "${real_sed}" >"${tmp_dir}/broken/sed"
+chmod +x "${tmp_dir}/broken/sed"
+PATH="${tmp_dir}/broken:${PATH}" stops 'messages that cannot be read' "${none}"
+grep -Fq "KSail's messages cannot be read" "${tmp_dir}/output" || fail 'the unreadable messages were not the reason'
 stops 'only the line that announces an upgrade path' "${none}" "${config}ℹ distribution upgrade path: v1.12.4 → v1.14.6 (28 step(s))\n"
 stops 'a search for newer versions' "${none}" "${config}► discovering available distribution versions from ghcr.io/siderolabs/installer\n"
 stops 'the sentence that nothing changed' "${none}" "${config}ℹ No changes detected\n"
 
 stops 'a new message right after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}  Would replace server worker-1\n"
+stops 'a sentence after the empty line that ends a diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text}- a server will be replaced\n"
+stops 'a sentence that only holds the header of a diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}a server will be replaced:  Machine config drift (secrets redacted):\n"
+for mark in ⚠ ✗ ℹ; do
+  stops "a ${mark} between the lines of a diff" "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}- ${mark} something\n"
+done
 stops 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
 grep -Fq 'Split the change' "${tmp_dir}/output" || fail 'the cut-off diff was not explained'
 
@@ -127,7 +143,7 @@ grep -Fq 'Split the change' "${tmp_dir}/output" || fail 'the cut-off diff was no
 settings_diff="  Machine config drift (secrets redacted):\n--- a\n+++ b\n@@ -1,4 +1,4 @@\n cluster:\n     network:\n"
 for change in '         cni:\n-            name: none\n+            name: flannel' '-        cni:\n-            name: none' \
   '-        diskQuotaSupport: true\n+        diskQuotaSupport: false' '+kind: K8sFlannelCNIConfig' \
-  '+    systemDiskEncryption:' '-encryption:\n-    provider: luks2'; do
+  '+    systemDiskEncryption:' '-encryption:' '-        cni:' '+            name: none' '-    provider: luks2' '+          nodeID: {}'; do
   stops "a restart that only the diff shows: ${change}" "$(plan inPlaceChanges machine.config aa bb)" "${config}${settings_diff}${change}\n"
   grep -Fq 'a setting that restarts or replaces servers' "${tmp_dir}/output" || fail "the restart was not explained: ${change}"
 done
@@ -165,6 +181,10 @@ stops 'no output' '' ''
 stops 'a plan that is not JSON' 'No changes detected'
 stops 'two plans' "${none}${none}"
 stops 'a plan without its lists' '{"totalChanges":0}'
+stops 'a plan that lacks one list' "$(jq -c 'del(.recreateRequired)' <<<"${none}")"
+stops 'a change without a name' "$(jq -c '.totalChanges = 1 | .inPlaceChanges = [{oldValue: "a", newValue: "b"}]' <<<"${none}")"
+stops 'a plan that asks for confirmation' "$(jq -c '.requiresConfirmation = true' <<<"${none}")"
+stops 'a plan that does not say whether it asks' "$(jq -c 'del(.requiresConfirmation)' <<<"${none}")"
 stops 'a total that does not match' "$(jq -c '.totalChanges = 1' <<<"${none}")"
 FAKE_PLAN_EXIT=3 stops 'a failed plan' "${none}"
 grep -Fq 'does not respond, see docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'a failed plan did not lead to the runbook'
@@ -240,6 +260,11 @@ stops 'fewer workers, even when named' "$(plan inPlaceChanges workers 3 2)"
 printf '%s setting controlPlanes\n' "$(day 1)" >"${planned}"
 stops 'a control-plane count, even when named' "$(plan inPlaceChanges controlPlanes 3 2)"
 
+printf '%s setting cluster.controlPlanes\n' "$(day 1)" >"${planned}"
+stops 'fewer control planes, even when named in full' "$(plan inPlaceChanges cluster.controlPlanes 3 1)"
+printf '%s kubernetes v1.99.1\n' "$(day 1)" >"${planned}"
+stops 'a Kubernetes version other than the named one, without a message' "$(plan inPlaceChanges cluster.kubernetesVersion 1.98.0 1.99.2)"
+
 printf '%s kubernetes v1.37.0\n' "$(day -1)" >"${planned}"
 stops 'a name that has ended' "${none}" "${config}${kubernetes}"
 goes 'an empty plan beside a name that has ended' "${none}"
@@ -247,6 +272,10 @@ printf '%s kubernetes v1.37.0\n' "$(day 16)" >"${planned}"
 stops 'a name that ends too far ahead' "${none}" "${config}${kubernetes}"
 printf '%s kubernetes everything\n' "$(day 1)" >"${planned}"
 stops 'a line that cannot be read' "${none}"
+for line in "$(day 1)x kubernetes v1.37.0" "$(day 1) kubernetes v1.37.0 v1.38.0"; do
+  printf '%s\n' "${line}" >"${planned}"
+  stops "a line that cannot be read: ${line}" "${none}"
+done
 rm "${planned}"
 stops 'a missing list' "${none}"
 
@@ -267,6 +296,7 @@ stops 'a named setting that needs a replacement with a new KSail version' "$(pla
 printf '# nothing planned\n' >"${planned}"
 queue_event 0000000000000000000000000000000000000000
 stops 'settings when the queue base cannot be read' "${settings}"
+FAKE_VERSION='' stops 'settings when neither KSail version can be read' "${settings}"
 queue_event "$(git_test rev-parse HEAD)"
 goes 'settings with the same KSail version' "${settings}" "${config}${diff_text}"
 # The heal runs in the same event, but has checked out main.
@@ -286,6 +316,8 @@ guard() {
 }
 guard "$(plan rollingRecreate "${type}" cx33 cx43)"
 [[ "${code}" == 0 ]] || fail 'the planned resize was stopped'
+guard "$(plan rollingRecreate "${type}" cx33 cx43 | jq -c '.requiresConfirmation = true')"
+[[ "${code}" == 0 ]] || fail 'the planned resize was stopped, because it needs confirmation'
 guard "${none}"
 [[ "${code}" == 0 ]] || fail 'a finished resize was stopped'
 printf '%s setting machine.config\n' "$(day 1)" >"${planned}"

@@ -66,8 +66,12 @@ These steps are only for one failed permanent worker, which carries the label
   `cluster update` does not create it again, and a storage server holds many
   volume replicas.
 - **One control plane:** the other two keep the cluster running. Do not rebuild it
-  and do not delete the server. Restart it from the provider console, and ask a
-  maintainer if it does not return.
+  and do not delete the server: once it is gone, every deploy stops. Restart it from
+  the provider console. If it does not return, the maintainer decides. The only way
+  is a reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh`
+  for exactly this step, from two control planes to three. Afterwards check that the
+  node is `Ready` and that etcd has three voting members; a finished update does not
+  prove either.
 - **Two or more control planes:** see
   [Scenario 3](#scenario-3--etcd-corruption--control-plane-loss).
 - **The whole cluster:** see

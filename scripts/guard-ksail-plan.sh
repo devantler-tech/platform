@@ -195,6 +195,9 @@ refuse() {
 while IFS=$'\t' read -r name row; do
   [[ -z "${row}" ]] || refuse "${name}" "${row}"
 done <<<"${rows}"
+# KSail's own mark for a dangerous plan. Each one it sets today is refused above too.
+[[ -n "${resize}" ]] || jq -e '.requiresConfirmation == false' "${plan}" >/dev/null ||
+  refuse - "KSail asks for confirmation of this plan"
 
 # Everything else KSail said, on standard error. Version and image changes appear
 # only here. A settings diff is free text, so it is skipped, but only as long as its
@@ -203,8 +206,10 @@ done <<<"${rows}"
 # A read that failed once and then worked may pass. When the attempt before the last
 # one failed, KSail does not always say how the last one went, so that stops.
 readonly retry='^  [A-Za-z][A-Za-z -]* attempt ([0-9]+)/([0-9]+) failed on (<address hidden>|[A-Za-z0-9.:-]+) \(retrying in [0-9a-z.]+\): '
-readonly restarts='^[-+].*(cni:|name: (none|flannel)|[Ff]lannel|diskQuotaSupport|[Ee]ncryption|provider: luks|nodeID:)'
+readonly restarts='^[-+].*(cni:|name: none|[Ff]lannel|diskQuotaSupport|[Ee]ncryption|provider: luks|nodeID:)'
 # A line of the diff has one character of its own before the YAML; a message has two spaces.
+# One byte that is no valid text must not hide the lines after it.
+LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' "${messages}" >"${messages}.plain" || stop "KSail's messages cannot be read."
 in_diff=false
 while IFS= read -r line || [[ -n "${line}" ]]; do
   if [[ "${line}" == "  Machine config drift (secrets redacted):" ]]; then
@@ -235,7 +240,7 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     name="kubernetes ${BASH_REMATCH[1]%.}"
   fi
   is_named "${name}" || refuse "${name}" "${line}"
-done < <(sed $'s/\x1b\\[[0-9;]*m//g' "${messages}")
+done <"${messages}.plain"
 
 if [[ -n "${refused}" ]]; then
   printf 'Not allowed:\n%s' "${refused}" >&2
