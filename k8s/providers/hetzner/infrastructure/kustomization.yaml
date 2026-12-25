@@ -69,6 +69,8 @@ resources:
   # the hetzner overlay because autoscaling is Hetzner/prod-only; see the file
   # header for the `ksail.io/autoscaled` node-label contract it depends on.
   - cluster-policies/prefer-baseline-nodes.yaml
+  # TEMPORARY (#8632): images from ghcr.io go to nodes that can download them.
+  - cluster-policies/prefer-autoscaled-nodes-for-ghcr-images.yaml
   # Prod-only: enforce the compute-only contract for autoscaler nodes at the
   # Longhorn layer — autoscale-* nodes inherit the storage label from the
   # shared Talos worker config, so without this Longhorn schedules volume

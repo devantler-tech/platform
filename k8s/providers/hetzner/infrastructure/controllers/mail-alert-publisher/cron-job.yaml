@@ -31,6 +31,9 @@ spec:
           automountServiceAccountToken: false
           enableServiceLinks: false
           nodeSelector:
+            # Temporary (#8632): start only where the publisher image is available. Without
+            # such a node the run fails after activeDeadlineSeconds and the next one tries again.
+            ksail.io/autoscaled: "true"
             kubernetes.io/arch: amd64
           securityContext:
             runAsNonRoot: true

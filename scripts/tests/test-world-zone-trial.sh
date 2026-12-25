@@ -33,7 +33,7 @@ check_budget() {
   jq -e '
     ([.[] | select(.kind == "ResourceQuota") | .spec.hard] == [{
       "requests.cpu":"500m", "requests.memory":"256Mi",
-      "limits.cpu":"1", "limits.memory":"512Mi", "pods":"2",
+      "limits.cpu":"2", "limits.memory":"1Gi", "pods":"2",
       "persistentvolumeclaims":"0", "services.loadbalancers":"0", "services.nodeports":"0"
     }]) and
     ([.[] | select(.kind == "LimitRange") | .spec.limits] == [[{
@@ -250,6 +250,8 @@ ablate_role() {
   expect_violation "${check}" "${id}" "${work}/vault.sh" "${fixture}"
 }
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard."requests.cpu" = "1" else . end)'
+ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard."limits.cpu" = "1" else . end)'
+ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard."limits.memory" = "512Mi" else . end)'
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard.persistentvolumeclaims = "1" else . end)'
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "ResourceQuota" then .spec.hard."services.loadbalancers" = "1" else . end)'
 ablate_json check_budget B1 "${work}/trial.json" 'map(if .kind == "LimitRange" then .spec.limits[0].default.memory = "512Mi" else . end)'

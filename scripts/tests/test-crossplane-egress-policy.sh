@@ -19,6 +19,8 @@ readonly crossplane_base="${root_dir}/k8s/bases/infrastructure/controllers/cross
 readonly infrastructure_dir="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly helm_policy_rules="${root_dir}/scripts/tests/crossplane-egress-policy-rules.yaml"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/ksail-validate.shlib"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -553,7 +555,7 @@ assert_generated_policy_contract "${effective_policy_render}"
 # Deployment marker to establish that it inspected the Crossplane chart.
 if ! helm_validation="$(
   cd "${root_dir}" &&
-    ksail --config ksail.prod.yaml workload validate --rules "${helm_policy_rules}" 2>&1
+    ksail_validate --config ksail.prod.yaml workload validate --rules "${helm_policy_rules}"
 )"; then
   printf '%s\n' "${helm_validation}" >&2
   fail 'Helm-rendered Crossplane resources must satisfy the egress-policy contract'
@@ -573,9 +575,9 @@ assert_helm_rules_reject() {
   local validation_output
 
   printf '%s\n' "${fixture_body}" >"${fixture_path}"
-  if validation_output="$(ksail workload validate "${fixture_path}" \
+  if validation_output="$(ksail_validate workload validate "${fixture_path}" \
     --skip-helm-render \
-    --rules "${helm_policy_rules}" 2>&1)"; then
+    --rules "${helm_policy_rules}")"; then
     fail "${failure_message}"
   fi
   if [ -n "${expected_rule}" ] &&
@@ -593,7 +595,7 @@ assert_helm_rules_accept() {
   local fixture_path="${test_temp_root}/${fixture_name}.yaml"
 
   printf '%s\n' "${fixture_body}" >"${fixture_path}"
-  if ! ksail workload validate "${fixture_path}" \
+  if ! ksail_validate workload validate "${fixture_path}" \
     --skip-helm-render \
     --rules "${helm_policy_rules}" >/dev/null 2>&1; then
     fail "${failure_message}"
@@ -1400,8 +1402,9 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-# They keep one memory ceiling: only the Deployment policy lowers it, for
-# Crossplane and its three AWS providers (#7922).
+# They keep one memory ceiling, except that the Deployment policy lowers it for
+# Crossplane and its three AWS providers (#7922), and the StatefulSet policy caps the
+# request and leaves the limit alone for the Coroot server and its database.
 auto_vpa_catalog_ceiling_fixture="$(sed \
   -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
@@ -1415,6 +1418,16 @@ auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"depl
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture//\"kind\": \"Deployment\"/\"kind\": \"StatefulSet\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/InPlaceOrRecreate/Initial}"
+assert_reviewed_generation_variant_rejected \
+  'auto-vpa-generating-policy-statefulset-without-fixed-limits' \
+  "${auto_vpa_statefulset_fixture}" \
+  'the StatefulSet policy without the fixed limits for Coroot is not the reviewed one'
+# In a sed replacement an ampersand stands for the match, so it is escaped.
+auto_vpa_fixed_limit_condition='string(object.metadata.namespace) == "observability" \&\& (string(object.metadata.name) == "coroot-coroot" || string(object.metadata.name) == "coroot-clickhouse-shard-0")'
+auto_vpa_statefulset_fixture="$(sed \
+  -e "s#dyn(\"RequestsAndLimits\")#dyn(${auto_vpa_fixed_limit_condition} ? \"RequestsOnly\" : \"RequestsAndLimits\")#" \
+  -e "s#\"memory\": \"6Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"6Gi\"#" \
+  <<<"${auto_vpa_statefulset_fixture}")"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
   "${auto_vpa_statefulset_fixture}" \
