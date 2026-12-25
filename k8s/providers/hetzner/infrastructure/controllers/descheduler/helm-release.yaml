@@ -125,3 +125,29 @@ spec:
                 - RemoveDuplicates
                 - RemovePodsViolatingTopologySpreadConstraint
                 - HighNodeUtilization
+        # Replace a pod that still cannot download its image after ten minutes.
+        # Kubernetes keeps retrying on the same node, although another node may
+        # be able to download it. The replacement gets a new choice of node.
+        - name: replace-undownloadable
+          pluginConfig:
+            - name: DefaultEvictor
+              args:
+                nodeFit: true
+                podProtections:
+                  extraEnabled:
+                    - PodsWithPVC
+                  # Several controllers mount an emptyDir. Such a pod cannot run
+                  # here, so its scratch data is of no use.
+                  defaultDisabled:
+                    - PodsWithLocalStorage
+            - name: PodLifeTime
+              args:
+                maxPodLifeTimeSeconds: 600
+                includingInitContainers: true
+                states:
+                  - ImagePullBackOff
+                  - ErrImagePull
+          plugins:
+            deschedule:
+              enabled:
+                - PodLifeTime
