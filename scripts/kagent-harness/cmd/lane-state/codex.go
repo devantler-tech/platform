@@ -188,6 +188,57 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
+var codexModelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+
+// codexModels collects the models of one turn from what Codex reports: the model
+// it opened the root thread with, one a subagent is asked to use, and one
+// the provider answered with in place of the model Codex asked for. Codex
+// reports that last one only when the provider names another model.
+type codexModels []string
+
+func (m *codexModels) add(model string) {
+	if codexModelName.MatchString(model) && !slices.Contains(*m, model) {
+		*m = append(*m, model)
+	}
+}
+
+func (m *codexModels) read(frame codexFrame) {
+	switch {
+	case frame.Method == "" && len(frame.Result) != 0:
+		var opened struct {
+			Model  string
+			Thread struct{ ID string }
+		}
+		if json.Unmarshal(frame.Result, &opened) == nil && opened.Thread.ID != "" {
+			m.add(opened.Model)
+		}
+	case frame.Method == "model/rerouted":
+		var rerouted struct{ ToModel string }
+		if json.Unmarshal(frame.Params, &rerouted) == nil {
+			m.add(rerouted.ToModel)
+		}
+	case frame.Method == "item/started" || frame.Method == "item/completed":
+		var spawned struct{ Item struct{ Type, Model string } }
+		if json.Unmarshal(frame.Params, &spawned) == nil && spawned.Item.Type == "collabAgentToolCall" {
+			m.add(spawned.Item.Model)
+		}
+	}
+}
+
+// note is a message frame with the line the native harness ends its turns with
+// too (lane/model.go), or nothing when Codex named no model. Kagent keeps the
+// text of a run and not the model behind it.
+func (m codexModels) note(threadID, turnID string) []byte {
+	if len(m) == 0 {
+		return nil
+	}
+	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
+		"threadId": threadID, "turnId": turnID, "itemId": "lane-model",
+		"delta": "\n[lane] this turn was served by " + strings.Join(m, ", ") + "\n",
+	}})
+	return append(frame, '\n')
+}
+
 func codexFrames(in io.Reader) *bufio.Scanner {
 	frames := bufio.NewScanner(in)
 	frames.Buffer(make([]byte, 64<<10), 16<<20)
@@ -198,12 +249,14 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
+	var models codexModels
 	frames := codexFrames(in)
 	for frames.Scan() {
 		var frame codexFrame
 		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
 			return nil, false, errors.New("invalid app-server frame")
 		}
+		models.read(frame)
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
 			var result struct{ Turn codexTurn }
@@ -247,7 +300,8 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 					if acknowledgedTurn != "" && params.Turn.ID != acknowledgedTurn {
 						return nil, false, errors.New("app-server completed a different turn")
 					}
-					terminal = append(append([]byte(nil), frames.Bytes()...), '\n')
+					// The note goes out with the completion it belongs to, and right before it.
+					terminal = append(append(models.note(rootThread, params.Turn.ID), frames.Bytes()...), '\n')
 					completed = params.Turn
 					if acknowledgedTurn != "" {
 						stop()

@@ -132,3 +132,61 @@ func TestCodexStateWriteFailureWithholdsOnlyRootCompletion(t *testing.T) {
 		t.Fatal("state failure did not preserve the save fence")
 	}
 }
+
+func TestCodexNamesTheModelsOfATurn(t *testing.T) {
+	const (
+		opened    = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"model-a"}}`
+		rerouted  = `{"jsonrpc":"2.0","method":"model/rerouted","params":{"threadId":"root","turnId":"main","fromModel":"model-a","toModel":"model-b","reason":"highRiskCyberActivity"}}`
+		spawned   = `{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"root","turnId":"main","item":{"type":"collabAgentToolCall","id":"i","model":"model-c"}}}`
+		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done","model":"model-d"}}}`
+		noModel   = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}`
+		oddModel  = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"two\\nlines"}}`
+		started   = `{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}`
+		completed = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}`
+	)
+	for name, tc := range map[string]struct {
+		frames []string
+		want   string
+	}{
+		"the model of the thread": {[]string{opened, started, talk}, "model-a"},
+		"named once":              {[]string{opened, opened, started}, "model-a"},
+		"another one answered":    {[]string{opened, started, rerouted, rerouted}, "model-a, model-b"},
+		"a subagent's":            {[]string{opened, started, spawned}, "model-a, model-c"},
+		"none named":              {[]string{noModel, started, talk}, ""},
+		"no model name":           {[]string{oddModel, started}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var output bytes.Buffer
+			record := &runRecord{}
+			in := strings.NewReader(strings.Join(append(tc.frames, completed), "\n") + "\n")
+			terminal, success, err := readCodex(in, &output, &codexInvocation{threadID: "root", startID: "3"}, func() {}, record)
+			if err != nil || !success {
+				t.Fatalf("the turn failed: %v", err)
+			}
+			if strings.Contains(output.String(), "[lane]") || strings.Contains(record.Final, "[lane]") {
+				t.Fatal("the note went out before the completion, or into the record")
+			}
+			lines := strings.Split(strings.TrimSuffix(string(terminal), "\n"), "\n")
+			if lines[len(lines)-1] != completed {
+				t.Fatalf("the completion is not the last frame: %q", lines)
+			}
+			if tc.want == "" {
+				if len(lines) != 1 {
+					t.Fatalf("a note without a model: %q", lines)
+				}
+				return
+			}
+			var note struct {
+				Method string
+				Params struct{ ThreadID, TurnID, ItemID, Delta string }
+			}
+			if len(lines) != 2 || json.Unmarshal([]byte(lines[0]), &note) != nil {
+				t.Fatalf("want one note before the completion: %q", lines)
+			}
+			if p := note.Params; note.Method != "item/agentMessage/delta" || p.ThreadID != "root" || p.TurnID != "main" || p.ItemID == "" ||
+				p.Delta != "\n[lane] this turn was served by "+tc.want+"\n" {
+				t.Fatalf("got %+v", note)
+			}
+		})
+	}
+}
