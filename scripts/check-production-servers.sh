@@ -32,7 +32,9 @@ mode="${SERVER_CHECK_MODE:-}"
 stop() {
   if [[ "${phase}" == before-production ]]; then
     printf 'stopped=true\n' >>"${GITHUB_OUTPUT:-/dev/null}"
-    printf '::error title=Deploy stopped::%s Production was not touched. %s\n' "$1" "$2"
+    local result='Production was not touched.'
+    [[ "${mode}" == deploy ]] || result='This heal changed nothing, so the failed change can still be live.'
+    printf '::error title=Deploy stopped::%s %s %s\n' "$1" "${result}" "$2"
   else
     printf '::error title=Cluster update stopped::%s The manifests of this run are live, but no server was changed. %s\n' "$1" "$2"
   fi
@@ -82,30 +84,38 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo 'Every permanent server is ready and open.'
       exit 0
     fi
-    problem="Ready and open: ${usable_control_planes} of ${control_planes} control planes and ${usable_workers} of ${workers} permanent workers."
+    problem="Ready and open: ${usable_control_planes} of ${control_planes} control planes and ${usable_workers} of ${workers} permanent workers. Not ready or closed: ${unusable}."
   else
     problem=''
   fi
   ((attempt == attempts)) || sleep "${SERVER_CHECK_RETRY_SECONDS:-10}"
 done
 
+readonly lost='If a server does not come back, follow Scenario 1 in docs/dr/runbook.md.'
+next_step='queue the change again'
+[[ "${mode}" == deploy ]] || next_step='dispatch CD on main'
 [[ -n "${problem}" ]] ||
-  stop 'The state of the permanent servers could not be read.' 'Check that the Kubernetes API answers, then queue the change again.'
+  stop 'The state of the permanent servers could not be read.' "Check that the Kubernetes API answers, then ${next_step}."
 
 if [[ "${mode}" == restore ]]; then
   if [[ "${phase}" == before-production ]]; then
     printf '::warning title=Restoring main without every server::%s Publishing main changes no server, so the restore goes on.\n' "${problem}"
     exit 0
   fi
-  stop "${problem}" 'Finish the maintenance, then dispatch CD on main.'
+  stop "${problem}" "Finish the maintenance, then ${next_step}. ${lost}"
 fi
 
 # The queue deploys one squashed commit, so its own change is the difference from its parent.
+# A line whose number the change also removes was only corrected or moved.
 if [[ "${GITHUB_EVENT_NAME:-}" == merge_group ]] &&
-  added="$(git diff --unified=0 'HEAD^' HEAD -- "${allowance}" 2>/dev/null)" &&
-  grep -Eq '^\+- #[1-9][0-9]*: [^ ]' <<<"${added}"; then
+  change="$(git diff --unified=0 'HEAD^' HEAD -- "${allowance}" 2>/dev/null)" &&
+  awk '
+    /^\+- #[1-9][0-9]*: [^ ]/ { added[$2] }
+    /^-- #[1-9][0-9]*:/ { removed[$2] }
+    END { for (number in added) if (!(number in removed)) exit 0; exit 1 }
+  ' <<<"${change}"; then
   printf '::warning title=Deploying during server maintenance::%s This change is allowed to pass, because it adds a line to %s.\n' "${problem}" "${allowance}"
   exit 0
 fi
 
-stop "${problem}" "Finish the maintenance, then queue the change again. A change that repairs the servers can pass, see ${allowance}."
+stop "${problem}" "Finish the maintenance, then ${next_step}. ${lost}"

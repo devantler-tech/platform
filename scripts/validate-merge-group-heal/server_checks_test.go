@@ -266,6 +266,8 @@ func TestServerCheck(t *testing.T) {
 		{name: "repair started by hand", answer: closed, allowance: allowed, event: "workflow_dispatch", restore: true},
 		{name: "line without a reason", answer: closed, allowance: "# Allowed\n\n- #1: an older repair\n- #2:\n", restore: true},
 		{name: "line without an issue", answer: closed, allowance: "# Allowed\n\n- #1: an older repair\n- because\n", restore: true},
+		{name: "older line is corrected", answer: closed, allowance: "# Allowed\n\n- #1: an older, corrected repair\n", restore: true},
+		{name: "older line is corrected next to a new one", answer: closed, allowance: "# Allowed\n\n- #1: an older, corrected repair\n- #2: this change repairs the servers\n", deploy: true, restore: true, updates: true},
 		{name: "older line is removed", answer: closed, allowance: "# Allowed\n", restore: true},
 	} {
 		for _, caller := range []struct {
@@ -295,7 +297,11 @@ func TestServerCheck(t *testing.T) {
 				if strings.Contains(log, "secret-") {
 					t.Fatalf("the public log names a server: %s", log)
 				}
-				if !caller.passes && (!strings.Contains(log, "::error title=") || strings.Contains(log, "Production was not touched.") != before) {
+				untouched := "Production was not touched."
+				if caller.mode == "restore" {
+					untouched = "the failed change can still be live"
+				}
+				if !caller.passes && (!strings.Contains(log, "::error title=") || strings.Contains(log, untouched) != before) {
 					t.Fatalf("a stop must say what was changed: %s", log)
 				}
 			})
@@ -367,5 +373,38 @@ func TestServerStateDuringDeploy(t *testing.T) {
 				t.Fatalf("reached %v, failed %t, untouched %t; want %v, %t, %t", reached, failed, f.stopped(t), tc.reached, tc.failed, tc.untouched)
 			}
 		})
+	}
+}
+
+// TestServerCheckReorderedLines refuses a change that only moves old lines.
+func TestServerCheckReorderedLines(t *testing.T) {
+	t.Parallel()
+	const list = "docs/deploys-during-server-maintenance.md"
+	const commit = "git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit --quiet -am moved && "
+	f := newFixture(t, "- #1: first\n- #2: second\n- #3: third\n", closed)
+	log, err := f.run("printf '%s\\n' '- #3: third' '- #1: first' '- #2: second' >"+list+" && "+commit+serverCheckBefore, "deploy", "merge_group")
+	if err == nil || !strings.Contains(log, "Deploy stopped") {
+		t.Fatalf("moved lines let a change pass: %s", log)
+	}
+}
+
+// TestServerCheckMessage says how many servers are the problem and what to do about one that is lost.
+func TestServerCheckMessage(t *testing.T) {
+	t.Parallel()
+	extra := permanent(func(s []server) []server {
+		return append(s, server{name: "secret-worker-4", ready: "True", cordoned: true})
+	})
+	for _, tc := range []struct{ name, answer, mode, command, says string }{
+		{"extra closed server", extra, "deploy", serverCheckBefore, "3 of 3 permanent workers. Not ready or closed: 1."},
+		{"lost server", without(5), "deploy", serverCheckBefore, "2 of 3 permanent workers. Not ready or closed: 0. Production was not touched. Finish the maintenance, then queue the change again. If a server does not come back, follow Scenario 1 in docs/dr/runbook.md."},
+		{"heal cannot read", unreadable, "restore", serverCheckBefore, "Check that the Kubernetes API answers, then dispatch CD on main."},
+		{"heal before the cluster update", closed, "restore", serverCheckUpdate, "Finish the maintenance, then dispatch CD on main."},
+	} {
+		if log, err := newFixture(t, "", tc.answer).run(tc.command, tc.mode, "merge_group"); err == nil || !strings.Contains(log, tc.says) {
+			t.Errorf("%s: want a stop saying %q, got %s", tc.name, tc.says, log)
+		}
+	}
+	if !strings.Contains(readRepository(t, "docs/dr/runbook.md"), "## Scenario 1 — Single node loss") {
+		t.Error("the message names a scenario that the runbook no longer has")
 	}
 }
