@@ -1,0 +1,16 @@
+# Changes the next production deploy may make to the servers or to KSail's own
+# settings. Normally this list is empty.
+#
+# scripts/guard-ksail-plan.sh stops a deploy whose plan upgrades Talos or
+# Kubernetes, moves the servers to another boot image or changes a KSail setting,
+# unless a line here names that change. Add the line in the pull request that makes
+# the change:
+#   <last day, UTC>  talos       <version>   upgrade Talos to this version
+#   <last day, UTC>  kubernetes  <version>   upgrade Kubernetes to this version
+#   <last day, UTC>  image       <version>   new boot image at this Talos version
+#   <last day, UTC>  setting     <name>      change this KSail setting, as the plan names it
+#
+# Example: 2027-01-31  talos  v1.14.0
+#
+# The last day may be at most 14 days ahead. After it the line permits nothing, so
+# a forgotten line cannot let a later change through. Remove it when you see it.

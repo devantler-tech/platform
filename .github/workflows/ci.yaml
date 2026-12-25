@@ -887,6 +887,9 @@ jobs:
               - '.github/workflows/validate-main.yaml'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/guard-ksail-plan.sh'
+              - 'scripts/planned-server-changes.txt'
+              - 'scripts/tests/test-guard-ksail-plan.sh'
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
@@ -4062,20 +4065,25 @@ jobs:
         run: |
           bash -n \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           bash scripts/tests/test-run-ksail-prod-traces.sh
+          bash scripts/tests/test-guard-ksail-plan.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.

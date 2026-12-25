@@ -73,6 +73,9 @@ stop_trace() {
   [[ -z "${update_log}" ]] || rm -f "${update_log}"
 }
 
+# Read the plan first, in the deploy and in the manual command alike.
+if [[ "$1 $2" == "cluster update" ]]; then ./scripts/guard-ksail-plan.sh; fi
+
 if [[ "$1 $2" != "workload push" ]]; then
   if [[ "${KSAIL_PROD_TRACES:-false}" != true ]]; then
     exec ksail --config ksail.prod.yaml "$1" "$2"

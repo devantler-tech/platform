@@ -86,6 +86,17 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   and **fails the deploy** from `fail_after_days` (14). Resolve an expired gate by stepping the remaining Cilium
   agents onto the current DaemonSet revision or rolling the component back — raising either bound is not a
   resolution. Secrets are passed as inputs because composite actions cannot read `secrets`.
+- **The plan check before cluster update** — `scripts/run-ksail-prod.sh cluster update` first runs
+  [`scripts/guard-ksail-plan.sh`](../scripts/guard-ksail-plan.sh), which reads KSail's plan and stops unless it is
+  harmless. Allowed are an empty plan, Talos settings applied in place, more workers than now (KSail puts a lost
+  one back) and a skipped downgrade. A Talos or Kubernetes upgrade, a new boot image or another KSail setting must
+  be named in [`scripts/planned-server-changes.txt`](../scripts/planned-server-changes.txt), in the pull request
+  that makes the change. That includes a Renovate update of a version in `ksail.prod.yaml`. A line ends by itself
+  on its last day. Replacing or removing servers cannot be named there. A missing plan, an unknown line and a
+  timeout stop the update too. The check runs after the manifests are live, so a stopped deploy fails with the
+  servers untouched. On the merge queue the heal job then restores the manifests of `main` before it reaches its
+  own plan check. **To continue after a stop:** read the refused lines in the log. If the change is wanted, name it
+  and queue again. If it is not, find out why KSail plans it; do not run KSail directly to get past the check.
 - **Production inputs** — [`scripts/production-inputs/inputs.txt`](../scripts/production-inputs/inputs.txt)
   lists every path a production deploy can read: the manifests, the Talos and cluster configuration, the
   workflows and deploy action, and each script, library, data file and Go program the deploy runs. The

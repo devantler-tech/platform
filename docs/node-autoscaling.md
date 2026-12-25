@@ -181,7 +181,8 @@ spec:
 
 ### Adding more pools
 
-Add a new entry to the `pools` list in `ksail.prod.yaml` and run
+Add a new entry to the `pools` list in `ksail.prod.yaml`, name
+`setting cluster.autoscaler.node.chartValues` in `scripts/planned-server-changes.txt` and run
 `ksail cluster update`. KSail updates the Helm release automatically.
 
 ---
@@ -281,7 +282,8 @@ After a full cluster rebuild (`ksail cluster delete` + `create`):
 
 ### Talos version upgrades
 
-When bumping the Talos (or Kubernetes) version in `ksail.prod.yaml`, the
+When bumping the Talos (or Kubernetes) version in `ksail.prod.yaml`, name the
+upgrade in `scripts/planned-server-changes.txt` in the same pull request. The
 deploy's `ksail cluster update` brings **both** node classes onto the new
 baseline:
 

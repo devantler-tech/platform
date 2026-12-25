@@ -10,6 +10,11 @@ trap 'rm -rf "${tmp_dir}"' EXIT
 
 cat >"${tmp_dir}/ksail" <<'EOF'
 #!/usr/bin/env bash
+# The plan check has its own test; here the plan is always empty.
+if [[ "$*" == *--dry-run* ]]; then
+  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[]}'
+  exit 0
+fi
 printf 'ran %s\n' "$*"
 printf 'endpoint=%s\n' "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-none}"
 [[ "${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-}" != 'x-api-key=fixture-value' ]] || printf 'header set\n'
@@ -47,7 +52,7 @@ fail() {
 run() {
   : >"${FAKE_CALLS}"
   rm -f "${FAKE_FORWARD_PID}"
-  bash "${script}" cluster update
+  (cd "${repo_root}" && bash "${script}" cluster update)
 }
 
 # Off unless the deploy asks for it.
@@ -58,7 +63,7 @@ output="$(run)"
 export KSAIL_PROD_TRACES=true
 output="$(run)"
 [[ "${output}" == *'endpoint=http://127.0.0.1:43210/v1/traces'*'header set'* ]] || fail 'the trace address or key is missing'
-[[ "${output}" == '::add-mask::fixture-value'* ]] || fail 'the key is not masked first'
+[[ "${output%%fixture-value*}" == *'::add-mask::' ]] || fail 'the key is not masked first'
 if kill -0 "$(<"${FAKE_FORWARD_PID}")" 2>/dev/null; then fail 'the connection outlived the command'; fi
 
 code=0
@@ -73,6 +78,11 @@ done
 # The API wait is shortened only when KSail printed nothing but "No changes detected".
 cat >"${tmp_dir}/ksail" <<'EOF'
 #!/usr/bin/env bash
+# The plan check has its own test; here the plan is always empty.
+if [[ "$*" == *--dry-run* ]]; then
+  printf '{"totalChanges":0,"inPlaceChanges":[],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[]}'
+  exit 0
+fi
 printf '%b' "${FAKE_KSAIL_OUTPUT}"
 [[ -z "${FAKE_KSAIL_STDERR:-}" ]] || printf '%b' "${FAKE_KSAIL_STDERR}" >&2
 exit "${FAKE_KSAIL_EXIT:-0}"

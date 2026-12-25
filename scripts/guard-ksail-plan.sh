@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Stop a production `cluster update` whose plan holds a server change nobody named.
+#
+# KSail asks for consent before it removes or replaces a server, but not before it
+# upgrades Talos or Kubernetes or moves the servers to another boot image. This
+# check reads KSail's own plan first. The update may go on only when everything in
+# the plan is on this list:
+#   - nothing at all;
+#   - Talos settings that KSail applies in place (machine.config and the template
+#     for new autoscaler servers);
+#   - more workers than now, which is how KSail puts back a lost one;
+#   - a skipped downgrade, because KSail then does nothing;
+#   - an upgrade, a boot image or another setting named in
+#     scripts/planned-server-changes.txt.
+# Everything else stops it, and so does a plan that is missing, cannot be read or
+# takes too long. A dry run changes nothing in the cluster.
+#
+# One thing the plan does not show: a changed network plugin or disk quota restarts
+# servers as part of an in-place update.
+
+set -euo pipefail
+set +x
+
+readonly planned_file="scripts/planned-server-changes.txt"
+readonly plan_seconds="${KSAIL_PLAN_SECONDS:-300}"
+readonly longest_days=14
+
+stop() {
+  echo "::error::Stopped before cluster update: $1" >&2
+  echo "No server was changed. See docs/ci-cd.md, 'The plan check before cluster update'." >&2
+  exit 1
+}
+
+[[ "${plan_seconds}" =~ ^[1-9][0-9]*$ ]] || stop "KSAIL_PLAN_SECONDS is not a number of seconds."
+
+work_dir="$(mktemp -d)"
+plan_pid=""
+cleanup() {
+  [[ -z "${plan_pid}" ]] || kill -KILL "${plan_pid}" 2>/dev/null || true
+  rm -rf "${work_dir}"
+}
+trap cleanup EXIT
+readonly plan="${work_dir}/plan.json" messages="${work_dir}/messages"
+
+echo "Reading KSail's plan before the cluster update."
+ksail --config ksail.prod.yaml cluster update --dry-run --output json >"${plan}" 2>"${messages}" &
+plan_pid=$!
+deadline=$((SECONDS + plan_seconds))
+while kill -0 "${plan_pid}" 2>/dev/null; do
+  ((SECONDS < deadline)) || stop "KSail did not finish its plan within ${plan_seconds} seconds."
+  sleep 0.2
+done
+code=0
+wait "${plan_pid}" || code=$?
+plan_pid=""
+if ((code != 0)); then
+  cat "${messages}" >&2
+  stop "KSail could not make a plan (exit code ${code})."
+fi
+
+# One "<kind> <name>" line for each change that is named and still valid today.
+[[ -f "${planned_file}" ]] || stop "${planned_file} is missing."
+today="$(date -u +%Y-%m-%d)"
+latest="$(jq -nr --argjson days "${longest_days}" 'now + $days * 86400 | strftime("%Y-%m-%d")')"
+named=""
+while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
+  [[ -n "${last_day}" && "${last_day}" != \#* ]] || continue
+  if [[ ! "${last_day}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || -n "${rest}" ||
+    ! "${kind} ${name}" =~ ^((talos|kubernetes|image)\ v[0-9]+\.[0-9]+\.[0-9]+|setting\ [A-Za-z][A-Za-z.]*)$ ]]; then
+    stop "${planned_file} has a line that cannot be read: ${last_day} ${kind} ${name} ${rest}"
+  fi
+  if [[ "${last_day}" < "${today}" ]]; then
+    echo "::notice::${planned_file}: '${kind} ${name}' ended on ${last_day} and permits nothing. Remove it."
+  elif [[ "${last_day}" > "${latest}" ]]; then
+    stop "${planned_file}: ${last_day} is more than ${longest_days} days ahead."
+  else
+    named+="${kind} ${name}"$'\n'
+  fi
+done <"${planned_file}"
+is_named() { grep -Fxq -- "$1" <<<"${named}"; }
+
+# The plan itself, on standard output. Print each row that is not allowed.
+jq -es 'length == 1 and (.[0] |
+  ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired, .unknownBaseline]
+    | all(type == "array")) and
+  .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
+    | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
+refused="$(jq -r --arg named "${named}" '
+  ($named | split("\n")) as $named
+  | def version: "v" + ltrimstr("v");
+  def upgrade($kind): (.newValue | version) as $to | any($named[]; . == "\($kind) \($to)");
+  def allowed:
+    if .field == "machine.config" or .field == "autoscalerWorkerTemplate" then true
+    elif .field == "workers" or .field == "cluster.workers" then
+      ([.oldValue, .newValue] | all(test("^[0-9]+$"))) and (.newValue | tonumber) > (.oldValue | tonumber)
+    elif .field == "cluster.talos.version" then upgrade("talos")
+    elif .field == "cluster.kubernetesVersion" then upgrade("kubernetes")
+    elif .field | test("controlPlanes$") then false
+    else .field as $field | any($named[]; . == "setting \($field)") end;
+  [.inPlaceChanges[] | select(allowed | not)] +
+    .rebootRequired + .recreateRequired + .rollingRecreate + .wipeRequired + .unknownBaseline
+  | .[] | "\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
+  stop "KSail's plan cannot be read."
+
+# Everything else KSail said, on standard error. Version and image changes appear
+# only here. A settings diff is free text, so it is skipped, but only as long as its
+# lines look like a diff and hold no warning sign.
+in_diff=false
+while IFS= read -r line || [[ -n "${line}" ]]; do
+  if [[ "${line}" == "  Machine config drift (secrets redacted):" ]]; then
+    in_diff=true
+    continue
+  fi
+  [[ -n "${line//[[:space:]]/}" ]] || continue
+  if [[ "${in_diff}" == true && "${line}" =~ ^([-+\ @]|\\\ No\ newline) &&
+    "${line}" != *⚠* && "${line}" != *✗* && "${line}" != *ℹ* ]]; then
+    continue
+  fi
+  in_diff=false
+  if [[ "${line}" =~ ^(⏳\ Load\ config\.\.\.|►\ loading\ ksail\ config|►\ \'[^\']*\'\ found|✔\ config\ loaded)$ ]] ||
+    [[ "${line}" == "  ✓ No stray floating IPs labelled for this cluster" ]] ||
+    [[ "${line}" =~ ^ℹ\ cluster\ is\ at\ [^\ ]+\ which\ is\ newer\ than\ pinned\ version\ [^\ ]+\;\ skipping\ downgrade$ ]]; then
+    continue
+  fi
+  if [[ "${line}" =~ ^ℹ\ (distribution|Kubernetes)\ upgrade\ capped\ at\ pinned\ version\ (v[0-9.]+)\ \(current:\ [^\ ]+\)$ ]] ||
+    [[ "${line}" =~ ^ℹ\ Dry\ run\ complete\.\ Would\ upgrade\ (distribution|Kubernetes)\ to\ pinned\ version\ (v[0-9.]+)\.$ ]]; then
+    kind=talos
+    [[ "${BASH_REMATCH[1]}" == distribution ]] || kind=kubernetes
+    if is_named "${kind} ${BASH_REMATCH[2]%.}"; then continue; fi
+  elif [[ "${line}" =~ ^ℹ\ Would\ reconcile\ distribution\ image\ at\ (v[0-9.]+)\.$ ]]; then
+    if is_named "image ${BASH_REMATCH[1]%.}"; then continue; fi
+  fi
+  refused+="${refused:+$'\n'}${line}"
+done < <(sed $'s/\x1b\\[[0-9;]*m//g' "${messages}")
+
+if [[ -n "${refused}" ]]; then
+  printf 'Not allowed without a line in %s:\n%s\n' "${planned_file}" "${refused}" >&2
+  stop "the plan holds a change that was not named in advance."
+fi
+
+jq -r '"The plan is clear to apply: \(.totalChanges) setting change(s).",
+  (.inPlaceChanges[] | "  \(.field): \(.oldValue) -> \(.newValue)")' "${plan}"
+[[ -z "${named}" ]] || printf 'Named server changes:\n%s' "${named}"

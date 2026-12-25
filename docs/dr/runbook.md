@@ -99,6 +99,10 @@ These steps are only for one failed permanent worker, which carries the label
    ./scripts/run-ksail-prod.sh cluster update
    ```
 
+   Both ways first read KSail's plan. The missing worker is allowed. If the update
+   stops because the plan holds something else, do not work around it: ask a
+   maintainer.
+
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user
    path, not only its health endpoint.
@@ -115,7 +119,9 @@ Talos OS and Kubernetes upgrades are driven by the **version pins**, not by the
 ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
 `ksail.prod.yaml`; KSail derives the matching `machine.install.image` installer
 from it plus `spec.cluster.talos.extensions`) and/or
-`spec.cluster.kubernetesVersion`, then re-run `ksail cluster update`.
+`spec.cluster.kubernetesVersion`, and name the upgrade in
+`scripts/planned-server-changes.txt` in the same pull request; the deploy stops
+without that line. Then re-run `cluster update` as shown below.
 KSail performs an **in-place rolling upgrade of static nodes** — one node at a
 time, workers first, rebooting each node into the new installer image
 (Kubernetes upgrades roll the static control-plane pods and kubelets). Existing
@@ -737,7 +743,8 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 ```
 
 Common causes:
-- Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, then run
+- Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, name
+  `setting cluster.autoscaler.node.chartValues` in `scripts/planned-server-changes.txt`, then run
   `./scripts/run-ksail-prod.sh cluster update`
 - `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
