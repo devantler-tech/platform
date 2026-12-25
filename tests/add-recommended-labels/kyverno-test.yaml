@@ -1,0 +1,43 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). Each of
+# the three labels is added on its own, with the workload's name as its value. A
+# label that is already there keeps its value, on the workload and on its pods.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-recommended-labels
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-recommended-labels.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: add-recommended-labels
+    resources:
+      - shop/web
+      - shop/partly
+      - shop/pod-only
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-recommended-labels
+    resources:
+      - shop/queue
+    kind: StatefulSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-recommended-labels
+    resources:
+      - shop/agent
+    kind: DaemonSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-recommended-labels
+    resources:
+      - shop/complete
+    kind: Deployment
+    result: skip
+  - policy: add-recommended-labels
+    resources:
+      - kube-system/cni
+    kind: DaemonSet
+    result: skip
