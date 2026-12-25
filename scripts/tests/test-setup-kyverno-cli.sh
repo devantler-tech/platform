@@ -22,12 +22,13 @@ output='' url=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output) output=$2; shift 2 ;;
-    --retry | --retry-delay | --retry-max-time | --proto | --proto-redir | --write-out) shift 2 ;;
+    --connect-timeout | --retry | --retry-delay | --retry-max-time | --proto | --proto-redir | --write-out) shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
 done
 printf '%s\n' "${url}" >"${TEST_URL}"
+[[ -z "${TEST_LOST:-}" ]] || { printf partial >"${output}"; exit 7; }
 cp "${TEST_ASSET}" "${output}"
 printf 200
 CURL
@@ -79,6 +80,9 @@ for platform in 'Linux riscv64' 'Darwin aarch64'; do
   refused "${platform}"
 done
 
+if TEST_LOST=yes run Linux x86_64 "${served}" "${served}"; then fail "a lost download was accepted"; fi
+refused "a lost download"
+
 for release in '' main '1.2.3' 'v1.2.3/../../v1.2.4'; do
   if run Linux x86_64 "${served}" "${served}" "${release}"; then fail "release '${release}' was accepted"; fi
   [[ ! -e "${work}/url" ]] || fail "release '${release}' started a download"
@@ -93,7 +97,16 @@ for asset in x86_64 arm64; do
     fail "the ${asset} pin does not name ${release}; update both pins with the version"
 done
 
-if grep -rnE 'uses:[[:space:]]*kyverno/action-install-cli' "${root}/.github"; then
-  fail 'install the Kyverno CLI with .github/scripts/setup-kyverno-cli.sh, which retries a lost download'
-fi
+# The production restore job checks out main, so it may keep the old action, with
+# its comment, until setup-kyverno-cli.sh is on main.
+others="$(
+  find "${root}/.github" -type f \( -name "*.yaml" -o -name "*.yml" \) -exec awk '
+    /uses:[[:space:]]*["'"'"']?kyverno\/action-install-cli/ && previous !~ /only once that script is on main/ {
+      print FILENAME ":" FNR
+    }
+    { previous = $0 }
+  ' {} +
+)"
+[[ -z "${others}" ]] ||
+  fail "install the Kyverno CLI with .github/scripts/setup-kyverno-cli.sh, which retries a lost download: ${others}"
 echo 'PASS: setup-kyverno-cli installs only the bytes pinned for the runner'

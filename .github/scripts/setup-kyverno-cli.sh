@@ -46,8 +46,9 @@ trap 'rm -rf -- "${download}"' EXIT
 source "$(dirname "${BASH_SOURCE[0]}")/release-asset-download.shlib"
 release_asset_download kyverno/kyverno "${KYVERNO_RELEASE}" "${asset}" "${download}/archive"
 
-if ! printf '%s  %s\n' "${expected}" "${download}/archive" | sha256sum -c - >/dev/null; then
-  echo "::error::Kyverno CLI digest mismatch for ${asset}. Refusing to install it. Review the release, then update the version in .github/scripts/kyverno-version.sh and both SHA-256 pins in .github/scripts/setup-kyverno-cli.sh together." >&2
+actual="$(sha256sum "${download}/archive" | cut -d " " -f 1)"
+if [[ "${actual}" != "${expected}" ]]; then
+  echo "::error::Kyverno CLI digest mismatch for ${asset}: expected ${expected}, got ${actual}. Refusing to install it. Review the release, then update the version in .github/scripts/kyverno-version.sh and both SHA-256 pins in .github/scripts/setup-kyverno-cli.sh together." >&2
   exit 1
 fi
 
