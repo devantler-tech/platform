@@ -89,7 +89,8 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["ocirepositories", "helmrepositories"]
       # The same objects with the version named: Kyverno 1.19 cannot look up a kind
-      # for "*", so without this rule they get no background reports (#4929).
+      # for "*", so without this rule they get background reports only while another
+      # policy names the version (#4929).
       - apiGroups: ["source.toolkit.fluxcd.io"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]

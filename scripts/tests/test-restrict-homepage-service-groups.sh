@@ -34,7 +34,7 @@ fi
 # only decide which requests the webhook receives.
 #
 # Each kind has two rules: "*" keeps every version guarded, and the named version
-# is what gets it background reports (#4929).
+# gets it background reports without help from another policy (#4929).
 rules="$(yq -o=json -I=0 '[.spec.matchConstraints.resourceRules[] | {"group": .apiGroups[0], "resource": .resources[0], "versions": .apiVersions, "operations": (.operations | sort)}]' "${policy}")"
 expected='[{"group":"gateway.networking.k8s.io","resource":"httproutes","versions":["*"],"operations":["CREATE","UPDATE"]},{"group":"gateway.networking.k8s.io","resource":"httproutes","versions":["v1"],"operations":["CREATE","UPDATE"]},{"group":"networking.k8s.io","resource":"ingresses","versions":["*"],"operations":["CREATE","UPDATE"]},{"group":"networking.k8s.io","resource":"ingresses","versions":["v1"],"operations":["CREATE","UPDATE"]}]'
 if [ "${rules}" != "${expected}" ]; then

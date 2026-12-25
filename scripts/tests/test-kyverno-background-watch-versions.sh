@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Kyverno 1.19 cannot look up a kind for apiVersions "*". It logs an error and
-# never watches the kind, so a background policy gets no reports for it, while
-# admission keeps working (#4929). The same goes for a "*" group or resource.
+# does not watch the kind, so a background policy gets reports for it only while
+# another policy names its version (#4929). Admission keeps working. The same goes
+# for a "*" group or resource.
 # Every such rule of a validating policy therefore needs a second rule that names
 # the version for the same groups and resources.
 
@@ -70,7 +71,7 @@ rendered="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure"
 # watch ConfigMaps. #5464 settles this before that policy is removed.
 found="$(unnamed_versions <<<"${rendered}")" || fail 'a policy could not be read'
 found="$(grep -vx 'restrict-arc-openbao-listener-settings /configmaps' <<<"${found}" || true)"
-[[ -z "${found}" ]] || fail "these background policies name no version, so they get no reports:
+[[ -z "${found}" ]] || fail "these background policies name no version, so their reports depend on another policy:
 ${found}"
 
 echo 'Every background validating policy names a version for each kind it reports on.'
