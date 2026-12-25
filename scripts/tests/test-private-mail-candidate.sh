@@ -9,9 +9,12 @@ image=$1
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 scratch="$(mktemp -d)"
 name="mail-candidate-$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
+oidc_scratch="$scratch-oidc"
+oidc_proof=
 cleanup() {
-  docker rm -f "$name" >/dev/null 2>&1 || true
-  rm -rf "$scratch"
+  [ -z "$oidc_proof" ] || kill "$oidc_proof" 2>/dev/null || true
+  docker rm -f "$name" "$name-oidc" >/dev/null 2>&1 || true
+  rm -rf "$scratch" "$oidc_scratch"
 }
 trap cleanup EXIT
 fail() {
@@ -43,8 +46,13 @@ run() {
     --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
 }
 setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
+# Only the serving container has the relay's password as a file, as in production. The
+# server refuses to reload its settings, and so to end the rules task, without it.
 serve() {
-  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
+  mkdir -p "$scratch/relay"
+  cp "$scratch/inputs/relay-password" "$scratch/relay/password"
+  run --mount "type=bind,source=$scratch/relay,target=/etc/private-mail-relay,readonly" \
+    --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
   ready
 }
 ready() {
@@ -131,6 +139,111 @@ webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
 store=native-clients
 mkdir "$scratch/$store"
 native_args=(--web-hostname=stalwart.example.test --webmail-hostname=webmail.example.test)
+
+# This section needs only its own store, so it runs beside the others. Every server that
+# starts with GitHub sign-in waits about 30 seconds for the issuer it cannot reach.
+native_oidc_proof() {
+  scratch=$oidc_scratch name=$name-oidc
+  # A fresh store starts with GitHub sign-in configured before Stalwart creates
+  # its default roles. Recovery reads those roles and returns to local sign-in
+  # without reaching Dex.
+  store=native-oidc
+  mkdir "$scratch/$store"
+  admin_request='[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId","defaultAdminRoleIds"]},"0"],["x:Account/query",{},"1"]]'
+  assert_admin_after_start() {
+    local oidc_enabled=$1 account=$2
+    jmap_as "$account" administrator "$admin_request" >"$scratch/admin.json" ||
+      fail "the independent administrator could not authenticate with OIDC enabled=$oidc_enabled"
+    if ! jq -e --argjson enabled "$oidc_enabled" '
+        .methodResponses[0] as $authentication |
+        .methodResponses[1] as $accounts |
+        $authentication[0] == "x:Authentication/get" and
+        ($authentication[1].list | length == 1) and
+        ($authentication[1].list[0] |
+          (has("directoryId") and ((.directoryId != null) == $enabled)) and
+          (.defaultAdminRoleIds | type == "object" and length > 0)) and
+        $accounts[0] == "x:Account/query" and ($accounts[1].ids | length == 3)
+      ' "$scratch/admin.json" >/dev/null; then
+      jq -c '[.methodResponses[] | {method:.[0], error:.[1].type, directoryStored:(.[1].list[0].directoryId != null), roles:(.[1].list[0].defaultAdminRoleIds | length), accounts:(.[1].ids | length)}]' "$scratch/admin.json" >&2
+      fail "the independent administrator lost authority after starting with OIDC enabled=$oidc_enabled"
+    fi
+  }
+  setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the fresh native OIDC setup failed: $(cat "$scratch/setup.log")"
+  serve
+  if jmap "$admin_request" >/dev/null; then fail 'the active external directory accepted the normal local password'; fi
+  stop
+  setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the native OIDC setup could not replay: $(cat "$scratch/setup.log")"
+  serve --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 \
+    --env "STALWART_RECOVERY_ADMIN=recovery@example.test:$(cat "$scratch/inputs/administrator-password")"
+  assert_admin_after_start true recovery
+  stop
+  openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/administrator-password"
+  setup "${native_args[@]}" || fail "the fresh native OIDC store could not return to local sign-in: $(cat "$scratch/setup.log")"
+  serve
+  assert_admin_after_start false operator
+
+  # Exercise scoped readback with the external directory configured. The
+  # isolated server cannot discover Dex, so the complete check must reach and
+  # report sign-in discovery after reading the stored directory.
+  for scope in native-drift legacy-drift; do
+    mkdir "$scratch/$scope"
+    cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/$scope/"
+    key_request=$(jq -nc --arg scope "$scope" --slurpfile permissions "$root/scripts/private-mail-config/testdata/drift-key-permissions.json" '
+      ($permissions[0] | if $scope == "legacy-drift" then del(.sysDirectoryGet, .sysDirectoryQuery) else . end) as $read |
+      [["x:ApiKey/set", {create:{drift:{description:$scope, permissions:{"@type":"Replace", permissions:$read}}}}, "0"]]')
+    jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/$scope/drift-api-key"
+  done
+  stop
+  mkdir "$scratch/writer"
+  writer_expiry=$(date -u -d '+15 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+15M '+%Y-%m-%dT%H:%M:%SZ')
+  next_expiry=$(date -u -d '+16 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+16M '+%Y-%m-%dT%H:%M:%SZ')
+  stage_writer() {
+    run --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift" \
+      --env "PLATFORM_MAIL_DRIFT_WRITER_UNTIL=$1" \
+      "$image" --hostname=mail.example.test "${native_args[@]}" --oidc-issuer=https://dex.example.test >"$scratch/setup.log" 2>&1 ||
+      fail 'the native directory could not be configured for scoped readback'
+    grep -Fxq 'MAIL_DRIFT_WRITER=STAGED' "$scratch/setup.log" || fail 'the bootstrap did not stage the scoped exercise writer'
+  }
+  stage_writer "$writer_expiry"
+  cp "$scratch/writer/writer.conf" "$scratch/writer/previous.conf"
+  stage_writer "$next_expiry"
+  serve --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift,readonly"
+  check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+  check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
+  writer_jmap() {
+    printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["%s",%s,"writer"]]}' "$1" "$2" |
+      docker exec -i "$name" curl --disable --config /run/private-mail-drift/writer.conf \
+        --noproxy '*' --proto '=http' --silent --fail --max-time 5 --header 'Content-Type: application/json' \
+        --data-binary @- http://127.0.0.1:8080/jmap
+  }
+  writer_jmap 'x:OAuthClient/query' '{"filter":{"clientId":"drift-test-fixture-nonexistent"},"limit":2,"calculateTotal":true}' |
+    jq -e '.methodResponses[0] | .[0] == "x:OAuthClient/query" and .[1].total == 0' >/dev/null ||
+    fail 'the scoped exercise writer could not query registrations with OIDC enabled'
+  writer_jmap 'x:Account/query' '{"limit":1}' |
+    jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null ||
+    fail 'the scoped exercise writer was not confined to OAuth registrations'
+  previous_status=$(printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:OAuthClient/query",{"limit":1},"writer"]]}' |
+    docker exec -i "$name" curl --disable --config /run/private-mail-drift/previous.conf \
+      --noproxy '*' --proto '=http' --silent --max-time 5 --header 'Content-Type: application/json' \
+      --data-binary @- --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap)
+  [ "$previous_status" = 401 ] || [ "$previous_status" = 403 ] || fail 'the replaced exercise writer was still accepted'
+  stop
+  echo 'PASS: native OIDC setup preserves local recovery and scoped drift check and exercise access'
+}
+cp -R "$scratch" "$oidc_scratch"
+native_oidc_proof &
+oidc_proof=$!
+
+# The migration section below needs the deployed version. Its download takes seconds or
+# minutes, so it starts now.
+dockerfile="$root/scripts/private-mail-config/Dockerfile"
+old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
+old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
+docker pull --quiet "$old_cli" >/dev/null &
+cli_download=$!
+docker pull --quiet "$old_server" >/dev/null &
+server_download=$!
+
 bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
 setup "${native_args[@]}" "${bookkeeper_args[@]}" --portal-booking-account || fail 'local setup for native clients failed'
 grep -Fxq 'BOOKKEEPER_SANDBOX_ENROLLMENT=STAGED' "$scratch/setup.log" || fail 'Bookkeeper enrollment did not verify a credential'
@@ -387,92 +500,7 @@ client_curl agents "$scratch/tmp/agent-app-password" --fail http://127.0.0.1:808
 stop
 echo 'PASS: a copied populated OIDC store restores local administration and preserves its mailbox and app passwords'
 
-# A fresh store starts with GitHub sign-in configured before Stalwart creates
-# its default roles. Recovery reads those roles and returns to local sign-in
-# without reaching Dex.
-store=native-oidc
-mkdir "$scratch/$store"
-admin_request='[["x:Authentication/get",{"ids":["singleton"],"properties":["directoryId","defaultAdminRoleIds"]},"0"],["x:Account/query",{},"1"]]'
-assert_admin_after_start() {
-  local oidc_enabled=$1 account=$2
-  jmap_as "$account" administrator "$admin_request" >"$scratch/admin.json" ||
-    fail "the independent administrator could not authenticate with OIDC enabled=$oidc_enabled"
-  if ! jq -e --argjson enabled "$oidc_enabled" '
-      .methodResponses[0] as $authentication |
-      .methodResponses[1] as $accounts |
-      $authentication[0] == "x:Authentication/get" and
-      ($authentication[1].list | length == 1) and
-      ($authentication[1].list[0] |
-        (has("directoryId") and ((.directoryId != null) == $enabled)) and
-        (.defaultAdminRoleIds | type == "object" and length > 0)) and
-      $accounts[0] == "x:Account/query" and ($accounts[1].ids | length == 3)
-    ' "$scratch/admin.json" >/dev/null; then
-    jq -c '[.methodResponses[] | {method:.[0], error:.[1].type, directoryStored:(.[1].list[0].directoryId != null), roles:(.[1].list[0].defaultAdminRoleIds | length), accounts:(.[1].ids | length)}]' "$scratch/admin.json" >&2
-    fail "the independent administrator lost authority after starting with OIDC enabled=$oidc_enabled"
-  fi
-}
-setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the fresh native OIDC setup failed: $(cat "$scratch/setup.log")"
-serve
-if jmap "$admin_request" >/dev/null; then fail 'the active external directory accepted the normal local password'; fi
-stop
-setup "${native_args[@]}" --oidc-issuer=https://dex.example.test || fail "the native OIDC setup could not replay: $(cat "$scratch/setup.log")"
-serve --env STALWART_RECOVERY_MODE=1 --env STALWART_RECOVERY_MODE_PORT=8080 \
-  --env "STALWART_RECOVERY_ADMIN=recovery@example.test:$(cat "$scratch/inputs/administrator-password")"
-assert_admin_after_start true recovery
-stop
-openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/administrator-password"
-setup "${native_args[@]}" || fail "the fresh native OIDC store could not return to local sign-in: $(cat "$scratch/setup.log")"
-serve
-assert_admin_after_start false operator
-
-# Exercise scoped readback with the external directory configured. The
-# isolated server cannot discover Dex, so the complete check must reach and
-# report sign-in discovery after reading the stored directory.
-for scope in native-drift legacy-drift; do
-  mkdir "$scratch/$scope"
-  cp "$scratch/inputs/"{settings.json,maintainer-aliases,relay-username} "$scratch/$scope/"
-  key_request=$(jq -nc --arg scope "$scope" --slurpfile permissions "$root/scripts/private-mail-config/testdata/drift-key-permissions.json" '
-    ($permissions[0] | if $scope == "legacy-drift" then del(.sysDirectoryGet, .sysDirectoryQuery) else . end) as $read |
-    [["x:ApiKey/set", {create:{drift:{description:$scope, permissions:{"@type":"Replace", permissions:$read}}}}, "0"]]')
-  jmap "$key_request" | jq -erj '.methodResponses[0][1].created.drift.secret' >"$scratch/$scope/drift-api-key"
-done
-stop
-mkdir "$scratch/writer"
-writer_expiry=$(date -u -d '+15 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+15M '+%Y-%m-%dT%H:%M:%SZ')
-next_expiry=$(date -u -d '+16 minutes' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -ju -v+16M '+%Y-%m-%dT%H:%M:%SZ')
-stage_writer() {
-  run --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift" \
-    --env "PLATFORM_MAIL_DRIFT_WRITER_UNTIL=$1" \
-    "$image" --hostname=mail.example.test "${native_args[@]}" --oidc-issuer=https://dex.example.test >"$scratch/setup.log" 2>&1 ||
-    fail 'the native directory could not be configured for scoped readback'
-  grep -Fxq 'MAIL_DRIFT_WRITER=STAGED' "$scratch/setup.log" || fail 'the bootstrap did not stage the scoped exercise writer'
-}
-stage_writer "$writer_expiry"
-cp "$scratch/writer/writer.conf" "$scratch/writer/previous.conf"
-stage_writer "$next_expiry"
-serve --mount "type=bind,source=$scratch/writer,target=/run/private-mail-drift,readonly"
-check_inputs=legacy-drift expect_check 1 'drift in Directory:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
-check_inputs=native-drift expect_check 1 'Email sign-in drift:' --api-key "${native_args[@]}" --oidc-issuer=https://dex.example.test
-writer_jmap() {
-  printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["%s",%s,"writer"]]}' "$1" "$2" |
-    docker exec -i "$name" curl --disable --config /run/private-mail-drift/writer.conf \
-      --noproxy '*' --proto '=http' --silent --fail --max-time 5 --header 'Content-Type: application/json' \
-      --data-binary @- http://127.0.0.1:8080/jmap
-}
-writer_jmap 'x:OAuthClient/query' '{"filter":{"clientId":"drift-test-fixture-nonexistent"},"limit":2,"calculateTotal":true}' |
-  jq -e '.methodResponses[0] | .[0] == "x:OAuthClient/query" and .[1].total == 0' >/dev/null ||
-  fail 'the scoped exercise writer could not query registrations with OIDC enabled'
-writer_jmap 'x:Account/query' '{"limit":1}' |
-  jq -e '.methodResponses[0] | .[0] == "error" and .[1].type == "forbidden"' >/dev/null ||
-  fail 'the scoped exercise writer was not confined to OAuth registrations'
-previous_status=$(printf '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:OAuthClient/query",{"limit":1},"writer"]]}' |
-  docker exec -i "$name" curl --disable --config /run/private-mail-drift/previous.conf \
-    --noproxy '*' --proto '=http' --silent --max-time 5 --header 'Content-Type: application/json' \
-    --data-binary @- --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/jmap)
-[ "$previous_status" = 401 ] || [ "$previous_status" = 403 ] || fail 'the replaced exercise writer was still accepted'
-stop
 unset store
-echo 'PASS: native OIDC setup preserves local recovery and scoped drift check and exercise access'
 
 legacy_settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentAliases":["agents"],"administrator":"operator"}'
 printf '{"runtimeVersion":"1.2.1",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
@@ -655,13 +683,12 @@ echo 'PASS: the migration refuses a marked store, a used volume and a store of 1
 
 # A store of the deployed version: its pinned server, CLI, interface and rules, and this
 # revision's setup.
-dockerfile="$root/scripts/private-mail-config/Dockerfile"
-old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
-old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
 old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter-rules\.json\.gz) .*/\1/p' "$dockerfile")"
 old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
 mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
 docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
+wait "$cli_download" || fail "the deployed version's CLI image did not download"
+wait "$server_download" || fail "the deployed version's server image did not download"
 extract="$(docker create "$old_cli")"
 docker cp "$extract:/usr/local/bin/stalwart-cli" "$scratch/old/stalwart-cli" >/dev/null
 docker rm "$extract" >/dev/null
@@ -669,7 +696,7 @@ chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
-curl --disable --fail --silent --show-error --location --max-time 60 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
+curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
 docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {
@@ -768,3 +795,6 @@ if store=empty run "$image" --hostname=mail.example.test --runtime-version=1.2.1
 grep -Fq 'store generation:' "$scratch/setup.log" || fail "the empty volume was refused for another reason: $(cat "$scratch/setup.log")"
 [ ! -e "$scratch/empty/.private-mail-store-generation" ] || fail 'an empty volume was marked'
 echo 'PASS: one start adopts the copy, retires its source, and no other server starts'
+
+wait "$oidc_proof" || fail 'the native OIDC section failed'
+oidc_proof=

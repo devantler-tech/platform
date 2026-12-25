@@ -9,7 +9,7 @@ import (
 
 func runFirstCorootClickHouseCutover(ctx context.Context, c client, run, source string, ordinal int,
 	confirmation string, disks []cnpgRecoveryDiskBinding) (corootClickHouseCutoverRecord, error) {
-	record, err := readCorootClickHouseCutoverPlan(ctx, c, run, source, ordinal, confirmation)
+	record, err := readCorootClickHouseCutoverPlan(ctx, c, run, source, ordinal, confirmation, disks...)
 	if err != nil {
 		return record, err
 	}
@@ -17,6 +17,7 @@ func runFirstCorootClickHouseCutover(ctx context.Context, c client, run, source 
 	if err != nil {
 		return record, err
 	}
+	journal.disks = disks
 	return journal.execute(ctx, disks)
 }
 
@@ -26,6 +27,7 @@ func resumeCorootClickHouseCutover(ctx context.Context, c client, run string, in
 	if err != nil {
 		return journal.record, err
 	}
+	journal.disks = disks
 	if err := journal.refreshServingPeer(ctx); err != nil {
 		return journal.record, fmt.Errorf("requalify the serving ClickHouse peer: %w", err)
 	}

@@ -17,7 +17,8 @@ spec:
       bind:
         127.0.0.1:18081: true
       implicitTls: false
-      overrideProxyTrustedNetworks: {}
+      overrideProxyTrustedNetworks:
+        127.0.0.1: true
       protocol: http
       useTls: false
   managementPolicies:

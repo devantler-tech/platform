@@ -94,6 +94,7 @@ scripts/restart-uncapped-talos-coredns.sh
 scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
+scripts/run-production-data-product-test.sh
 scripts/seed-openbao-recovery-credential.sh
 scripts/select-stalwart-rebuild-snapshot.jq
 scripts/select-velero-rebuild-backups.jq
@@ -105,7 +106,6 @@ scripts/tests/test-pvc-prune-safety.sh
 scripts/use-prod-stable-api-endpoint.sh
 scripts/verify-flux-handoff-phase.sh
 scripts/verify-flux-handoff.sh
-scripts/verify-data-product-rollout.sh
 scripts/verify-gateway-routes-applied.sh
 scripts/verify-kubelet-config-readback.sh
 scripts/verify-longhorn-csi-registration.sh

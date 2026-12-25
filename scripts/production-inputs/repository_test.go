@@ -457,6 +457,7 @@ func contains(values []string, wanted string) bool {
 }
 
 func TestProductionInputTrace(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	// Both checks examine the same tree. Discover its Go dependencies once.
 	traced, missing, err := uncovered(root)
@@ -669,6 +670,7 @@ func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 // The deploy's own tools must parse, resolve what they source and compile in
 // a working tree that holds only the list.
 func TestTheRestrictedTreeIsSelfContained(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("clones the repository and compiles the deploy programs")
 	}

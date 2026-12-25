@@ -11,7 +11,7 @@ processing agreement:
 The last promise keeps itself. A hosted project's database backups go to its own bucket,
 `<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
 daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the
-places where Velero's copies do not expire).
+namespace's Kopia repository, which does not expire by itself).
 
 Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
 judgement at each step. The thing that goes wrong silently is a prune opt-out that keeps the tenant
@@ -19,10 +19,9 @@ running, which step 2 covers. [#7926](https://github.com/devantler-tech/platform
 this procedure.
 
 **Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
-days`; only the backup copies expire later. Velero's backups of the namespace at the `default` location
-keep 14 days and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the
-read-only `previous` location, and the namespace's Kopia repository stays until repository maintenance
-clears it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
+days`; only the backup copies expire later. Velero's backups of the namespace
+keep 14 days and expire by themselves. The namespace's Kopia repository stays until
+repository maintenance clears it. Step 5 checks it and says what to do. Write `D` for the day the platform data is deleted and
 `V` for the day the last backup copy is gone; `V` must be no later than `D + 30 days` (section 9
 counts the backup period from the platform deletion, not from the end).
 
@@ -202,41 +201,25 @@ handled in step 5.
 
 ## 5. Check the Velero copies
 
-Velero backs up the whole namespace daily to the `default` location, volumes of the database
+Velero backs up the whole namespace daily, volumes of the database
 included (file-system backup and the data mover), so it holds a copy of the database for up to
-14 days. Those backups expire by themselves. Two other places do not:
+14 days. Those backups expire by themselves. The namespace's Kopia repository does not.
 
-1. **The read-only `previous` location.** Velero deletes nothing there; its backups stay listed
-   until the one-time cleanup of [#7762](https://github.com/devantler-tech/platform/issues/7762)
-   removes them ([Velero and CloudNativePG](../dr/velero-cnpg.md)). List the records and their
-   location:
+The volume data of a namespace lives under
+`kopia/<tenant>/` in the recovery bucket, described by a `BackupRepository`:
 
-   ```sh
-   kubectl -n velero get backups.velero.io \
-     -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,EXPIRES:.status.expiration
-   ```
+```sh
+kubectl -n velero get backuprepositories.velero.io | grep <tenant>
+```
 
-   For each record at `previous`, check whether it included the tenant's namespace (its
-   `spec.includedNamespaces` is the tenant or `*`). If none does, there is nothing to do. If one
-   does, the tenant's data is still in it. Note in the ticket which cleanup run will remove it. If
-   that run cannot happen before `D + 30 days`, ask the maintainer on the ticket to approve and
-   dispatch the cleanup, or to approve deleting the tenant's data in that location by hand. Do not
-   delete in `previous` yourself: the removal cannot be undone.
-2. **The namespace's Kopia repository.** The volume data of a namespace lives under
-   `kopia/<tenant>/` in the recovery bucket (and in `previous`), described by a `BackupRepository`:
+After the last backup of the namespace has expired (`V`), Velero's repository maintenance removes
+the data no backup uses. Check that a maintenance run has completed after `V`
+(`status.lastMaintenanceTime` on that repository) and list the objects under
+`kopia/<tenant>/`. If objects remain, ask the maintainer on the ticket to approve deleting that
+prefix and then the `BackupRepository`, as the Velero runbook describes. Record `V` as the day
+that listing is empty.
 
-   ```sh
-   kubectl -n velero get backuprepositories.velero.io | grep <tenant>
-   ```
-
-   After the last backup of the namespace has expired (`V`), Velero's repository maintenance removes
-   the data no backup uses. Check that a maintenance run has completed after `V`
-   (`status.lastMaintenanceTime` on that repository) and list the objects under
-   `kopia/<tenant>/`. If objects remain, ask the maintainer on the ticket to approve deleting that
-   prefix and then the `BackupRepository`, as the Velero runbook describes. Record `V` as the day
-   that listing is empty.
-
-Set `V` to the later of `D + 30 days` for the database backups, the cleanup run of item 1 and the empty listing of item 2.
+Set `V` to the later of `D + 30 days` for the database backups and the empty listing above.
 If it is later than `D + 30 days`, the agreement's backup period is missed: tell the maintainer on
 the ticket and do not send the email in step 7 as written.
 
@@ -255,7 +238,7 @@ an assumption.
 | No DNS | each hostname, on public DNS | no record to the platform |
 | Database backups expire | step 4 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
 | Orphan alert (partial) | the optional Job in step 2.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
-| Velero | step 5 | no record at `previous` holds the namespace, `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
+| Velero | step 5 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 
 Write the date and time of the last readback of the platform checks in the ticket. That is `D`, the
 **deletion date** of the platform data. Every backup copy expires or is removed by `V`.

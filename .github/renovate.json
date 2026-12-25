@@ -4,6 +4,7 @@
   "dependencyDashboard": false,
   "assigneesFromCodeOwners": true,
   "minimumReleaseAge": "7 days",
+  "prConcurrentLimit": 20,
   "postUpdateOptions": ["gomodTidy"],
   "flux": {
     "managerFilePatterns": ["/^k8s/.+\\.ya?ml$/"]
@@ -18,6 +19,17 @@
     "enabled": false
   },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
+      "managerFilePatterns": ["/^scripts/tests/lib/khoist-chart\\.shlib$/"],
+      "matchStrings": [
+        "readonly khoist_chart_version='(?<currentValue>[0-9.]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/devantler-tech/charts/khoist",
+      "versioningTemplate": "semver"
+    },
     {
       "customType": "regex",
       "description": "Track the exact Flux base separately from the adjacent-minor Helm controller override. Changing either requires native composition and recovery proof.",
@@ -82,8 +94,8 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/dr-rebuild\\.yaml$/",
         "/^scripts/openbao-backup-recovery/host\\.go$/",
+        "/^scripts/prove-backup-unpacks/restore\\.go$/",
         "/^scripts/refresh-email-recovery-backup\\.sh$/",
-        "/^scripts/remove-previous-velero-location\\.sh$/",
         "/^scripts/verify-wedding-backup-bootstrap/main\\.go$/",
         "/^scripts/verify-wedding-backup-denial\\.sh$/"
       ],
@@ -234,6 +246,16 @@
       "allowedVersions": "<0.37.0"
     },
     {
+      "description": "Hold the Kubernetes client libraries below 0.38 in the test modules that build on controller-runtime. Its newest release, v0.25.3, does not compile with v0.38, and neither does KRO v0.10.0 in the web-app compiler module. Every other module moves to v0.38. Drop a module from this rule once its dependencies have a release built on v0.38.",
+      "matchFileNames": [
+        "scripts/tests/kyverno-auth-reviews/api/go.mod",
+        "scripts/tests/openbao-strategy-transition/go.mod",
+        "scripts/tests/webapp-compiler/go.mod"
+      ],
+      "matchPackageNames": ["k8s.io/**"],
+      "allowedVersions": "<0.38.0"
+    },
+    {
       "description": "Hold customer-identity-db, the CloudNativePG cluster ZITADEL and Dex share, on PostgreSQL 18. ZITADEL documents support for PostgreSQL 14 to 18 only (read at v4.21.0 on 2026-12-08), so a PostgreSQL 19 update for this cluster waits until it lists 19 (#7402). Every other CloudNativePG cluster still gets PostgreSQL 19 proposals (#6523), and 18.x minor updates here are unaffected. Remove this rule when #7402 closes.",
       "matchFileNames": ["k8s/bases/apps/customer-identity/cluster.yaml"],
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
@@ -333,6 +355,14 @@
       "automerge": true
     },
     {
+      "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["!docker.io/**", "!caddy"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": false,
+      "prPriority": -1
+    },
+    {
       "description": "Crossplane provider packages (the crossplane manager reads each Provider's spec.package). NOT automerged, whatever the update type: a provider's revision-hashed service account can stop matching an exact-name carve-out on upgrade. Before merge, first-party ghcr.io/devantler-tech packages are verified against this organisation's signers, and xpkg.upbound.io/upbound packages against Upbound's supplychain.yml build identity (scripts/check-upbound-package-signatures.sh). crossplane-contrib/provider-upjet-github publishes no signature, so nothing verifies it: it is pinned by digest so the reviewed bytes are the ones that run, and each bump moves the tag and digest together. Review its upstream release before approving. minimumReleaseAge is 0 days for these packages: neither xpkg.upbound.io nor ghcr.io gives Renovate a release date for them, and a release with no date never clears the repository-wide wait, so no update was proposed at all (#4754). Raising the PR adopts nothing: it is never automerged and cannot merge without the review and the signature check named above. Providers carry no production-authorization ledger entry (#6270).",
       "matchManagers": ["crossplane"],
       "minimumReleaseAge": "0 days",
@@ -348,27 +378,50 @@
       "automerge": false
     },
     {
-      "description": "The remaining OCI dependencies get no release date from Renovate, the same cause as the flux-operator chart above: the Homepage chart (flux manager, read from its OCIRepository), the PostgreSQL operand image (the CloudNativePG custom manager), the Coroot server and cluster-agent upstream runtime bases (Dockerfile manager while compatibility builds are used) and the Umami image (kubernetes manager, in its CronJob). Every one had newer releases, yet none was proposed after the repository-wide wait began on 2026-05-04 (#5008). The ksail and Flux CLI images the kagent lane's harness image copies its binaries from (Dockerfile manager, scripts/kagent-harness/Dockerfile, devantler-tech/monorepo#4867) are ghcr.io images too, so the wait would hold them the same way. The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone is undated for a different reason: a digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because with no wait nothing soaks an update before it merges, and several of these are minor or major versions behind, so each update is read against its release notes before merge. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above (no wait, automerge): Renovate applies that block after package rules, and this rule deliberately leaves the security fast path unchanged. Placed after the broad automerge rules so none of them can turn automerge back on; scripts/tests/oci-chart-sources checks each dependency's manager (all but the ksail and Flux CLI images, whose v-prefixed tags its Dockerfile extraction model does not read) and that every update of it resolves to both settings.",
-      "matchPackageNames": [
-        "ghcr.io/m0nsterrr/helm-charts/homepage",
-        "ghcr.io/cloudnative-pg/postgresql",
-        "ghcr.io/coroot/coroot",
-        "ghcr.io/coroot/coroot-cluster-agent",
-        "ghcr.io/umami-software/umami",
-        "ghcr.io/devantler-tech/ksail",
-        "ghcr.io/fluxcd/flux-cli",
-        "docker.io/badouralix/curl-jq"
-      ],
+      "description": "The curl-jq image the scheduled jobs and the Coroot security-progress workflow pin by digest alone. A digest with no version tag has no release to age against, so Renovate holds every digest update of it indefinitely under the wait (#5982). minimumReleaseAge is therefore 0 days, and automerge is off so each update is read before merge.",
+      "matchPackageNames": ["docker.io/badouralix/curl-jq"],
       "minimumReleaseAge": "0 days",
       "automerge": false
     },
     {
-      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) and every other registry keep the default, so no update gains a shorter wait. The mail image's Caddy base is named because its Dockerfile writes it without the docker.io prefix. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
+      "description": "The Umami chart's repository rewrites the date of every version each time it publishes, so all of them always look new and none ever clears the repository-wide wait (#7370). minimumReleaseAge is therefore 0 days, and automerge is off so the chart's changes are read before merge.",
+      "matchDatasources": ["helm"],
+      "matchPackageNames": ["umami"],
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
+      "description": "The two kagent charts (the controller and its CRDs) are released together, so they move in one PR.",
+      "matchPackageNames": ["ghcr.io/kagent-dev/kagent/helm/**"],
+      "groupName": "kagent charts"
+    },
+    {
+      "description": "The runner controller chart and the runner scale-set chart must run the same version (scripts/tests/arc-staging checks it), so they move in one PR.",
+      "matchPackageNames": [
+        "ghcr.io/actions/actions-runner-controller-charts/**"
+      ],
+      "groupName": "actions runner charts"
+    },
+    {
+      "description": "The four substrate charts are released together, so they move in one PR.",
+      "matchPackageNames": ["ghcr.io/kagent-dev/substrate/helm/**"],
+      "groupName": "substrate charts"
+    },
+    {
+      "description": "Renovate checks the release-age wait twice, and for a digest update the two checks disagree (#6586, upstream renovatebot/renovate#45236). When it looks up updates it ages a Docker Hub digest against its tag's last push, so the 7-day wait is applied there and an under-age digest gets no branch, because internalChecksFilter defaults to strict. When it then sets the branch status it reads a release timestamp that a digest update never carries, and the default timestamp-required behaviour reports renovate/stability-days as pending forever, so digest PRs opened after the wait never become mergeable. timestamp-optional ends only that second, timestamp-less check. It is limited to tagged Docker Hub images, where the lookup check has a date to apply: a digest pinned with no tag (matchCurrentValue excludes it) keeps the default, so no update gains a shorter wait here. Other registries have no dates at all and follow their own rule above. The mail image's Caddy base is named because its Dockerfile writes it without the docker.io prefix. The repository-wide minimumReleaseAge is unchanged. Remove this rule once Renovate dates digest updates at the branch stage.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/**", "caddy"],
       "matchUpdateTypes": ["digest"],
       "matchCurrentValue": "/.+/",
       "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Playwright moves as one pull request: the npm package the Coroot dashboard check runs and the browser image it runs in, which must be the same version. Microsoft's registry gives Renovate no release date, so the repository-wide wait held the image back forever while the package arrived alone and turned main red (#8398). minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update. Automerge is off: the dashboard check is not a required check, so an automatic merge would not wait for it. Placed after the broad automerge rules so none of them can turn automerge back on.",
+      "matchPackageNames": ["mcr.microsoft.com/playwright", "playwright"],
+      "groupName": "playwright",
+      "minimumGroupSize": 2,
+      "minimumReleaseAge": "0 days",
+      "automerge": false
     },
     {
       "description": "KRO moves as one pull request: the controller chart (dedicated regex manager above) and the github.com/kubernetes-sigs/kro Go module the web-app compiler check builds against, which must match it (#5204). The chart registry gives Renovate no release date, so the repository-wide wait would hold the chart back forever while the module arrived alone and failed; minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update, so one never arrives alone. Automerge is off: a controller bump is reviewed against KRO's release notes. Placed after the broad automerge rules so none of them can turn automerge back on.",
@@ -473,13 +526,23 @@
       "automerge": false
     },
     {
+      "description": "Keep the live Fleet database on MySQL 8.4. A new major version converts the data files and cannot be undone, and CI has no existing data to convert, so it cannot prove that the upgrade works. Updates within 8.4 are unaffected. Moving to a newer line is a planned change with a tested backup.",
+      "matchPackageNames": ["docker.io/library/mysql", "mysql"],
+      "allowedVersions": "/^8\\.4(\\.|$)/"
+    },
+    {
       "description": "Review the Kyverno chart and CI policy engine together. Grouping can produce a one-sided update because their releases are independent; require the chart appVersion to match the shared CLI pin before merging. automerge:false follows the broad controller and major-update rules so they cannot bypass this comparison.",
       "matchPackageNames": ["kyverno", "kyverno/kyverno"],
       "groupName": "kyverno",
       "automerge": false
     },
     {
-      "description": "Hold the Kyverno chart below 3.10.0, the chart line for Kyverno 1.20. Kyverno 1.20 removes the kyverno.io ClusterPolicy and Policy APIs that almost every admission, mutation and generation rule here still uses, so taking it before the migration would drop them in one deploy (#4994, epic #4984). Each Kyverno minor ships as its own chart minor (3.0 carries 1.10 through 3.9 carrying 1.19). Remove this rule, the CLI rule below and scripts/check-kyverno-1-20-cap.sh once no kyverno.io resource (ClusterPolicy, Policy or the legacy PolicyException) is left under k8s/; that check fails until then if the cap is removed or widened, and fails after then until it is removed.",
+      "description": "Hold the Kyverno images our own builds start from below 1.20.0, for the same reason and with the same removal condition as the chart and CLI rules below (#4994). Until #7374 only the missing release dates of this registry kept 1.20 away.",
+      "matchPackageNames": ["reg.kyverno.io/**"],
+      "allowedVersions": "<1.20.0"
+    },
+    {
+      "description": "Hold the Kyverno chart below 3.10.0, the chart line for Kyverno 1.20. Kyverno 1.20 removes the kyverno.io ClusterPolicy and Policy APIs that almost every admission, mutation and generation rule here still uses, so taking it before the migration would drop them in one deploy (#4994, epic #4984). Each Kyverno minor ships as its own chart minor (3.0 carries 1.10 through 3.9 carrying 1.19). Remove this rule, the CLI rule below, the image rule above and scripts/check-kyverno-1-20-cap.sh once no kyverno.io resource (ClusterPolicy, Policy or the legacy PolicyException) is left under k8s/; that check fails until then if the cap is removed or widened, and fails after then until it is removed.",
       "matchPackageNames": ["kyverno"],
       "allowedVersions": "<3.10.0"
     },

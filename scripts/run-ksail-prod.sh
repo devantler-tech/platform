@@ -57,18 +57,35 @@ trace_to_coroot() {
   export OTEL_EXPORTER_OTLP_TRACES_HEADERS="x-api-key=${key}"
 }
 
+# True only when KSail printed its config lines and "No changes detected", and nothing else.
+# A version upgrade can also end with that line, but it prints its own lines first, so any
+# line not listed here counts as a change.
+printed_no_change() {
+  local plain
+  plain="$(sed -e $'s/\x1b\\[[0-9;]*m//g' -e '/^[[:space:]]*$/d' "$1")" || return 1
+  grep -Fxq 'ℹ No changes detected' <<<"${plain}" || return 1
+  ! grep -Evq "^(⏳ Load config\.\.\.|► loading ksail config|► '[^']*' found|✔ config loaded|  ✓ No stray floating IPs labelled for this cluster|ℹ No changes detected)$" <<<"${plain}"
+}
+
 stop_trace() {
   [[ -z "${forward_pid}" ]] || kill "${forward_pid}" 2>/dev/null || true
   [[ -z "${forward_log}" ]] || rm -f "${forward_log}"
+  [[ -z "${update_log}" ]] || rm -f "${update_log}"
 }
 
 if [[ "$1 $2" != "workload push" ]]; then
   if [[ "${KSAIL_PROD_TRACES:-false}" != true ]]; then
     exec ksail --config ksail.prod.yaml "$1" "$2"
   fi
-  forward_pid="" forward_log=""
+  forward_pid="" forward_log="" update_log=""
   trap stop_trace EXIT
   trace_to_coroot || echo "::notice::No trace of this command: Coroot or its key could not be read."
+  if [[ "$1 $2" == "cluster update" && -n "${GITHUB_OUTPUT:-}" ]]; then
+    update_log="$(mktemp)"
+    ksail --config ksail.prod.yaml cluster update 2>&1 | tee "${update_log}"
+    if printed_no_change "${update_log}"; then echo "unchanged=true" >>"${GITHUB_OUTPUT}"; fi
+    exit
+  fi
   ksail --config ksail.prod.yaml "$1" "$2"
   exit
 fi

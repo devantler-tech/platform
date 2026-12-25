@@ -375,7 +375,7 @@ func TestBulwarkUsesOnlyTheDeclaredMailAndSignInSettings(t *testing.T) {
 		"ADMIN_STATE_DIR":         "/app/data/admin-state",
 		"LOGIN_SHOW_REMEMBER_ME":  "true",
 		"BROWSER_SESSION_SIGN_IN": "true",
-		"TRUSTED_PROXY_DEPTH":     "1",
+		"TRUSTED_PROXY_DEPTH":     "3",
 		"SESSION_SECRET_FILE":     "/etc/bulwark/session/session-secret",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -611,7 +611,7 @@ func TestBulwarkReachesOnlyStalwartAndDexAndAdmitsOnlyTheAuthProxy(t *testing.T)
 	}
 }
 
-// The public route ends at oauth2-proxy and nowhere else: it names no Bulwark
+// The public route ends at the mail OAuth2 Proxy. It names no Bulwark
 // backend, adds no request header (a forwarded identity header would be the
 // client's word), serves one hostname and is DNS-only. Nothing else routes to
 // the namespace, and no other route serves the webmail's hostname.
@@ -633,10 +633,10 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 				map[string]any{"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload"},
 			}},
 		}},
-		"backendRefs": []any{map[string]any{"name": "oauth2-proxy", "namespace": "oauth2-proxy", "port": 80}},
+		"backendRefs": []any{map[string]any{"name": "oauth2-proxy-mail", "namespace": "oauth2-proxy", "port": 80}},
 	}}
 	if !reflect.DeepEqual(spec["rules"], wantRules) {
-		t.Fatalf("the route must send everything to oauth2-proxy and change only the HSTS header, got %v", spec["rules"])
+		t.Fatalf("the route must send everything to the mail proxy and change only the HSTS header, got %v", spec["rules"])
 	}
 	for _, item := range objects {
 		kind, _ := item["kind"].(string)
@@ -647,8 +647,10 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
 			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
 		}
-		// The grant that lets Bulwark's route name oauth2-proxy is pinned below.
-		if meta["namespace"] == namespace || (kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace && meta["name"] == "allow-oauth2-proxy-backends") {
+		// Keep the previous grant until both mail route changes have been verified.
+		transitionGrant := kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace &&
+			(meta["name"] == "allow-mail-browser-backends" || meta["name"] == "allow-oauth2-proxy-backends")
+		if meta["namespace"] == namespace || transitionGrant {
 			continue
 		}
 		encoded, err := json.Marshal(item["spec"])
@@ -733,7 +735,7 @@ func authProxyConfig(t *testing.T, objects []map[string]any) (static, dynamic ma
 func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	objects := production(t)
 	static, dynamic, _ := authProxyConfig(t, objects)
-	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])["from"])
+	grants := sequence(t, mapping(t, objectIn(t, objects, "ReferenceGrant", ssoNamespace, "allow-mail-browser-backends")["spec"])["from"])
 	authProxyEgress := sequence(t, mapping(t, objectIn(t, objects, "CiliumNetworkPolicy", ssoNamespace, "allow-auth-proxy")["spec"])["egress"])
 	granted := 0
 	for _, entry := range grants {
@@ -744,20 +746,41 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	if granted != 1 {
 		t.Fatalf("oauth2-proxy's ReferenceGrant must admit Bulwark's route exactly once, got %d", granted)
 	}
-	// TRUSTED_PROXY_DEPTH=1 is right only while the auth-proxy trusts no one's
-	// forwarded headers: its one entry point may carry nothing but its address.
-	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), map[string]any{"web": map[string]any{"address": ":8080"}}) {
-		t.Fatalf("the auth-proxy's entry point must not trust forwarded headers, got %v", static["entryPoints"])
+	// Only the mail listener may keep the X-Forwarded-For it receives, because only
+	// the mail sign-on reaches it. Every other app sees the auth-proxy's own peer.
+	wantEntryPoints := map[string]any{
+		"web":  map[string]any{"address": ":8080"},
+		"mail": map[string]any{"address": ":8081", "forwardedHeaders": map[string]any{"insecure": true}},
+	}
+	if !reflect.DeepEqual(mapping(t, static["entryPoints"]), wantEntryPoints) {
+		t.Fatalf("only the auth-proxy's mail entry point may keep forwarded headers, got %v", static["entryPoints"])
 	}
 	root := mapping(t, dynamic["http"])
-	router := mapping(t, mapping(t, root["routers"])["bulwark"])
-	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web"}, "middlewares": []any{"forwarded-proto-https"}, "service": "bulwark"}
+	routers := mapping(t, root["routers"])
+	router := mapping(t, routers["bulwark"])
+	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web", "mail"}, "middlewares": []any{"mail-forwarded-headers"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
 		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
 	}
-	scheme := mapping(t, mapping(t, root["middlewares"])["forwarded-proto-https"])
-	if !reflect.DeepEqual(scheme, map[string]any{"headers": map[string]any{"customRequestHeaders": map[string]any{"X-Forwarded-Proto": "https"}}}) {
-		t.Fatalf("the scheme middleware must set X-Forwarded-Proto to https and nothing else, got %v", scheme)
+	for name, router := range routers {
+		want := []any{"web"}
+		if name == "bulwark" || name == "stalwart" {
+			want = append(want, "mail")
+		}
+		if got := mapping(t, router)["entryPoints"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("auth-proxy route %s has entry points %v, want %v", name, got, want)
+		}
+	}
+	// A client can send any forwarding header, and the webmail builds addresses from
+	// some of them. X-Forwarded-For passes, the scheme is stated, and these are dropped.
+	headers := map[string]any{"X-Forwarded-Proto": "https"}
+	for _, name := range []string{"X-Forwarded-Host", "X-Forwarded-Method", "X-Forwarded-Port", "X-Forwarded-Prefix", "X-Forwarded-Server",
+		"X-Forwarded-Tls-Client-Cert", "X-Forwarded-Tls-Client-Cert-Info", "X-Forwarded-Uri", "X-Real-Ip"} {
+		headers[name] = ""
+	}
+	forwarded := mapping(t, mapping(t, root["middlewares"])["mail-forwarded-headers"])
+	if !reflect.DeepEqual(forwarded, map[string]any{"headers": map[string]any{"customRequestHeaders": headers}}) {
+		t.Fatalf("the mail middleware must state the scheme and drop the other forwarding headers, got %v", forwarded)
 	}
 	service := mapping(t, mapping(t, mapping(t, root["services"])["bulwark"])["loadBalancer"])
 	if !reflect.DeepEqual(service["servers"], []any{map[string]any{"url": "http://bulwark.bulwark.svc.cluster.local:80"}}) {
@@ -938,14 +961,24 @@ func TestAuthProxyAdmitsOnlyOAuth2Proxy(t *testing.T) {
 	spec := mapping(t, allow["spec"])
 	wantSpec := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "auth-proxy"}},
-		"ingress": []any{map[string]any{
-			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{"app": "oauth2-proxy", "k8s:io.kubernetes.pod.namespace": ssoNamespace}}},
-			"toPorts":       []any{map[string]any{"ports": []any{map[string]any{"port": "8080", "protocol": "TCP"}}}},
-		}},
+		"ingress": []any{
+			map[string]any{
+				"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"app": "oauth2-proxy", "k8s:app.kubernetes.io/instance": "oauth2-proxy", "k8s:io.kubernetes.pod.namespace": ssoNamespace,
+				}}},
+				"toPorts": []any{map[string]any{"ports": []any{map[string]any{"port": "8080", "protocol": "TCP"}}}},
+			},
+			map[string]any{
+				"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"app": "oauth2-proxy-mail", "k8s:app.kubernetes.io/instance": "oauth2-proxy-mail", "k8s:io.kubernetes.pod.namespace": ssoNamespace,
+				}}},
+				"toPorts": []any{map[string]any{"ports": []any{map[string]any{"port": "8081", "protocol": "TCP"}}}},
+			},
+		},
 		"egress": spec["egress"],
 	}
 	if allow["specs"] != nil || !reflect.DeepEqual(spec, wantSpec) {
-		t.Fatalf("allow-auth-proxy must admit exactly oauth2-proxy's pods on 8080, got selector %v, ingress %v and specs %v", spec["endpointSelector"], spec["ingress"], allow["specs"])
+		t.Fatalf("allow-auth-proxy must admit the platform and mail proxies only on their own ports, got selector %v, ingress %v and specs %v", spec["endpointSelector"], spec["ingress"], allow["specs"])
 	}
 	for _, layer := range productionLayers(t) {
 		for _, item := range layer.objects {

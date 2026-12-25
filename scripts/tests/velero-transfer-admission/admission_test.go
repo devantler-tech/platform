@@ -1,6 +1,6 @@
 // Package velerotransfer_test runs the Velero transfer-pod scheduling policy
 // through the Kubernetes admission engine's own CEL compiler and JSON patcher.
-// The input pod has the shape Velero v1.18.4 creates in
+// The input pod has the shape Velero v1.18.5 creates in
 // pkg/exposer/pod_volume.go (createHostingPod), after API defaulting and the
 // DefaultTolerationSeconds admission plugin. Like the API server, the tests
 // hand admission a typed Pod and share one versioned object between the match
@@ -135,7 +135,7 @@ func transferPod() *unstructured.Unstructured {
 			},
 			"containers": []any{map[string]any{
 				"name":            pvbUID,
-				"image":           "velero/velero:v1.18.4",
+				"image":           "velero/velero:v1.18.5",
 				"imagePullPolicy": "Never",
 				"resources": map[string]any{
 					"requests": map[string]any{"cpu": "5m", "memory": "8Mi"},

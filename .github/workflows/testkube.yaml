@@ -32,14 +32,12 @@ jobs:
 
       - name: Install the pinned YAML parser for suite inputs
         env:
-          GOBIN: ${{ runner.temp }}/data-product-e2e-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: Prepare the disposable runner environment
         env:
-          KSAIL_VERSION: "7.222.2"
+          KSAIL_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: bash tests/testkube/prepare-runner-environment.sh
 

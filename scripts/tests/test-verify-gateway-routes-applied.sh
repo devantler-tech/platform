@@ -394,4 +394,68 @@ run "${dir}" GATEWAY_ROUTES_TIMEOUT_SECONDS=soon
 expect_status 1
 expect_text 'must be a whole-number timeout'
 
+# The deployment runs the Gateway receiver verification beside the next check.
+# Its last step must report that result, and must not pass without one.
+action="${repo_root}/.github/actions/deploy-prod/action.yml"
+receiver_dir="${tmp_dir}/receiver"
+mkdir -p "${receiver_dir}/bin"
+cat >"${receiver_dir}/bin/go" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$3" >>"${RECEIVER_CALLS}"
+[[ "$3" != "${RECEIVER_FAIL}" ]] || exit 2
+[[ "$3" != verify ]] || sleep 0.3
+echo "receiver $3 done"
+EOF
+cat >"${receiver_dir}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+# The one-second polls run fast; a verification without a result still ends.
+[[ "$1" != 1 ]] || exec /bin/sleep 0.03
+exec /bin/sleep "$1"
+EOF
+chmod +x "${receiver_dir}/bin/go" "${receiver_dir}/bin/sleep"
+receiver_step() {
+  STEP="$1" yq -er '.runs.steps[] | select(.name == strenv(STEP)) | .run' "${action}" >"${receiver_dir}/step.sh"
+  PATH="${receiver_dir}/bin:${PATH}" RUNNER_TEMP="${receiver_dir}" RECEIVER_CALLS="${receiver_dir}/calls" \
+    RECEIVER_FAIL="$2" bash --noprofile --norc -eo pipefail "${receiver_dir}/step.sh" 2>&1
+}
+receiver_check() {
+  local name="$1" failing="$2" expected="$3" output status=0
+  : >"${receiver_dir}/calls"
+  # A pass left by an earlier run must not count.
+  printf '0\n' >"${receiver_dir}/gateway-receiver-verify.exit"
+  receiver_step 'Restore or install the reviewed Gateway receiver state' "${failing}" >/dev/null || status=$?
+  if ((status == 0)); then
+    output="$(receiver_step '🚦 Verify the reviewed Gateway receiver state' "${failing}")" || status=1
+    if [[ "${expected}" == 0 && "${output}" != *'receiver verify done'* ]]; then
+      printf 'FAIL %s: the verification output is missing\n' "${name}" >&2
+      exit 1
+    fi
+  fi
+  if [[ "$((status != 0))" != "${expected}" ]]; then
+    printf 'FAIL %s: unexpected status %s\n' "${name}" "${status}" >&2
+    exit 1
+  fi
+}
+receiver_check 'the receiver verifies' none 0
+[[ "$(paste -sd ' ' "${receiver_dir}/calls")" == 'restore-disabled apply-selected verify' ]] || {
+  printf 'FAIL: the receiver commands ran out of order\n' >&2
+  exit 1
+}
+receiver_check 'the receiver verification fails' verify 1
+receiver_check 'the receiver is not installed' apply-selected 1
+rm -f "${receiver_dir}/gateway-receiver-verify.exit"
+if receiver_step '🚦 Verify the reviewed Gateway receiver state' none >/dev/null; then
+  printf 'FAIL: a verification without a result passed\n' >&2
+  exit 1
+fi
+yq -o=json '.runs.steps' "${action}" | jq -e '
+  (map(.id) | index("gateway_receiver")) as $start |
+  (map(.name) | index("🚦 Verify the reviewed Gateway receiver state")) as $end |
+  $start != null and $end != null and $end > $start and
+  .[$end].if == "!cancelled() && steps.gateway_receiver.outcome == '"'success'"'" and
+  (.[$end] | has("continue-on-error") | not)' >/dev/null || {
+  printf 'FAIL: the deployment does not require the Gateway receiver result\n' >&2
+  exit 1
+}
+
 printf 'ok — the deploy fails when the gateway is not serving its routes as declared\n'

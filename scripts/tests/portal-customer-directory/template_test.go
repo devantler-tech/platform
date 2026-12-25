@@ -203,7 +203,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	}{
 		{"without a stored key", nil, decided, ""},
 		{"with a stored key", map[string]string{"numina_record": numinaRecord("numi_fixture")}, append(slices.Clone(decided), "PORTAL_INVOICE_BILLING_FLAG"), liveCompany},
-		{"with a complete live Stripe record", map[string]string{"stripe_record": stripeRecord("rk_live_fixture", "whsec_fixture", "txr_fixture")}, append(slices.Clone(decided), "PORTAL_CARD_BILLING_FLAG"), ""},
+		{"with a complete live Stripe record", map[string]string{"stripe_record": stripeRecord("rk_live_fixture", "whsec_fixture", "txr_fixture")}, append(slices.Clone(decided), "PORTAL_CARD_BILLING_FLAG", "PORTAL_EU_SALES_FLAG"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]string{}
@@ -676,6 +676,7 @@ func TestCardBillingStartsOnlyWithACompleteLiveRecord(t *testing.T) {
 				"PORTAL_STRIPE_WEBHOOK_SECRET_FILE=/run/webapp-inputs/stripe-webhook-secret\n",
 				"PORTAL_STRIPE_TAX_RATE=" + rate + "\n",
 				"PORTAL_CARD_BILLING_FLAG=" + on + "\n",
+				"PORTAL_EU_SALES_FLAG=" + on + "\n",
 			} {
 				if strings.Count(settings, expected) != 1 {
 					t.Errorf("card settings do not hold %q once", expected)
@@ -687,8 +688,8 @@ func TestCardBillingStartsOnlyWithACompleteLiveRecord(t *testing.T) {
 		})
 	}
 	without := render(t, source)
-	if strings.Contains(without, "PORTAL_STRIPE_") || strings.Contains(without, "PORTAL_CARD_BILLING_FLAG") {
-		t.Fatal("card billing is on without a stored record")
+	if strings.Contains(without, "PORTAL_STRIPE_") || strings.Contains(without, "PORTAL_CARD_BILLING_FLAG") || strings.Contains(without, "PORTAL_EU_SALES_FLAG") {
+		t.Fatal("card billing or EU sales is on without a stored record")
 	}
 	for name, record := range map[string]string{
 		"empty record":         `{}`,

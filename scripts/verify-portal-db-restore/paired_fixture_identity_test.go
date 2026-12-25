@@ -76,7 +76,7 @@ func TestPairedFixtureIdentityPlanUsesPrivateRouteAndRuntimeCredentials(t *testi
 		t.Fatal("expected a single unprivileged pod with the exact service selector")
 	}
 	app := containers[0].(object)
-	if str(app, "image") != "ghcr.io/zitadel/zitadel@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d" ||
+	if str(app, "image") != "ghcr.io/zitadel/zitadel@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323" ||
 		value(app, "securityContext", "readOnlyRootFilesystem") != true ||
 		!reflect.DeepEqual(app["args"], []any{"start", "--tlsMode", "enabled", "--masterkeyFile", "/run/fixture-masterkey/masterkey"}) ||
 		value(app, "envFrom") != nil {
@@ -137,6 +137,10 @@ func TestPairedFixtureIdentityPlanRefusesChangedHoldOrDatabase(t *testing.T) {
 			plan, err := k.planPairedFixtureIdentity(run, authority, fixtureGuardTestIP)
 			expected := errRefused
 			switch fault {
+			case "changed namespace", "hold changed during planning":
+				expected = refusal{"hold"}
+			case "changed identity db":
+				expected = refusal{"identity-restore"}
 			case "missing server trust", "foreign CA", "incorrect server names":
 				expected = refusal{"fixture-identity-database-trust"}
 			}

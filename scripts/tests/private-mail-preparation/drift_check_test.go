@@ -311,12 +311,39 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 	}
 }
 
+func TestBookkeeperSandboxMailboxPublisherCanReachOpenBao(t *testing.T) {
+	const publisher = "bookkeeper-sandbox-mail-seed"
+	controllers := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	policy := object(t, controllers, "CiliumNetworkPolicy", "allow-"+publisher)
+	want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{
+			"app.kubernetes.io/name":     "openbao",
+			"app.kubernetes.io/instance": "openbao",
+		}},
+		"ingress": []any{map[string]any{
+			"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+				"k8s:io.kubernetes.pod.namespace":         "private-mail",
+				"k8s:io.cilium.k8s.policy.serviceaccount": publisher,
+				"app.kubernetes.io/name":                  publisher,
+			}}},
+			"toPorts": []any{map[string]any{
+				"ports": []any{map[string]any{"port": "8200", "protocol": "TCP"}},
+			}},
+		}},
+	}
+	if mapping(t, policy["metadata"])["namespace"] != "openbao" || !reflect.DeepEqual(policy["spec"], want) {
+		t.Fatal("OpenBao ingress must allow only its API port from the sandbox mailbox publisher identity")
+	}
+}
+
 // Only the check's pods and the settings provider's pods may reach the private
 // proxy, and the check's pods may reach nothing else. The expected rules are whole, so that an added peer, port or rule, or a
 // dropped deny, is a failure.
 func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	const oidcEgress = "private-mail-oidc-egress"
 	const rotationIsolation = "agent-mail-rotation-isolated"
+	const mailboxPublisher = "bookkeeper-sandbox-mail-seed"
+	const mailboxPublisherPolicy = "allow-" + mailboxPublisher
 	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -325,9 +352,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 5 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
-		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil {
-		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay and rotation isolation policies, got %d", len(policies))
+	if len(policies) != 6 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil || policies[mailboxPublisherPolicy] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay, rotation isolation and sandbox publisher policies, got %d", len(policies))
 	}
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"platform.devantler.tech/agent-mail-rotation-job": "true"}},
@@ -360,6 +387,38 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	// for the settings provider alone.
 	const settingsProvider = "devantler-tech-provider-stalwart"
 	unadmittedNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail", "crossplane-system")}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{
+			"app.kubernetes.io/name":                  mailboxPublisher,
+			"k8s:io.cilium.k8s.policy.serviceaccount": mailboxPublisher,
+		}},
+		"egress": []any{
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "openbao",
+					"app.kubernetes.io/name":          "openbao",
+				}}},
+				"toPorts": tcp("8200"),
+			},
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "kube-system",
+					"k8s-app":                         "kube-dns",
+				}}},
+				"toPorts": []any{map[string]any{
+					"ports": []any{
+						map[string]any{"port": "53", "protocol": "UDP"},
+						map[string]any{"port": "53", "protocol": "TCP"},
+					},
+					"rules": map[string]any{"dns": []any{map[string]any{
+						"matchName": "openbao-active.openbao.svc.cluster.local",
+					}}},
+				}},
+			},
+		},
+	}; !reflect.DeepEqual(policies[mailboxPublisherPolicy], want) {
+		t.Fatalf("the sandbox publisher policy must select only its identity and admit only its OpenBao connection and DNS lookup\n got: %v\nwant: %v", policies[mailboxPublisherPolicy], want)
+	}
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "private-mail"}},
 		"egress": []any{

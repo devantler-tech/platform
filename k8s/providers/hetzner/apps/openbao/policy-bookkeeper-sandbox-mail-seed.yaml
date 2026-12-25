@@ -1,0 +1,25 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: bookkeeper-sandbox-mail-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: bookkeeper-sandbox-mail-seed
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: bookkeeper-sandbox-mail-seed
+    policy: |
+      path "secret/data/apps/bookkeeper/dev-mailbox" {
+        capabilities = ["create", "read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
