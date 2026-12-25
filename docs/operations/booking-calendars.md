@@ -5,11 +5,11 @@ Everything in the cluster is declared in Git. What the two calendars need at Goo
 up by hand, and stays a recorded exception to
 [managing everything from Git](https://github.com/devantler-tech/monorepo/issues/5328).
 
-| By hand | Why it is not declared |
-|---|---|
+| By hand                                                                                      | Why it is not declared                                                                                         |
+|----------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------|
 | One Google Cloud project with the Calendar API enabled, and one service account with its key | Crossplane would need a Google credential of its own, also made by hand and with far more access than this one |
-| Sharing the Google calendar with the service account | Only the calendar's owner can share it, from their own Google account |
-| An app-specific password for the iCloud calendar | Apple has no API to create one |
+| Sharing the Google calendar with the service account                                         | Only the calendar's owner can share it, from their own Google account                                          |
+| An app-specific password for the iCloud calendar                                             | Apple has no API to create one                                                                                 |
 
 ## Set up again
 
