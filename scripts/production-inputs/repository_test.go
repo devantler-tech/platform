@@ -616,6 +616,9 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 	t.Helper()
 	reviewed := map[string]string{
+		// show reads only the KSail version pinned in the deploy action, a listed input,
+		// at the merge queue base or HEAD. The value is compared, never run.
+		"scripts/guard-ksail-plan.sh": "show",
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",

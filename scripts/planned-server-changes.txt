@@ -13,4 +13,8 @@
 # Example: 2027-01-31  talos  v1.14.0
 #
 # The last day may be at most 14 days ahead. After it the line permits nothing, so
-# a forgotten line cannot let a later change through. Remove it when you see it.
+# a forgotten line cannot let a later change through.
+#
+# Keep the line until a deployment of main with the change has finished green: a
+# recovery may need it again. After that, remove it in any pull request. Until its
+# last day, a leftover line still permits the same change once more.

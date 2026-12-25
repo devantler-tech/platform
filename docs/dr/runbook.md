@@ -100,8 +100,9 @@ These steps are only for one failed permanent worker, which carries the label
    ```
 
    The update first shows its plan and stops if it would replace, remove or
-   re-image a server. Do not work around a stop; ask a maintainer. The manual
-   command needs the KSail version that `main` pins, or it stops as well.
+   re-image a server, or if more than one worker is missing. Do not work around a
+   stop; ask a maintainer. The manual command needs the KSail version that `main`
+   pins, or it stops as well.
 
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user

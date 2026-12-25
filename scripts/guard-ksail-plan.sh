@@ -8,7 +8,8 @@
 #   - nothing at all;
 #   - Talos settings that KSail applies in place (machine.config and the template
 #     for new autoscaler servers);
-#   - more workers than now, which is how KSail puts back a lost one;
+#   - one more worker than now, which is how KSail puts back a lost one;
+#   - a refreshed registry login, which follows a rotated token and touches no server;
 #   - a skipped downgrade, because KSail then does nothing;
 #   - an upgrade, a boot image or another setting named in
 #     scripts/planned-server-changes.txt.
@@ -79,6 +80,7 @@ if [[ -n "${before}" && "${before}" == "${running}" ]]; then strict=false; fi
 [[ -f "${planned_file}" ]] || stop "${planned_file} is missing."
 today="$(date -u +%Y-%m-%d)"
 latest="$(jq -nr --argjson days "${longest_days}" 'now + $days * 86400 | strftime("%Y-%m-%d")')"
+suggested_day="$(jq -nr 'now + 7 * 86400 | strftime("%Y-%m-%d")')"
 named=""
 while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
   [[ -n "${last_day}" && "${last_day}" != \#* ]] || continue
@@ -96,34 +98,56 @@ while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
 done <"${planned_file}"
 is_named() { grep -Fxq -- "$1" <<<"${named}"; }
 
-# The plan itself, on standard output. Print each row that is not allowed.
+# The plan itself, on standard output. Print each row that is not allowed, after the
+# line that would name it ("-" when it cannot be named).
 jq -es 'length == 1 and (.[0] |
   ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired, .unknownBaseline]
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
-refused="$(jq -r --arg named "${named}" --argjson strict "${strict}" '
+rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def upgrade($kind): (.newValue | version) as $to | any($named[]; . == "\($kind) \($to)");
+  # How many workers are added; 0 for fewer workers or a count that is no number.
+  def added: if [.oldValue, .newValue] | all(test("^[0-9]+$")) then (.newValue | tonumber) - (.oldValue | tonumber) else 0 end;
   def allowed:
     if .field | test("controlPlanes$") then false
+    elif (.field | test("^(cluster[.])?workers$")) and added < 1 then false
     elif .field as $field | any($named[]; . == "setting \($field)") then true
     elif .field == "cluster.talos.version" then upgrade("talos")
     elif .field == "cluster.kubernetesVersion" then upgrade("kubernetes")
     elif $strict then false
-    elif .field == "machine.config" or .field == "autoscalerWorkerTemplate" then true
-    elif .field == "workers" or .field == "cluster.workers" then
-      ([.oldValue, .newValue] | all(test("^[0-9]+$"))) and (.newValue | tonumber) > (.oldValue | tonumber)
+    elif .field == "machine.config" or .field == "autoscalerWorkerTemplate" or
+      .field == "cluster.localRegistry.credentials" then true
+    elif .field == "workers" or .field == "cluster.workers" then added == 1
     else false end;
-  [.inPlaceChanges[] | select(allowed | not)] +
-    .rebootRequired + .recreateRequired + .rollingRecreate + .wipeRequired + .unknownBaseline
-  | .[] | "\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
+  def name:
+    if .field == "cluster.talos.version" then "talos \(.newValue | version)"
+    elif .field == "cluster.kubernetesVersion" then "kubernetes \(.newValue | version)"
+    elif .field | test("^(cluster[.])?(controlPlanes|workers)$") then "-"
+    else "setting \(.field)" end;
+  [.inPlaceChanges[] | select(allowed | not) | . + {name: name}] +
+    ([.rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired, .unknownBaseline]
+      | add | map(. + {name: "-"}))
+  | .[] | "\(.name)\t\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
   stop "KSail's plan cannot be read."
+
+refused=""
+missing_lines=""
+refuse() {
+  refused+="$2"$'\n'
+  [[ "$1" == - || $'\n'"${missing_lines}" == *$'\n'"$1"$'\n'* ]] || missing_lines+="$1"$'\n'
+}
+while IFS=$'\t' read -r name row; do
+  [[ -z "${row}" ]] || refuse "${name}" "${row}"
+done <<<"${rows}"
 
 # Everything else KSail said, on standard error. Version and image changes appear
 # only here. A settings diff is free text, so it is skipped, but only as long as its
 # lines look like a diff and hold no warning sign.
+# A read that failed once and then worked may pass. When the attempt before the last
+# one failed, KSail does not always say how the last one went, so that stops.
 in_diff=false
 while IFS= read -r line || [[ -n "${line}" ]]; do
   if [[ "${line}" == "  Machine config drift (secrets redacted):" ]]; then
@@ -141,19 +165,31 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ "${strict}" == false && "${line}" =~ ^ℹ\ cluster\ is\ at\ [^\ ]+\ which\ is\ newer\ than\ pinned\ version\ [^\ ]+\;\ skipping\ downgrade$ ]]; then
     continue
   fi
+  if [[ "${line}" =~ ^\ \ [A-Z][A-Za-z\ ]+\ attempt\ ([0-9]+)/([0-9]+)\ failed\ on\ [0-9a-f.:]+\ \(retrying\ in\ [0-9a-z.]+\):\  ]] &&
+    ((10#${BASH_REMATCH[1]} + 1 < 10#${BASH_REMATCH[2]})); then
+    continue
+  fi
+  name=-
   if [[ "${line}" =~ ^ℹ\ (distribution|Kubernetes)\ upgrade\ capped\ at\ pinned\ version\ (v[0-9.]+)\ \(current:\ [^\ ]+\)$ ]] ||
     [[ "${line}" =~ ^ℹ\ Dry\ run\ complete\.\ Would\ upgrade\ (distribution|Kubernetes)\ to\ pinned\ version\ (v[0-9.]+)\.$ ]]; then
     kind=talos
     [[ "${BASH_REMATCH[1]}" == distribution ]] || kind=kubernetes
-    if is_named "${kind} ${BASH_REMATCH[2]%.}"; then continue; fi
+    name="${kind} ${BASH_REMATCH[2]%.}"
   elif [[ "${line}" =~ ^ℹ\ Would\ reconcile\ distribution\ image\ at\ (v[0-9.]+)\.$ ]]; then
-    if is_named "image ${BASH_REMATCH[1]%.}"; then continue; fi
+    name="image ${BASH_REMATCH[1]%.}"
   fi
-  refused+="${refused:+$'\n'}${line}"
+  is_named "${name}" || refuse "${name}" "${line}"
 done < <(sed $'s/\x1b\\[[0-9;]*m//g' "${messages}")
 
 if [[ -n "${refused}" ]]; then
-  printf 'Not allowed without a line in %s:\n%s\n' "${planned_file}" "${refused}" >&2
+  printf 'Not allowed:\n%s' "${refused}" >&2
+  if [[ $'\n'"${refused}" =~ $'\n'(cluster\.)?workers: ]]; then
+    echo "The number of workers differs. If a worker is missing, replace it first: docs/dr/runbook.md, scenario 1." >&2
+  fi
+  if [[ -n "${missing_lines}" ]]; then
+    echo "If these changes are planned, add to ${planned_file} in the same pull request:" >&2
+    sed "/./s/^/${suggested_day}  /" <<<"${missing_lines%$'\n'}" >&2
+  fi
   stop "the plan holds a change that was not named in advance."
 fi
 

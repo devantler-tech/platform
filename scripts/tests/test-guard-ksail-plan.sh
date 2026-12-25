@@ -74,16 +74,22 @@ stops() {
 }
 
 diff_text="  Machine config drift (secrets redacted):\n--- a\n+++ b\n@@ -1,2 +1,3 @@\n name: rule\n ports:\n+    - 2112\n\n"
-talos="ℹ distribution upgrade capped at pinned version v1.14.0 (current: v1.13.12)\nℹ Dry run complete. Would upgrade distribution to pinned version v1.14.0.\n"
+talos="ℹ distribution upgrade capped at pinned version v0.2.0 (current: v0.1.0)\nℹ Dry run complete. Would upgrade distribution to pinned version v0.2.0.\n"
 kubernetes="ℹ Kubernetes upgrade capped at pinned version v1.37.0 (current: v1.36.4)\nℹ Dry run complete. Would upgrade Kubernetes to pinned version v1.37.0.\n"
-image="ℹ Would reconcile distribution image at v1.13.12.\n"
+image="ℹ Would reconcile distribution image at v0.1.0.\n"
 none="$(plan)"
 
 printf '# nothing planned\n' >"${planned}"
 goes 'an empty plan' "${none}"
 goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inPlaceChanges autoscalerWorkerTemplate cc dd)" "${config}${diff_text}${diff_text}"
+# Recorded from KSail 7.225.12 on a local Talos cluster that had lost one of two workers.
+lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","oldValue":"1","newValue":"2","category":"in-place","reason":"Talos supports adding/removing worker nodes via provider"}],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
+goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
-goes 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v1.14.0 which is newer than pinned version v1.13.12; skipping downgrade\n"
+goes 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+retry='  Machine config fetch attempt 1/3 failed on 192.0.2.1 (retrying in 5s): failed to fetch: rpc error: code = Unavailable'
+goes 'a read that worked on a second attempt' "${none}" "${config}${retry}\n"
+stops 'a read whose last attempt is not known' "${none}" "${config}${retry}\n${retry/1\/3/2/3}\n"
 
 goes 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
 stops 'an upgrade after a diff that was cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n${image}"
@@ -97,6 +103,11 @@ stops 'a warning inside a settings diff' "$(plan inPlaceChanges machine.config a
 for list in rebootRequired recreateRequired rollingRecreate wipeRequired unknownBaseline; do
   stops "a change in ${list}" "$(plan "${list}" machine.config aa bb)"
 done
+stops 'two missing workers' "$(plan inPlaceChanges workers 1 3)"
+grep -Fq 'replace it first: docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'two missing workers did not lead to the runbook'
+if grep -Fq 'setting workers' "${tmp_dir}/output"; then fail 'the stop offered to name missing workers'; fi
+stops 'one missing worker and a raised count' "$(plan inPlaceChanges workers 2 4)"
+goes 'a refreshed registry login' "$(plan inPlaceChanges cluster.localRegistry.credentials old new)"
 stops 'fewer workers' "$(plan inPlaceChanges workers 3 2)"
 stops 'a worker count that is no number' "$(plan inPlaceChanges workers '' 3)"
 stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 3 4)"
@@ -112,13 +123,22 @@ FAKE_PLAN_EXIT=3 stops 'a failed plan' "${none}"
 FAKE_HANG=1 KSAIL_PLAN_SECONDS=1 stops 'a plan that takes too long' "${none}"
 KSAIL_PLAN_SECONDS=never stops 'a time limit that is no number' "${none}"
 
+# A stop prints the lines that would name the changes, and nothing for a removal.
+stops 'new chart values and two upgrades' "$(plan inPlaceChanges cluster.csi.chartValues aa bb rollingRecreate cluster.cni a b)" "${config}${talos}${image}"
+for line in 'setting cluster.csi.chartValues' 'talos v0.2.0' 'image v0.1.0'; do
+  [[ "$(grep -Fxc "$(day 7)  ${line}" "${tmp_dir}/output")" == 1 ]] || fail "the stop did not print the line once: ${line}"
+done
+if grep -Fq 'setting cluster.cni' "${tmp_dir}/output"; then fail 'the stop offered to name a replacement'; fi
+stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 2 3)"
+if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail 'the stop offered to name a control plane'; fi
+
 # Named changes. Each name permits its own change at its own version only.
-printf '%s talos v1.14.0\n' "$(day 0)" >"${planned}"
-goes 'a named Talos upgrade' "$(plan inPlaceChanges cluster.talos.version v1.13.12 v1.14.0)" "${config}${talos}"
-stops 'a Talos upgrade to another version' "${none}" "${config}${talos//v1.14.0/v1.15.0}"
+printf '%s talos v0.2.0\n' "$(day 0)" >"${planned}"
+goes 'a named Talos upgrade' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
+stops 'a Talos upgrade to another version' "${none}" "${config}${talos//v0.2.0/v0.3.0}"
 stops 'a Kubernetes upgrade when Talos is named' "${none}" "${config}${talos}${kubernetes}"
-stops 'a replacement when an upgrade is named' "$(plan rollingRecreate cluster.talos.version v1.13.12 v1.14.0)" "${config}${talos}"
-printf '%s kubernetes v1.37.0\n%s image v1.13.12' "$(day 14)" "$(day 1)" >"${planned}"
+stops 'a replacement when an upgrade is named' "$(plan rollingRecreate cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
+printf '%s kubernetes v1.37.0\n%s image v0.1.0' "$(day 14)" "$(day 1)" >"${planned}"
 goes 'a named Kubernetes upgrade' "$(plan inPlaceChanges cluster.kubernetesVersion 1.36.4 1.37.0)" "${config}${kubernetes}"
 goes 'a named boot image, on a last line without an end' "${none}" "${config}${image}"
 
@@ -126,12 +146,16 @@ printf '%s setting cluster.autoscaler.node.chartValues\n%s setting controlPlanes
 goes 'a named setting' "$(plan inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
 stops 'a setting that is not named' "$(plan inPlaceChanges cluster.csi.chartValues aa bb)"
 stops 'a named setting that needs a replacement' "$(plan rollingRecreate cluster.autoscaler.node.chartValues aa bb)"
+printf '%s setting workers\n' "$(day 1)" >"${planned}"
+goes 'a named increase by two workers' "$(plan inPlaceChanges workers 3 5)"
+stops 'fewer workers, even when named' "$(plan inPlaceChanges workers 3 2)"
+printf '%s setting controlPlanes\n' "$(day 1)" >"${planned}"
 stops 'a control-plane count, even when named' "$(plan inPlaceChanges controlPlanes 3 2)"
 
-printf '%s talos v1.14.0\n' "$(day -1)" >"${planned}"
+printf '%s talos v0.2.0\n' "$(day -1)" >"${planned}"
 stops 'a name that has ended' "${none}" "${config}${talos}"
 goes 'an empty plan beside a name that has ended' "${none}"
-printf '%s talos v1.14.0\n' "$(day 16)" >"${planned}"
+printf '%s talos v0.2.0\n' "$(day 16)" >"${planned}"
 stops 'a name that ends too far ahead' "${none}" "${config}${talos}"
 printf '%s talos everything\n' "$(day 1)" >"${planned}"
 stops 'a line that cannot be read' "${none}"
@@ -147,7 +171,8 @@ goes 'an empty plan with a new KSail version' "${none}"
 stops 'settings with a new KSail version' "${settings}" "${config}${diff_text}"
 grep -Fq 'KSail is 7.1.0 and main had 7.0.0' "${tmp_dir}/output" || fail 'the version change was not explained'
 stops 'a missing worker with a new KSail version' "$(plan inPlaceChanges workers 2 3)"
-stops 'a skipped downgrade with a new KSail version' "${none}" "${config}ℹ cluster is at v1.14.0 which is newer than pinned version v1.13.12; skipping downgrade\n"
+grep -Fq 'replace it first: docs/dr/runbook.md, scenario 1' "${tmp_dir}/output" || fail 'the stop did not point to the runbook'
+stops 'a skipped downgrade with a new KSail version' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 printf '%s setting machine.config\n' "$(day 1)" >"${planned}"
 goes 'named settings with a new KSail version' "${settings}" "${config}${diff_text}"
 stops 'a named setting that needs a replacement with a new KSail version' "$(plan rollingRecreate machine.config aa bb)"
