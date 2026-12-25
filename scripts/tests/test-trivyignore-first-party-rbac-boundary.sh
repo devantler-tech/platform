@@ -378,13 +378,13 @@ if ! fleet="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure
   ! jq -e '
     "fleet-config" as $n |
     ([.[] | select(.kind == "Role" and .metadata.name == $n)] | map([.metadata.namespace, .rules])) ==
-      [["fleetdm", [
+      [["fleet-config", [
         {apiGroups: [""], resources: ["configmaps"], verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]},
         {apiGroups: ["batch"], resources: ["cronjobs"], verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]}]]] and
     ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") |
         select(.roleRef.name == $n or any(.subjects[]?; .name == $n))] |
       map([.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, [.subjects[] | "\(.kind)/\(.namespace)/\(.name)"]])) ==
-      [["RoleBinding", "fleetdm", "Role", $n, ["ServiceAccount/fleetdm/\($n)"]]]' <<<"$fleet" >/dev/null; then
+      [["RoleBinding", "fleet-config", "Role", $n, ["ServiceAccount/fleet-config/\($n)"]]]' <<<"$fleet" >/dev/null; then
   printf 'PREMISE BROKEN: the Fleet release identity reaches beyond ConfigMaps and CronJobs in its own namespace; the KSV-0048 and KSV-0049 dispositions assume exactly that role and one binding\n' >&2
   status=1
 fi

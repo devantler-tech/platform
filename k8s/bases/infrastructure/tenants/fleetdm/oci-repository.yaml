@@ -7,7 +7,7 @@ apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
   name: fleet-config
-  namespace: fleetdm
+  namespace: fleet-config
   labels:
     platform.devantler.tech/tenant-source: "true"
 spec:

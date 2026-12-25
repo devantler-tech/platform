@@ -25,7 +25,9 @@ assembly until the enrollment rollout. Fleet runs in the free tier.
 [devantler-tech/fleetdm](https://github.com/devantler-tech/fleetdm) holds every
 setting, policy, report, label and script. Its signed releases reach the cluster
 by themselves ([registration](../tenants/fleetdm)). Each one contains the CronJob
-`fleet-config`, which runs Fleet's own tool every six hours.
+`fleet-config`, which runs Fleet's own tool every six hours. It runs in the
+namespace `fleet-config`, where it can reach the server's web port, but not the
+server's Secrets or database.
 
 The job only reports while `APPLY` in that repository is `"false"`. When it is
 `"true"`, the job deletes from Fleet what the repository does not declare. Do not
@@ -46,9 +48,24 @@ fleetctl user create --name 'Configuration job' --api-only --global-role admin
 ```
 
 Store the printed key in OpenBao, in the secret `apps/fleetdm/config` under the
-property `api-token`. The job uses it within the hour. To replace the key, create
-a second user, store its key, wait for a successful run, then delete the first
-user in the dashboard.
+property `api-token`. The cluster reads it within the hour. Then start a run and
+read its result:
+
+```sh
+kubectl --context oidc@prod -n fleet-config create job fleet-config-manual --from=cronjob/fleet-config
+kubectl --context oidc@prod -n fleet-config logs -f job/fleet-config-manual
+kubectl --context oidc@prod -n fleet-config delete job fleet-config-manual
+```
+
+To replace the key, create a second user and store its key. Wait until the
+ExternalSecret's last refresh is later than that, start a run as above, and
+delete the first user in the dashboard only when the run succeeds:
+
+```sh
+kubectl --context oidc@prod -n fleet-config get externalsecret fleet-config-credentials -o jsonpath='{.status.refreshTime}'
+```
+
+After a rebuild without the old key, only this job waits for a new one.
 
 ### Stop the job before a repair by hand
 
@@ -56,14 +73,29 @@ Flux restores the schedule, so suspend Flux first, then the schedule. A running
 job keeps its settings, so delete it too:
 
 ```sh
-kubectl --context oidc@prod -n fleetdm patch kustomization fleet-config --type merge -p '{"spec":{"suspend":true}}'
-kubectl --context oidc@prod -n fleetdm patch cronjob fleet-config --type merge -p '{"spec":{"suspend":true}}'
-kubectl --context oidc@prod -n fleetdm get jobs
-kubectl --context oidc@prod -n fleetdm delete job <fleet-config-number>
+kubectl --context oidc@prod -n fleet-config patch kustomization fleet-config --type merge -p '{"spec":{"suspend":true}}'
+kubectl --context oidc@prod -n fleet-config patch cronjob fleet-config --type merge -p '{"spec":{"suspend":true}}'
+kubectl --context oidc@prod -n fleet-config get jobs
+kubectl --context oidc@prod -n fleet-config delete job <fleet-config-number>
 ```
 
-After the repair, declare the same change in the repository. Then run the two
-patch commands again with `"suspend":false`.
+After the repair, declare the same change in the repository and release it. The
+job would undo the repair with the older release, so first check that the cluster
+has the new one. This must print its version:
+
+```sh
+kubectl --context oidc@prod -n fleet-config get ocirepository fleet-config -o jsonpath='{.status.artifact.revision}'
+```
+
+Then run the first patch command with `"suspend":false`. That also restores the
+schedule. This must print the same version:
+
+```sh
+kubectl --context oidc@prod -n fleet-config get kustomization fleet-config -o jsonpath='{.status.lastAppliedRevision}'
+```
+
+If the CronJob is still suspended, run the second patch command with
+`"suspend":false` too.
 
 ## Data and credentials
 

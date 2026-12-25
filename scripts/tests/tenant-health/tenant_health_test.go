@@ -112,15 +112,17 @@ func TestInfrastructureTenantCredentialsMustReconcile(t *testing.T) {
 	})
 }
 
-// Only the model proxy's Anthropic IDs may wait without failing a stage. After a
-// rebuild the provider signs in only after a manual step in the Claude Console,
-// and the stage that reads the IDs runs before the one that writes them.
-func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
+// Only two sources may be missing without failing a stage, because after a rebuild
+// each waits for a manual step. The model proxy's Anthropic IDs need one in the
+// Claude Console, and the stage that reads them runs before the one that writes
+// them. The key of Fleet's configuration job is created in Fleet.
+func TestOnlySourcesThatNeedAManualStepMayWait(t *testing.T) {
 	for _, check := range []struct{ stage, kind, exempt string }{
 		{"infrastructure", "ExternalSecret", "kagent-credentials/anthropic-federation"},
 		{"infrastructure-tenants", "PushSecret", "anthropic/model-proxy-anthropic-federation"},
+		{"infrastructure-tenants", "ExternalSecret", "fleet-config/fleet-config-credentials"},
 	} {
-		t.Run(check.stage, func(t *testing.T) {
+		t.Run(check.stage+"/"+check.kind, func(t *testing.T) {
 			spec := tenantStage(t, check.stage)
 			found := false
 			for _, object := range tenantStageResources(t, spec) {

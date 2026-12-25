@@ -100,7 +100,7 @@ spec:
       namespace: data-product-controller
     - kind: Kustomization
       name: "*"
-      namespace: fleetdm
+      namespace: fleet-config
     - kind: Kustomization
       name: "*"
       namespace: github-config
@@ -256,7 +256,7 @@ spec:
       namespace: data-product-controller
     - kind: OCIRepository
       name: "*"
-      namespace: fleetdm
+      namespace: fleet-config
     - kind: OCIRepository
       name: "*"
       namespace: flux-system

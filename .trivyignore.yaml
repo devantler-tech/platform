@@ -319,11 +319,13 @@ misconfigurations:
     paths:
       - k8s/bases/infrastructure/tenants/fleetdm/role.yaml
     statement: &fleet_config >-
-      A namespaced Role in the fleetdm namespace, bound only to the fleet-config ServiceAccount.
+      A namespaced Role in the fleet-config namespace, bound only to the fleet-config ServiceAccount.
       Flux uses that account to apply the signed releases of devantler-tech/fleetdm, which contain
       one CronJob and one ConfigMap. RBAC cannot limit a create by name. A CronJob can mount that
-      namespace's Secrets, so whoever can sign such a release can read them. No Pod runs as this
-      account, and it holds no wildcard and no exec.
+      namespace's only Secret, the job's Fleet key, so whoever can sign such a release can use it.
+      The server's own Secrets and database are in another namespace, and the network lets the job
+      reach only the server's web port. No Pod runs as this account, and it holds no wildcard and
+      no exec.
   - id: KSV-0049
     paths:
       - k8s/bases/infrastructure/tenants/fleetdm/role.yaml
