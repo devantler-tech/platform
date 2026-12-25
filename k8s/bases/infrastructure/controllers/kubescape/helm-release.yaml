@@ -8,10 +8,10 @@ metadata:
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   interval: 10m
-  # The node-agent DaemonSet is replaced one pod at a time, and each pod takes
+  # The node-agent DaemonSet is replaced two pods at a time, and each pod takes
   # about 2.5 minutes to become Ready (the two-minute probe grace below plus
-  # startup and drain). Six workers, the most the cluster's node ceiling allows,
-  # take just over 15 minutes, so 15m timed the upgrade out.
+  # startup and drain). Nine nodes, the most the cluster's node ceiling allows,
+  # take about 12.5 minutes. One at a time would take 22.5 and time out.
   # Stay below the 25m that prod's infrastructure-controllers Kustomization waits.
   timeout: 22m
   chart:
@@ -169,6 +169,11 @@ spec:
     hostScanner:
       enabled: true
     nodeAgent:
+      # Also watch the pods on the control planes (#7922).
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       image:
         # Exact signed compatibility build from the v0.3.219 source supported by
         # chart 1.40.4. It retains the upstream crash fixes and classifies races
@@ -411,6 +416,13 @@ spec:
               kind: DaemonSet
               name: ^node-agent$
             patch: |
+              # Two at a time, so nine nodes finish within the timeout above.
+              - op: add
+                path: /spec/updateStrategy
+                value:
+                  type: RollingUpdate
+                  rollingUpdate:
+                    maxUnavailable: 2
               - op: add
                 path: /spec/template/spec/containers/0/startupProbe/initialDelaySeconds
                 value: 120
