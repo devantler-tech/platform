@@ -1,8 +1,9 @@
 # Booking calendars at Google and Apple
 
-The portal checks a Google and an iCloud calendar for busy times before it offers an appointment.
-Everything in the cluster is declared in Git. What the two calendars need at Google and Apple is set
-up by hand, and stays a recorded exception to
+Before the portal offers an appointment, it is to check a Google and an iCloud calendar for busy
+times. Booking is still closed, and the running portal reads neither calendar yet:
+[opening it](https://github.com/devantler-tech/platform/issues/7109) is separate work. What the two
+calendars need at Google and Apple is set up by hand, and stays a recorded exception to
 [managing everything from Git](https://github.com/devantler-tech/monorepo/issues/5328).
 
 | By hand                                                                                      | Why it is not declared                                                                                         |
@@ -33,5 +34,5 @@ up by hand, and stays a recorded exception to
    gh workflow run verify-portal-google-calendar.yaml -R devantler-tech/platform -f confirm=verify-portal-icloud-calendar
    ```
 
-The same check shows when access was lost, for example because a key was deleted or the sharing was
-removed.
+The check proves that a stored credential can read its calendar, for example after a key was replaced
+or the sharing was changed. It runs in a temporary job, so it says nothing about the running portal.
