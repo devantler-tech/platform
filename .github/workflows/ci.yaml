@@ -2017,6 +2017,11 @@ jobs:
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
 
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The next test starts the deployed Actual Budget server. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900).
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+
       - name: 🚦 Validate Actual Budget user namespaces
         # Exercise the permanent setting and its rollback on both the PR and the
         # speculative merge-group revision before deploy-prod can publish it.

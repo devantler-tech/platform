@@ -71,7 +71,7 @@ spec:
               # HelmRelease). The server reads the ESO-synced client credential
               # from the read-only mount below.
               # On the next pod start OpenID becomes the active login method
-              # (sessions reset; ENFORCE=true removes the password option).
+              # (open sessions stay; ENFORCE=true removes the password option).
               - op: add
                 path: /spec/template/spec/containers/0/env/-
                 value:

@@ -23,7 +23,10 @@ defaults.
 
 The server accepts OpenID sign-in only (`login.allowedLoginMethods` in
 [`helm-release.yaml`](helm-release.yaml)). It refuses password and header
-sign-in, even when a password from before OpenID is still stored.
+sign-in, even when a password from before OpenID is still stored. Two things it
+does not cover: a session that was opened with a password stays valid until it is
+signed out, and a database that never had OpenID still accepts its password while
+Dex can't be reached at start.
 [`test-actual-budget-user-namespaces.sh`](../../../../scripts/tests/test-actual-budget-user-namespaces.sh)
 checks this against the deployed server version.
 
@@ -40,12 +43,15 @@ a while:
    [`helm-release.yaml`](helm-release.yaml): set `login.allowedLoginMethods` to
    `["openid", "password"]`, and set the `ACTUAL_OPENID_ENFORCE` variable in the
    post-renderer to `"false"`. With enforcement on, the sign-in page does not
-   offer the password. The test above fails by design. Change its expected
-   values in the same pull request.
+   offer the password. The test above fails by design. In the same pull
+   request, change the two values it compares right after `allowed_methods` is
+   set, to `openid,password` and `false`.
 2. After it deploys, sign in with the server password. This works only if one was
    set before OpenID. If the page does not offer a password, none is stored, and
    OpenID itself must be repaired.
-3. Repair OpenID, then revert the pull request.
+3. Repair OpenID. Sign out on every device where you used the password, because
+   those sessions never expire and the server keeps accepting them. Then revert
+   the pull request.
 
 ## Bank sync (Enable Banking)
 
