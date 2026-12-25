@@ -349,7 +349,7 @@ printf 'PASS: every step a hosted database needs is missed when it is left out\n
 
 # A name that the manifests use as a word could never be offboarded.
 words="$work/words"
-mkdir -p "$words/k8s/bases/infrastructure" "$words/k8s/bases/apps/tenants/harbour"
+mkdir -p "$words/k8s/bases/infrastructure" "$words/k8s/bases/apps/tenants/harbour" "$words/k8s/providers/hetzner/apps/openbao"
 printf 'metadata: {name: harbour}\n' >"$words/k8s/bases/apps/tenants/harbour/tenant.yaml"
 printf 'labels: {role: berth, zone: harbour-side}\n' >"$words/k8s/bases/infrastructure/other.yaml"
 bash "$root/scripts/new-hosted-backup.sh" harbour "$words" >/dev/null ||

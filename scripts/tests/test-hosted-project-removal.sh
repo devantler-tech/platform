@@ -72,6 +72,7 @@ real=0
 for directory in "$root"/k8s/bases/apps/tenants/*/; do
   name="$(basename "$directory")"
   [[ -f "$directory/namespace.yaml" || -f "$directory/tenant.yaml" ]] || continue
+  # shellcheck disable=SC2016 # $patch is a key that Kustomize reads, not a variable.
   kubectl kustomize "$repo/k8s/providers/hetzner/apps" |
     PROJECT="$name" yq -N 'select((.kind == "Namespace" and .metadata.name == strenv(PROJECT)) or (.kind == "Tenant" and .spec.name == strenv(PROJECT))) | {"apiVersion": .apiVersion, "kind": .kind, "metadata": {"name": .metadata.name, "namespace": .metadata.namespace}, "$patch": "delete"}' >"$work/patch"
   [[ -s "$work/patch" ]] || fail "$name is not in the rendered apps"
