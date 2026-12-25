@@ -132,7 +132,7 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|khoist 93a0a15ce4a7efb6
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 11c0709a6f46210e1272de3b8a334ab061e9ca9e94de47c6aa2f2a3c4e4238d5
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment f1026106649da634546c5730d78afa7415142a7711547b1c43b7a33e281bab70
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 285b96979fa7069fb566aa5a32218686345baaf195925928c556858ef1f16b37
 

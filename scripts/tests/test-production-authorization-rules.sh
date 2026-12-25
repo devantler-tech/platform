@@ -515,7 +515,7 @@ for kind in deployment statefulset daemonset; do
   auto_vpa_policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-${kind}.yaml"
   assert_accepted "auto-vpa-${kind}-committed" "$(cat "${auto_vpa_policy}")"
   [[ "${kind}" == daemonset ]] && continue
-  for cap in 6Gi 2.5G 2049Mi 6144Mi 6442450944; do
+  for cap in 6Gi +6Gi 2.5G 2049Mi 6144Mi 1Pi 3e9 6442450944; do
     assert_rejected "auto-vpa-${kind}-cap-${cap}" "$(sed "s/\"2Gi\"/\"${cap}\"/" "${auto_vpa_policy}")" \
       'keep-autoscaler-memory-cap'
   done
