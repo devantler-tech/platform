@@ -60,6 +60,18 @@ spec:
     # routing); until then 1 is the only working value. Chart values:
     # https://github.com/cloudnative-pg/plugin-barman-cloud/blob/main/charts/plugin-barman-cloud/values.yaml
     replicaCount: ${plugin_barman_cloud_replicas:=1}
+    # CNPG asks this plugin before every step, a failover included. If the server
+    # that runs it dies together with a primary, no database fails over until the
+    # plugin runs elsewhere, so don't wait the default five minutes for that.
+    tolerations:
+      - key: node.kubernetes.io/not-ready
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 30
+      - key: node.kubernetes.io/unreachable
+        operator: Exists
+        effect: NoExecute
+        tolerationSeconds: 30
     # Spread the replicas across nodes so a single node loss can't take both.
     # ScheduleAnyway (soft): never block scheduling the standby if the cluster is
     # momentarily short a distinct node — availability over strict placement.
