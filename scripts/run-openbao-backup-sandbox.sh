@@ -23,7 +23,7 @@ case "$mode" in fixture | fixture-email | fixture-email-storage | fixture-email-
 [[ $proof_dir == /* && -d $proof_dir && ! -L $proof_dir && $binary == /* && -f $binary && ! -L $binary && -x $binary ]] || fail
 [[ $(cd "$proof_dir" && pwd -P) == "$proof_dir" && $(stat -c %a "$proof_dir") == 700 && $(stat -c %u "$proof_dir") == "$(id -u)" ]] || fail
 image=$("$binary" image) || fail
-[[ $image =~ ^quay\.io/openbao/openbao:2\.7\.3@sha256:[a-f0-9]{64}$ ]] || fail
+[[ $image =~ ^quay\.io/openbao/openbao:2\.7\.4@sha256:[a-f0-9]{64}$ ]] || fail
 nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 [[ $nonce =~ ^[a-f0-9]{32}$ ]] || fail
 name="openbao-recovery-$nonce"
