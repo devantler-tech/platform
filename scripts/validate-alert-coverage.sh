@@ -120,16 +120,27 @@ for kind in HelmRelease Kustomization OCIRepository GitRepository; do
   # generates the Tenant's OCIRepository at reconcile time. The graph uses
   # spec.name for the namespace, unless the instance name is spec.name + "-dev".
   # Count that namespace too, and refuse a Tenant without spec.name.
-  if [[ "${kind}" == OCIRepository ]]; then
+  # The graph also generates a Kustomization, except for a "-dev" instance and
+  # while spec.source.reconcileApplication is false (it defaults to true).
+  if [[ "${kind}" == OCIRepository || "${kind}" == Kustomization ]]; then
     unnamed_tenants="$(yq ea -r '
       select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
       | select((.spec.name // "") == "")
       | (.metadata.name // "<unnamed>")
     ' "${rendered}" | awk 'NF && $0 != "---"')"
     if [[ -n "${unnamed_tenants}" ]]; then
-      echo "::error::Rendered kro Tenants have no spec.name, so the namespace of their OCIRepository is unknown: $(echo "${unnamed_tenants}" | tr '\n' ' ')"
+      echo "::error::Rendered kro Tenants have no spec.name, so the namespace of their ${kind} is unknown: $(echo "${unnamed_tenants}" | tr '\n' ' ')"
       exit 1
     fi
+  fi
+  if [[ "${kind}" == Kustomization ]]; then
+    yq ea -r '
+      select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
+      | select(.metadata.name != (.spec.name + "-dev"))
+      | select(.spec.source.reconcileApplication != false)
+      | .spec.name
+    ' "${rendered}" >>"${declared_raw}"
+  elif [[ "${kind}" == OCIRepository ]]; then
     yq ea -r '
       select(.kind == "Tenant" and (.apiVersion | test("^kro\\.run/")))
       | (

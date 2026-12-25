@@ -153,8 +153,44 @@ func TestKroTenantDeclaresItsOCIRepositoryNamespace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newValidatorFixture(t)
+			appendFixture(t, fixture.alertPath(), "    - kind: Kustomization\n      name: \"*\"\n      namespace: tenant-c\n")
 			fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\n"+tt.tenant)
 			fixture.requireFailure(t, tt.want)
+		})
+	}
+}
+
+// The same graph generates the Tenant's Kustomization, whose health check is what
+// reports an app that does not come up. A preview, and a Tenant that does not
+// reconcile its application, have none.
+func TestKroTenantDeclaresItsKustomizationNamespace(t *testing.T) {
+	const missing = "- kind: Kustomization\n      name: \"*\"\n      namespace: "
+	tests := []struct {
+		name         string
+		resourceName string
+		source       string
+		generated    bool
+	}{
+		{name: "default", resourceName: "tenant-c", generated: true},
+		{name: "enabled", resourceName: "tenant-c", source: "  source:\n    reconcileApplication: true\n", generated: true},
+		{name: "different instance name", resourceName: "tenant-c-alias", generated: true},
+		{name: "disabled", resourceName: "tenant-c", source: "  source:\n    reconcileApplication: false\n"},
+		{name: "preview", resourceName: "tenant-c-dev"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\nspec:\n  name: tenant-c\n"+tt.source)
+			for _, namespace := range []string{"tenant-c", "tenant-c-dev"} {
+				appendFixture(t, fixture.alertPath(), "    - kind: OCIRepository\n      name: \"*\"\n      namespace: "+namespace+"\n")
+			}
+			if tt.generated {
+				fixture.requireFailure(t, missing+"tenant-c\n")
+				appendFixture(t, fixture.alertPath(), "    - kind: Kustomization\n      name: \"*\"\n      namespace: tenant-c\n")
+			}
+			if result := fixture.runValidator(t, nil); result.exitCode != 0 {
+				t.Fatalf("validator exit code = %d, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
+			}
 		})
 	}
 }
