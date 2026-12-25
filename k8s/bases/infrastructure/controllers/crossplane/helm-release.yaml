@@ -40,6 +40,19 @@ spec:
           matchLabels:
             app: crossplane
             release: crossplane
+    # Run on the control planes, which have the memory the workers lack (#7922).
+    # The spread above keeps the two replicas on different ones.
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: Exists
     # Only these emptyDir caches may move during ordinary autoscaler eviction.
     # PDB, ownership and scheduling checks still apply (#5582).
     customAnnotations:

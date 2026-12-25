@@ -3,10 +3,11 @@
 # policies/best-practices/auto-vpa-generating-policy.yaml at
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
-# The one sizing change is the 640Mi memory ceiling for the two AWS providers in
-# crossplane-system (#7922). They settle at about 520Mi, but the recommendation
-# keeps a start-up peak of about 930Mi, which no worker has free when a pod is
-# recreated. The limit stays four times the request, so the peak still fits.
+# The one sizing change is a memory ceiling for the pods in crossplane-system that
+# run beside the API server on the control planes (#7922): 640Mi for the three AWS
+# providers and 1280Mi for Crossplane itself. The limit follows the request, so
+# without a ceiling it could grow past what a control plane has free. With it the
+# limits stop at 1536Mi and 2560Mi, above the 7-day peaks of 1227Mi and 1342Mi.
 # The ceiling applies when a pod is created. The updater never lists a pod that has
 # no node, so one that is already unschedulable keeps its request until its
 # Deployment rolls out a new pod.
@@ -92,8 +93,11 @@ spec:
                       "maxAllowed": dyn({
                         "cpu": "3",
                         "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          string(object.metadata.name) == "crossplane" ? "1280Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
                       })
                     }
                   ]
