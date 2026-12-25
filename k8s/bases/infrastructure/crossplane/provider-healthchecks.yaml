@@ -12,6 +12,6 @@ kind: Provider
 metadata:
   name: devantler-tech-provider-healthchecks
 spec:
-  package: ghcr.io/devantler-tech/provider-healthchecks:v1.1.6
+  package: ghcr.io/devantler-tech/provider-healthchecks:v1.1.8
   runtimeConfigRef:
     name: provider-healthchecks
