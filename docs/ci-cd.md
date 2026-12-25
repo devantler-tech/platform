@@ -108,7 +108,7 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
-    up to date. That touches no server. In the settings diff it judges each changed line by itself, so a new URL
+    up to date. That restarts or replaces no server. In the settings diff it judges each changed line by itself, so a new URL
     under `cni:` or another key slot under `encryption:` passes. It compares the servers' Talos version, not the
     extensions in their image.
 

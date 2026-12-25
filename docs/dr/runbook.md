@@ -182,8 +182,11 @@ before upgrading.
 > ask the maintainer: the way back is a reviewed pull request that changes the rule in
 > `scripts/guard-ksail-plan.sh` for exactly that step.
 >
-> **If a Kubernetes upgrade is interrupted**, re-run the production `cluster update`
-> command above, with the upgrade still named. The pinned KSail release resumes
+> **If a Kubernetes upgrade is interrupted**, look at whether its pull request merged.
+> If it did not, queue it again, corrected if needed: `main` still has the old version,
+> so the command above and every other deploy stop until it merges. If it did, re-run
+> the command above from an up-to-date `main`, with the upgrade still named.
+> The pinned KSail release resumes
 > upgrades of lagging static nodes; a mixed version alone does not indicate that the
 > rollout completed.
 > Check both static-node convergence and autoscaler replacement before declaring
@@ -775,7 +778,8 @@ Common causes:
   `setting cluster.autoscaler.node.pools[<pool>].max` and `setting cluster.autoscaler.node.chartValues` in
   `scripts/planned-server-changes.txt` in the same pull request (the file shows the format; each line starts
   with its last day), and merge it. The deployment makes the change. Do not run `cluster update` from unmerged
-  changes: the next deployment would try to lower the limit again, and stop
+  changes: the next deployment would try to lower the limit again, and stop. First check that the pool's
+  servers are protected: [Adding more pools](../node-autoscaling.md#adding-more-pools)
 - `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete

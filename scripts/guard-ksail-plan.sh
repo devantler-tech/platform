@@ -34,7 +34,7 @@
 # in the real update that its plan does not show.
 #
 # KSail also brings its firewall rules, its token secret and the autoscaler's settings
-# up to date without saying so. That touches no server.
+# up to date without saying so. That restarts or replaces no server.
 #
 # KSAIL_PLANNED_RESIZE=<server type> is for the workflow that resizes the control
 # planes: that one replacement passes, and nothing else does.
@@ -73,7 +73,10 @@ for pin in talos.version kubernetesVersion; do
   version="$(yq -r ".spec.cluster.${pin}" ksail.prod.yaml 2>/dev/null || true)"
   [[ "${version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     stop "ksail.prod.yaml pins no version in spec.cluster.${pin}, so KSail could upgrade to the newest one."
-  [[ "${pin}" != talos.version ]] || talos="v${version#v}"
+  case "${pin}" in
+    talos.version) talos="v${version#v}" ;;
+    *) kubernetes="${version#v}" ;;
+  esac
 done
 
 echo "Reading KSail's plan before the cluster update."
@@ -242,7 +245,10 @@ if [[ -n "${refused}" ]]; then
   elif [[ $'\n'"${refused}" =~ $'\n'(cluster\.)?workers: ]]; then
     echo "More than one worker is missing, or the count was changed. Ask a maintainer." >&2
   fi
-  if [[ "${refused}" =~ cluster\.talos\.|distribution|skipping\ downgrade ]]; then echo "${talos_waits}" >&2; fi
+  if [[ "${refused}" =~ cluster\.talos\.|distribution|"pinned version ${talos}; skipping downgrade" ]]; then echo "${talos_waits}" >&2; fi
+  if [[ "${refused}" =~ pinned\ version\ v?"${kubernetes}"\;\ skipping\ downgrade ]]; then
+    echo "The servers run a newer Kubernetes than main pins. See docs/dr/runbook.md, scenario 2, 'If a Kubernetes upgrade is interrupted'." >&2
+  fi
   if [[ $'\n'"${refused}" == *$'\n'cluster.autoscaler.node.* && "${missing_lines}" != *cluster.autoscaler.node.* ]]; then
     echo "${pools_wait}" >&2
   fi

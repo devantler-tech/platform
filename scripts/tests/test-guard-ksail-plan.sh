@@ -98,6 +98,10 @@ lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","old
 goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
 stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+grep -Fq 'ksail#9151' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
+stops 'a skipped Kubernetes downgrade' "${none}" "${config}ℹ cluster is at v1.37.0 which is newer than pinned version v1.36.4; skipping downgrade\n"
+grep -Fq 'If a Kubernetes upgrade is interrupted' "${tmp_dir}/output" || fail 'a newer Kubernetes version was not explained'
+if grep -Fq 'ksail#9151' "${tmp_dir}/output"; then fail 'a newer Kubernetes version was explained as Talos'; fi
 retry='  Machine config fetch attempt 1/3 failed on 192.0.2.1 (retrying in 5s): failed to fetch: rpc error: code = Unavailable'
 goes 'a read that worked on a second attempt' "${none}" "${config}${retry}\n"
 goes 'a retried image check of a named server' "${none}" "${config}${retry/Machine config fetch attempt 1\/3 failed on 192.0.2.1/schematic check attempt 1/3 failed on worker-1}\n"

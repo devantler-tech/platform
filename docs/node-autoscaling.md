@@ -192,6 +192,15 @@ starts with its last day, at most 14 days ahead:
 2027-01-31  setting  cluster.autoscaler.node.chartValues
 ```
 
+**Before you raise `max` above `min`,** check that the pool's servers are protected. The autoscaler may
+remove any idle server above `min`, also an old one, unless its node has the annotation
+`cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"`. If a server that must stay lacks it, ask
+the maintainer first.
+
+```bash
+kubectl get nodes -l ksail.io/autoscaled -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.annotations.cluster-autoscaler\.kubernetes\.io/scale-down-disabled'
+```
+
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
 named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.
 They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
