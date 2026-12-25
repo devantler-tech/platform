@@ -1,0 +1,12 @@
+# Claims whose files the restore copies back before their application starts, in
+# this order. An application in a later Flux stage only appears once the earlier
+# ones run, so list the claims of the infrastructure stage first.
+#
+# The mail store is not here: scripts/dr-restore-stalwart.sh restores it. Claims
+# that are left out are in restored-volumes-left-out.yaml, each with its reason.
+- agentic-engineer/agent-improver-lane-store
+- agentic-engineer/agentic-engineer-lane-store
+- agentic-engineer/portfolio-memory
+- ate-system/rustfs-data-v2
+- fleetdm/data-fleetdm-mysql-0
+- actual-budget/actual-budget-data-v2

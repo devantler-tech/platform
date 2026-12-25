@@ -30,6 +30,7 @@ var deployEntrypoints = []string{
 	"scripts/dr-rebuild-flux.sh",
 	"scripts/dr-restore-stalwart.sh",
 	"scripts/dr-restore-umami.sh",
+	"scripts/dr-restore-volumes.sh",
 	"scripts/guard-cilium-homogeneous-device-rollout.sh",
 	"scripts/guard-longhorn-ui-baseline-context.sh",
 	"scripts/lock-openbao-unseal-key.sh",

@@ -23,3 +23,9 @@
     - testkube/testkube-db-*
     - testkube/testkube-minio-pv-claim-testkube
   reason: Results of finished tests. The next tests write new ones.
+- claims:
+    - openbao/vault-snapshots-recovery-v2
+  reason: Working space for the vault's snapshots. The vault comes back from the uploaded one.
+- claims:
+    - observability/mail-alert-journal
+  reason: Remembers which alerts were sent. A new one starts empty.

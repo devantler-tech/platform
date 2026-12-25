@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Copies the files of a backup into claims before their applications start.
+#
+# A claim that is created while hold_claims is in force stays without a volume,
+# so its application waits. copy_volume then lets Velero fill a new volume from
+# the backup and hand it to that claim, and the application starts on it.
+#
+# The caller defines rv_kube (kubectl for the right cluster) and rv_fail.
+
+rv_label=velero.io/dynamic-pv-restore
+
+# rv_policy <run> <JSON list of namespace/claim>: prints the two objects that
+# hold the claims. Kept apart, so that a test can read them without a cluster.
+rv_policy() {
+  jq -n --arg run "$1" --arg label "$rv_label" --argjson claims "$2" '
+    ("restore-files-" + $run) as $name |
+    {apiVersion: "v1", kind: "List", items: [
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicy",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {failurePolicy: "Fail", reinvocationPolicy: "Never",
+          matchConstraints: {resourceRules: [{operations: ["CREATE"], apiGroups: [""], apiVersions: ["v1"],
+            resources: ["persistentvolumeclaims"], scope: "Namespaced"}]},
+          matchConditions: [{name: "restored-claim",
+            expression: "(request.namespace + \"/\" + object.metadata.name) in \($claims | tojson)"}],
+          mutations: [{patchType: "JSONPatch", jsonPatch: {expression:
+            "[JSONPatch{op: \"add\", path: \"/spec/selector\", value: Object.spec.selector{matchLabels: {\($label | tojson): \($name | tojson)}}}]"}}]}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicyBinding",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}}]}'
+}
+
+# hold_claims <run> <JSON list>: returns once new claims are really held.
+hold_claims() {
+  local probe deadline=$((SECONDS + 120))
+  rv_policy "$1" "$(jq -c '. + ["default/restore-files-probe"]' <<<"$2")" | rv_kube create -f - >/dev/null
+  probe='{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"restore-files-probe","namespace":"default"},"spec":{"accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"1Mi"}}}}'
+  # The API server needs a moment before it applies a new policy.
+  until rv_kube create --dry-run=server -f - -o json <<<"$probe" |
+    jq -e --arg label "$rv_label" --arg run "restore-files-$1" '.spec.selector.matchLabels[$label] == $run' >/dev/null; do
+    ((SECONDS < deadline)) || rv_fail 'New claims are not held back.'
+    sleep 2
+  done
+}
+
+# release_claims <run>: claims created from now on get a volume as usual.
+release_claims() {
+  rv_kube delete "mutatingadmissionpolicybinding/restore-files-$1" "mutatingadmissionpolicy/restore-files-$1" \
+    --ignore-not-found --wait=true >/dev/null
+}
+
+# restart_releases <namespace> <value>: a Helm release that waited too long for
+# its files has given up. This lets Flux install it again.
+restart_releases() {
+  if rv_kube get crd/helmreleases.helm.toolkit.fluxcd.io >/dev/null 2>&1; then
+    rv_kube -n "$1" annotate helmreleases.helm.toolkit.fluxcd.io --all --overwrite --field-manager=restore-files \
+      "reconcile.fluxcd.io/requestedAt=$2" "reconcile.fluxcd.io/resetAt=$2" >/dev/null
+  fi
+}
+
+# copy_volume <run> <number> <namespace/claim> <file with the backup's PodVolumeBackups>
+copy_volume() {
+  local name="restore-files-$1-$2" namespace="${3%%/*}" claim="${3#*/}" volumes=$4
+  local held="restore-files-$1" snapshot node uid copy phase deadline
+  snapshot="$(jq -er --arg namespace "$namespace" --arg claim "$claim" '
+    [.items[] | select(.spec.pod.namespace == $namespace and .metadata.annotations["velero.io/pvc-name"] == $claim)] |
+    select(length == 1) | .[0] | select(.status.phase == "Completed" and .spec.uploaderType == "kopia") |
+    .status.snapshotID | strings | select(length > 0)' "$volumes")" ||
+    rv_fail "The backup holds no single completed volume for $3."
+
+  rv_kube wait --for=create "namespace/$namespace" --timeout=45m >/dev/null
+  restart_releases "$namespace" "$name-before"
+  rv_kube -n "$namespace" wait --for=create "pvc/$claim" --timeout=45m >/dev/null
+  # Its application is the first user of the claim. The node the scheduler picks
+  # for it is where Velero makes the new volume.
+  rv_kube -n "$namespace" wait "pvc/$claim" --timeout=30m \
+    --for='jsonpath={.metadata.annotations.volume\.kubernetes\.io/selected-node}' >/dev/null
+  uid="$(rv_kube -n "$namespace" get "pvc/$claim" -o json | jq -er --arg label "$rv_label" --arg held "$held" '
+    select(.metadata.deletionTimestamp == null and .status.phase == "Pending" and (.spec.volumeName // "") == "" and
+      .spec.selector == {matchLabels: {($label): $held}}) | .metadata.uid')" ||
+    rv_fail "$3 already has a volume, so no files are copied into it."
+  node="$(rv_kube -n "$namespace" get "pvc/$claim" -o 'jsonpath={.metadata.annotations.volume\.kubernetes\.io/selected-node}')"
+  [[ -n "$node" ]] || rv_fail "$3 has no node."
+
+  jq -n --arg name "$name" --arg namespace "$namespace" --arg claim "$claim" --arg snapshot "$snapshot" '{
+    apiVersion: "velero.io/v2alpha1", kind: "DataDownload",
+    metadata: {name: $name, namespace: "velero", labels: {"velero.io/exclude-from-backup": "true"}},
+    spec: {targetVolume: {namespace: $namespace, pvc: $claim, pv: ""}, backupStorageLocation: "default",
+      datamover: "velero", snapshotID: $snapshot, sourceNamespace: $namespace, operationTimeout: "30m0s", nodeOS: "linux"}}' |
+    rv_kube create -f - >/dev/null
+  deadline=$((SECONDS + 3600))
+  while :; do
+    copy="$(rv_kube -n velero get "datadownloads.velero.io/$name" -o json)"
+    phase="$(jq -r '.status.phase // "New"' <<<"$copy")"
+    case "$phase" in
+      Completed) break ;;
+      Failed | Canceled | Cancelled) rv_fail "Velero could not copy the files of $3." ;;
+    esac
+    ((SECONDS < deadline)) || rv_fail "Copying the files of $3 took longer than an hour."
+    sleep 5
+  done
+  jq -e '(.status.progress.totalBytes // 0) == (.status.progress.bytesDone // 0)' <<<"$copy" >/dev/null ||
+    rv_fail "Velero did not copy every byte of $3."
+  rv_kube -n "$namespace" wait "pvc/$claim" --for=jsonpath='{.status.phase}'=Bound --timeout=10m >/dev/null
+  [[ "$(rv_kube -n "$namespace" get "pvc/$claim" -o 'jsonpath={.metadata.uid}')" == "$uid" ]] ||
+    rv_fail "$3 was replaced while its files were copied."
+  restart_releases "$namespace" "$name-after"
+  printf 'Files are back: %s (%s bytes).\n' "$3" "$(jq -r '.status.progress.totalBytes // 0' <<<"$copy")"
+}

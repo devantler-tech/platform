@@ -767,6 +767,11 @@ jobs:
               - 'scripts/dr-rebuild-flux.sh'
               - 'scripts/dr-restore-stalwart.sh'
               - 'scripts/dr-restore-umami.sh'
+              - 'scripts/dr-restore-volumes.sh'
+              - 'scripts/restore-volumes.shlib'
+              - 'scripts/restored-volumes.yaml'
+              - 'scripts/tests/test-restored-volumes-list.sh'
+              - 'scripts/tests/trial-restore-volumes.sh'
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/select-stalwart-rebuild-snapshot.jq'
               - 'scripts/tests/test-dr-data-recovery.sh'
@@ -3157,6 +3162,8 @@ jobs:
           bash scripts/tests/test-dr-data-recovery.sh
           shellcheck -x scripts/verify-restored-volumes.sh scripts/tests/test-verify-restored-volumes.sh
           bash scripts/tests/test-verify-restored-volumes.sh
+          shellcheck -x scripts/dr-restore-volumes.sh scripts/restore-volumes.shlib scripts/tests/test-restored-volumes-list.sh scripts/tests/trial-restore-volumes.sh
+          bash scripts/tests/test-restored-volumes-list.sh
 
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'

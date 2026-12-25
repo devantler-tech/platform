@@ -78,6 +78,7 @@ scripts/dr-rebuild-context.shlib
 scripts/dr-rebuild-flux.sh
 scripts/dr-restore-stalwart.sh
 scripts/dr-restore-umami.sh
+scripts/dr-restore-volumes.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
@@ -91,7 +92,9 @@ scripts/register-talos-factory-schematic.sh
 scripts/rehearsal-session-handoff.shlib
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
+scripts/restore-volumes.shlib
 scripts/restored-volumes-left-out.yaml
+scripts/restored-volumes.yaml
 scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh

@@ -289,6 +289,11 @@ jobs:
         if: ${{ inputs.restore }}
         run: bash scripts/dr-restore-stalwart.sh prepare
 
+      - name: 🗂️ Hold the claims whose files are restored
+        id: reserve_volumes
+        if: ${{ inputs.restore }}
+        run: bash scripts/dr-restore-volumes.sh prepare
+
       - name: 🔓 Detach the root source from its pull secret
         # ksail.prod.yaml gives the root source no credential (#6272), so a
         # fresh cluster already pulls anonymously and this takes no write. It
@@ -759,6 +764,14 @@ jobs:
         if: ${{ inputs.restore }}
         timeout-minutes: 90
         run: bash scripts/dr-restore-umami.sh restore
+
+      - name: 💾 Restore the files of applications before they start
+        # After Umami, because the applications stage waits for its database.
+        # Before the mail server, whose stage waits for these applications.
+        id: restore_volumes
+        if: ${{ inputs.restore }}
+        timeout-minutes: 240
+        run: bash scripts/dr-restore-volumes.sh restore
 
       - name: 💾 Restore Stalwart to the encrypted serving claim
         id: restore_stalwart

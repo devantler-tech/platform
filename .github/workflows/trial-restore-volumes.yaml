@@ -1,0 +1,43 @@
+---
+name: Trial of Restoring Files
+
+# Restores made-up files into new throwaway clusters inside the runner, before
+# their applications start (scripts/tests/trial-restore-volumes.sh). It has no
+# secret and never reaches production.
+"on":
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/trial-restore-volumes.yaml
+      - scripts/restore-volumes.shlib
+      - scripts/unrestored-volumes.jq
+      - scripts/tests/trial-restore-volumes.sh
+      - k8s/bases/infrastructure/controllers/velero/helm-release.yaml
+
+permissions: {}
+
+concurrency:
+  group: trial-restore-volumes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: Restore files twice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the files twice
+        run: ./scripts/tests/trial-restore-volumes.sh
