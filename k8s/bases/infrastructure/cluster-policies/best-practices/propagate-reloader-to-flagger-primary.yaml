@@ -15,69 +15,56 @@
 # scaled-to-0 SOURCE -- a no-op -- while the live PRIMARY keeps its stale startup
 # credentials and crash-loops (umami: Prisma P1000) until a manual restart.
 #
-# This mutate-existing rule copies umami's source Deployment
-# secret.reloader.stakater.com/reload annotation onto umami-umami-primary, so
-# Reloader restarts the primary on rotation. It also sets the serving primary's
-# no-surge strategy: Flagger copies that field only when the primary is first
-# created, so updating the source alone leaves an existing primary at 25% surge.
-# mutateExistingOnPolicyUpdate applies both to a primary that already exists.
-# Mirrors the existing mutate-existing pattern in disable-default-sa-automount.yaml.
+# This policy sets that annotation on umami-umami-primary itself, whenever the
+# primary is created or updated, so Reloader restarts it on rotation. It also sets
+# the serving primary's no-surge strategy: Flagger copies that field only when the
+# primary is first created, so updating the source alone leaves an existing
+# primary at 25% surge.
 #
-# The background controller needs update access on the target Deployment to run
-# this mutate-existing patch (Kyverno verifies the grant at policy admission).
-# That grant is a namespaced Role and direct RoleBinding shipped one layer
-# earlier with the Kyverno controller (controllers/kyverno/role*.yaml) so it is
-# live before this policy is admitted. The same layer creates the Umami namespace;
-# the apps layer deliberately does not co-own it. Keep the policy and RBAC target
-# static unless another Flagger workload needs this workaround: RBAC cannot
-# limit Deployment patch/update to metadata-only changes.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# The annotation's value is the one umami's HelmRelease puts on the source
+# (k8s/bases/infrastructure/umami/helm-release.yaml).
+# scripts/tests/test-umami-rendered-placement.sh fails when the two differ.
+#
+# The policy acts only on the request that writes the primary. Kyverno's
+# background controller therefore needs no write access to any Deployment. Keep
+# the target static unless another Flagger workload needs this workaround.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: propagate-reloader-to-flagger-primary
   annotations:
-    policies.kyverno.io/title: Propagate Reloader Annotation to Flagger Primary
+    policies.kyverno.io/title: Reloader Annotation on the Flagger Primary
     policies.kyverno.io/category: Best Practices, Progressive Delivery
     policies.kyverno.io/severity: medium
     policies.kyverno.io/subject: Deployment
-    policies.kyverno.io/minversion: 1.6.0
     policies.kyverno.io/description: >-
-      Copies umami's Flagger canary source Deployment
-      secret.reloader.stakater.com/reload annotation onto umami-umami-primary so
-      Stakater Reloader restarts the live primary when the referenced Secret
-      rotates. Also retrofits the no-surge strategy on the existing primary,
-      which Flagger does not resynchronize from the source.
+      Sets the secret.reloader.stakater.com/reload annotation of umami's Flagger
+      canary source on umami-umami-primary, so Stakater Reloader restarts the
+      live primary when the referenced Secret rotates. Also keeps the no-surge
+      strategy on the primary, which Flagger does not resynchronize from the
+      source.
 spec:
-  rules:
-    - name: copy-secret-reload-to-primary
-      match:
-        any:
-          - resources:
-              kinds:
-                - Deployment
-              names:
-                - umami-umami
-              namespaces:
-                - umami
-      preconditions:
-        all:
-          - key: "{{ request.object.metadata.annotations.\"secret.reloader.stakater.com/reload\" || '' }}"
-            operator: NotEquals
-            value: ""
-      mutate:
-        mutateExistingOnPolicyUpdate: true
-        targets:
-          - apiVersion: apps/v1
-            kind: Deployment
-            name: umami-umami-primary
-            namespace: umami
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              secret.reloader.stakater.com/reload: "{{ request.object.metadata.annotations.\"secret.reloader.stakater.com/reload\" }}"
-          spec:
-            strategy:
-              type: RollingUpdate
-              rollingUpdate:
-                maxSurge: 0
-                maxUnavailable: 1
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the Deployment this policy has to change.
+  matchConditions:
+    - name: umami-primary
+      expression: object.metadata.?namespace.orValue('') == 'umami' && object.metadata.?name.orValue('') == 'umami-umami-primary'
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          (has(object.metadata.annotations) ? [] : [JSONPatch{op: "add", path: "/metadata/annotations", value: {}}]) +
+          [JSONPatch{op: "add", path: "/metadata/annotations/secret.reloader.stakater.com~1reload", value: "umami-db-active"},
+          JSONPatch{op: "add", path: "/spec/strategy", value: {
+          "type": dyn("RollingUpdate"), "rollingUpdate": dyn({"maxSurge": 0, "maxUnavailable": 1})}}]
