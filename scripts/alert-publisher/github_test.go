@@ -29,6 +29,7 @@ type fakeGitHubHTTP struct {
 	extraRepository, wrongOwner, privateRepo, missingVisibility bool
 	copyMarker, onlyForeign, duplicateBot                       bool
 	commitThenTimeout                                           bool
+	listLags, changesNewIssue                                   bool
 	unsafeRequest                                               bool
 }
 
@@ -82,13 +83,16 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		body["state"] = "open"
 		body["user"] = botUser()
 		f.issues = append(f.issues, body)
+		if f.changesNewIssue {
+			body["body"] = "changed"
+		}
 		if f.commitThenTimeout {
 			return nil, errors.New("private-canary timeout after commit")
 		}
 		return jsonResponse(req, 201, body), nil
 	case path == "/repos/"+repositoryOwner+"/"+repositoryName+"/issues" && req.Method == "GET":
 		var result []map[string]any
-		if !f.onlyForeign {
+		if !f.onlyForeign && !f.listLags {
 			result = append(result, f.issues...)
 		}
 		if (f.copyMarker || f.onlyForeign) && len(f.issues) > 0 {
@@ -101,7 +105,7 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	case strings.HasPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"):
 		parts := strings.Split(strings.TrimPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"), "/")
 		number, err := strconv.Atoi(parts[0])
-		if err != nil || number <= 0 || number > len(f.issues) {
+		if err != nil || number <= 0 || number > len(f.issues) || f.onlyForeign {
 			return jsonResponse(req, 404, map[string]string{"message": "missing fixture issue"}), nil
 		}
 		if len(parts) == 1 && req.Method == "GET" {
@@ -290,6 +294,36 @@ func TestScopeAndVisibilityMismatchPreventAllPosts(t *testing.T) {
 		})
 	}
 }
+
+// On 24 December 2026 both runs that opened an issue failed: GitHub's list did
+// not show the new issue yet, and only the next run could confirm it (#7969).
+func TestANewIssueIsConfirmedWhileTheListLags(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true}
+	now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); err != nil {
+		t.Fatal(err)
+	}
+	s, err := readJournal(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 1 || len(s.Receipts) != 1 || s.Receipts[0].Issue != 1 || len(s.Pending) != 0 || f.unsafeRequest {
+		t.Fatal("the new issue was not confirmed in the same run")
+	}
+}
+
+// The number from our own write is only where to look: an issue whose text no
+// longer matches is never a receipt.
+func TestANewIssueThatDoesNotMatchIsNoReceipt(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true, changesNewIssue: true}
+	now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.Is(err, errQuarantined) {
+		t.Fatal(err)
+	}
+}
+
 func TestCopiedPublicMarkersHaveNoAuthority(t *testing.T) {
 	for _, onlyForeign := range []bool{false, true} {
 		t.Run(strconv.FormatBool(onlyForeign), func(t *testing.T) {
