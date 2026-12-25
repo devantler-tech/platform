@@ -327,6 +327,13 @@ spec:
         # Keep reporting what kernel-header packages match through the kernel
         # source package. From v0.3.615 kubevuln ignores those by default.
         matchUpstreamKernelHeaders: true
+        # Keep matching packages by name (CPE) in Red Hat-family images too. From
+        # v0.3.615 the default list also names those vendors, which turns it off.
+        trustedVendors:
+          - echo
+          - chainguard
+          - wolfi
+          - minimos
       resources:
         requests:
           cpu: 50m

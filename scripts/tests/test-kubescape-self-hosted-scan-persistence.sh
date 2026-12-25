@@ -16,6 +16,7 @@ fail() {
 
 command -v yq >/dev/null 2>&1 || fail 'yq v4 is required to inspect the Kubescape HelmRelease'
 command -v helm >/dev/null 2>&1 || fail 'helm is required to render the pinned Kubescape chart'
+command -v jq >/dev/null 2>&1 || fail 'jq is required to read the rendered scanner configuration'
 command -v kubectl >/dev/null 2>&1 || fail 'kubectl is required to exercise the Flux Helm post-renderer'
 
 # Compare decimal strings because Bash arithmetic can overflow on a version
@@ -419,11 +420,19 @@ readonly chart_kubevuln_tag
 [[ "${kubevuln_tag%%@*}" == "${chart_kubevuln_tag}" ]] ||
   fail "the pinned kubevuln ${kubevuln_tag%%@*} is not the chart's default ${chart_kubevuln_tag}: verify and audit that release, then move the pin"
 
-# From v0.3.615 kubevuln leaves out matches that kernel-header packages get
-# through the kernel source package, unless this setting reaches its config.
-yq ea -e 'select(.kind == "ConfigMap") | .data.clusterData | select(. != null) | from_json |
-  select(.matchUpstreamKernelHeaders == true)' "${rendered_chart}" >/dev/null 2>&1 ||
+# From v0.3.615 kubevuln by default leaves out matches that kernel-header packages
+# get through the kernel source package, and matches fewer packages by name in
+# Red Hat-family images. Both settings have to reach the mounted configuration.
+scanner_config="$(yq ea -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | select(tag == "!!str")
+' "${rendered_chart}")" || fail 'the rendered scanner configuration is missing'
+readonly scanner_config
+jq -e '.matchUpstreamKernelHeaders == true' <<<"${scanner_config}" >/dev/null ||
   fail 'the rendered scanner configuration does not keep kernel-header findings'
+jq -e '.cveMatchingMode == "adaptive" and
+  .trustedVendors == ["echo", "chainguard", "wolfi", "minimos"]' <<<"${scanner_config}" >/dev/null ||
+  fail 'the rendered scanner configuration does not keep name matching for Red Hat-family images'
 
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps
