@@ -534,7 +534,10 @@
       "description": "Review the Kyverno chart and CI policy engine together. Grouping can produce a one-sided update because their releases are independent; require the chart appVersion to match the shared CLI pin before merging. automerge:false follows the broad controller and major-update rules so they cannot bypass this comparison.",
       "matchPackageNames": ["kyverno", "kyverno/kyverno"],
       "groupName": "kyverno",
-      "automerge": false
+      "automerge": false,
+      "prBodyNotes": [
+        "A new CLI version also needs both SHA-256 pins and their asset names in `.github/scripts/setup-kyverno-cli.sh`. Copy them from the `checksums.txt` of the new release. CI stays red until they match."
+      ]
     },
     {
       "description": "Hold the Kyverno images our own builds start from below 1.20.0, for the same reason and with the same removal condition as the chart and CLI rules below (#4994). Until #7374 only the missing release dates of this registry kept 1.20 away.",
