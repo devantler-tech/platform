@@ -45,7 +45,7 @@ been unchanged for days and there are no live `GeneratorState` instances.
 | --- | --- | --- | --- |
 | **Database creds** | FleetDM MySQL and Valkey | Database engine for MySQL | Coordinated rotation is a separate change |
 | **Internal random** | oauth2-proxy cookie secret | No native engine | ESO generates and rotates the key. Active sessions may need a new sign-in. |
-| **Shared OIDC** | `dex_client_secret` | ❌ no native engine | Unify Dex + clients on OpenBao first; coordinated rotation (short consumer refresh) to avoid auth-mismatch skew |
+| **Shared OIDC** | `dex_client_secret` | ❌ no native engine | Replaced by hand with a short consumer refresh, see below; automatic rotation needs an own client per app (#2663) |
 | **Provider tokens** | cloudflare, hcloud, github, R2 | ❌ external system-of-record | Scheduled job calling provider API → write OpenBao; mostly out of scope |
 | **Roots** | SOPS Age key, OpenBao unseal/root | ❌ | Manual runbook + calendar reminder |
 
@@ -96,14 +96,18 @@ database and cache rotation separately from server initialization.
   may need to be retried.
   A fresh production cluster generates a new key after External Secrets becomes
   ready.
-- **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and
-  all clients onto OpenBao, then rotating with a short consumer `refreshInterval`
-  (or a coordinated job) so Dex and clients converge before the old secret is
-  invalid; otherwise rotation causes an auth-mismatch outage. OpenBao's own
-  sign-in method is one of those clients, and its provider cannot read the
-  secret back: it writes a new `dex_client_secret` only if it is running when
-  the synced Secret changes. A rotation must check that sign-in to OpenBao
-  through Dex still works (#7359).
+- **`dex_client_secret`** (Dex's shared `public-client`) — replaced by hand. Set a new random value in
+  `k8s/clusters/prod/bootstrap/secret.enc.yaml` with `sops set`, without printing it, and merge the change.
+  - Flux gives the new value to Dex, the sign-in proxy and KSail in that deploy. Reloader restarts KSail.
+  - OpenBao, the customer sign-in and the base Actual Budget client follow through OpenBao KV. The PushSecret and
+    each ExternalSecret refresh every 5 minutes, and the customer sign-in setup runs every 15 minutes. Until
+    then a new sign-in through one of these can fail. Existing sessions continue.
+  - OpenBao's own sign-in method cannot read the secret back: its provider writes a new value only if it is
+    running when the synced Secret changes. After the change, check that sign-in to OpenBao through Dex works
+    (#7359).
+- **GitHub App client secret** (Dex's GitHub connectors) — a GitHub App accepts several client secrets at once.
+  Create a second one, store it as `github_app_client_secret` in the same file, and merge. Dex restarts when its
+  synced Secret changes, within about 2 hours. Delete the old secret in GitHub only after a new sign-in works.
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 
