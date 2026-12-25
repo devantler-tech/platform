@@ -925,9 +925,9 @@ for target in wildcard-scope source-kind missing-condition no-label condition-si
     'reject-cel-policy-producers'
 done
 
-# #4997: four more mutation policies whose whole spec is the reviewed exception.
+# #4997: five more mutation policies whose whole spec is the reviewed exception.
 # Each must be accepted as committed and refused after any single change below.
-for reviewed_policy in add-recommended-labels add-resource-defaults disable-default-sa-automount propagate-reloader-to-flagger-primary; do
+for reviewed_policy in add-recommended-labels add-resource-defaults add-security-context disable-default-sa-automount propagate-reloader-to-flagger-primary; do
   reviewed_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/${reviewed_policy}.yaml")"
   assert_helm_rules_accept \
     "${reviewed_policy}" "${reviewed_fixture}" \
