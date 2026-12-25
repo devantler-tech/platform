@@ -196,6 +196,11 @@ func TestReleaseRemovesOnlyTheWaitingPodOnce(t *testing.T) {
 			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
 			unstructured.RemoveNestedField(o[waitingIndex], "status", "initContainerStatuses")
 		},
+		"finished copy and no server has room": func(o []map[string]any) {
+			set(t, o[waitingClaimIndex], "ready", "metadata", "annotations", "cnpg.io/pvcStatus")
+			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
+			unstructured.RemoveNestedField(o[waitingIndex], "status", "initContainerStatuses")
+		},
 		"operator image has a digest": func(o []map[string]any) {
 			set(t, o[operatorIndex], []any{map[string]any{"image": operatorImage + "@sha256:0"}}, "spec", "template", "spec", "containers")
 		},
@@ -332,11 +337,24 @@ func TestReleaseRefusesAnyOtherState(t *testing.T) {
 			set(t, o[waitingIndex], "Running", "status", "phase")
 			return o
 		}},
-		"claim of a finished copy": {"unfinished copy", func(o []map[string]any) []map[string]any {
+		"claim of a finished copy": {"finished on a server, or in an unknown state", func(o []map[string]any) []map[string]any {
 			set(t, o[waitingClaimIndex], "ready", "metadata", "annotations", "cnpg.io/pvcStatus")
 			return o
 		}},
-		"claim labelled as primary": {"unfinished copy", func(o []map[string]any) []map[string]any {
+		"claim with an unknown status": {"in an unknown state", func(o []map[string]any) []map[string]any {
+			set(t, o[waitingClaimIndex], "detached", "metadata", "annotations", "cnpg.io/pvcStatus")
+			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
+			return o
+		}},
+		"waiting claim being deleted": {"not that of a waiting member", func(o []map[string]any) []map[string]any {
+			set(t, o[waitingClaimIndex], "2026-12-28T10:00:00Z", "metadata", "deletionTimestamp")
+			return o
+		}},
+		"fenced": {"fenced on purpose", func(o []map[string]any) []map[string]any {
+			set(t, o[clusterIndex], `["*"]`, "metadata", "annotations", "cnpg.io/fencedInstances")
+			return o
+		}},
+		"claim labelled as primary": {"not that of a waiting member", func(o []map[string]any) []map[string]any {
 			set(t, o[waitingClaimIndex], "primary", "metadata", "labels", "cnpg.io/instanceRole")
 			return o
 		}},
@@ -431,6 +449,22 @@ func TestReleaseReportsAPrimaryThatDoesNotRecover(t *testing.T) {
 	err := r.operate(t.Context(), true)
 	if !errors.Is(err, errAfterWrite) || !strings.Contains(err.Error(), "not ready yet") || len(api.writes) != 1 {
 		t.Fatalf("err=%v writes=%q", err, api.writes)
+	}
+}
+
+func TestOneFailedVolumeReadAfterRecoveryIsRetried(t *testing.T) {
+	r, api, _ := newReleaser(t, fixture(t))
+	volume, failed := pathOf(fixture(t)[volumeIndex]), false
+	api.intercept = func(a *fakeAPI, method, path string) int {
+		recoverPrimary("True")(a, method, path)
+		if len(a.writes) == 1 && path == volume && !failed {
+			failed = true
+			return http.StatusForbidden
+		}
+		return 0
+	}
+	if err := r.operate(t.Context(), true); err != nil || !failed {
+		t.Fatalf("err=%v failed=%t", err, failed)
 	}
 }
 

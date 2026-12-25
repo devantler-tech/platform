@@ -1,11 +1,12 @@
 // Command release-stuck-database-member frees a portal database whose primary
-// cannot come back because another member is still waiting for its first copy.
+// cannot come back because another member's pod is still waiting.
 //
 // CloudNativePG recreates nothing while a member's pod is Pending. If the
 // primary's pod is lost in that moment, the Pending member waits for the primary
 // and the operator waits for the Pending member. Removing that one pod
 // ends the wait: the operator recreates the primary from the primary's own claim
-// first, and the other member after it. No claim or volume is deleted.
+// first, and the other member after it. No claim or volume is deleted. The other
+// member is either still making its first copy or finds no server with room.
 //
 // The operator's own alpha.cnpg.io/unrecoverable mark is not enough here: it is
 // ignored once the first copy has failed and restarted.
@@ -86,7 +87,8 @@ type stuck struct {
 }
 
 // errAfterWrite marks a failure after the pod's removal was requested. Its own
-// exit code tells it apart from a refusal, because the output is encrypted.
+// exit code tells it apart from a refusal, because the output is encrypted. A
+// cancelled run ends with the runner's own code: treat that like this one.
 var errAfterWrite = errors.New("production may have changed; observe before anything else")
 
 func main() {
@@ -195,6 +197,9 @@ func (r releaser) diagnose(ctx context.Context) (stuck, error) {
 	if annotations["cnpg.io/hibernation"] == "on" || annotations["cnpg.io/reconciliationLoop"] == "disabled" {
 		return s, errors.New("the database is stopped on purpose")
 	}
+	if fenced := annotations["cnpg.io/fencedInstances"]; fenced != "" && fenced != "[]" {
+		return s, errors.New("a member is fenced on purpose")
+	}
 	// The operator lists a claim here when it will attach it to a new pod.
 	dangling, _, err := unstructured.NestedStringSlice(cluster.Object, "status", "danglingPVC")
 	if err != nil || !slices.Contains(dangling, current) {
@@ -281,14 +286,22 @@ func (r releaser) checkWaitingMember(ctx context.Context, s *stuck) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return errors.New("the other member is not waiting")
 	}
-	// A finished copy may hold data and is never this deadlock.
+	// A member with a finished copy is stuck in the same way only while no server
+	// has room for it. Once it has a server, it starts by itself. This variant was
+	// read in the operator's source, not rehearsed.
 	claim, err := read[corev1.PersistentVolumeClaim](ctx, r.client.Resource(claims).Namespace(namespace), pod.Name)
 	if err != nil {
 		return fmt.Errorf("read the other member's claim: %w", err)
 	}
 	if claim.Labels["cnpg.io/cluster"] != database || claim.Labels["cnpg.io/instanceRole"] == "primary" ||
-		claim.Annotations["cnpg.io/pvcStatus"] != "initializing" {
-		return errors.New("the other member's claim is not that of an unfinished copy")
+		claim.DeletionTimestamp != nil {
+		return errors.New("the other member's claim is not that of a waiting member")
+	}
+	switch status := claim.Annotations["cnpg.io/pvcStatus"]; {
+	case status == "initializing":
+	case status == "ready" && pod.Spec.NodeName == "":
+	default:
+		return errors.New("the other member's copy is finished on a server, or in an unknown state")
 	}
 	s.waitingMember, s.waitingUID, s.placedOnNode = pod.Name, pod.UID, pod.Spec.NodeName != ""
 	if !s.placedOnNode {
@@ -316,6 +329,9 @@ func (r releaser) awaitPrimary(ctx context.Context, before stuck) error {
 		if err == nil && ready(pod) {
 			after := stuck{primary: before.primary, cluster: before.cluster}
 			if err := r.checkPrimaryVolume(ctx, &after); err != nil {
+				if pause(ctx, r.waits.poll) == nil {
+					continue
+				}
 				return fmt.Errorf("the primary is ready but its volume could not be verified: %w", err)
 			}
 			if after.claim != before.claim || after.volume != before.volume {
