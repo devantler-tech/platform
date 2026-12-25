@@ -24,6 +24,17 @@ const (
 	nsenter  = "/usr/bin/nsenter"
 	manager  = "/usr/local/bin/longhorn-instance-manager"
 	enter    = "--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net "
+	dmsetup  = "/usr/sbin/dmsetup"
+	nc       = "/usr/bin/nc"
+	probe    = "/usr/local/bin/instance-manager-liveness-probe"
+	deps     = "deps pvc-01234567-89ab-cdef-0123-456789abcdef -o devname"
+	portOpen = "-zv -w 11 localhost 8500"
+	probeV1  = probe + " --timeout 11"
+	probeV2  = probeV1 + " --data-engine v2"
+	probeSh  = "-c \"" + probeV2 + "\""
+	// The manager pods are separate from the instance managers.
+	managerPod = "longhorn-manager-abcde"
+	managerBin = "/usr/local/sbin/longhorn-manager"
 )
 
 // filter holds the Tetragon filter fields this list uses. Unknown fields fail the
@@ -164,6 +175,35 @@ func TestLonghornPollingIsDropped(t *testing.T) {
 	}
 }
 
+// The argument lists of Longhorn v1.13.0: go-spdk-helper dmsetup.go, go-common-libs
+// ns/executor.go, and the instance manager's package/instance-manager-liveness-probe.
+func TestLonghornChecksAreDropped(t *testing.T) {
+	filters := loadDenyList(t)
+	const exec, exit = "PROCESS_EXEC", "PROCESS_EXIT"
+	var checks []event
+	for _, kind := range []string{exec, exit} {
+		checks = append(checks,
+			event{kind, longhorn, pod, manager, nsenter, enter + "dmsetup " + deps, ""},
+			event{kind, longhorn, pod, nsenter, dmsetup, deps, enter + "dmsetup " + deps},
+			event{kind, longhorn, managerPod, managerBin, nsenter, "-V", ""},
+			event{kind, longhorn, pod, "/bin/sh", probe, probeV2, probeSh},
+			event{kind, longhorn, pod, "/bin/sh", probe, probeV1, "-c \"" + probeV1 + "\""},
+		)
+		for _, port := range []string{"8500", "8501", "8502", "8503", "8504"} {
+			checks = append(checks,
+				event{kind, longhorn, pod, probe, nc, "-zv -w 11 localhost " + port, probeV2},
+				event{kind, longhorn, pod, probe, nc, "-zv -w 11 localhost " + port, probeV1},
+			)
+		}
+	}
+	checks = append(checks, event{exit, longhorn, pod, probe, probe, probeV2, probeV2})
+	for _, ev := range checks {
+		if !dropped(t, filters, ev) {
+			t.Errorf("still exported: %+v", ev)
+		}
+	}
+}
+
 func TestEverythingElseIsExported(t *testing.T) {
 	filters := loadDenyList(t)
 	const exec = "PROCESS_EXEC"
@@ -199,6 +239,25 @@ func TestEverythingElseIsExported(t *testing.T) {
 		"another Longhorn pod":           {exec, longhorn, "longhorn-manager-abcde", nsenter, nvme, "list -o json", enter + "nvme list -o json"},
 		"pod with a similar name":        {exec, longhorn, pod + "-x", nsenter, nvme, "list -o json", enter + "nvme list -o json"},
 		"another namespace":              {exec, "default", pod, nsenter, nvme, "list -o json", enter + "nvme list -o json"},
+		"dmsetup suspend":                {exec, longhorn, pod, nsenter, dmsetup, "suspend pvc-01234567-89ab-cdef-0123-456789abcdef", enter + "dmsetup " + deps},
+		"dmsetup remove":                 {exec, longhorn, pod, nsenter, dmsetup, "remove pvc-01234567-89ab-cdef-0123-456789abcdef", enter + "dmsetup " + deps},
+		"dmsetup deps, every device":     {exec, longhorn, pod, nsenter, dmsetup, "deps -o devname", enter + "dmsetup " + deps},
+		"dmsetup from a shell":           {exec, longhorn, pod, "/bin/bash", dmsetup, deps, ""},
+		"dmsetup, mount overridden":      {exec, longhorn, pod, nsenter, dmsetup, deps, enter + "--mount=/host/proc/1/ns/mnt dmsetup " + deps},
+		"nsenter dmsetup remove":         {exec, longhorn, pod, manager, nsenter, enter + "dmsetup remove pvc-01234567-89ab-cdef-0123-456789abcdef", ""},
+		"nsenter dmsetup on the host":    {exec, longhorn, pod, manager, nsenter, "--mount=/host/proc/1/ns/mnt dmsetup " + deps, ""},
+		"manager pod, host shell":        {exec, longhorn, managerPod, managerBin, nsenter, "--mount=/host/proc/1/ns/mnt sh", ""},
+		"manager pod, host unmount":      {exec, longhorn, managerPod, managerBin, nsenter, "--mount=/host/proc/1/ns/mnt --ipc=/host/proc/1/ns/ipc umount -l /data", ""},
+		"manager pod, nsenter by hand":   {exec, longhorn, managerPod, "/bin/bash", nsenter, "-V", ""},
+		"manager pod, -V and a target":   {exec, longhorn, managerPod, managerBin, nsenter, "-V -t 1 -m sh", ""},
+		"nc to another host":             {exec, longhorn, pod, probe, nc, "-zv -w 11 192.0.2.1 8500", probeV2},
+		"nc to another port":             {exec, longhorn, pod, probe, nc, "-zv -w 11 localhost 22", probeV2},
+		"nc that starts a shell":         {exec, longhorn, pod, probe, nc, "-e /bin/sh 192.0.2.1 8500", probeV2},
+		"nc from a shell":                {exec, longhorn, pod, "/bin/bash", nc, portOpen, ""},
+		"the probe by hand":              {exec, longhorn, pod, "/bin/bash", probe, probeV2, ""},
+		"the probe after another step":   {exec, longhorn, pod, "/bin/sh", probe, probeV2, "-c \"id; " + probeV2 + "\""},
+		"a program started by the probe": {exec, longhorn, pod, probe, "/bin/sh", "-c id", probeV2},
+		"the probe starting itself":      {exec, longhorn, pod, probe, probe, probeV2, probeV2},
 		"a traced kernel function":       {"PROCESS_KPROBE", longhorn, pod, nsenter, nvme, "list -o json", enter + "nvme list -o json"},
 		"a traced file access hook":      {"PROCESS_LSM", longhorn, pod, manager, nsenter, "-V", ""},
 	} {
@@ -214,17 +273,23 @@ func TestEverythingElseIsExported(t *testing.T) {
 func TestEveryConditionIsNeededOnEveryLine(t *testing.T) {
 	filters := loadDenyList(t)
 	polling := map[string]event{
-		"nvme":          {"PROCESS_EXEC", longhorn, pod, nsenter, nvme, "list -o json", enter + "nvme list -o json"},
-		"lsblk":         {"PROCESS_EXEC", longhorn, pod, nsenter, lsblk, "-l -n -o NAME,MAJ:MIN", enter + "lsblk -l -n -o NAME,MAJ:MIN"},
-		"nsenter nvme":  {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "nvme list -o json", ""},
-		"nsenter lsblk": {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "lsblk -l -n -o NAME,MAJ:MIN", ""},
-		"nsenter -V":    {"PROCESS_EXEC", longhorn, pod, manager, nsenter, "-V", ""},
+		"nvme":            {"PROCESS_EXEC", longhorn, pod, nsenter, nvme, "list -o json", enter + "nvme list -o json"},
+		"lsblk":           {"PROCESS_EXEC", longhorn, pod, nsenter, lsblk, "-l -n -o NAME,MAJ:MIN", enter + "lsblk -l -n -o NAME,MAJ:MIN"},
+		"nsenter nvme":    {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "nvme list -o json", ""},
+		"nsenter lsblk":   {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "lsblk -l -n -o NAME,MAJ:MIN", ""},
+		"nsenter -V":      {"PROCESS_EXEC", longhorn, pod, manager, nsenter, "-V", ""},
+		"nsenter dmsetup": {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "dmsetup " + deps, ""},
+		"dmsetup":         {"PROCESS_EXEC", longhorn, pod, nsenter, dmsetup, deps, enter + "dmsetup " + deps},
+		"manager pod":     {"PROCESS_EXEC", longhorn, managerPod, managerBin, nsenter, "-V", ""},
+		"nc":              {"PROCESS_EXEC", longhorn, pod, probe, nc, portOpen, probeV2},
+		"probe":           {"PROCESS_EXEC", longhorn, pod, "/bin/sh", probe, probeV2, probeSh},
+		"probe subshell":  {"PROCESS_EXIT", longhorn, pod, probe, probe, probeV2, probeV2},
 	}
 	changes := map[string]func(*event){
 		"kernel function":        func(ev *event) { ev.kind = "PROCESS_KPROBE" },
 		"file access hook":       func(ev *event) { ev.kind = "PROCESS_LSM" },
 		"another namespace":      func(ev *event) { ev.namespace = "default" },
-		"another pod":            func(ev *event) { ev.pod = "longhorn-manager-abcde" },
+		"another pod":            func(ev *event) { ev.pod = "longhorn-csi-plugin-abcde" },
 		"longer pod name":        func(ev *event) { ev.pod += "-x" },
 		"another directory":      func(ev *event) { ev.binary = "/tmp" + ev.binary },
 		"longer program name":    func(ev *event) { ev.binary += ".old" },
@@ -244,7 +309,7 @@ func TestEveryConditionIsNeededOnEveryLine(t *testing.T) {
 		for name, change := range changes {
 			ev := base
 			change(&ev)
-			// Only the nvme and lsblk lines look at the parent's arguments.
+			// The nsenter lines do not look at the parent's arguments.
 			if ev == base || (base.binary == nsenter && ev.parentArguments != base.parentArguments) {
 				continue
 			}

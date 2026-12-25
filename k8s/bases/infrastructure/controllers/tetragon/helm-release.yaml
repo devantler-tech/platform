@@ -160,7 +160,7 @@ spec:
       # Events the agent does not write to its export file. The first two lines
       # are the chart's defaults, repeated because this value replaces them.
       #
-      # The last three lines drop Longhorn's own disk polling (#6143). Its
+      # The next three lines drop Longhorn's own disk polling (#6143). Its
       # instance managers list NVMe and block devices many times a second. Those
       # events were most of what the agent exported, and they filled Coroot's log
       # store in less than a day, so the two-day history was never there.
@@ -175,6 +175,18 @@ spec:
       #
       # The maintainer accepted leaving these listings out of the security log.
       #
+      # The last five lines, and the dmsetup command on the nsenter line, drop
+      # Longhorn's other repeated checks in the same way:
+      #   - dmsetup deps: which device a volume uses. Commands that change a
+      #     volume (create, reload, suspend, remove) are still exported.
+      #   - nsenter -V in the manager pods: prints a version and starts nothing.
+      #     Every nsenter there that enters a namespace is still exported.
+      #   - the instance manager's liveness probe and the nc port checks it starts.
+      #     The probe script's subshells write exit events only, with the script
+      #     itself as parent; the last line covers those.
+      # The 11 is Longhorn's probe timeout setting plus one. If the setting changes,
+      # the probe lines stop matching and the events are exported again.
+      #
       # Filters run before fieldFilters removes the arguments, so arguments can be
       # matched without being stored. An exported process whose parent was dropped
       # keeps its parent's path, but that parent has no start event of its own.
@@ -187,7 +199,12 @@ spec:
         {"namespace": ["", "cilium", "kube-system"]}
         {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/sbin/nvme$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"], "arguments_regex": ["^(--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"]}
         {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/lsblk$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"], "arguments_regex": ["^(-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
-        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nsenter$"], "parent_binary_regex": ["^/usr/local/bin/longhorn-instance-manager$"], "arguments_regex": ["^-V$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nsenter$"], "parent_binary_regex": ["^/usr/local/bin/longhorn-instance-manager$"], "arguments_regex": ["^-V$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net dmsetup deps pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} -o devname$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/sbin/dmsetup$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net dmsetup deps pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} -o devname$"], "arguments_regex": ["^deps pvc-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} -o devname$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^longhorn-manager-[a-z0-9]{5}$"], "binary_regex": ["^/usr/bin/nsenter$"], "parent_binary_regex": ["^/usr/local/sbin/longhorn-manager$"], "arguments_regex": ["^-V$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nc$"], "parent_binary_regex": ["^/usr/local/bin/instance-manager-liveness-probe$"], "parent_arguments_regex": ["^(/usr/local/bin/instance-manager-liveness-probe )?--timeout 11( --data-engine v2)?$"], "arguments_regex": ["^-zv -w 11 localhost 850[0-4]$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/bin/instance-manager-liveness-probe$"], "parent_binary_regex": ["^/bin/sh$"], "parent_arguments_regex": ["^-c \"/usr/local/bin/instance-manager-liveness-probe --timeout 11( --data-engine v2)?\"$"], "arguments_regex": ["^(/usr/local/bin/instance-manager-liveness-probe )?--timeout 11( --data-engine v2)?$"]}
+        {"event_set": ["PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/bin/instance-manager-liveness-probe$"], "parent_binary_regex": ["^/usr/local/bin/instance-manager-liveness-probe$"], "parent_arguments_regex": ["^(/usr/local/bin/instance-manager-liveness-probe )?--timeout 11( --data-engine v2)?$"], "arguments_regex": ["^(/usr/local/bin/instance-manager-liveness-probe )?--timeout 11( --data-engine v2)?$"]}
       prometheus:
         enabled: true
         # The default labels include the pod that ran the process, which adds a
