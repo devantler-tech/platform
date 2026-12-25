@@ -1215,8 +1215,11 @@ spec:
                       "maxAllowed": dyn({
                         "cpu": "3",
                         "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          string(object.metadata.name) == "crossplane" ? "1280Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
                       })
                     }
                   ]
@@ -1397,16 +1400,16 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-# They keep one memory ceiling: only the Deployment policy lowers it for the two
-# AWS providers (#7922).
+# They keep one memory ceiling: only the Deployment policy lowers it, for
+# Crossplane and its three AWS providers (#7922).
 auto_vpa_catalog_ceiling_fixture="$(sed \
-  -e '/"memory": string/,/startsWith("upbound-/d' \
+  -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \
   'auto-vpa-generating-policy-without-provider-ceiling' \
   "${auto_vpa_catalog_ceiling_fixture}" \
-  'the Deployment policy without the AWS provider ceiling is not the reviewed one'
+  'the Deployment policy without the Crossplane ceilings is not the reviewed one'
 auto_vpa_statefulset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"deployments\"\]/resources: [\"statefulsets\"]}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
@@ -1729,9 +1732,9 @@ assert_kube_api_contract() {
       in_kube_api_egress { print }
     ' <<<"${candidate_policy}"
   )"
-  expected_contract=$'  - toEntities:\n    - kube-apiserver'
+  expected_contract=$'  - toEntities:\n    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
   [ "${actual_contract}" = "${expected_contract}" ] ||
-    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule'
+    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule on TCP/6443'
 }
 
 assert_egress_shape() {
@@ -1887,9 +1890,11 @@ if (assert_kube_api_contract "${host_entity_policy}") >/dev/null 2>&1; then
 fi
 
 kube_api_port_rule=$'    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
-kube_api_port_policy="${policy/    - kube-apiserver/${kube_api_port_rule}}"
-if (assert_kube_api_contract "${kube_api_port_policy}") >/dev/null 2>&1; then
-  fail 'the regression guard must reject a restricted Kubernetes API transport'
+kube_api_any_port_policy="${policy/"${kube_api_port_rule}"/    - kube-apiserver}"
+[ "${kube_api_any_port_policy}" != "${policy}" ] ||
+  fail 'the any-port Kubernetes API fixture must differ from the policy'
+if (assert_kube_api_contract "${kube_api_any_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Kubernetes API egress on every port'
 fi
 
 widened_port_policy="${policy/port: \"443\"/port: \"8443\"}"
@@ -1897,13 +1902,19 @@ if (assert_direct_https_contract "${widened_port_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress port'
 fi
 
-widened_protocol_policy="${policy/protocol: TCP/protocol: UDP}"
+https_port_rule=$'port: "443"\n        protocol: TCP'
+https_udp_rule=$'port: "443"\n        protocol: UDP'
+widened_protocol_policy="${policy/"${https_port_rule}"/${https_udp_rule}}"
+[ "${widened_protocol_policy}" != "${policy}" ] ||
+  fail 'the changed HTTPS protocol fixture must differ from the policy'
 if (assert_direct_https_contract "${widened_protocol_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress protocol'
 fi
 
-l7_proxy_rule=$'protocol: TCP\n      rules:\n        http:\n        - method: GET'
-l7_proxy_policy="${policy/protocol: TCP/${l7_proxy_rule}}"
+l7_proxy_rule=$'port: "443"\n        protocol: TCP\n      rules:\n        http:\n        - method: GET'
+l7_proxy_policy="${policy/"${https_port_rule}"/${l7_proxy_rule}}"
+[ "${l7_proxy_policy}" != "${policy}" ] ||
+  fail 'the HTTPS L7 fixture must differ from the policy'
 if (assert_direct_https_contract "${l7_proxy_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject HTTPS L7 proxy rules'
 fi
