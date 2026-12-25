@@ -1,5 +1,5 @@
 diff --git a/api/mcp.go b/api/mcp.go
-index 014d68c..e8fd7ef 100644
+index 014d68c..8ca42ac 100644
 --- a/api/mcp.go
 +++ b/api/mcp.go
 @@ -1166,6 +1166,10 @@ const (
@@ -13,7 +13,7 @@ index 014d68c..e8fd7ef 100644
  type mcpQuerySeries struct {
  	Labels map[string]string `json:"labels,omitempty"`
  	Values []*float32        `json:"values"`
-@@ -1382,6 +1386,25 @@ func (h *MCPHandler) toolGetNodeDetails(ctx context.Context, req mcp.CallToolReq
+@@ -1382,6 +1386,30 @@ func (h *MCPHandler) toolGetNodeDetails(ctx context.Context, req mcp.CallToolReq
  	return MCPJSON(map[string]any{"report": report, "sparklines": sparklines})
  }
  
@@ -21,9 +21,14 @@ index 014d68c..e8fd7ef 100644
 +// Loading takes memory in proportion to the range, for every application in the project, so only the
 +// most recent part of a long range is loaded. The returned world still describes the whole range.
 +func (h *MCPHandler) loadLookupWorld(ctx context.Context, project *db.Project, from, to timeseries.Time) (*model.World, error) {
++	// There is no state for the future, so a range that ends there is counted back from now.
++	latest := to
++	if now := timeseries.Now(); latest.After(now) {
++		latest = now
++	}
 +	loadFrom := from
-+	if to.Sub(from) > mcpLookupMaxRange {
-+		loadFrom = to.Add(-mcpLookupMaxRange)
++	if latest.Sub(from) > mcpLookupMaxRange {
++		loadFrom = latest.Add(-mcpLookupMaxRange)
 +	}
 +	world, _, err := h.Api.LoadWorld(ctx, project, loadFrom, to)
 +	if err != nil || world == nil {
@@ -39,7 +44,7 @@ index 014d68c..e8fd7ef 100644
  func (h *MCPHandler) runTracesQuery(ctx context.Context, req mcp.CallToolRequest, q overview.Query) (*overview.Traces, *mcp.CallToolResult) {
  	user, project, errResult := h.RequireUserAndProject(ctx)
  	if errResult != nil {
-@@ -1391,7 +1414,7 @@ func (h *MCPHandler) runTracesQuery(ctx context.Context, req mcp.CallToolRequest
+@@ -1391,7 +1419,7 @@ func (h *MCPHandler) runTracesQuery(ctx context.Context, req mcp.CallToolRequest
  		return nil, mcp.NewToolResultError("forbidden: no permission to view traces in this project")
  	}
  	from, to, _, _ := h.Api.getTimeContext(project.Id, req.GetString("from", ""), req.GetString("to", ""), "", "")
@@ -48,7 +53,7 @@ index 014d68c..e8fd7ef 100644
  	if err != nil || world == nil {
  		klog.Errorln("mcp: traces:", err)
  		return nil, mcp.NewToolResultError("failed to load world")
-@@ -1590,7 +1613,7 @@ func (h *MCPHandler) toolQueryLogs(ctx context.Context, req mcp.CallToolRequest)
+@@ -1590,7 +1618,7 @@ func (h *MCPHandler) toolQueryLogs(ctx context.Context, req mcp.CallToolRequest)
  		source = model.LogSourceAgent
  	}
  
@@ -59,10 +64,10 @@ index 014d68c..e8fd7ef 100644
  		return mcp.NewToolResultError("failed to load world"), nil
 diff --git a/api/mcp_test.go b/api/mcp_test.go
 new file mode 100644
-index 0000000..6797ee9
+index 0000000..b262945
 --- /dev/null
 +++ b/api/mcp_test.go
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,119 @@
 +package api
 +
 +import (
@@ -120,9 +125,9 @@ index 0000000..6797ee9
 +}
 +
 +// Looking up applications must not load the metrics of the whole requested range: a search over
-+// weeks would otherwise need several gigabytes of memory before the first log entry is read.
++// weeks would otherwise need hundreds of megabytes of memory before the first log entry is read.
 +func TestMCPSearchesLoadABoundedState(t *testing.T) {
-+	to := timeseries.Time(1_800_000_000)
++	to := timeseries.Time(1_620_000_000)
 +	tools := []string{"query_logs", "traces_summary", "traces_errors", "traces_outliers", "get_trace"}
 +	ranges := []struct {
 +		name            string
@@ -156,7 +161,7 @@ index 0000000..6797ee9
 +// whole requested range, with the same step as before.
 +func TestMCPLookupWorldDescribesTheWholeRange(t *testing.T) {
 +	h, ctx, project, _ := newMCPTestHandler(t)
-+	to := timeseries.Time(1_800_000_000)
++	to := timeseries.Time(1_620_000_000)
 +	for _, r := range []struct{ requested, step timeseries.Duration }{
 +		{timeseries.Hour, 30 * timeseries.Second},
 +		{timeseries.Day, 10 * timeseries.Minute},
@@ -168,6 +173,19 @@ index 0000000..6797ee9
 +		require.Equal(t, to, world.Ctx.To)
 +		require.Equal(t, r.step, world.Ctx.Step)
 +	}
++}
++
++// A range may end in the future, where there is no state to load.
++func TestMCPLookupCountsBackFromNow(t *testing.T) {
++	h, ctx, project, loaded := newMCPTestHandler(t)
++	before := timeseries.Now()
++	to := before.Add(7 * timeseries.Day)
++	_, err := h.loadLookupWorld(ctx, project, before.Add(-30*timeseries.Day), to)
++	require.NoError(t, err)
++	require.Len(t, *loaded, 1)
++	require.GreaterOrEqual(t, (*loaded)[0].from, before.Add(-mcpLookupMaxRange))
++	require.LessOrEqual(t, (*loaded)[0].from, timeseries.Now().Add(-mcpLookupMaxRange))
++	require.Equal(t, to, (*loaded)[0].to)
 +}
 diff --git a/auditor/postgres.go b/auditor/postgres.go
 index 673a8e9..c85443f 100644
