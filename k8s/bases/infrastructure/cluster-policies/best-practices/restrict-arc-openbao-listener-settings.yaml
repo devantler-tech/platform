@@ -28,14 +28,19 @@ spec:
         operations: ["*"]
         resources: ["configmaps"]
         resourceNames: ["arc-openbao-listener"]
+      # Deleting a collection sends no name, so the reserved name is read from the stored object below.
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["configmaps"]
   matchConditions:
-    # For an object that has no name yet, resourceNames accepts every generateName that starts
-    # with the reserved name. The ClusterPolicy matches only the reserved name itself.
-    - name: exact-generated-name
+    # Only the reserved name itself, as in the ClusterPolicy. For a request without a name,
+    # resourceNames accepts every generateName that starts with it.
+    - name: reserved-name
       expression: >-
-        object == null || !has(object.metadata) ||
-        object.metadata.?name.orValue('') != '' ||
-        object.metadata.?generateName.orValue('') == 'arc-openbao-listener'
+        [object == null || !has(object.metadata) ? oldObject : object].exists(target,
+          (target.metadata.?name.orValue('') != '' ? target.metadata.name : target.metadata.?generateName.orValue(''))
+          == 'arc-openbao-listener')
     # Enforce-mode ClusterPolicy validation permits an UPDATE when both the
     # stored and submitted objects already violate the rule. The same validity
     # predicate appears here because match conditions cannot use variables.

@@ -43,6 +43,8 @@ type fixture struct {
 	Lookups       []*unstructured.Unstructured `json:"lookups"`
 	Namespaces    []*corev1.Namespace          `json:"namespaces"`
 	LookupFailure string                       `json:"lookupFailure"`
+	// Collection is a DELETE of a whole collection, which sends no request name.
+	Collection bool `json:"collection"`
 }
 
 // lookupKinds are the resources a fixture may serve to the policy's
@@ -164,6 +166,9 @@ func evaluate(f fixture, policies map[string]*policiesv1beta1.ValidatingPolicy) 
 		(f.Operation == admissionv1.Delete && (f.Object != nil || f.OldObject == nil)) {
 		return fmt.Errorf("invalid admission operation/old object")
 	}
+	if f.Collection && f.Operation != admissionv1.Delete {
+		return fmt.Errorf("only a deletion can cover a collection")
+	}
 	target := f.Object
 	if target == nil {
 		target = f.OldObject
@@ -225,8 +230,12 @@ func evaluate(f fixture, policies map[string]*policiesv1beta1.ValidatingPolicy) 
 		namespaces[namespace.Name] = namespace
 	}
 	eng := vpolengine.NewEngine(provider, func(name string) *corev1.Namespace { return namespaces[name] }, matching.NewMatcher())
+	requestName := target.GetName()
+	if f.Collection {
+		requestName = ""
+	}
 	req := celengine.Request(libraryContext, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: resource},
-		f.Subresource, target.GetName(), target.GetNamespace(), f.Operation,
+		f.Subresource, requestName, target.GetNamespace(), f.Operation,
 		authenticationv1.UserInfo{Username: f.Actor, Groups: f.Groups}, object, oldObject, false, nil)
 	response, err := eng.Handle(context.Background(), req, nil)
 	if err != nil {
