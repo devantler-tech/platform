@@ -19,6 +19,8 @@ readonly crossplane_base="${root_dir}/k8s/bases/infrastructure/controllers/cross
 readonly infrastructure_dir="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly helm_policy_rules="${root_dir}/scripts/tests/crossplane-egress-policy-rules.yaml"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/ksail-validate.shlib"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -553,7 +555,7 @@ assert_generated_policy_contract "${effective_policy_render}"
 # Deployment marker to establish that it inspected the Crossplane chart.
 if ! helm_validation="$(
   cd "${root_dir}" &&
-    ksail --config ksail.prod.yaml workload validate --rules "${helm_policy_rules}" 2>&1
+    ksail_validate --config ksail.prod.yaml workload validate --rules "${helm_policy_rules}"
 )"; then
   printf '%s\n' "${helm_validation}" >&2
   fail 'Helm-rendered Crossplane resources must satisfy the egress-policy contract'
@@ -573,9 +575,9 @@ assert_helm_rules_reject() {
   local validation_output
 
   printf '%s\n' "${fixture_body}" >"${fixture_path}"
-  if validation_output="$(ksail workload validate "${fixture_path}" \
+  if validation_output="$(ksail_validate workload validate "${fixture_path}" \
     --skip-helm-render \
-    --rules "${helm_policy_rules}" 2>&1)"; then
+    --rules "${helm_policy_rules}")"; then
     fail "${failure_message}"
   fi
   if [ -n "${expected_rule}" ] &&
@@ -593,7 +595,7 @@ assert_helm_rules_accept() {
   local fixture_path="${test_temp_root}/${fixture_name}.yaml"
 
   printf '%s\n' "${fixture_body}" >"${fixture_path}"
-  if ! ksail workload validate "${fixture_path}" \
+  if ! ksail_validate workload validate "${fixture_path}" \
     --skip-helm-render \
     --rules "${helm_policy_rules}" >/dev/null 2>&1; then
     fail "${failure_message}"
