@@ -19,6 +19,34 @@ single-writer deployment strategy. The
 covers offline validation and rollback. Local app opt-in keeps the shared
 defaults.
 
+## Sign-in
+
+The server accepts OpenID sign-in only (`login.allowedLoginMethods` in
+[`helm-release.yaml`](helm-release.yaml)). It refuses password and header
+sign-in, even when a password from before OpenID is still stored.
+[`test-actual-budget-user-namespaces.sh`](../../../../scripts/tests/test-actual-budget-user-namespaces.sh)
+checks this against the deployed server version.
+
+### If OpenID sign-in fails
+
+Devices that already have the budget open keep working offline, so there is time
+to find the cause. Check Dex first: the route in front of the app signs in
+through Dex too, so a password does not help while Dex is down.
+
+If Dex works and only this server's OpenID sign-in fails, allow the password for
+a while:
+
+1. In a pull request, change two settings in
+   [`helm-release.yaml`](helm-release.yaml): set `login.allowedLoginMethods` to
+   `["openid", "password"]`, and set the `ACTUAL_OPENID_ENFORCE` variable in the
+   post-renderer to `"false"`. With enforcement on, the sign-in page does not
+   offer the password. The test above fails by design. Change its expected
+   values in the same pull request.
+2. After it deploys, sign in with the server password. This works only if one was
+   set before OpenID. If the page does not offer a password, none is stored, and
+   OpenID itself must be repaired.
+3. Repair OpenID, then revert the pull request.
+
 ## Bank sync (Enable Banking)
 
 Bank-sync credentials (Application ID + PEM secret key) live only in the

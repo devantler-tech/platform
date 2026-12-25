@@ -234,6 +234,10 @@ spec:
     # TWO branches match and the oneOf's "exactly one" fails, wedging the upgrade.
     login:
       method: "openid"
+      # The chart allows password and header sign-in too unless this says otherwise,
+      # and the server then accepts a password that is still stored. The README has
+      # the way back in if OpenID sign-in fails.
+      allowedLoginMethods: ["openid"]
       openid:
         enforce: true
         providerName: "Dex"
