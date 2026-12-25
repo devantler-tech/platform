@@ -4,7 +4,8 @@
 //
 // observe reads only. prove evicts one named Pod through the Eviction API, so
 // the API server refuses it when the disruption budget does not allow it. The
-// program never retries the eviction and never touches the second copy.
+// program asks once. kubectl may resend that request if the API server tells it
+// to, but the request names one Pod and its UID, so it cannot reach another copy.
 // Harbour stores no data and its Deployment replaces the copy by itself, so an
 // interrupted run leaves nothing to restore.
 package main
@@ -51,8 +52,9 @@ const (
 	pace         = 250 * time.Millisecond
 	longestPause = time.Second
 	// warmUp is how long the requests run before anything is removed.
-	warmUp       = 20 * time.Second
-	requestLimit = 5 * time.Second
+	warmUp = 20 * time.Second
+	// requestLimit is how long a visitor waits; a slower answer counts as failed.
+	requestLimit = 2 * time.Second
 	// allowedOutage is how long requests may fail while the copy shuts down.
 	allowedOutage = time.Second
 
@@ -119,6 +121,9 @@ func (p pod) image() string {
 	return p.Spec.Containers[0].Image
 }
 
+// errUnread marks a reading that failed, which says nothing about Harbour.
+var errUnread = errors.New("could not read")
+
 // healthy returns Harbour's Pods, or why it is not fully running.
 func (w *world) healthy(ctx context.Context) ([]pod, error) {
 	var d struct {
@@ -130,7 +135,7 @@ func (w *world) healthy(ctx context.Context) ([]pod, error) {
 		}
 	}
 	if err := w.read(ctx, &d, "get", "deployment", name); err != nil {
-		return nil, fmt.Errorf("read the Deployment: %w", err)
+		return nil, fmt.Errorf("%w: the Deployment: %w", errUnread, err)
 	}
 	s := d.Status
 	if d.Spec.Replicas != copies || s.ObservedGeneration != d.Metadata.Generation ||
@@ -139,7 +144,7 @@ func (w *world) healthy(ctx context.Context) ([]pod, error) {
 	}
 	var list struct{ Items []pod }
 	if err := w.read(ctx, &list, "get", "pods", "-l", selector); err != nil {
-		return nil, fmt.Errorf("read the Pods: %w", err)
+		return nil, fmt.Errorf("%w: the Pods: %w", errUnread, err)
 	}
 	pods := slices.DeleteFunc(list.Items, func(p pod) bool { return p.Metadata.DeletionTimestamp != nil })
 	if len(pods) != copies {
@@ -219,6 +224,8 @@ type visitor struct {
 // request asks for one path. The number makes each address unique, so no cache
 // can answer for Harbour; Harbour ignores it.
 func (v *visitor) request(ctx context.Context, path string, number int) ([32]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestLimit)
+	defer cancel()
 	status, body, err := v.w.fetch(ctx, fmt.Sprintf("%s%s?check=%d-%d", v.base, path, time.Now().UnixNano(), number))
 	if err != nil {
 		return [32]byte{}, err
@@ -380,6 +387,33 @@ func (w *world) await(ctx context.Context, gone, kept pod, limit time.Duration) 
 	}
 }
 
+// stays requires the same two copies to be ready through the calm period and in
+// one clean reading after it. Readings that fail are skipped.
+func (w *world) stays(ctx context.Context, pair []pod) error {
+	for started := time.Now(); ; {
+		pods, err := w.healthy(ctx)
+		calm := time.Since(started)
+		switch {
+		case ctx.Err() != nil:
+			return fmt.Errorf("interrupted after the recovery: %w", ctx.Err())
+		case errors.Is(err, errUnread) && calm < calmPeriod+finalLimit:
+		case err != nil:
+			return fmt.Errorf("not proved: the copies did not stay ready: %w", err)
+		case !sameCopies(pods, pair):
+			return errors.New("not proved: a copy was replaced again after the recovery")
+		case calm >= calmPeriod:
+			return nil
+		}
+		pause(ctx, time.Second)
+	}
+}
+
+func sameCopies(a, b []pod) bool {
+	return !slices.ContainsFunc(a, func(p pod) bool {
+		return !slices.ContainsFunc(b, func(q pod) bool { return p.Metadata.UID == q.Metadata.UID })
+	})
+}
+
 func run(ctx context.Context, w *world, mode string) error {
 	if mode != "observe" && mode != "prove" {
 		return errors.New("expected observe or prove")
@@ -459,18 +493,17 @@ func (w *world) replaceOne(ctx context.Context) (time.Duration, error) {
 	}
 	w.printf("%s removed the copy %s", started.UTC().Format(clock), gone.Metadata.Name)
 
-	if _, err := w.await(ctx, gone, kept, settleLimit); err != nil {
+	pair, err := w.await(ctx, gone, kept, settleLimit)
+	if err != nil {
 		return 0, err
 	}
 	recovered := time.Since(started)
 	w.printf("%s two copies ready again after %s", time.Now().UTC().Format(clock), recovered.Round(time.Second))
 
-	pause(ctx, calmPeriod)
-	pods, err = w.await(ctx, gone, kept, finalLimit)
-	if err != nil {
-		return 0, fmt.Errorf("after the recovery: %w", err)
+	if err := w.stays(ctx, pair); err != nil {
+		return 0, err
 	}
-	if pods[0].Spec.NodeName == pods[1].Spec.NodeName {
+	if pair[0].Spec.NodeName == pair[1].Spec.NodeName {
 		w.printf("NOTE both copies now run on one server; Harbour prefers two servers but does not require it")
 	}
 	return recovered, nil
@@ -490,7 +523,6 @@ func native(ctx context.Context, stdin string, args ...string) ([]byte, error) {
 
 // client opens a new connection for each request, as separate visitors do.
 var client = &http.Client{
-	Timeout:       requestLimit,
 	Transport:     &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyFromEnvironment},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
@@ -505,7 +537,10 @@ func fetch(ctx context.Context, url string) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	if err == nil && len(body) > maxBody {
+		err = errors.New("the answer is too long to compare")
+	}
 	return response.StatusCode, body, err
 }
 

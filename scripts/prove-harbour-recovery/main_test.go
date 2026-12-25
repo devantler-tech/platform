@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +45,11 @@ type cluster struct {
 	refuse       bool
 	staleFor     time.Duration // how long old readings stay after the eviction
 	podReadFails time.Duration // how long Pod reads fail after the eviction
+	thirdAfter   time.Duration // when another copy replaces the new one
+	unreadyFrom  time.Duration // when the new copy stops being ready
+	unreadyTo    time.Duration
+	calmReadFail bool // one Pod read in ten fails
+	slowAnswers  bool // after the eviction
 
 	staleDeployment, staleBudget, staleRelease bool
 	releaseReady, reconciling                  string
@@ -88,7 +95,7 @@ func (c *cluster) kubectl(_ context.Context, stdin string, args ...string) ([]by
 		return nil, nil
 	case "get deployment":
 		ready := c.ready
-		if evicted && since >= c.staleFor && since < c.returnsAfter {
+		if evicted && (since >= c.staleFor && since < c.returnsAfter || since >= c.unreadyFrom && since < c.unreadyTo) {
 			ready = 1
 		}
 		return fmt.Appendf(nil, `{"metadata":{"generation":3},"spec":{"replicas":2},"status":{"observedGeneration":%d,
@@ -98,7 +105,7 @@ func (c *cluster) kubectl(_ context.Context, stdin string, args ...string) ([]by
 			"app.kubernetes.io/instance=data-product-controller,app.kubernetes.io/component=harbour-product") {
 			return []byte(`{"items":[]}`), nil
 		}
-		if evicted && since < c.podReadFails {
+		if evicted && (since < c.podReadFails || c.calmReadFail && c.reads[kind]%10 == 0) {
 			return nil, errors.New("connection reset")
 		}
 		first := pod("a", "uid-a", image, "one", c.firstReady, "")
@@ -106,6 +113,8 @@ func (c *cluster) kubectl(_ context.Context, stdin string, args ...string) ([]by
 		if evicted {
 			second = pod("b", c.secondUID, c.secondImage, c.secondNode, "True", "")
 			switch {
+			case c.thirdAfter > 0 && since >= c.thirdAfter:
+				first = pod("e", "uid-e", image, "one", "True", "")
 			case since >= c.returnsAfter:
 				first = pod("c", "uid-c", c.newImage, c.newNode, "True", "")
 			case since >= c.staleFor:
@@ -130,13 +139,20 @@ func (c *cluster) kubectl(_ context.Context, stdin string, args ...string) ([]by
 	return nil, fmt.Errorf("unexpected call %v", args)
 }
 
-func (c *cluster) fetch(_ context.Context, url string) (int, []byte, error) {
+func (c *cluster) fetch(ctx context.Context, url string) (int, []byte, error) {
 	c.mu.Lock()
 	evicted, since := !c.evictedAt.IsZero(), time.Since(c.evictedAt)
 	c.mu.Unlock()
 	path, query, _ := strings.Cut(strings.TrimPrefix(url, "https://"+c.host), "?")
 	status, body := c.answer(since, evicted, path)
-	time.Sleep(answerTime)
+	takes := answerTime
+	if c.slowAnswers && evicted {
+		takes = requestLimit + answerTime
+	}
+	pause(ctx, takes)
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
 	if query == "" {
 		return 0, nil, errors.New("a cache could answer this address")
 	}
@@ -273,9 +289,14 @@ func TestProveReportsWhatWentWrong(t *testing.T) {
 		"one different answer": {func(c *cluster) {
 			c.answer = during(time.Second, time.Second+pace, 200, "other")
 		}, "different answers"},
-		"slow recovery":           {func(c *cluster) { c.returnsAfter = expectedRecovery + 10*time.Second }, "longer than"},
-		"no recovery":             {func(c *cluster) { c.returnsAfter = time.Hour }, "do not remove the other one"},
-		"release ran":             {func(c *cluster) { c.newImage = "khoist@sha256:b" }, "another image"},
+		"slow recovery":             {func(c *cluster) { c.returnsAfter = expectedRecovery + 10*time.Second }, "longer than"},
+		"no recovery":               {func(c *cluster) { c.returnsAfter = time.Hour }, "do not remove the other one"},
+		"release ran":               {func(c *cluster) { c.newImage = "khoist@sha256:b" }, "another image"},
+		"slow answers":              {func(c *cluster) { c.slowAnswers = true }, "visitors noticed"},
+		"the new copy was replaced": {func(c *cluster) { c.thirdAfter = time.Minute }, "replaced again"},
+		"the new copy did not stay ready": {func(c *cluster) {
+			c.unreadyFrom, c.unreadyTo = 30*time.Second, 190*time.Second
+		}, "did not stay ready"},
 		"the other copy went too": {func(c *cluster) { c.secondUID = "uid-d" }, "other copy was replaced"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -296,6 +317,7 @@ func TestProveAcceptsWhatVisitorsWouldNotNotice(t *testing.T) {
 	for name, change := range map[string]func(*cluster){
 		"a blip under a second":   func(c *cluster) { c.answer = during(time.Second, 1600*time.Millisecond, 503, "") },
 		"failed cluster readings": func(c *cluster) { c.podReadFails = 10 * time.Second },
+		"some failed readings":    func(c *cluster) { c.calmReadFail = true },
 		"both on one server":      func(c *cluster) { c.newNode = "two" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -355,6 +377,9 @@ func TestCancellationNeverProves(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := fresh()
 			out, err := c.run(t, "prove", test.after)
+			if name == "while waiting" && (err == nil || !strings.Contains(err.Error(), "still replaces the copy")) {
+				t.Fatalf("it went on waiting: %v", err)
+			}
 			if !errors.Is(err, context.DeadlineExceeded) || len(c.evictions) != test.evictions || strings.Contains(out, "PROVED") {
 				t.Fatalf("err=%v evictions=%v out=%s", err, c.evictions, out)
 			}
@@ -386,5 +411,20 @@ func TestVerdictNeedsSteadyRequests(t *testing.T) {
 	}
 	if err := (&visitor{sent: 100, longestPause: longestPause}).verdict(0); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestFetchRefusesAnAnswerItCannotCompareWhole(t *testing.T) {
+	size := maxBody
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer server.Close()
+	if status, body, err := fetch(t.Context(), server.URL); err != nil || status != 200 || len(body) != maxBody {
+		t.Fatalf("status=%d length=%d err=%v", status, len(body), err)
+	}
+	size++
+	if _, _, err := fetch(t.Context(), server.URL); err == nil {
+		t.Fatal("a longer answer was accepted")
 	}
 }
