@@ -691,6 +691,7 @@ jobs:
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
               - 'scripts/tests/crossplane-egress-policy-rules.yaml'
               - 'scripts/tests/test-coroot-alert-remediation.sh'
@@ -1102,7 +1103,7 @@ jobs:
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
-      # Reads both authorization tests, so it runs whichever paths a pull request touches.
+      # Reads the tests that use the retry, so it runs whichever paths a pull request touches.
       - name: 📐 Validate schema download retries
         timeout-minutes: 1
         run: |
