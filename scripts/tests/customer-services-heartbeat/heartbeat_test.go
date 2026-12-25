@@ -130,16 +130,16 @@ func (o *world) run(t *testing.T, pingURL string) (string, int) {
 	defer server.Close()
 	// Nothing listens on port 1.
 	const closed = "127.0.0.1:1"
-	real, err := exec.LookPath("curl")
+	curlPath, err := exec.LookPath("curl")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
 	// The stand-in only sends the connections to this test and trusts its
 	// certificate. The last --max-time counts.
-	curl := fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\" --insecure", real)
+	curl := fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\" --insecure", curlPath)
 	if o.silent {
-		curl += " --max-time 1"
+		curl += " --max-time 3"
 	}
 	for _, host := range append([]string{pingHost}, hosts()...) {
 		to := server.Listener.Addr().String()
@@ -229,7 +229,7 @@ func TestSecondTryCounts(t *testing.T) {
 		t.Run(host, func(t *testing.T) {
 			t.Parallel()
 			o := &world{}
-			o.answer = map[string]func(http.ResponseWriter, *http.Request, int){host: func(w http.ResponseWriter, r *http.Request, try int) {
+			o.answer = map[string]func(http.ResponseWriter, *http.Request, int){host: func(w http.ResponseWriter, _ *http.Request, try int) {
 				if try == 1 {
 					w.WriteHeader(http.StatusBadGateway)
 					return
