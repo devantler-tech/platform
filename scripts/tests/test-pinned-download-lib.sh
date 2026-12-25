@@ -78,6 +78,57 @@ if bash -c 'set -euo pipefail; source "$1"; curl() { return 22; }; pinned_downlo
 fi
 [ ! -s "${scratch}/stdout" ] || fail 'a test must not continue without its file'
 
+# shellcheck disable=SC2329 # docker_download calls this stub.
+# Stand in for docker: fail with ${docker_error} until run ${docker_good_run}.
+docker() {
+  printf 'call\n' >>"${scratch}/calls"
+  if [ "$(wc -l <"${scratch}/calls")" -ge "${docker_good_run}" ]; then
+    echo built
+    return 0
+  fi
+  printf '%s\n' "${docker_error}" >&2
+  return 17
+}
+
+# Run a build that fails with message $1 until run $2. It must take $3 runs and
+# end with status $4.
+docker_case() {
+  docker_error="$1" docker_good_run="$2" status=0
+  : >"${scratch}/calls"
+  DOCKER_DOWNLOAD_RETRY_DELAY=0 docker_download build . >"${scratch}/stdout" 2>"${scratch}/stderr" || status=$?
+  [ "$(wc -l <"${scratch}/calls")" -eq "$3" ] || fail "docker must run $3 time(s) for: $1"
+  [ "${status}" -eq "$4" ] || fail "docker must end with status $4 for: $1"
+  [ "${status}" -eq 0 ] || grep -qF -- "$1" "${scratch}/stderr" || fail "the log must show: $1"
+}
+
+docker_case '' 1 1 0
+[ "$(cat "${scratch}/stdout")" = built ] || fail 'a good build must print its output'
+while IFS= read -r message; do
+  docker_case "${message}" 3 3 0
+done <<'LOST'
+ERROR: failed to solve: failed to load cache key: invalid response status 503
+unexpected status from GET request to https://x.invalid/v2/a: 502 Bad Gateway
+received unexpected HTTP status: 500 Internal Server Error
+toomanyrequests: retry-after: 1ms
+net/http: TLS handshake timeout
+dial tcp: lookup x.invalid: no such host
+read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer
+LOST
+docker_case 'invalid response status 503' 9 4 17
+while IFS= read -r message; do
+  docker_case "${message}" 9 1 17
+done <<'FINAL'
+ERROR: failed to solve: digest mismatch for https://x.invalid/a: sha256:0 (expected: sha256:1) after status 503
+failed to solve: process "/bin/sh -c false" did not complete successfully: exit code: 1
+invalid response status 404
+Error response from daemon: manifest unknown
+FINAL
+
+# Tests must pull and build images with the helper, because both download.
+unguarded="$(grep -rnE '^[^#]*(^|[^_[:alnum:]])docker (pull|build) ' "${root_dir}/scripts/tests" --include='*.sh' |
+  grep -vE '/test-pinned-download-lib\.sh:|docker build --network none' || true)"
+[ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
+
 # Print the commands in the shell files under $1 that download from the internet
 # without the helper: curl or wget with an https address, an HTTPS-only rule, or
 # permission to follow redirects. Commands can span lines. Calls to a

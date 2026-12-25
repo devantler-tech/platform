@@ -37,3 +37,26 @@ pinned_download() {
     return 1
   fi
 }
+
+# Run `docker pull` or `docker build` with the given arguments and print its
+# output, trying four times when a download was refused or lost: a registry or
+# file host that is down for a moment must not fail a required check (#6065).
+# Every other failure is returned at once, a file or layer with another digest
+# included. Attempts are DOCKER_DOWNLOAD_RETRY_DELAY seconds apart (default 15).
+docker_download() {
+  local attempt output status
+  local lost='status( code)?:? (429|5[0-9][0-9])|status from .*: (429|5[0-9][0-9]) |toomanyrequests|i/o timeout|TLS handshake timeout|deadline exceeded|connection (reset|refused|timed out)|temporary failure in name resolution|no such host|server misbehaving|unexpected EOF'
+  for attempt in 1 2 3 4; do
+    status=0
+    output="$(docker "$@" 2>&1)" || status=$?
+    [ "${status}" -ne 0 ] || break
+    if [ "${attempt}" -eq 4 ] || grep -qiE 'digest mismatch|failed (size|digest) validation|unexpected (commit )?digest' <<<"${output}" ||
+      ! grep -qiE "${lost}" <<<"${output}"; then
+      printf '%s\nFAIL: docker %s ended with status %s in run %s\n' "${output}" "${1:-}" "${status}" "${attempt}" >&2
+      return "${status}"
+    fi
+    printf 'A docker %s download failed. Trying again (run %s of 4).\n' "${1:-}" "$((attempt + 1))" >&2
+    sleep "${DOCKER_DOWNLOAD_RETRY_DELAY:-15}"
+  done
+  printf '%s\n' "${output}"
+}
