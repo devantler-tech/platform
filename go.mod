@@ -34,7 +34,7 @@ require (
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
 	k8s.io/component-helpers v0.38.0
-	mvdan.cc/sh/v3 v3.14.1
+	mvdan.cc/sh/v3 v3.15.0
 	sigs.k8s.io/yaml v1.6.0
 )
 
