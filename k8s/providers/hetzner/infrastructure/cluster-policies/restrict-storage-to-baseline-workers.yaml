@@ -26,30 +26,22 @@
 # autoscale-<pool>-<id>, and Longhorn mirrors the Kubernetes node name into
 # its nodes.longhorn.io CR name.
 #
-# MECHANISM: two POLICIES set the same two fields on autoscale Node CRs —
+# MECHANISM: two fields are set on autoscale Node CRs —
 #   * allowScheduling: false  → no NEW replica is ever scheduled to the node
 #     (node-level gate; overrides every per-disk allowScheduling);
 #   * evictionRequested: true → belt-and-braces: any replica that slipped on
 #     (e.g. landed before this policy deployed) is actively rebuilt onto a
 #     baseline worker (rebuild completes BEFORE removal — no redundancy loss)
 #     and removed. A no-op on nodes with zero replicas.
-# THIS policy is the ADMISSION half: it patches every future autoscale Node
-# CR the moment longhorn-manager creates it. The retrofit of Node CRs that
-# ALREADY exist lives in the sibling drain-autoscale-node-storage.yaml (a
-# mutate-existing policy). They MUST be two separate ClusterPolicies: Kyverno
-# requires EVERY mutate rule to declare mutate.targets when
-# spec.mutateExistingOnPolicyUpdate is set, and an admission rule has none —
-# the combined single-policy form was rejected by the validate-policy
-# webhook at apply time ("rules[0].mutate.targets has to be specified when
-# mutateExistingOnPolicyUpdate is set"), which froze the whole
-# `infrastructure` Flux layer (observed live 2026-07-02).
+# The policy patches a new autoscale Node CR the moment longhorn-manager creates
+# it, and mutateExisting repairs the ones that already exist.
 # Longhorn only ever sets these two fields from user action (UI/API), so the
 # mutation fights no controller. Engine instance-managers still run on
 # autoscale nodes while a Longhorn-volume-mounting pod runs there — that is
 # required for I/O and correct; they hold no data and are evictable (see
 # kubernetesClusterAutoscalerEnabled in the longhorn HelmRelease).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: restrict-storage-to-baseline-workers
   annotations:
@@ -63,29 +55,32 @@ metadata:
       storage label from the shared Talos worker config but are ephemeral
       compute-only capacity. Keeps volume data on the static baseline
       workers so the cluster-autoscaler can reclaim idle nodes and no
-      replica lives on a node that may be deleted at any time. Admission
-      half; the retrofit of pre-existing Node CRs is
-      drain-autoscale-node-storage.
+      replica lives on a node that may be deleted at any time.
 spec:
-  rules:
-    # Admission path: every future autoscale Node CR is patched as it is
-    # created (or on any later spec update that slips through).
-    - name: disable-replica-scheduling-on-autoscale-nodes
-      match:
-        any:
-          - resources:
-              kinds:
-                - longhorn.io/v1beta2/Node
-              names:
-                - "autoscale-*"
-      preconditions:
-        all:
-          - key: >-
-              {{ regex_match('^autoscale-longhorn-v[12]-[0-9a-f]{1,16}$', request.object.metadata.name) && (request.object.metadata.labels."storage.platform.devantler.tech/migration-enabled" || '') == 'true' }}
-            operator: Equals
-            value: false
-      mutate:
-        patchStrategicMerge:
-          spec:
-            allowScheduling: false
-            evictionRequested: true
+  evaluation:
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["longhorn.io"]
+        apiVersions: ["v1beta2"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["nodes"]
+  # Conditions read `object`, never `request`: for a node that already exists,
+  # `request` can describe another node or an older copy of this one.
+  matchConditions:
+    - name: autoscaler-node
+      expression: object.metadata.name.startsWith('autoscale-')
+    - name: not-an-armed-migration-node
+      expression: >-
+        !(object.metadata.name.matches('^autoscale-longhorn-v[12]-[0-9a-f]{1,16}$') &&
+        object.metadata.?labels[?'storage.platform.devantler.tech/migration-enabled'].orValue('') == 'true')
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec) ? [] : [JSONPatch{op: "add", path: "/spec", value: {}}]) +
+          [JSONPatch{op: "add", path: "/spec/allowScheduling", value: false},
+          JSONPatch{op: "add", path: "/spec/evictionRequested", value: true}]

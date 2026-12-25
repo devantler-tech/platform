@@ -1,0 +1,27 @@
+---
+# A new Pod prefers the static baseline workers. Its other affinities stay, and a
+# Pod with a node affinity of its own is left alone, as are the control-plane
+# namespaces.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prefer-baseline-nodes
+policies:
+  - ../../k8s/providers/hetzner/infrastructure/cluster-policies/prefer-baseline-nodes.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: prefer-baseline-nodes
+    resources:
+      - team-a/plain
+      - team-a/with-anti-affinity
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources:
+      - team-a/own-node-affinity
+      - kube-system/control-plane
+      - flux-system/flux
+    kind: Pod
+    result: skip

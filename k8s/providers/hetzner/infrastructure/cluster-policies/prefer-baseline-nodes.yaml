@@ -52,19 +52,17 @@
 # excluded; everything else is biased toward baseline to maximize the FinOps
 # benefit.
 #
-# Non-clobbering: `affinity` is left unanchored so strategic merge preserves an
-# existing podAntiAffinity (e.g. the one insert-pod-antiaffinity injects), while
-# the `+(nodeAffinity)` add-anchor leaves any pod that already declares its own
-# nodeAffinity (required or preferred) completely untouched.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Non-clobbering: an existing podAntiAffinity (e.g. the one
+# insert-pod-antiaffinity injects) stays, and a Pod that already declares its own
+# nodeAffinity (required or preferred) is left completely untouched.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: prefer-baseline-nodes
   annotations:
     policies.kyverno.io/title: Prefer Baseline Nodes
     policies.kyverno.io/category: Best Practices, FinOps
     policies.kyverno.io/subject: Pod
-    policies.kyverno.io/minversion: 1.6.0
     policies.kyverno.io/description: >-
       Adds a soft (preferred) node affinity biasing pods toward the static
       baseline workers and away from the cost-optimized autoscaler nodes
@@ -73,47 +71,34 @@ metadata:
       (ksail#5113); a node created before that carries no label and is treated
       as baseline.
 spec:
-  rules:
-    - name: prefer-baseline-nodes
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              # CREATE only. A node affinity is consulted solely by the scheduler
-              # at pod-creation time and is immutable thereafter, so there is
-              # nothing to mutate on UPDATE. Worse, mutating on UPDATE breaks
-              # in-place pod updates: the Kubernetes pod-update validation forbids
-              # changing `spec.affinity`, so adding it during any UPDATE of a pod
-              # that has no affinity yet (e.g. a controller patching a finalizer
-              # or annotation) gets the whole request rejected with "pod updates
-              # may not change fields other than ...". Without this restriction
-              # Kyverno registers the mutating webhook for CREATE *and* UPDATE; a
-              # stuck-terminating Job pod on a deleted node (orphaned
-              # batch.kubernetes.io/job-tracking finalizer) could not be cleaned
-              # up because every finalizer-removal patch tripped this. Scoping to
-              # CREATE keeps the scheduling bias intact and stops the webhook from
-              # touching updates.
-              operations:
-                - CREATE
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - flux-system
-      mutate:
-        patchStrategicMerge:
-          spec:
-            affinity:
-              # Add a nodeAffinity block only when the pod declares none of its
-              # own — never overwrite a chart/operator's node affinity.
-              +(nodeAffinity):
-                preferredDuringSchedulingIgnoredDuringExecution:
-                  - weight: 100
-                    preference:
-                      matchExpressions:
-                        - key: ksail.io/autoscaled
-                          operator: DoesNotExist
+  # Every Pod passes here on creation, whatever created it, so workload templates
+  # need no copy of their own.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: outside-control-plane-namespaces
+      expression: >-
+        !(object.metadata.?namespace.orValue('') in
+        ['kube-system', 'kube-public', 'kube-node-lease', 'flux-system'])
+    - name: no-node-affinity-of-its-own
+      expression: "!has(object.spec.affinity) || !has(object.spec.affinity.nodeAffinity)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec.affinity) ? [] : [JSONPatch{op: "add", path: "/spec/affinity", value: {}}]) +
+          [JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value: {
+          "preferredDuringSchedulingIgnoredDuringExecution": [{
+          "weight": dyn(100),
+          "preference": dyn({"matchExpressions": [
+          {"key": "ksail.io/autoscaled", "operator": "DoesNotExist"}]})}]}}]

@@ -63,7 +63,7 @@ resources:
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
   - openbao/backup-recovery/
-  # Prod-only FinOps: a Kyverno ClusterPolicy that biases pod scheduling toward
+  # Prod-only FinOps: a Kyverno policy that biases pod scheduling toward
   # the static baseline workers and away from the autoscaler nodes, so the
   # cost-optimized `autoscale-cx*` pools stay idle and scale to zero. Lives in
   # the hetzner overlay because autoscaling is Hetzner/prod-only; see the file
@@ -73,38 +73,23 @@ resources:
   # Longhorn layer — autoscale-* nodes inherit the storage label from the
   # shared Talos worker config, so without this Longhorn schedules volume
   # replicas onto ephemeral nodes (durability risk) and those replicas pin
-  # the node against autoscaler scale-down. Two policies (admission half +
-  # mutate-existing retrofit half) because Kyverno rejects a single policy
-  # mixing an admission mutate rule with mutateExistingOnPolicyUpdate — see
-  # the file headers.
+  # the node against autoscaler scale-down.
   - cluster-policies/restrict-storage-to-baseline-workers.yaml
-  - cluster-policies/drain-autoscale-node-storage.yaml
   # Longhorn 1.13.0 generates a shell pre-stop hook in its distroless CSI
-  # registrar. Admission prevents reintroduction; retrofit fixes the existing
-  # runtime-generated DaemonSet. Both are exact and version-coupled (#3931).
+  # registrar. The removal is exact and version-coupled (#3931).
   - cluster-policies/remove-longhorn-registrar-prestop.yaml
-  - cluster-policies/remove-existing-longhorn-registrar-prestop.yaml
   # Keep the existing root identity for the exact temporary V1 benchmark runtime.
   - cluster-policies/mutating-admission-policy-longhorn-v1-benchmark-runtime.yaml
   - cluster-policies/mutating-admission-policy-binding-longhorn-v1-benchmark-runtime.yaml
-  # Prod-only: retrofit the two non-privilege C-0211 fields onto the four
-  # Longhorn CSI sidecar Deployments that predate the longhorn-system
-  # baseline-context opt-in. mutate-existing only -- nothing writes those
-  # stored specs, so the CREATE/UPDATE opt-in rules never reach them (#3946).
-  - cluster-policies/add-existing-csi-sidecar-baseline-context.yaml
-  # Prod-only: the same retrofit for the longhorn-csi-plugin DaemonSet, reusing
-  # its existing resourceNames-pinned background-controller grant (#3918).
-  - cluster-policies/add-existing-longhorn-csi-plugin-baseline-context.yaml
-  # Prod-only: the same retrofit for the default engine-image DaemonSet, the
-  # last Longhorn controller missing both fields, with its own pinned grant
-  # (#3918).
-  - cluster-policies/add-existing-longhorn-engine-image-baseline-context.yaml
+  # Prod-only: add the two non-privilege C-0211 fields to the named Longhorn
+  # controllers that predate the longhorn-system baseline-context opt-in. The
+  # opt-in rules never see those stored specs, because nothing writes them
+  # (#3946, #3918).
+  - cluster-policies/add-existing-longhorn-baseline-context.yaml
   # Prod-only: a POSITIVE platform.devantler.tech/baseline-worker label on the
   # static workers, so workloads that must never ride an autoscaler node can
-  # require it and fail closed (#3287). Admission half + mutate-existing
-  # retrofit half, split for the same Kyverno reason as the pair above.
+  # require it and fail closed (#3287).
   - cluster-policies/label-baseline-workers.yaml
-  - cluster-policies/label-existing-baseline-workers.yaml
   # Prod-only: refuse any Pod that mounts an hcloud volume unless it is pinned
   # to the baseline workers, so a new hcloud consumer cannot strand its volume
   # on an autoscaler node unnoticed (#3287). Checks the Pod spec only, so it

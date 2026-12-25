@@ -1,0 +1,82 @@
+# Prod-only: supplies the two non-privilege C-0211 fields — fsGroupChangePolicy
+# and container-level seLinuxOptions — to the Longhorn controllers that
+# longhorn-manager builds itself: the four sidecar Deployments (#3946), the
+# longhorn-csi-plugin DaemonSet and one engine-image DaemonSet (#3918). Any other
+# controller in the namespace stays out of scope.
+#
+# Why a separate policy. The opt-in rules in bases/.../add-security-context.yaml
+# only see a stored controller spec when something writes it. longhorn-manager
+# writes these once and helm-controller never sees them, so mutating the existing
+# object is the only way to reach a spec that predates the opt-in.
+#
+# Why it is safe. Both fields are inert on this cluster and neither is a
+# privilege field; add-security-context.yaml's header has the reasoning. The
+# policy only adds a field that is missing, so an object that has both is never
+# written and nothing restarts. A controller that does get them rolls once.
+# Restarting one does not detach volumes: engines and replicas run in the
+# instance-manager Pods, which this policy does not touch.
+#
+# Why the containers are patched only without a pod-level seLinuxOptions: a
+# container value, even an empty one, replaces the whole inherited pod value.
+#
+# The names are exact because the grants in infrastructure-controllers/longhorn
+# are pinned to them.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-existing-longhorn-baseline-context
+  annotations:
+    policies.kyverno.io/title: Add Baseline Context To Longhorn Controllers
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Deployment, DaemonSet
+    policies.kyverno.io/description: >-
+      Adds fsGroupChangePolicy and container-level seLinuxOptions to the four
+      Longhorn CSI sidecar Deployments, the longhorn-csi-plugin DaemonSet and
+      the named engine-image DaemonSet where they are missing. Supplies no privilege, user or group field.
+spec:
+  # A Kyverno outage must not block Longhorn reconciliation.
+  failurePolicy: Ignore
+  evaluation:
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: longhorn-system
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+        resourceNames: ["csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["daemonsets"]
+        resourceNames: ["longhorn-csi-plugin", "engine-image-ei-493e04e7"]
+  variables:
+    - name: podSpec
+      expression: object.spec.template.spec
+    - name: containers
+      expression: >-
+        has(variables.podSpec.securityContext) && has(variables.podSpec.securityContext.seLinuxOptions) ? [] :
+        ['containers', 'initContainers'].map(field,
+        lists.range(size(variables.podSpec[?field].orValue([]))).map(i, {
+        'path': dyn('/spec/template/spec/' + field + '/' + string(i) + '/securityContext'),
+        'container': dyn(variables.podSpec[field][i])})).flatten()
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(variables.podSpec.securityContext) ? [] :
+          [JSONPatch{op: "add", path: "/spec/template/spec/securityContext", value: {}}]) +
+          (variables.podSpec.?securityContext.?fsGroupChangePolicy.hasValue() ? [] :
+          [JSONPatch{op: "add", path: "/spec/template/spec/securityContext/fsGroupChangePolicy",
+          value: "OnRootMismatch"}]) +
+          variables.containers.map(c,
+          (has(c.container.securityContext) ? [] : [JSONPatch{op: "add", path: c.path, value: {}}]) +
+          (c.container.?securityContext.?seLinuxOptions.hasValue() ? [] :
+          [JSONPatch{op: "add", path: c.path + "/seLinuxOptions", value: {}}])).flatten()

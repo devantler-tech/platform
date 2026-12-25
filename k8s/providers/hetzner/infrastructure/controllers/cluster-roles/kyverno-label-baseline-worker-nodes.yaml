@@ -1,12 +1,11 @@
 # Extra permissions for Kyverno's background controller (prod/hetzner only).
 #
-# The label-existing-baseline-workers ClusterPolicy (hetzner cluster-policies/,
+# The label-baseline-workers policy (hetzner cluster-policies/,
 # the next Flux layer) uses mutateExisting to apply
 # platform.devantler.tech/baseline-worker=true to the core Nodes named
 # prod-worker-*, including the ones that already exist when the policy lands.
-# Kyverno checks this grant at policy admission and rejects the policy without
-# it, so it ships one layer earlier (infrastructure-controllers) than the policy
-# (infrastructure), live and aggregated before the policy is admitted.
+# Without this grant those writes fail, so it ships one layer earlier
+# (infrastructure-controllers) than the policy (infrastructure).
 #
 # Scope: the policy only patches labels on nodes matching prod-worker-*; the
 # name restriction lives in the policy because RBAC resourceNames cannot express

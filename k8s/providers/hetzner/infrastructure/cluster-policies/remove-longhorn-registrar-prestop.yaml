@@ -10,16 +10,16 @@
 # upstream sidecar's intended shutdown path; it does not suppress the error.
 #
 # Longhorn's manager container has a separate, valid /bin/sh cleanup hook for
-# /csi and MUST remain untouched. This admission policy names the exact
-# generated DaemonSet and list-merge key (`node-driver-registrar`) so later
-# Longhorn reconciles cannot reintroduce only the broken hook. The sibling
-# mutate-existing policy retrofits the DaemonSet that predates this policy.
+# /csi and MUST remain untouched. The policy names the exact generated DaemonSet
+# and container (`node-driver-registrar`), so later Longhorn reconciles cannot
+# reintroduce only the broken hook. mutateExisting repairs a DaemonSet that
+# predates the policy.
 #
 # VERSION COUPLING: the annotation is asserted against the HelmRelease's exact
 # chart pin by test-longhorn-registrar-prestop-policy.sh. A chart upgrade must
 # check whether upstream fixed the generator before carrying this workaround.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: remove-longhorn-registrar-prestop
   annotations:
@@ -34,28 +34,29 @@ metadata:
       own SIGTERM socket cleanup; the valid longhorn-manager hook is retained.
 spec:
   # Storage must remain able to reconcile if Kyverno is unavailable. The
-  # retrofit policy repairs the hook when the background controller returns.
+  # background controller repairs the hook when it returns.
   failurePolicy: Ignore
-  rules:
-    - name: remove-broken-registrar-prestop
-      match:
-        any:
-          - resources:
-              kinds:
-                - apps/v1/DaemonSet
-              names:
-                - longhorn-csi-plugin
-              namespaces:
-                - longhorn-system
-              operations:
-                - CREATE
-                - UPDATE
-      mutate:
-        patchStrategicMerge:
-          spec:
-            template:
-              spec:
-                containers:
-                  - name: node-driver-registrar
-                    lifecycle:
-                      preStop: null
+  evaluation:
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: longhorn-system
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["daemonsets"]
+        resourceNames: ["longhorn-csi-plugin"]
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          lists.range(size(object.spec.template.spec.containers))
+          .filter(i, object.spec.template.spec.containers[i].name == 'node-driver-registrar' &&
+          object.spec.template.spec.containers[i].?lifecycle.?preStop.hasValue())
+          .map(i, JSONPatch{op: "remove",
+          path: "/spec/template/spec/containers/" + string(i) + "/lifecycle/preStop"})

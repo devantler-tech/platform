@@ -22,7 +22,7 @@ fail() {
 # limit patch/update on a Deployment to metadata, so ANY Deployment write lets a
 # compromised background-controller token rewrite workload pod templates. Assert no
 # Role or ClusterRole grants it, except the one for the CSI sidecars, which
-# test-csi-sidecar-baseline-context.sh covers. It counts whether or not the rule
+# test-add-existing-longhorn-baseline-context.sh covers. It counts whether or not the rule
 # pins resourceNames -- a blanket rule (the shape that
 # shipped before #2721) carries no resourceNames at all, so a resourceNames-only
 # check cannot see the broadest, most dangerous form.

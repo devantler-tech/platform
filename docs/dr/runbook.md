@@ -877,8 +877,8 @@ Do one node at a time and let volumes return to `healthy` in between. Deleting
 the server is also what frees a slot under `maxNodesTotal`, so the autoscaler
 cannot replace capacity until that step completes.
 
-`restrict-storage-to-baseline-workers` and `drain-autoscale-node-storage` do
-cover these nodes, because they key on the node *name* rather than the
+`restrict-storage-to-baseline-workers` does
+cover these nodes, because it keys on the node *name* rather than the
 `ksail.io/autoscaled` label — which a node predating ksail#5113 does not carry.
 
 Whenever you remove a pool, check for its running nodes in the same change.
