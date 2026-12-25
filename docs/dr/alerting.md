@@ -394,8 +394,11 @@ answer. It has no access to the API server.
 
 When Healthchecks opens an issue for `customer-services`:
 
-1. Read the last Job's log. It names each part that did not answer:
-   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --tail=20`
+1. Read the logs of the last runs. They name each part that did not answer:
+   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --prefix --tail=10`
+   Coroot keeps older runs. "The ping failed" means that customers are fine and
+   the way to Healthchecks is not. "No ping URL" means that the Secret from the
+   Check is missing.
 2. No Job, or no log: the job itself has stopped. Look at the CronJob and its
    events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
 3. All four parts named: suspect what they share, such as DNS, Cloudflare, the
@@ -404,7 +407,8 @@ When Healthchecks opens an issue for `customer-services`:
    `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
    `database` means the portal's database did not answer in time. `order-mail`
    means an order email is waiting: look at the operator's order page and the
-   mail server.
+   mail server. No such line means that the request never reached the portal:
+   look at its Pods and its route.
 5. The sign-in page or the accounts service: both run in `customer-identity`.
    Look at their Pods and at the database they use.
 

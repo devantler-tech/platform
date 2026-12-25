@@ -24,7 +24,8 @@ spec:
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 30
-  successfulJobsHistoryLimit: 1
+  # A run that found a fault also ends well, so keep half an hour of logs.
+  successfulJobsHistoryLimit: 6
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:

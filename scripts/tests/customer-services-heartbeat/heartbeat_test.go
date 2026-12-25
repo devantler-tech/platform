@@ -5,17 +5,18 @@ package heartbeat_test
 
 import (
 	"fmt"
-	"net"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"sigs.k8s.io/yaml"
 )
@@ -33,18 +34,38 @@ var parts = map[string]string{
 const pingHost = "hc-ping.com"
 
 type cronJob struct {
+	Metadata struct {
+		Namespace   string
+		Annotations map[string]string
+	}
 	Spec struct {
 		JobTemplate struct {
 			Spec struct {
 				ActiveDeadlineSeconds int
 				Template              struct {
-					Spec struct {
-						Containers []struct{ Command []string }
+					Metadata struct{ Labels map[string]string }
+					Spec     struct {
+						Containers []struct {
+							Command      []string
+							VolumeMounts []struct{ Name, MountPath string }
+						}
+						Volumes []struct {
+							Name   string
+							Secret struct {
+								SecretName string
+								Optional   bool
+								Items      []struct{ Key, Path string }
+							}
+						}
 					}
 				}
 			}
 		}
 	}
+}
+
+func (j *cronJob) script() string {
+	return j.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Command[2]
 }
 
 func load(t *testing.T, file string, into any) {
@@ -66,6 +87,8 @@ type world struct {
 	answer map[string]func(w http.ResponseWriter, r *http.Request, try int)
 	// refused hosts have no listener.
 	refused string
+	// silent marks a world where one host never answers, so curl waits less long.
+	silent bool
 }
 
 func (o *world) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -105,21 +128,19 @@ func (o *world) run(t *testing.T, pingURL string) (string, int) {
 	t.Helper()
 	server := httptest.NewTLSServer(o)
 	defer server.Close()
-	unused, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := unused.Addr().String()
-	_ = unused.Close()
-
+	// Nothing listens on port 1.
+	const closed = "127.0.0.1:1"
 	real, err := exec.LookPath("curl")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
-	// The stand-in only sends the connections to this test, trusts its
-	// certificate and waits less long. The last --max-time counts.
-	curl := fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\" --insecure --max-time 1", real)
+	// The stand-in only sends the connections to this test and trusts its
+	// certificate. The last --max-time counts.
+	curl := fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\" --insecure", real)
+	if o.silent {
+		curl += " --max-time 1"
+	}
 	for _, host := range append([]string{pingHost}, hosts()...) {
 		to := server.Listener.Addr().String()
 		if host == o.refused {
@@ -141,7 +162,7 @@ func (o *world) run(t *testing.T, pingURL string) (string, int) {
 	}
 	var job cronJob
 	load(t, "cron-job.yaml", &job)
-	script := strings.ReplaceAll(job.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Command[2], "/etc/customer-services-heartbeat/", tmp+"/")
+	script := strings.ReplaceAll(job.script(), "/etc/customer-services-heartbeat/", tmp+"/")
 	command := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
 	command.Env = append(os.Environ(), "PATH="+tmp+":"+os.Getenv("PATH"))
 	log, err := command.CombinedOutput()
@@ -186,7 +207,7 @@ func TestDoesNotPingWhenOneAddressFails(t *testing.T) {
 		for name, how := range broken {
 			t.Run(host+" "+name, func(t *testing.T) {
 				t.Parallel()
-				o := &world{answer: map[string]answer{host: how}}
+				o := &world{answer: map[string]answer{host: how}, silent: name == "silence"}
 				if how == nil {
 					o.refused = host
 				}
@@ -283,14 +304,64 @@ func TestNetworkPolicyMatchesTheScript(t *testing.T) {
 	}
 }
 
+// limits reads every time limit the script sets, so the deadline follows them.
+var limits = regexp.MustCompile(`--max-time (\d+)|sleep (\d+)|--retry (\d+) --retry-delay (\d+)`)
+
 // Both tries of every address, the pause between them and the ping with its
 // retries must fit in the Job's deadline.
 func TestDeadlineCoversTheSlowestRun(t *testing.T) {
 	t.Parallel()
 	var job cronJob
 	load(t, "cron-job.yaml", &job)
-	slowest := time.Duration(len(parts))*(10+5+10)*time.Second + (4*10+3*2)*time.Second
-	if deadline := time.Duration(job.Spec.JobTemplate.Spec.ActiveDeadlineSeconds) * time.Second; deadline <= slowest {
-		t.Fatalf("the deadline is %s, the slowest run takes %s", deadline, slowest)
+	var found []int
+	for _, match := range limits.FindAllStringSubmatch(job.script(), -1) {
+		for _, group := range match[1:] {
+			if group != "" {
+				n, err := strconv.Atoi(group)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found = append(found, n)
+			}
+		}
+	}
+	if len(found) != 5 {
+		t.Fatalf("limits %v, want one try, the pause, the ping, its retries and their delay", found)
+	}
+	try, pause, ping, retries, delay := found[0], found[1], found[2], found[3], found[4]
+	slowest := len(parts)*(2*try+pause) + (retries+1)*ping + retries*delay
+	if deadline := job.Spec.JobTemplate.Spec.ActiveDeadlineSeconds; deadline <= slowest {
+		t.Fatalf("the deadline is %d seconds, the slowest run takes %d", deadline, slowest)
+	}
+}
+
+// A wrong name here would look like a check that is not declared yet, or like
+// four addresses that never answer.
+func TestJobReadsItsPingURLAndGetsItsPolicy(t *testing.T) {
+	t.Parallel()
+	var job cronJob
+	load(t, "cron-job.yaml", &job)
+	template := job.Spec.JobTemplate.Spec.Template
+	if len(template.Spec.Volumes) != 1 || len(template.Spec.Containers[0].VolumeMounts) != 1 {
+		t.Fatal("want one volume, mounted once")
+	}
+	volume, mount := template.Spec.Volumes[0], template.Spec.Containers[0].VolumeMounts[0]
+	if volume.Name != mount.Name || mount.MountPath != "/etc/customer-services-heartbeat" ||
+		volume.Secret.SecretName != "customer-services-heartbeat-ping" || !volume.Secret.Optional ||
+		len(volume.Secret.Items) != 1 || volume.Secret.Items[0].Key != "pingURL" || volume.Secret.Items[0].Path != "url" {
+		t.Fatalf("volume %+v, mount %+v", volume, mount)
+	}
+	var policy struct {
+		Metadata struct{ Namespace string }
+		Spec     struct {
+			EndpointSelector struct{ MatchLabels map[string]string }
+		}
+	}
+	load(t, "cilium-network-policy.yaml", &policy)
+	if !maps.Equal(policy.Spec.EndpointSelector.MatchLabels, template.Metadata.Labels) || policy.Metadata.Namespace != job.Metadata.Namespace {
+		t.Fatalf("the policy selects %v, the pod has %v", policy.Spec.EndpointSelector.MatchLabels, template.Metadata.Labels)
+	}
+	if job.Metadata.Annotations["kustomize.toolkit.fluxcd.io/substitute"] != "disabled" {
+		t.Fatal("Flux must not substitute the script")
 	}
 }
