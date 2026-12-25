@@ -5,8 +5,8 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.5
 	filippo.io/age v1.4.0
-	// The native harness lane builds inside kagent's module: match kagent v1.0.1's pin.
-	github.com/a2aproject/a2a-go/v2 v2.7.0
+	// The native harness lane builds inside kagent's module: match kagent v1.1.1's pin.
+	github.com/a2aproject/a2a-go/v2 v2.9.1-0.20261201104143-51ce24fbaeea
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.2
@@ -98,6 +98,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.6 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
+	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
