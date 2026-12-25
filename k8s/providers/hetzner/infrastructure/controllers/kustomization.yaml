@@ -255,6 +255,26 @@ patches:
   # docker/local-path provider cannot snapshot.
   - path: velero/patches/enable-csi-snapshots.yaml
   - path: velero/patches/prioritise-node-agent.yaml
+  # Run the Coroot operator only where its image can be downloaded. Some permanent
+  # workers refuse new images from ghcr.io (#8632), and while the operator is down a
+  # change to the Coroot resource is accepted but never applied. Remove the affinity
+  # with #8632.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: coroot-operator
+    patch: |-
+      - op: add
+        path: /spec/values/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: In
+                      values: ["true"]
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
   # so they reach the alert publisher and Coroot — see file.
