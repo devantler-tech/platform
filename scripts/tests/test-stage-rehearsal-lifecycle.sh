@@ -18,6 +18,7 @@ export PATH="$scratch/bin:$PATH"
 cat >"$scratch/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$*" == *one.one.one.one* ]]; then echo ip=203.0.113.1; exit 0; fi
 read -r header
 [[ "$header" == 'Authorization: Bearer offline-test' ]]
 resource=${*: -1}
@@ -56,6 +57,10 @@ EOF
 cat >"$scratch/bin/timeout" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$*" == *'cluster create'* ]]; then
+  cat "$RUNNER_TEMP/ksail-output"
+  exit "$FIXTURE_STATUS"
+fi
 [[ "$*" == *'cluster delete'* && "$*" == *"--name $STAGE_NAME --provider Hetzner"* &&
   "$*" == *'--force --delete-storage' ]]
 echo delete-cluster >>"$RUNNER_TEMP/calls"
@@ -89,4 +94,56 @@ grep -q '^delete-cluster$' "$scratch/calls"
 grep -q '^api images/42$' "$scratch/calls"
 [[ ! -e "$work" ]]
 
-echo 'PASS: protected Stage dispatch and verified, run-scoped teardown'
+# A failed creation names the step and the kind of failure, and never repeats KSail's output.
+provisioning_failure() { # <exit status>, with KSail's output on stdin
+  cat >"$scratch/ksail-output"
+  : >"$GITHUB_OUTPUT"
+  if FIXTURE_STATUS=$1 bash scripts/start-stage-rehearsal-cluster.sh fresh >"$scratch/public" 2>&1; then
+    echo 'The start script accepted a failed cluster creation.' >&2
+    exit 1
+  fi
+  sed -n 's/^directory=//p' "$GITHUB_OUTPUT" | while read -r made; do rm -rf -- "$made"; done
+  if grep -qE 'made-up|198\.51\.100|BEGIN|panic' "$scratch/public"; then
+    echo "The public log repeats KSail's output." >&2
+    exit 1
+  fi
+}
+expect_public() {
+  if ! grep -qxF -- "$1" "$scratch/public"; then
+    echo "Missing from the public log: $1" >&2
+    cat "$scratch/public" >&2
+    exit 1
+  fi
+}
+
+provisioning_failure 1 <<'LOG'
+Creating 3 control-plane node(s)...
+  ✓ control-plane node made-up-server-1 created (IP: 198.51.100.7)
+Bootstrapping etcd cluster...
+  Waiting for Kubernetes to be ready...
+Error: failed to bootstrap cluster: timeout waiting for Kubernetes to be ready: Get "https://198.51.100.7:6443": context deadline exceeded
+token=made-up-token
+-----BEGIN CERTIFICATE-----
+LOG
+expect_public 'Last step KSail reached: waiting for Kubernetes to answer.'
+expect_public 'Kind of failure: a timeout while waiting for Kubernetes.'
+expect_public 'KSail stopped with an error of its own, within the 30-minute limit.'
+
+provisioning_failure 1 <<'LOG'
+panic: made-up-server-1 at 198.51.100.7 refused made-up-token
+LOG
+expect_public 'Last step KSail reached: none that this check recognises.'
+expect_public 'Kind of failure: not on the list of known failures.'
+
+provisioning_failure 124 <<'LOG'
+Waiting for Talos API on 4 nodes...
+  Waiting for Talos API on made-up-server-1 (198.51.100.7:50000)...
+LOG
+expect_public 'Last step KSail reached: waiting for Talos to answer on the new servers.'
+expect_public 'Kind of failure: not on the list of known failures.'
+expect_public 'KSail did not fail by itself: the 30-minute limit of this script stopped it.'
+
+provisioning_failure 1 </dev/null
+expect_public 'Last step KSail reached: none that this check recognises.'
+
+echo 'PASS: protected Stage dispatch, explained creation failures and verified, run-scoped teardown'
