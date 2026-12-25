@@ -33,8 +33,8 @@ ksail workload validate
 ksail --config ksail.prod.yaml workload validate
 ```
 
-The regression needs `kubectl`, Helm, `jq` and `yq` v4. It needs no cluster and
-no secrets. It checks the following:
+The regression needs Docker, `curl`, `kubectl`, Helm, `jq` and `yq` v4. It needs
+no cluster and no secrets. It checks the following:
 
 - Production references each patch exactly once, and the pod patch targets only
   the Actual Budget HelmRelease.
@@ -44,6 +44,9 @@ no secrets. It checks the following:
   identical.
 - The app signs in through its own Dex client, and Dex and the app use the same
   stored credential and callback address.
+- The deployed server version refuses a password that is still stored, still
+  sends OpenID sign-in to the identity provider, and accepts the password again
+  with the settings from the app's way back in.
 - The local overlay is unaffected, and removing both patches and adding them
   back reproduces the committed render exactly.
 
