@@ -33,6 +33,7 @@ func TestGuard(t *testing.T) {
 	now := time.Date(2027, 3, 31, 9, 0, 0, 0, denmark())
 	over, running := record("harbour", "2027-02-28", ""), record("harbour", "2027-03-01", "")
 	all := tenant + cluster + files + namespace + pkg + other
+	own := strings.ReplaceAll(namespace, "orchard", "harbour")
 	for name, c := range map[string]struct{ base, baseRecord, head, headRecord, want string }{
 		"nothing changes":                {all, none, all, none, ""},
 		"tenant without an entry":        {all, none, cluster + files + namespace + pkg + other, none, "harbour: this removes its Tenant"},
@@ -50,6 +51,7 @@ func TestGuard(t *testing.T) {
 		"entry of another project":       {all, record("orchard", "2027-02-28", ""), namespace + pkg + other, none, "harbour: this removes"},
 		"preview":                        {all + preview, none, all, none, ""},
 		"only the preview is left":       {all + preview, over, preview + namespace + pkg + other, over, ""},
+		"preview does not count":         {all + own + preview, none, cluster + files + namespace + pkg + other + own + preview, none, "harbour: this removes its Tenant"},
 		"preview instead of the project": {all, none, preview + cluster + files + namespace + pkg + other, none, "harbour: this removes its Tenant"},
 		"ended and offline":              {all, none, all + "---\n" + offline, record("harbour", "2027-03-30", ""), ""},
 		"ended, not offline":             {all, none, all, record("harbour", "2027-03-30", ""), "that takes it offline is missing"},
