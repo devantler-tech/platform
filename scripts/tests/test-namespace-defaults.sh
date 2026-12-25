@@ -57,7 +57,10 @@ check() {
   done
   rm -rf "${work}/generated"
   kyverno apply "${work}/policy.yaml" --resource "${work}/namespaces.yaml" -o "${work}/generated" >"${work}/log" 2>&1 ||
-    { cat "${work}/log" >&2; fail "${policy}: kyverno apply failed"; }
+    {
+      cat "${work}/log" >&2
+      fail "${policy}: kyverno apply failed"
+    }
   generated="$(cat "${work}"/generated/*.yaml | objects)"
   expected="$(yq "select(.kind == (\"${kinds}\" | split(\",\") | .[]))" "${root_dir}/scripts/tests/namespace-defaults/expected.yaml" | objects)"
   [[ -n "${expected}" ]] || fail "${policy}: no expected objects"
