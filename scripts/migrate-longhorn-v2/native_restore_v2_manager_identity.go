@@ -91,9 +91,12 @@ func qualifyNativeRestoreV2ManagerIdentity(target nativeRestoreTarget, storage, 
 	}
 	container, _ := containers[0].(object)
 	process, _ := statuses[0].(object)
+	// The live engine upgrade replaces the image in place, which restarts the
+	// container once. The container ID and start time bind the serving process.
+	_, restartsKnown := nativeObservationUint(value(process, "restartCount"))
 	if text(container, "name") != "instance-manager" || !nativeRestoreStockImage(text(container, "image")) || value(container, "securityContext", "privileged") != true ||
 		!nativeRestoreV2EmptyList(value(container, "command")) || text(process, "name") != "instance-manager" ||
-		value(process, "ready") != true || value(process, "started") != true || value(process, "restartCount") != float64(0) ||
+		value(process, "ready") != true || value(process, "started") != true || !restartsKnown ||
 		strings.TrimPrefix(text(process, "imageID"), "docker-pullable://") != nativeRestoreStockImageID ||
 		!benchmarkContainerID.MatchString(text(process, "containerID")) || value(process, "state", "waiting") != nil || value(process, "state", "terminated") != nil {
 		return fail()
