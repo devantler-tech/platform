@@ -446,7 +446,7 @@ words='credit balance is too low|spend limit|spending limit'
 grep -Fq "{\"credit-or-spend-limit\", regexp.MustCompile(\`(?i)${words}\`)}," "${root}/scripts/kagent-harness/lane/executor.go" ||
   fail "the native harness no longer knows a credit or spend limit by the schedule's words"
 grep -Fq "elif test(\"${words}\"; \"i\") then \"credit-or-spend-limit\"" \
-  "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules/kustomization.yaml" ||
+  "${root}/k8s/providers/hetzner/infrastructure/operations/agent-schedules/kustomization.yaml" ||
   fail 'the schedule no longer knows a credit or spend limit by the words the native harness uses'
 # lane-state takes exactly the classes of the harness's table, and no other name.
 harness_classes="$(grep -oE '^	\{"[a-z-]+", regexp\.MustCompile' "${root}/scripts/kagent-harness/lane/executor.go" |

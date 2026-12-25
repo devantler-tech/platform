@@ -1,5 +1,5 @@
 ---
-# Lets the publisher heartbeat (services/alert-publisher-heartbeat/, in the
+# Lets the publisher heartbeat (operations/alert-publisher-heartbeat/, in the
 # healthchecks namespace) read when the alert publisher last succeeded. Read-only
 # and limited to that one CronJob by name; it reads no Job, Pod or log.
 apiVersion: rbac.authorization.k8s.io/v1

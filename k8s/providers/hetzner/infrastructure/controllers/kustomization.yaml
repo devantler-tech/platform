@@ -29,12 +29,8 @@ resources:
   # fromEndpoints selector is itself a broad allow, even when paired with
   # authentication.mode: required.
   - coredns/
-  # Prod-only: Crossplane core for declarative GitHub management — external
-  # reconcilers must run on exactly one always-on cluster. The provider
-  # package + managed resources live in the dedicated `github` layer
-  # (../../github/), applied by its own Flux Kustomization. (Crossplane core
-  # has no ExternalSecret dependency, so unlike external-dns it stays in this
-  # wait-gated controllers layer.)
+  # Production alone manages external resources. Crossplane core installs
+  # the CRDs that infrastructure needs to apply the provider packages.
   - crossplane/
   # Prod-only: the SIG Descheduler — rebalances RUNNING pods (violated affinity/
   # taints/spread, replica clumps) and drains nearly-empty nodes so the

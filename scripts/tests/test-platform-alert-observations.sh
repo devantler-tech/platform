@@ -18,7 +18,7 @@ readonly binding="${publisher_dir}/role-binding-platform-alert-publisher.yaml"
 readonly policy="${publisher_dir}/cilium-network-policy.yaml"
 readonly publisher_go="${root_dir}/scripts/alert-publisher/publisher.go"
 readonly hetzner="${root_dir}/k8s/providers/hetzner/infrastructure"
-readonly heartbeat_dir="${hetzner}/services/alert-publisher-heartbeat"
+readonly heartbeat_dir="${hetzner}/operations/alert-publisher-heartbeat"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -513,7 +513,7 @@ pass 'no Flux, Alertmanager, Coroot or detector route posts to Slack'
 # The publisher reports every other route, so a heartbeat outside it pings
 # Healthchecks while it keeps succeeding, and Healthchecks alerts when that stops.
 heartbeat="${heartbeat_dir}/cron-job.yaml"
-grep -Fxq '  - alert-publisher-heartbeat/' "${hetzner}/services/kustomization.yaml" ||
+grep -Fxq '  - alert-publisher-heartbeat/' "${hetzner}/operations/kustomization.yaml" ||
   fail 'production must deploy the publisher heartbeat'
 # Its grant is applied with the publisher's own, where the RBAC ledger covers it.
 for file in role-alert-publisher-heartbeat.yaml role-binding-alert-publisher-heartbeat.yaml; do
@@ -539,7 +539,7 @@ bound=$((15 * 60 + $(yq eval '.spec.jobTemplate.spec.activeDeadlineSeconds' "$cr
 hb_script="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' "$heartbeat")"
 grep -Fq "[ \"\$age\" -gt $bound ]" <<<"$hb_script" ||
   fail "the heartbeat must ping only while the publisher last succeeded at most $bound seconds ago"
-# The services layer substitutes Flux variables; the script below is run as written.
+# The operations layer substitutes Flux variables; the script below is run as written.
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$heartbeat")" = disabled ] ||
   fail 'Flux must not substitute the heartbeat script'
 pass 'the heartbeat reads only the publisher CronJob, reaches only the ping host, and waits for its check'

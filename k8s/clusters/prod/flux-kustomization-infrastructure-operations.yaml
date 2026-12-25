@@ -17,7 +17,7 @@ spec:
     kind: OCIRepository
     name: flux-system
   dependsOn:
-    - name: infrastructure-services
+    - name: infrastructure
   postBuild:
     substituteFrom:
       - kind: ConfigMap

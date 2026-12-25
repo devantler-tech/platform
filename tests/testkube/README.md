@@ -48,13 +48,14 @@ CRDs and runner.
 
 The [production test Kustomization](../../k8s/clusters/prod/flux-kustomization-apps-tests.yaml)
 applies the [TestWorkflow](../../k8s/providers/hetzner/apps/tests)
-once `apps` is Ready. The `infrastructure-services` stage starts the
+once `apps` is Ready. The `infrastructure-operations` stage starts the
 [Testkube runner](../../k8s/providers/hetzner/infrastructure/testkube/runtime)
 after `infrastructure` completes an authenticated PostgreSQL query and
 readies the artifact storage credentials.
 
-The protected deployment waits for `apps-tests` and `khoist` to apply the verified OCI
-revision, then starts one Testkube execution and reports its result. A failure is a warning
+The protected deployment requires the Testkube HelmRelease and the kagent
+schedule Job. It then waits for `apps-tests` and `khoist` to apply the verified OCI
+revision, starts one Testkube execution and reports its result. A failure is a warning
 on the run and names the execution. It does not fail the deploy, because KHoist releases itself.
 
 Both hosted Actions workflows support manual dispatch and workflow calls for

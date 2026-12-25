@@ -12,7 +12,6 @@ readonly root_dir
 readonly hetzner_apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly openbao_apps_dir="${hetzner_apps_dir}/openbao"
 readonly tenant_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/tenants"
-readonly services_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/services"
 readonly operations_stage_dir="${root_dir}/k8s/providers/hetzner/infrastructure/operations"
 readonly broker_access_dir="${root_dir}/k8s/providers/hetzner/infrastructure/github-credentials/access"
 readonly replacement_access_dir="${root_dir}/k8s/providers/hetzner/infrastructure/openbao/replacement-observer"
@@ -62,21 +61,17 @@ apps_vault="$(kubectl kustomize "${hetzner_apps_dir}" | vault_documents)" ||
   fail 'the hetzner apps layer must render'
 tenant_vault="$(kubectl kustomize "${tenant_stage_dir}" | vault_documents)" ||
   fail 'the infrastructure tenants layer must render'
-services_vault="$(kubectl kustomize "${services_stage_dir}" | vault_documents)" ||
-  fail 'the infrastructure services layer must render'
 operations_vault="$(kubectl kustomize "${operations_stage_dir}" | vault_documents)" ||
   fail 'the infrastructure operations layer must render'
-expected_services="$(printf '%s\n---\n%s\n' "${provider}" "${mail}" | vault_documents)"
-expected_operations="$(printf '%s\n---\n%s\n' "${broker}" "${replacement}" | vault_documents)"
-[[ -n "${apps_vault}" && "${apps_vault}" == "$(vault_documents <<<"${apps}")" ]] ||
-  fail 'the apps layer must deploy the OpenBao apps bundle'
+expected_apps="$(printf '%s\n---\n%s\n' "${apps}" "${mail}" | vault_documents)"
+expected_operations="$(printf '%s\n---\n%s\n---\n%s\n' "${broker}" "${replacement}" "${provider}" | vault_documents)"
+[[ -n "${apps_vault}" && "${apps_vault}" == "${expected_apps}" ]] ||
+  fail 'the apps layer must own the apps bundle and Stalwart access'
 [[ -n "${tenant_vault}" && "${tenant_vault}" == "$(vault_documents <<<"${tenants}")" ]] ||
   fail 'the infrastructure tenants layer must own the tenant OpenBao bundle'
-[[ -n "${services_vault}" && "${services_vault}" == "${expected_services}" ]] ||
-  fail 'the infrastructure services layer must own the platform ProviderConfig and mail access'
 [[ -n "${operations_vault}" && "${operations_vault}" == "${expected_operations}" ]] ||
-  fail 'the infrastructure operations layer must own the broker and replacement observer OpenBao bundles'
-[[ -z "$(printf '%s\n' "${apps_vault}" "${tenant_vault}" "${services_vault}" "${operations_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
+  fail 'the operations layer must own the platform ProviderConfig and the broker and replacement observer access'
+[[ -z "$(printf '%s\n' "${apps_vault}" "${tenant_vault}" "${operations_vault}" | LC_ALL=C sort | uniq -d)" ]] ||
   fail 'a managed OpenBao object appears in more than one Flux layer'
 
 # Search the source as well, including provider objects in List manifests.

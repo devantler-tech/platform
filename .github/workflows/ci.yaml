@@ -3410,9 +3410,14 @@ jobs:
 
       - name: Verify the Flux Testkube layers and trigger ownership
         run: |
-          shellcheck scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
+          shellcheck scripts/check-platform-operations.sh scripts/tests/test-testkube-gitops-wiring.sh scripts/tests/test-github-broker-testkube.sh
           bash scripts/tests/test-testkube-gitops-wiring.sh
           bash scripts/tests/test-github-broker-testkube.sh
+
+      - name: Verify the retiring infrastructure services handoff
+        run: |
+          shellcheck scripts/tests/test-infrastructure-services-handoff.sh
+          bash scripts/tests/test-infrastructure-services-handoff.sh
 
       - name: ✉️ Prove the disabled mail service's preparation runtime
         if: needs.changes.outputs.k8s == 'true'

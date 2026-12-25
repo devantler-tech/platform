@@ -46,7 +46,6 @@ const (
 	appsOverlayPath           = "k8s/providers/hetzner/apps"
 	infrastructureOverlayPath = "k8s/providers/hetzner/infrastructure"
 	infrastructureTenantPath  = "k8s/providers/hetzner/infrastructure/tenants"
-	stalwartOverlayPath       = "k8s/providers/hetzner/infrastructure/stalwart"
 	controllerOverlayPath     = "k8s/providers/hetzner/infrastructure/controllers"
 	operationsOverlayPath     = "k8s/providers/hetzner/infrastructure/operations"
 	khoistOverlayPath         = "k8s/providers/hetzner/infrastructure/khoist"
@@ -82,7 +81,6 @@ var authorizationOverlayPaths = []string{
 	appsOverlayPath,
 	infrastructureOverlayPath,
 	infrastructureTenantPath,
-	stalwartOverlayPath,
 	controllerOverlayPath,
 	operationsOverlayPath,
 	khoistOverlayPath,

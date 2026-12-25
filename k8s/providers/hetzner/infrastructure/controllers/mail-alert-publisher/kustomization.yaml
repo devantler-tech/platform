@@ -5,7 +5,7 @@ resources:
   - service-account.yaml
   - role-platform-alert-publisher.yaml
   - role-binding-platform-alert-publisher.yaml
-  # The publisher heartbeat (services/alert-publisher-heartbeat/) reads when the
+  # The publisher heartbeat (operations/alert-publisher-heartbeat/) reads when the
   # publisher last succeeded; its grant stays here with the publisher's own.
   - role-alert-publisher-heartbeat.yaml
   - role-binding-alert-publisher-heartbeat.yaml

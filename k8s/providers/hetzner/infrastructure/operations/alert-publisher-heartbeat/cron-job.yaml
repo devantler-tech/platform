@@ -23,7 +23,7 @@ metadata:
   name: alert-publisher-heartbeat
   namespace: healthchecks
   annotations:
-    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    # Keep Flux from substituting shell variables in the heartbeat script.
     kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
   schedule: "*/5 * * * *"

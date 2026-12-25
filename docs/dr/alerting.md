@@ -135,7 +135,7 @@ before the next read (the arithmetic is in the CronJob).
 
 **The publisher has its own dead-man switch.** It cannot report its own
 failure, so `alert-publisher-heartbeat` in the `healthchecks` namespace
-(`providers/hetzner/infrastructure/services/alert-publisher-heartbeat/`) runs
+(`providers/hetzner/infrastructure/operations/alert-publisher-heartbeat/`) runs
 every 5 minutes and pings the `alert-publisher` Healthchecks check only while
 the publisher's last successful run is under 25 minutes old. If the publisher
 stops succeeding (a crash, a refused slot, a broken reader or a lost
@@ -213,9 +213,9 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   the broker, refreshers, selected Providers, and CNPG Clusters by name. The provider
   and database `healthCheckExprs` match the two CronJobs above. The 15-minute `timeout`
   plays the role of their grace, and a failure reaches the `flux-reconciliation`
-  issue through the `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
-  `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
-  so it can report degradation during credential recovery. The scheduled
+  issue through the `platform-reconciliation` Alert. The stage depends on `infrastructure`.
+  The deploy skips this stage during `ksail workload reconcile`
+  (`ksail.devantler.tech/reconcile-exclude`), so it can report degradation during credential recovery. The scheduled
   checks above discover newly added Providers and databases automatically.
 - **Velero maintenance OOMKills remain visible after a successful retry.**
   `bases/components/coroot-velero-maintenance-oom-alert/cron-job-velero-maintenance-oom-alert.yaml`

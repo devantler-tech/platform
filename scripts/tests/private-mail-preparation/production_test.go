@@ -8,11 +8,11 @@ import (
 	"github.com/devantler-tech/platform/internal/recipient"
 )
 
-const productionInfrastructure = "k8s/providers/hetzner/infrastructure/services"
+const productionInfrastructure = "k8s/providers/hetzner/apps/stalwart"
 
-func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
-	object(t, render(t, productionInfrastructure), "StatefulSet", "private-mail")
-	for _, path := range []string{"k8s/providers/hetzner/infrastructure", "k8s/providers/hetzner/apps"} {
+func TestProductionAppsOwnStalwart(t *testing.T) {
+	object(t, render(t, "k8s/providers/hetzner/apps"), "StatefulSet", "private-mail")
+	for _, path := range []string{"k8s/providers/hetzner/infrastructure", "k8s/providers/hetzner/infrastructure/tenants", "k8s/providers/hetzner/infrastructure/operations"} {
 		for _, item := range render(t, path) {
 			if item["kind"] == "StatefulSet" && mapping(t, item["metadata"])["name"] == "private-mail" {
 				t.Fatalf("%s would compete with the Stalwart Flux Kustomization", path)
@@ -23,20 +23,16 @@ func TestProductionInfrastructureOwnsStalwart(t *testing.T) {
 
 func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 	stages := render(t, "k8s/clusters/prod")
-	stalwart := object(t, stages, "Kustomization", "infrastructure-services")
+	stalwart := object(t, stages, "Kustomization", "apps")
 	spec := mapping(t, stalwart["spec"])
 	dependencies := sequence(t, spec["dependsOn"])
 	if len(dependencies) != 1 || mapping(t, dependencies[0])["name"] != "infrastructure-tenants" {
 		t.Fatal("Stalwart must reconcile after the AWS infrastructure tenant can publish its SMTP credential")
 	}
-	if spec["path"] != strings.TrimPrefix(productionInfrastructure, "k8s/") || spec["wait"] != true {
-		t.Fatal("production must wait for Stalwart from its own infrastructure path")
+	if spec["path"] != "providers/hetzner/apps" || spec["wait"] != true {
+		t.Fatal("production apps must include Stalwart in their readiness gate")
 	}
-	apps := object(t, stages, "Kustomization", "apps")
-	appsDependencies := sequence(t, mapping(t, apps["spec"])["dependsOn"])
-	if len(appsDependencies) != 1 || mapping(t, appsDependencies[0])["name"] != "infrastructure-services" {
-		t.Fatal("production apps must wait for Stalwart before reconciling")
-	}
+	object(t, render(t, "k8s/"+spec["path"].(string)), "StatefulSet", "private-mail")
 
 	tenants := object(t, stages, "Kustomization", "infrastructure-tenants")
 	tenantPath, ok := mapping(t, tenants["spec"])["path"].(string)
@@ -58,8 +54,8 @@ func TestProductionStalwartFollowsInfrastructureTenants(t *testing.T) {
 		if metadata["namespace"] != "openbao" || annotations["crossplane.io/external-name"] != grant.externalName {
 			t.Errorf("%s must keep its OpenBao identity", grant.name)
 		}
-		if _, exists := annotations["kustomize.toolkit.fluxcd.io/prune"]; exists {
-			t.Errorf("%s still has a temporary Flux handoff annotation", grant.name)
+		if annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled" {
+			t.Errorf("%s must survive a Flux ownership rollback", grant.name)
 		}
 		policies := sequence(t, mapping(t, resource["spec"])["managementPolicies"])
 		if !reflect.DeepEqual(policies, []any{"Observe", "Create", "Update", "LateInitialize"}) {

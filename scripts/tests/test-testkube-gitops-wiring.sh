@@ -12,7 +12,7 @@ for legacy in k8s/bases/tests k8s/providers/hetzner/tests k8s/clusters/prod/test
     exit 1
   fi
 done
-kubectl kustomize k8s/providers/hetzner/infrastructure/services >"$scratch/runner.yaml"
+kubectl kustomize k8s/providers/hetzner/infrastructure/operations >"$scratch/runner.yaml"
 kubectl kustomize k8s/providers/hetzner/infrastructure >"$scratch/dependencies.yaml"
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure")' "$scratch/prod.yaml" |
   jq -es '
@@ -26,16 +26,16 @@ yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastruc
     (.[0].spec | .dependsOn == [{"name":"infrastructure"}] and .path == "providers/hetzner/infrastructure/tenants"
       and .wait == true)
   ' >/dev/null
-yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-services")' "$scratch/prod.yaml" |
+yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "infrastructure-operations")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}]
-      and .path == "providers/hetzner/infrastructure/services" and .wait == true)
+    (.[0].spec | .dependsOn == [{"name":"infrastructure"}]
+      and .path == "providers/hetzner/infrastructure/operations" and .wait == false)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Kustomization" and .metadata.name == "apps")' "$scratch/prod.yaml" |
   jq -es '
     length == 1 and
-    (.[0].spec | .dependsOn == [{"name":"infrastructure-services"}] and .path == "providers/hetzner/apps" and .wait == true)
+    (.[0].spec | .dependsOn == [{"name":"infrastructure-tenants"}] and .path == "providers/hetzner/apps" and .wait == true)
   ' >/dev/null
 yq -N -o=json 'select(.kind == "Cluster" and .metadata.name == "testkube-db")' "$scratch/dependencies.yaml" |
   jq -es 'length == 1 and .[0].spec.storage.storageClass == "longhorn-v2"' >/dev/null
@@ -92,7 +92,7 @@ yq -N -o=json 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' 
       and .upgrade.remediation.remediateLastFailure == true and .driftDetection.mode == "enabled"
       and (.values["testkube-api"] | .skipDBCreation == true and .postgresql.secretName == "testkube-db-app"))
   ' >/dev/null || {
-  printf '%s\n' 'The protected Testkube HelmRelease must be managed by infrastructure-services' >&2
+  printf '%s\n' 'The Testkube HelmRelease must be managed by infrastructure-operations' >&2
   exit 1
 }
 
@@ -126,6 +126,55 @@ deploy_probe=$(yq -er '.runs.steps[] | select(.name == "🧪 Run the production 
   .github/actions/deploy-prod/action.yml)
 [[ "$deploy_probe" == *'scripts/run-production-data-product-test.sh'* &&
   "$deploy_probe" == *"\"\${GITHUB_RUN_ID}-\${GITHUB_RUN_ATTEMPT}-\${GITHUB_JOB}\""* ]]
+test "$(yq -N -r '.runs.steps[].run | select(. == "bash scripts/check-platform-operations.sh wait")' \
+  .github/actions/deploy-prod/action.yml)" = 'bash scripts/check-platform-operations.sh wait'
+
+# Kubernetes omits a literal empty EnvVar from the serialized value field.
+# Exercise the deployed readiness check with that representation.
+(
+  export operations_fixture="$scratch"
+  yq -N 'select(.kind == "HelmRelease" and .metadata.name == "testkube")' \
+    "$scratch/runner.yaml" >"$scratch/expected-operations.yaml"
+  printf '%s\n' '---' >>"$scratch/expected-operations.yaml"
+  yq -N 'select(.kind == "Job" and .metadata.name == "agent-schedules") |
+    .spec.template.spec.containers[0].env += [{"name":"EMPTY_LITERAL_FIXTURE","value":""}]' \
+    "$scratch/runner.yaml" >>"$scratch/expected-operations.yaml"
+  yq -N -o=json 'select(.kind == "HelmRelease")' "$scratch/expected-operations.yaml" |
+    jq '.metadata.labels["kustomize.toolkit.fluxcd.io/name"] = "infrastructure-operations" |
+      .metadata.labels["kustomize.toolkit.fluxcd.io/namespace"] = "flux-system" |
+      .metadata.generation = 1 |
+      .status.conditions = [{type:"Ready",status:"True",observedGeneration:1}]' >"$scratch/live-release.json"
+  yq -N -o=json 'select(.kind == "Job")' "$scratch/expected-operations.yaml" |
+    jq '.metadata.labels["kustomize.toolkit.fluxcd.io/name"] = "infrastructure-operations" |
+      .metadata.labels["kustomize.toolkit.fluxcd.io/namespace"] = "flux-system" |
+      del(.spec.template.spec.containers[].env[] | select(.value == "") | .value) |
+      .status.conditions = [{type:"Complete",status:"True"}]' >"$scratch/live-schedule.json"
+  mkdir "$scratch/bin"
+  cat >"$scratch/bin/operations-kubectl" <<'BASH'
+#!/usr/bin/env bash
+shift 3 # Context and request timeout flags.
+case "$*" in
+  'kustomize '*) cat "$operations_fixture/expected-operations.yaml" ;;
+  '-n testkube get helmrelease.helm.toolkit.fluxcd.io testkube '*)
+    cat "$operations_fixture/live-release.json" ;;
+  '-n agentic-engineer get job.batch agent-schedules '*)
+    cat "$operations_fixture/live-schedule.json" ;;
+  *) exit 1 ;;
+esac
+BASH
+  # Stop after the first unsuccessful readiness check.
+  printf '#!/usr/bin/env bash\nexit 90\n' >"$scratch/bin/sleep"
+  chmod +x "$scratch/bin/operations-kubectl" "$scratch/bin/sleep"
+  export PATH="$scratch/bin:$PATH" KUBECTL="$scratch/bin/operations-kubectl"
+  bash scripts/check-platform-operations.sh wait
+
+  jq '(.spec.template.spec.containers[].env[] | select(.name == "EMPTY_LITERAL_FIXTURE")).valueFrom =
+      {fieldRef:{fieldPath:"metadata.name"}}' "$scratch/live-schedule.json" >"$scratch/redirected-value.json"
+  mv "$scratch/redirected-value.json" "$scratch/live-schedule.json"
+  result=0
+  bash scripts/check-platform-operations.sh wait || result=$?
+  test "$result" -eq 90
+)
 
 kubectl kustomize k8s/bases/apps/tests/data-product >"$scratch/manual.yaml"
 test "$(yq -N 'select(.kind == "TestWorkflow") | .metadata.name' "$scratch/manual.yaml")" = platform-data-product-e2e

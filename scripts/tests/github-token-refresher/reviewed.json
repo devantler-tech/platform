@@ -607,7 +607,7 @@
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "expression": "![object, oldObject].exists(provider, provider != null \u0026\u0026 (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
             "message": "Only Platform may manage its AWS workload identity issuer and readback."
           }
         ],
@@ -653,7 +653,7 @@
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(resource, resource != null && (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
+            "expression": "![object, oldObject].exists(resource, resource != null \u0026\u0026 (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
             "message": "Only Platform may manage the SES workload identity readback."
           }
         ]
@@ -1500,6 +1500,29 @@
       }
     },
     {
+      "apiVersion": "vault.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "name": "default",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "address": "http://openbao-active.openbao.svc.cluster.local:8200",
+        "credentials": {
+          "secretRef": {
+            "key": "credentials",
+            "name": "crossplane-provider-vault",
+            "namespace": "openbao"
+          },
+          "source": "Secret"
+        },
+        "skip_child_token": true
+      }
+    },
+    {
       "apiVersion": "vault.vault.m.upbound.io/v1alpha1",
       "kind": "Policy",
       "metadata": {
@@ -1731,19 +1754,19 @@
         "deletionPolicy": "Orphan",
         "dependsOn": [
           {
-            "name": "infrastructure-services"
+            "name": "infrastructure"
           }
         ],
         "force": false,
         "healthCheckExprs": [
           {
             "apiVersion": "pkg.crossplane.io/v1",
-            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Healthy' && c.status == 'True')",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Healthy' \u0026\u0026 c.status == 'True')",
             "kind": "Provider"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
-            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(status.readyInstances) && status.readyInstances >= spec.instances && (!((has(spec.plugins) && spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) && has(p.isWALArchiver) && p.isWALArchiver)) ||\n   (has(spec.backup) && has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' && c.status == 'True'))",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Ready' \u0026\u0026 c.status == 'True') \u0026\u0026 has(status.readyInstances) \u0026\u0026 status.readyInstances \u003e= spec.instances \u0026\u0026 (!((has(spec.plugins) \u0026\u0026 spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) \u0026\u0026 has(p.isWALArchiver) \u0026\u0026 p.isWALArchiver)) ||\n   (has(spec.backup) \u0026\u0026 has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' \u0026\u0026 c.status == 'True'))",
             "kind": "Cluster"
           }
         ],

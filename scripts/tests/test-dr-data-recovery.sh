@@ -53,7 +53,7 @@ kubectl kustomize k8s/clusters/prod |
     [.[] | select(.apiVersion == "kustomize.toolkit.fluxcd.io/v1" and .kind == "Kustomization") |
       select(any(.spec.postBuild.substituteFrom[]?; . == {
         kind:"ConfigMap", name:"umami-rebuild-archive", optional:true
-      })) | .metadata.name] | sort == ["infrastructure", "infrastructure-services"]
+      })) | .metadata.name] | sort == ["apps", "infrastructure"]
   ' >/dev/null
 
 export REBUILD_FIXTURES="$scratch"

@@ -56,6 +56,11 @@ output="$(run)"
 [[ ! -s "${FAKE_CALLS}" ]] || fail 'kubectl was called without the switch'
 
 export KSAIL_PROD_TRACES=true
+for traces in false true; do
+  output="$(KSAIL_PROD_TRACES="${traces}" bash "${script}" workload reconcile)"
+  [[ "${output}" == *'ran --config ksail.prod.yaml workload reconcile --exclude infrastructure-services'$'\n'* ]] ||
+    fail 'the reconcile waits for a stage that its own deploy removes'
+done
 output="$(run)"
 [[ "${output}" == *'endpoint=http://127.0.0.1:43210/v1/traces'*'header set'* ]] || fail 'the trace address or key is missing'
 [[ "${output}" == '::add-mask::fixture-value'* ]] || fail 'the key is not masked first'

@@ -6,6 +6,8 @@
 # when the pings stop, as it does for the cluster heartbeat.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+components:
+  - ../../../../../bases/components/flux-ownership-handoff/
 resources:
   - service-account.yaml
   - cron-job.yaml

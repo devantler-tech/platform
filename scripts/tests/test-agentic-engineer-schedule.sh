@@ -14,7 +14,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 provider="${root}/k8s/providers/hetzner"
-lane="${provider}/infrastructure/services/agent-schedules"
+lane="${provider}/infrastructure/operations/agent-schedules"
 job="${lane}/job-schedule-agents.yaml"
 release="${root}/k8s/bases/infrastructure/kagent/helm-release-control-plane.yaml"
 work="$(mktemp -d)"
@@ -39,11 +39,11 @@ done
 
 kubectl kustomize "${lane}" >"${work}/manifests.yaml"
 job_name=agent-schedules
-for stage in infrastructure/services infrastructure apps; do
+for stage in infrastructure/operations infrastructure infrastructure/tenants apps; do
   stage_job="$(kubectl kustomize "${provider}/${stage}" | NAME="${job_name}" yq -N -r \
     'select(.kind == "Job" and .metadata.namespace == "agentic-engineer" and .metadata.name == strenv(NAME)) | .metadata.name')"
-  if [[ "${stage}" == infrastructure/services ]]; then
-    [[ "${stage_job}" == "${job_name}" ]] || fail 'infrastructure-services must reconcile the schedule Job once'
+  if [[ "${stage}" == infrastructure/operations ]]; then
+    [[ "${stage_job}" == "${job_name}" ]] || fail 'infrastructure-operations must reconcile the schedule Job once'
   else
     [[ -z "${stage_job}" ]] || fail "${stage} also reconciles the schedule Job"
   fi
@@ -65,10 +65,13 @@ NAME="${config_map}" yq -r \
 shellcheck -s sh "${work}/schedule.sh"
 
 # Flux recreates the Job when its mounted script changes.
-cp -R "${lane}" "${work}/changed-lane"
+changed_lane="${work}/k8s/providers/hetzner/infrastructure/operations/agent-schedules"
+mkdir -p "$(dirname "${changed_lane}")" "${work}/k8s/bases/components"
+cp -R "${lane}" "${changed_lane}"
+cp -R "${root}/k8s/bases/components/flux-ownership-handoff" "${work}/k8s/bases/components/"
 yq -i '(.configMapGenerator[] | select(.name == "kagent-schedule-reconciler").literals[0]) += "\n# Check the ConfigMap hash changes with the script.\n"' \
-  "${work}/changed-lane/kustomization.yaml"
-changed_job="$(kubectl kustomize "${work}/changed-lane" | NAME="${job_name}" yq -o=json -I=0 \
+  "${changed_lane}/kustomization.yaml"
+changed_job="$(kubectl kustomize "${changed_lane}" | NAME="${job_name}" yq -o=json -I=0 \
   'select(.kind == "Job" and .metadata.name == strenv(NAME))')"
 changed_config_map="$(jq -er '.spec.template.spec.volumes[] | select(.name == "schedule") | .configMap.name' <<<"${changed_job}")"
 [[ "${changed_config_map}" != "${config_map}" ]] ||

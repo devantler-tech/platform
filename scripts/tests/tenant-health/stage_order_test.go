@@ -20,8 +20,8 @@ func TestFluxStagesWaitForEarlierPhases(t *testing.T) {
 				if fluxPrerequisites(dependencies, "flux-system/apps")[operations] {
 					t.Errorf("apps must reconcile while %s is unavailable", operations)
 				}
-				if len(direct) != 1 || direct[0] != "flux-system/infrastructure-services" {
-					t.Errorf("%s must wait for infrastructure-services", operations)
+				if len(direct) != 1 || direct[0] != "flux-system/infrastructure" {
+					t.Errorf("%s must wait for infrastructure", operations)
 				}
 			}
 

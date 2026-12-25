@@ -123,7 +123,7 @@ read_live() {
   jq -e --slurpfile a "$private/input.json" --slurpfile pvc "$private/claim.json" --slurpfile pv "$private/pv.json" '
     $a[0] as $expected | $pvc[0] as $claim | $pv[0] as $volume |
     .metadata.uid == $expected.statefulSetUid and .metadata.deletionTimestamp == null
-    and .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-services"
+    and (.metadata.labels["kustomize.toolkit.fluxcd.io/name"] | . == "apps" or . == "infrastructure-services")
     and .metadata.labels["kustomize.toolkit.fluxcd.io/namespace"] == "flux-system"
     and ([.spec.template.spec.containers[] | select(.name == "private-mail") | .image] == [$expected.image])
     and ([.spec.template.spec.volumes[] | select(has("persistentVolumeClaim")) | .persistentVolumeClaim]

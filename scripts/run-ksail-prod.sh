@@ -74,8 +74,13 @@ stop_trace() {
 }
 
 if [[ "$1 $2" != "workload push" ]]; then
+  command=("$1" "$2")
+  # The root Kustomization removes this stage during its retirement deploy. KSail
+  # would count its disappearance as a failure. check-platform-operations.sh
+  # still requires the stage to be gone.
+  if [[ "$1 $2" == "workload reconcile" ]]; then command+=(--exclude infrastructure-services); fi
   if [[ "${KSAIL_PROD_TRACES:-false}" != true ]]; then
-    exec ksail --config ksail.prod.yaml "$1" "$2"
+    exec ksail --config ksail.prod.yaml "${command[@]}"
   fi
   forward_pid="" forward_log="" update_log=""
   trap stop_trace EXIT
@@ -86,7 +91,7 @@ if [[ "$1 $2" != "workload push" ]]; then
     if printed_no_change "${update_log}"; then echo "unchanged=true" >>"${GITHUB_OUTPUT}"; fi
     exit
   fi
-  ksail --config ksail.prod.yaml "$1" "$2"
+  ksail --config ksail.prod.yaml "${command[@]}"
   exit
 fi
 

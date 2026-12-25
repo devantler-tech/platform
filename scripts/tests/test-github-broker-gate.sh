@@ -194,13 +194,18 @@ named_elsewhere() {
 }
 [[ -z "$(placeholders "${root}")" ]] || fail "the broker's files have a placeholder besides the domain: $(placeholders "${root}")"
 [[ -z "$(named_elsewhere "${root}")" ]] || fail "another file names the broker: $(named_elsewhere "${root}")"
-# Compared by content: the formatter lays the file out its own way.
+# Compare the broker snapshot with the inputs apps reads beyond it: the mail account names
+# and the run-specific Umami input.
 golden="${root}/scripts/tests/github-broker-gate.reviewed.json"
-jq -S '.' "${golden}" >"${work}/reviewed.json" || fail 'the reviewed document cannot be read'
+jq -S '
+  (.flux[] | select(.metadata.name == "apps") | .spec.postBuild.substituteFrom) +=
+    [{kind:"Secret", name:"variables-private-mail", optional:false},
+     {kind:"ConfigMap", name:"umami-rebuild-archive", optional:true}]
+' "${golden}" >"${work}/reviewed.json" || fail 'the reviewed document cannot be read'
 reviewed "${root}" >"${work}/now.json" || fail 'the broker cannot be rendered'
 if ! diff -u "${work}/reviewed.json" "${work}/now.json" >"${work}/reviewed.diff"; then
   cat "${work}/reviewed.diff" >&2
-  fail "what decides who reaches octo-sts is not what was reviewed. Review each line above, then write it to ${golden#"${root}/"}"
+  fail "the rendered caller gate differs from ${golden#"${root}/"} and the reviewed apps inputs"
 fi
 # Each of these opens a way around the gate that no named rule above looks for. It is refused by the
 # reviewed document, by the placeholder rule or by the rule on who names the broker.

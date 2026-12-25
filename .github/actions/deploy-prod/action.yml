@@ -261,7 +261,8 @@ runs:
         # pull request that moves either group to another Flux Kustomization.
         VERIFY_AGENT_HANDOFF: "false"
         VERIFY_TENANT_HANDOFF: "false"
-        VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
+        # The retiring services inventory covers the Testkube HelmRelease handoff.
+        VERIFY_TESTKUBE_HANDOFF: "false"
       run: |
         bash scripts/verify-flux-handoff-phase.sh before-publish
         {
@@ -280,6 +281,10 @@ runs:
           kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
           sleep 1
         done
+
+    - name: Capture the retiring services inventory
+      shell: bash
+      run: bash scripts/check-platform-operations.sh before-publish "${RUNNER_TEMP}/service-handoff-uids"
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -407,6 +412,14 @@ runs:
         VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
         VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}
       run: bash scripts/verify-flux-handoff-phase.sh after-reconcile
+
+    - name: Verify the services ownership handoff
+      shell: bash
+      run: bash scripts/check-platform-operations.sh after-reconcile "${RUNNER_TEMP}/service-handoff-uids"
+
+    - name: Require the Testkube runtime and completed kagent schedules
+      shell: bash
+      run: bash scripts/check-platform-operations.sh wait
 
     - name: 🧪 Verify Longhorn CSI registration for the signed runtime
       # The CSI DaemonSet is created by the driver's deployment, outside the

@@ -25,7 +25,7 @@ identity.
 Flux applies `infrastructure` first so the Crossplane provider APIs are ready.
 Production reconciles the Anthropic, AWS, GitHub, Healthchecks.io, and UniFi
 registrations and credentials in `infrastructure-tenants` before
-`infrastructure-services` and `apps`. The tenant stage owns tenant configuration
+`apps`. The tenant stage owns tenant configuration
 and access. Platform services own their workloads and mail-specific access
 policies in their own stage. The local target applies `apps` directly after
 `infrastructure`.

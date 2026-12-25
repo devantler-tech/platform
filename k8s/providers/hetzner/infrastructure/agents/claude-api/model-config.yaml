@@ -1,7 +1,7 @@
 # Claude Opus 5.6 through the shared model proxy, which authenticates with the
 # cluster's workload identity (../model-proxy/config-map.yaml). Spend is
 # capped by the Anthropic workspace's monthly limit; a run ends at kagent's
-# four-hour deadline (../../services/agent-schedules/job-schedule-agents.yaml).
+# four-hour deadline (../../operations/agent-schedules/job-schedule-agents.yaml).
 # kagent has no field for the effort: the harness sets it (harness.yaml).
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig

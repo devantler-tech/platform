@@ -175,7 +175,7 @@ func TestAgentMailRecoveryDoesNotNeedAnUnchangedMain(t *testing.T) {
 }
 
 // holdMail makes the stubs report mail as paused by the recorded operation.
-func (f recoveryFixture) holdMail(t *testing.T, change func(template map[string]any)) {
+func (f recoveryFixture) holdMail(t *testing.T, owner string, change func(template map[string]any)) {
 	t.Helper()
 	image := recoveryImage + strings.Repeat("c", 64)
 	claimUID, pvUID := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
@@ -209,7 +209,7 @@ func (f recoveryFixture) holdMail(t *testing.T, change func(template map[string]
 	}
 	f.json(t, "sts.json", map[string]any{
 		"metadata": map[string]any{"uid": recoveryUID,
-			"labels": map[string]any{"kustomize.toolkit.fluxcd.io/name": "infrastructure-services", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"},
+			"labels": map[string]any{"kustomize.toolkit.fluxcd.io/name": owner, "kustomize.toolkit.fluxcd.io/namespace": "flux-system"},
 			"annotations": map[string]any{"kustomize.toolkit.fluxcd.io/reconcile": "disabled",
 				"platform.devantler.tech/agent-mail-rotation-fence": string(held)}},
 		"spec": map[string]any{"replicas": 0, "template": template}})
@@ -224,29 +224,31 @@ func (f recoveryFixture) holdMail(t *testing.T, change func(template map[string]
 
 func TestAgentMailFenceStillOwnsPausedMail(t *testing.T) {
 	for _, test := range []struct {
-		name, want string
-		change     func(template map[string]any)
+		name, owner, want string
+		change            func(template map[string]any)
 	}{
-		{"after main moved on", "AGENT_MAIL_ROTATION_FENCE=OWNED", nil},
-		{"after a certificate renewal", "AGENT_MAIL_ROTATION_FENCE=OWNED", func(template map[string]any) {
+		{"after main moved on", "apps", "AGENT_MAIL_ROTATION_FENCE=OWNED", nil},
+		{"when paused before its stage retired", "infrastructure-services", "AGENT_MAIL_ROTATION_FENCE=OWNED", nil},
+		{"but not under another stage", "infrastructure", "AGENT_MAIL_ROTATION_FENCE=UNVERIFIED stage=serving-source", nil},
+		{"after a certificate renewal", "apps", "AGENT_MAIL_ROTATION_FENCE=OWNED", func(template map[string]any) {
 			template["metadata"] = map[string]any{"annotations": map[string]any{
 				"example": "before", "secret.reloader.stakater.com/last-reloaded-from": "private-mail-tls"}}
 		}},
-		{"but not after another spec change", "AGENT_MAIL_ROTATION_FENCE=UNVERIFIED stage=ownership", func(template map[string]any) {
+		{"but not after another spec change", "apps", "AGENT_MAIL_ROTATION_FENCE=UNVERIFIED stage=ownership", func(template map[string]any) {
 			template["spec"] = maps.Clone(template["spec"].(map[string]any))
 			template["spec"].(map[string]any)["hostNetwork"] = true
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newRecoveryFixture(t)
-			f.holdMail(t, test.change)
+			f.holdMail(t, test.owner, test.change)
 			got := f.run(t, "fence-agent-mail-rotation.sh", "identify")
 			expectVerdict(t, got, test.want)
 		})
 	}
 	t.Run("and a new pause still needs the current main", func(t *testing.T) {
 		f := newRecoveryFixture(t)
-		f.holdMail(t, nil)
+		f.holdMail(t, "apps", nil)
 		got := f.run(t, "fence-agent-mail-rotation.sh", "pause")
 		expectVerdict(t, got, "AGENT_MAIL_ROTATION_FENCE=UNVERIFIED stage=checkout")
 		if _, err := os.Stat(filepath.Join(f.responses, "kubectl.log")); !os.IsNotExist(err) {
