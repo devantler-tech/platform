@@ -17,7 +17,8 @@
 #
 # It reads files, not rendered output, so it refuses the usual ways to set an
 # image by a patch: the image and the archive must be visible together in the
-# Cluster itself, which is the document that has `storage.size`. It cannot see a Cluster that a tenant's own repository declares (`wedding-db`).
+# Cluster itself, which is the document that has `storage.size`. It cannot see a
+# Cluster that a tenant's own repository declares (`wedding-db`).
 #
 # Usage: guard-postgres-major-archive.sh [<file or directory> ...]   (default: k8s/)
 # Exit: 0 every Cluster passes; 1 a Cluster is refused; 2 nothing could be judged.
