@@ -383,6 +383,34 @@ alert publisher: its ping URL arrives in the `alert-publisher-heartbeat-ping`
 Secret, and `alert-publisher-heartbeat` pings it only while the publisher keeps
 succeeding (see [Alerting → GitHub issues](#alerting--github-issues)).
 
+### Customer services check
+
+A third check, `customer-services`, looks at what customers use from the
+outside. `customer-services-heartbeat`
+(`providers/hetzner/infrastructure/services/customer-services-heartbeat/`)
+loads the website, the portal's status page, the customers' sign-in page and the
+accounts service on their public addresses, and pings only when all of them
+answer. It has no access to the API server.
+
+When Healthchecks opens an issue for `customer-services`:
+
+1. Read the last Job's log. It names each part that did not answer:
+   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --tail=20`
+2. No Job, or no log: the job itself has stopped. Look at the CronJob and its
+   events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
+3. All four parts named: suspect what they share, such as DNS, Cloudflare, the
+   gateway or the network, before any single app.
+4. The portal alone: its log says why, with one word.
+   `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
+   `database` means the portal's database did not answer in time. `order-mail`
+   means an order email is waiting: look at the operator's order page and the
+   mail server.
+5. The sign-in page or the accounts service: both run in `customer-identity`.
+   Look at their Pods and at the database they use.
+
+Healthchecks closes nothing by itself. Close the issue when the cause is fixed
+and the pings are back.
+
 ## Off-cluster backup
 
 There is no remote-write or SaaS mirror. The persistent Coroot and Prometheus

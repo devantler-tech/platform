@@ -1,0 +1,12 @@
+---
+# The outside check on what customers use (#8562). It pings the
+# `customer-services` Healthchecks check while the website, the portal, the
+# customers' sign-in page and the accounts service all answer on their public
+# addresses. Healthchecks opens an issue when the pings stop, as it does for the
+# cluster heartbeat.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - cron-job.yaml
+  - cilium-network-policy.yaml
