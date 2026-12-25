@@ -2,6 +2,8 @@
 # Compile the repository's actual graph; never inherit a kubeconfig or test cluster.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
 fixture="${root}/scripts/tests/webapp-compiler"
 admission_input=''
 admission_output=''
@@ -51,15 +53,7 @@ gateway="$(go -C "${fixture}" mod download -json sigs.k8s.io/gateway-api | jq -e
 # Real dependency schemas, pinned to the reviewed Flux 2.9.6 fixture and current
 # External Secrets chart. A fixture pin is not an observation of production.
 fetch_schema() {
-  local url="$1" expected_digest="$2" output="$3" actual_digest
-  curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-    --fail --silent --show-error --connect-timeout 10 --max-time 90 --retry 3 --retry-delay 5 \
-    --max-filesize 10000000 "$url" --output "$output"
-  actual_digest="$(shasum -a 256 "$output" | cut -d ' ' -f 1)"
-  [[ "$actual_digest" == "$expected_digest" ]] || {
-    echo 'FAIL: dependency schema checksum changed' >&2
-    exit 1
-  }
+  pinned_download "$1" "$2" "$3" --max-filesize 10000000
 }
 [[ "$(yq -er '.spec.chart.spec.version' "${root}/k8s/bases/infrastructure/controllers/external-secrets/helm-release.yaml")" == 2.15.0 ]] || {
   echo 'FAIL: review Tenant schema fixtures for the new External Secrets chart' >&2
@@ -95,15 +89,8 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-  --fail --silent --show-error --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 \
-  "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
-  --output "${work}/envtest.tar.gz"
-actual="$(shasum -a 256 "${work}/envtest.tar.gz" | cut -d ' ' -f 1)"
-[[ "${actual}" == "${expected}" ]] || {
-  echo 'FAIL: API-server asset checksum changed' >&2
-  exit 1
-}
+pinned_download "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
+  "${expected}" "${work}/envtest.tar.gz"
 tar -xzf "${work}/envtest.tar.gz" -C "${work}"
 
 # The Tenant API the cluster already has is the base revision's graph. KRO
