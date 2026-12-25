@@ -9,6 +9,7 @@ resources:
   - best-practices/add-recommended-labels.yaml
   - best-practices/add-resource-defaults.yaml
   - best-practices/add-security-context.yaml
+  - best-practices/add-user-namespaces.yaml
   # The shared catalog's GeneratingPolicy form of auto-vpa (#5130,
   # devantler-tech/kyverno-policies#1): one VerticalPodAutoscaler per
   # Deployment, StatefulSet and DaemonSet outside the system namespaces.

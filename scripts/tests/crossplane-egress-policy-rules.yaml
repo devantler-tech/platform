@@ -713,6 +713,8 @@ rules:
   # change a network policy, or the labels network policies select Pods by. Its
   # whole spec is compared as written, so any change to it is refused until it
   # is reviewed here.
+  # The user-namespaces policy (#4997) acts only on Pods created in namespaces that
+  # opt in, and only gives them their own user namespace. It is compared as written.
   # The node-spread policy (#4997) acts only on Deployments and StatefulSets, and
   # only adds a topology spread to their pod template. It cannot change a network
   # policy, or the labels network policies select Pods by. Its whole spec is
@@ -791,6 +793,32 @@ rules:
          'mutations': [{
            'patchType': 'JSONPatch',
            'jsonPatch': {'expression': """(has(object.spec.dnsConfig) ? [] : [JSONPatch{op: "add", path: "/spec/dnsConfig", value: {}}]) + [JSONPatch{op: "add", path: "/spec/dnsConfig/options", value: [{"name": "ndots", "value": object.metadata.?labels[?'cnpg.io/cluster'].orValue('') == 'coroot-db' ? "1" : "3"}]}]"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {
+             'pod-security.devantler.tech/user-namespaces': 'enabled'
+           }},
+           'resourceRules': [{
+             'apiGroups': [''], 'apiVersions': ['v1'],
+             'operations': ['CREATE'], 'resources': ['pods']
+           }]
+         },
+         'matchConditions': [
+           {'name': 'not-a-cnpg-pod',
+            'expression': "!('cnpg.io/cluster' in object.metadata.?labels.orValue({}))"},
+           {'name': 'no-user-namespace-choice-of-its-own',
+            'expression': "!has(object.spec.hostUsers)"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': '[JSONPatch{op: "add", path: "/spec/hostUsers", value: false}]'}
          }]
        }) ||
       (object.apiVersion == 'policies.kyverno.io/v1' &&
