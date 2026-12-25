@@ -46,6 +46,7 @@
 #   the console is undone: the sign-in page says it is the client portal and
 #   that the portal is invitation-only. ZITADEL has no Danish, so English is
 #   its only language, and public organization registration stays off;
+# - proof of ownership for every domain an organization adds;
 # - the emails ZITADEL sends the Customers organization's users: every text comes
 #   from config-map-zitadel-mail-texts.yaml, so an edit in the console is undone;
 # - the Customers sign-in footer's native website link, preserving its other
@@ -694,6 +695,9 @@ spec:
                         .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
                     [[ $mail_relay_mode == active ]] || return 0
                     if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
+                      # Send one message through the relay to Amazon's mailbox simulator first.
+                      # When that fails, the run stops and the previous sender stays active.
+                      api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
                       api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
                       changes+=("activated mail relay")
                     fi
@@ -1600,6 +1604,22 @@ spec:
                       log "recovery $ADMIN_RECOVERY_NONCE: unlocked=$unlocked removed=$(IFS=,; echo "${removed[*]:-nothing}")"
                       changes+=("recovered the administrator's sign-in")
                     fi
+                  fi
+
+                  # --- Organization domains -----------------------------------------------------------
+                  # An organization proves that it owns a domain before ZITADEL accepts it. The update
+                  # replaces the whole policy and turns off every field left out, so the other fields go
+                  # back as read.
+                  domain_fields='{userLoginMustBeDomain: (.userLoginMustBeDomain // false),
+                    validateOrgDomains: (.validateOrgDomains // false),
+                    smtpSenderAddressMatchesInstanceDomain: (.smtpSenderAddressMatchesInstanceDomain // false)}'
+                  domain_policy=$(api GET /admin/v1/policies/domain |
+                    jq -ceS ".policy | select(type == \"object\") | $domain_fields") ||
+                    fail "the organization domain policy could not be read"
+                  if [[ $(jq -r '.validateOrgDomains' <<<"$domain_policy") != true ]]; then
+                    domain_policy=$(jq -cS '.validateOrgDomains = true' <<<"$domain_policy")
+                    api PUT /admin/v1/policies/domain "$domain_policy" >/dev/null
+                    changes+=("required proof of organization domains")
                   fi
 
                   # --- Languages and the customers' sign-in texts -------------------------------------

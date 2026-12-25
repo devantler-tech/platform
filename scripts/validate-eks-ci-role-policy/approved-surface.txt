@@ -18,11 +18,15 @@
 # validates the combined render. Evidence for approvals made before this file existed is in
 # approved-surface-history.md.
 
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||business-site-ses-projection db5179c68636e0c25960e7f6bda4284cf1d1a88e99e8664ed0935d0cc9d249a5
+
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||gateway-receiver aeff6463863af834c77a2dda8878b308a460eb69d169c7ec592bc48d3d2e2026
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||longhorn-v1-benchmark-runtime 52ed957a627e19baf52ebb2c07e510d440091514f611b8d8469b805311e02b3f
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||velero-pod-volume-backup-scheduling ec3b2b4ebd1369b3e8b6aea9468991fd208207dd9a42cc9d3caa0611ac45dcb3
+
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||business-site-ses-projection 976d0fe6c3760256104e233947c003461d5335a20bf9e8c3106db5bf6b92183c
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d17860e191701bf0eb1b5ddfa0c9f195fa6971563a4169dd9ec70118c44417c
 
@@ -83,6 +87,10 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c6378805eea1c2e7
 iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57be350460ace99b78eb1c91f0ec721f55d2314acc444ef7
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|business-site-ses 9a5210dd95bd85c121520381f7a068f00340d355f16722e88b54051eed36b6e9
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|customer-identity-ses fa317bc805e6fac89b3b7f7a03cb4e57245d0a6c7001a74acf0f9ee4e4c52002
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
 

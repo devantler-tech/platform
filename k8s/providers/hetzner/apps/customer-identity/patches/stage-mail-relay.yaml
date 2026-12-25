@@ -1,0 +1,10 @@
+# Registers the relay in ZITADEL without using it: the existing sender keeps
+# delivering. `active` switches to the relay, and `stage` switches back.
+- op: test
+  path: /spec/jobTemplate/spec/template/spec/containers/0/name
+  value: setup
+- op: add
+  path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+  value:
+    name: ZITADEL_MAIL_RELAY_MODE
+    value: stage
