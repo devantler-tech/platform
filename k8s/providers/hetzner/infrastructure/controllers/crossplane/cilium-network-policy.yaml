@@ -15,8 +15,14 @@ spec:
         - 169.254.169.254/32
   egress:
     # Kube API for watching/updating managed resources and leader election.
+    # Only the API port: on a control plane this entity also covers the pod's own
+    # server. Cilium enforces after the Service is translated to that port.
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
     # Pinned by FQDN rather than world:443 so a compromised pod cannot reach
     # arbitrary external services:
     #   ghcr.io + pkg-containers.githubusercontent.com — provider package

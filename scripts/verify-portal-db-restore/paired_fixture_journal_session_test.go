@@ -80,6 +80,8 @@ func TestReadPairedFixtureIssuedJournal(t *testing.T) {
 		}
 		return readPairedFixtureIssuedJournal(bytes.NewReader(wire), run, head, journal, control, now)
 	}
+	// Cloudflare can answer both requests with the parent access key ID.
+	payload.Sessions.Reader.Access = payload.Sessions.Writer.Access
 	imported, first, err := read(t, payload)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +108,7 @@ func TestReadPairedFixtureIssuedJournal(t *testing.T) {
 		{"wrong authorization", func(p *pairedFixtureIssuedJournalInput) { p.Sessions.AuthorizationSHA256 = journal }},
 		{"wrong scope", func(p *pairedFixtureIssuedJournalInput) { p.Sessions.JournalScope = control }},
 		{"wrong control bucket", func(p *pairedFixtureIssuedJournalInput) { p.Sessions.ControlBucket = "unapproved-control" }},
-		{"same access key", func(p *pairedFixtureIssuedJournalInput) { p.Sessions.Reader.Access = p.Sessions.Writer.Access }},
+		{"same secret", func(p *pairedFixtureIssuedJournalInput) { p.Sessions.Reader.Secret = p.Sessions.Writer.Secret }},
 		{"same session token", func(p *pairedFixtureIssuedJournalInput) {
 			p.Sessions.Reader.SessionToken = p.Sessions.Writer.SessionToken
 		}},

@@ -4,6 +4,7 @@ https://github.com/dexidp/dex
 The Platform distribution updates golang.org/x/net from v0.59.0 to v0.64.0.
 It updates github.com/go-jose/go-jose/v4 from v4.1.5 to v4.1.6.
 It also provides an opt-in access token profile for company webmail and administration.
+It retries a sign-in that PostgreSQL stops because another one overlapped it.
 The source patch and build procedure are in devantler-tech/platform.
 It retains Dex's compiled connectors and storage backends, including SQLite.
 The image launches Dex directly: gomplate templates and the upstream container

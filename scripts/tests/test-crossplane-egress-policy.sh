@@ -925,6 +925,40 @@ for target in wildcard-scope source-kind missing-condition no-label condition-si
     'reject-cel-policy-producers'
 done
 
+# #4997: four more mutation policies whose whole spec is the reviewed exception.
+# Each must be accepted as committed and refused after any single change below.
+for reviewed_policy in add-recommended-labels add-resource-defaults disable-default-sa-automount propagate-reloader-to-flagger-primary; do
+  reviewed_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/${reviewed_policy}.yaml")"
+  assert_helm_rules_accept \
+    "${reviewed_policy}" "${reviewed_fixture}" \
+    "the complete reviewed ${reviewed_policy} policy must be accepted"
+  for target in network-policy-kind extra-kind missing-condition condition-side-effect other-path patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+    reviewed_candidate="${test_temp_root}/${reviewed_policy}-${target}.yaml"
+    printf '%s\n' "${reviewed_fixture}" >"${reviewed_candidate}"
+    case "${target}" in
+      network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${reviewed_candidate}" ;;
+      extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["configmaps"]' "${reviewed_candidate}" ;;
+      missing-condition) yq -i 'del(.spec.matchConditions[0])' "${reviewed_candidate}" ;;
+      condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${reviewed_candidate}" ;;
+      other-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("path: [^,]+,"; "path: \"/spec/template/metadata/labels\",")' "${reviewed_candidate}" ;;
+      patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${reviewed_candidate}" ;;
+      second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${reviewed_candidate}" ;;
+      background) yq -i '.spec.evaluation.background.enabled = true' "${reviewed_candidate}" ;;
+      # Only the ServiceAccount policy may touch existing objects.
+      mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled |= (. == true | not)' "${reviewed_candidate}" ;;
+      target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${reviewed_candidate}" ;;
+      variables) yq -i '.spec.variables += [{"name":"effect","expression":"true"}]' "${reviewed_candidate}" ;;
+      beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${reviewed_candidate}" ;;
+    esac
+    changed_reviewed_fixture="$(cat "${reviewed_candidate}")"
+    [ "${changed_reviewed_fixture}" != "${reviewed_fixture}" ] || fail "${reviewed_policy}/${target} control did not change its policy"
+    assert_helm_rules_reject \
+      "${reviewed_policy}-${target}" "${changed_reviewed_fixture}" \
+      "an altered ${reviewed_policy} policy cannot inherit the reviewed approval" \
+      'reject-cel-policy-producers'
+  done
+done
+
 # #4997: the Coroot resolver policy only adds resolver options to Pods created
 # in the observability namespace. Its whole spec is the reviewed exception.
 resolver_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/set-observability-dns-ndots.yaml")"
@@ -986,6 +1020,38 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
   assert_helm_rules_reject \
     "spread-policy-${target}" "${changed_spread_fixture}" \
     'an altered node-spread policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the anti-affinity policy only adds a preferred pod anti-affinity to the
+# pod template of Deployments and StatefulSets. Its whole spec is the reviewed
+# exception too.
+antiaffinity_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/create-pod-antiaffinity.yaml")"
+assert_helm_rules_accept \
+  'antiaffinity-policy' "${antiaffinity_fixture}" \
+  'the complete reviewed anti-affinity policy must be accepted'
+for target in network-policy-kind extra-kind missing-condition condition-side-effect label-patch patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  antiaffinity_candidate="${test_temp_root}/antiaffinity-${target}.yaml"
+  printf '%s\n' "${antiaffinity_fixture}" >"${antiaffinity_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${antiaffinity_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${antiaffinity_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[1])' "${antiaffinity_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${antiaffinity_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/affinity"; "/spec/template/metadata/labels")' "${antiaffinity_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${antiaffinity_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${antiaffinity_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${antiaffinity_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${antiaffinity_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${antiaffinity_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${antiaffinity_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${antiaffinity_candidate}" ;;
+  esac
+  changed_antiaffinity_fixture="$(cat "${antiaffinity_candidate}")"
+  [ "${changed_antiaffinity_fixture}" != "${antiaffinity_fixture}" ] || fail "antiaffinity/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "antiaffinity-policy-${target}" "${changed_antiaffinity_fixture}" \
+    'an altered anti-affinity policy cannot inherit the reviewed approval' \
     'reject-cel-policy-producers'
 done
 
@@ -1149,8 +1215,11 @@ spec:
                       "maxAllowed": dyn({
                         "cpu": "3",
                         "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          string(object.metadata.name) == "crossplane" ? "1280Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
                       })
                     }
                   ]
@@ -1331,16 +1400,16 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-# They keep one memory ceiling: only the Deployment policy lowers it for the two
-# AWS providers (#7922).
+# They keep one memory ceiling: only the Deployment policy lowers it, for
+# Crossplane and its three AWS providers (#7922).
 auto_vpa_catalog_ceiling_fixture="$(sed \
-  -e '/"memory": string/,/startsWith("upbound-/d' \
+  -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \
   'auto-vpa-generating-policy-without-provider-ceiling' \
   "${auto_vpa_catalog_ceiling_fixture}" \
-  'the Deployment policy without the AWS provider ceiling is not the reviewed one'
+  'the Deployment policy without the Crossplane ceilings is not the reviewed one'
 auto_vpa_statefulset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"deployments\"\]/resources: [\"statefulsets\"]}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
@@ -1663,9 +1732,9 @@ assert_kube_api_contract() {
       in_kube_api_egress { print }
     ' <<<"${candidate_policy}"
   )"
-  expected_contract=$'  - toEntities:\n    - kube-apiserver'
+  expected_contract=$'  - toEntities:\n    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
   [ "${actual_contract}" = "${expected_contract}" ] ||
-    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule'
+    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule on TCP/6443'
 }
 
 assert_egress_shape() {
@@ -1839,9 +1908,11 @@ if (assert_kube_api_contract "${host_entity_policy}") >/dev/null 2>&1; then
 fi
 
 kube_api_port_rule=$'    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
-kube_api_port_policy="${policy/    - kube-apiserver/${kube_api_port_rule}}"
-if (assert_kube_api_contract "${kube_api_port_policy}") >/dev/null 2>&1; then
-  fail 'the regression guard must reject a restricted Kubernetes API transport'
+kube_api_any_port_policy="${policy/"${kube_api_port_rule}"/    - kube-apiserver}"
+[ "${kube_api_any_port_policy}" != "${policy}" ] ||
+  fail 'the any-port Kubernetes API fixture must differ from the policy'
+if (assert_kube_api_contract "${kube_api_any_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Kubernetes API egress on every port'
 fi
 
 widened_port_policy="${policy/port: \"443\"/port: \"8443\"}"
@@ -1849,13 +1920,19 @@ if (assert_direct_https_contract "${widened_port_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress port'
 fi
 
-widened_protocol_policy="${policy/protocol: TCP/protocol: UDP}"
+https_port_rule=$'port: "443"\n        protocol: TCP'
+https_udp_rule=$'port: "443"\n        protocol: UDP'
+widened_protocol_policy="${policy/"${https_port_rule}"/${https_udp_rule}}"
+[ "${widened_protocol_policy}" != "${policy}" ] ||
+  fail 'the changed HTTPS protocol fixture must differ from the policy'
 if (assert_direct_https_contract "${widened_protocol_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress protocol'
 fi
 
-l7_proxy_rule=$'protocol: TCP\n      rules:\n        http:\n        - method: GET'
-l7_proxy_policy="${policy/protocol: TCP/${l7_proxy_rule}}"
+l7_proxy_rule=$'port: "443"\n        protocol: TCP\n      rules:\n        http:\n        - method: GET'
+l7_proxy_policy="${policy/"${https_port_rule}"/${l7_proxy_rule}}"
+[ "${l7_proxy_policy}" != "${policy}" ] ||
+  fail 'the HTTPS L7 fixture must differ from the policy'
 if (assert_direct_https_contract "${l7_proxy_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject HTTPS L7 proxy rules'
 fi

@@ -71,16 +71,23 @@ yq ea -o=json '[.]' "${scratch}/resources.yaml" | jq -e '
     | [.[] | [.topologyKey, .whenUnsatisfiable]] | (length == (unique | length))] | all
 ' >/dev/null || fail 'rendered pod templates must not repeat a topologyKey and whenUnsatisfiable pair'
 
-policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/propagate-reloader-to-flagger-primary.yaml"
-yq -o=json '.spec.rules' "${policy}" | jq -e '
-  [.[] | select(
-    .match.any == [{"resources": {"kinds": ["Deployment"], "names": ["umami-umami"], "namespaces": ["umami"]}}] and
-    .mutate.mutateExistingOnPolicyUpdate == true and
-    .mutate.targets == [{"apiVersion": "apps/v1", "kind": "Deployment", "name": "umami-umami-primary", "namespace": "umami"}] and
-    .mutate.patchStrategicMerge.spec.strategy == {
+# Reloader restarts the serving primary only if the policy names the Secret that
+# the source reads, so the two values must not drift apart.
+reload_secret="$(yq ea -r '
+  select(.kind == "Deployment" and .metadata.name == "umami-umami")
+  | .metadata.annotations["secret.reloader.stakater.com/reload"] // ""
+' "${scratch}/resources.yaml")"
+[[ -n "${reload_secret}" ]] || fail 'rendered Umami source must name the Secret that restarts it'
+
+# The policy's Kyverno fixture proves what its patch does to a Deployment. This
+# pins that patched result to the source rendered above.
+yq -o=json '.' "${root_dir}/tests/propagate-reloader-to-flagger-primary/patched-resources.yaml" |
+  jq -e --arg secret "${reload_secret}" '
+    .metadata.name == "umami-umami-primary" and .metadata.namespace == "umami" and
+    .metadata.annotations["secret.reloader.stakater.com/reload"] == $secret and
+    .spec.strategy == {
       "type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}
     }
-  )] | length == 1
-' >/dev/null || fail 'Umami primary policy must retrofit no-surge strategy on the existing serving Deployment'
+  ' >/dev/null || fail 'Umami primary policy must set the reload annotation of the source and the no-surge strategy on the serving Deployment'
 
 printf 'PASS: rendered Umami source and existing primary keep both spread constraints and no-surge rollout\n'

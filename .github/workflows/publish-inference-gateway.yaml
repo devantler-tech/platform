@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           base="$(awk '/^FROM / { print $2 }' scripts/inference-gateway/Dockerfile)"
-          [[ "$base" =~ ^gcr\.io/distroless/static-debian13@sha256:[a-f0-9]{64}$ ]]
+          [[ "$base" =~ ^gcr\.io/distroless/static-debian13:nonroot@sha256:[a-f0-9]{64}$ ]]
           cosign verify \
             --certificate-identity 'keyless@distroless.iam.gserviceaccount.com' \
             --certificate-oidc-issuer 'https://accounts.google.com' "$base"
