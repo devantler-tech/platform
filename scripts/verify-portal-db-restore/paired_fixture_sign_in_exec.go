@@ -12,7 +12,8 @@ import (
 	"runtime"
 )
 
-const restoredSignInProgramLimit = 16 << 20
+// The pod's program volume has the same limit.
+const restoredSignInProgramLimit = 32 << 20
 
 const restoredSignInExec = `set -eu
 test "${FIXTURE_POD_UID:?}" = "$1"

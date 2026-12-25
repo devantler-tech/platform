@@ -19,7 +19,7 @@ func restoredSignInPod(run, source, arch string) (object, error) {
 		object{"name": "inputs", "secret": object{
 			"secretName": pairedFixtureSignInProbe, "defaultMode": float64(0440), "items": restoredSignInInputProjection(),
 		}},
-		object{"name": "program", "emptyDir": object{"sizeLimit": "16Mi"}},
+		object{"name": "program", "emptyDir": object{"sizeLimit": "32Mi"}},
 	}
 	pod["containers"] = []any{object{
 		"name": "probe", "image": pairedEntryProbeImage, "command": []any{"sleep", "240"},
