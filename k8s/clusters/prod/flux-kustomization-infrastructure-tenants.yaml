@@ -51,6 +51,19 @@ spec:
     - apiVersion: vault.vault.m.upbound.io/v1alpha1
       kind: Policy
       current: *resourceReady
+    # Except the witness trial's sign-in provider and the role that trusts it. AWS
+    # may only register the provider while the trial's public address is on, and
+    # that must never hold up a deploy (platform#6395).
+    - apiVersion: iam.aws.m.upbound.io/v1beta1
+      kind: OpenIDConnectProvider
+      current: >-
+        (has(metadata.name) && metadata.name == 'world-at-ruin-witness-trial') ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+    - apiVersion: iam.aws.m.upbound.io/v1beta1
+      kind: Role
+      current: >-
+        (has(metadata.name) && metadata.name == 'world-at-ruin-witness-trial-custodian') ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
     - apiVersion: kustomize.toolkit.fluxcd.io/v1
       kind: Kustomization
       current: "true"

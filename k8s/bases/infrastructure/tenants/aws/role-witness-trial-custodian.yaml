@@ -1,0 +1,75 @@
+---
+# The witness in World at Ruin's custody trial (platform#6395). It may do exactly
+# what the game's DynamoDB adapter calls, and nothing else:
+#
+#   DescribeTable  read the table's identity. Also on the restored copy, because
+#                  the trial proves that the witness recognises a copy.
+#   GetItem        read one record.
+#   PutItem        write one record.
+#
+# It cannot delete a record, write in batches, or change, delete, back up or
+# restore a table. AWS cannot require a write to be conditional, so the forward-only
+# order is the adapter's own rule, and this role does not enforce it.
+#
+# Trust needs the trial's issuer, its exact audience and the exact custodian
+# identity. The platform declares this role, so that the trial needs no permission
+# to create or change roles.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: world-at-ruin-witness-trial-custodian
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    description: >-
+      Witness in the World at Ruin custody trial. Reads and writes records in the
+      throwaway trial table.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "Federated": "arn:aws:iam::939001610192:oidc-provider/pub-25b0cdfb4a974f0aa8087049cbfd0f26.r2.dev"
+            },
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "pub-25b0cdfb4a974f0aa8087049cbfd0f26.r2.dev:aud": "urn:world-at-ruin:custody-witness-fixture",
+                "pub-25b0cdfb4a974f0aa8087049cbfd0f26.r2.dev:sub": "spiffe://war-fixture.test/role/custodian"
+              }
+            }
+          }
+        ]
+      }
+    inlinePolicy:
+      - name: witness-trial-custodian
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "ReadAndWriteTrialRecords",
+                "Effect": "Allow",
+                "Action": [
+                  "dynamodb:DescribeTable",
+                  "dynamodb:GetItem",
+                  "dynamodb:PutItem"
+                ],
+                "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial"
+              },
+              {
+                "Sid": "RecogniseTheRestoredCopy",
+                "Effect": "Allow",
+                "Action": "dynamodb:DescribeTable",
+                "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial-restored"
+              }
+            ]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

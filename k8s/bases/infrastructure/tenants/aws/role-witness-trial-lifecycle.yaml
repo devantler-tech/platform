@@ -1,0 +1,101 @@
+---
+# Sets up and removes the two throwaway tables of World at Ruin's custody witness
+# trial (platform#6395, world-at-ruin#1443). It holds no IAM permission at all.
+#
+# Trust needs all four: GitHub's audience for AWS, world-at-ruin's protected main
+# branch, the one reviewed trial workflow, and a run started by the maintainer's
+# account. The subject carries GitHub's permanent owner and repository numbers, so
+# a renamed or recreated repository does not match.
+#
+# On the trial table:
+#   CreateTable, DescribeTable, DeleteTable    create it, wait for it, remove it.
+#   UpdateTable                                turn deletion protection off before
+#                                              removal.
+#   Describe/UpdateContinuousBackups           turn on point-in-time recovery and
+#                                              wait for it.
+#   RestoreTableToPointInTime                  make the restored copy.
+#   GetItem                                    read a record back unchanged.
+#   DeleteItem                                 prove that a missing record is never
+#                                              taken for a new one.
+#
+# On the restored copy: describe and delete it. AWS also requires the listed read and
+# write actions there, because a restore fills the copy with the caller's rights.
+#
+# It cannot write a record to the trial table, so it cannot forge the witness.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: world-at-ruin-witness-trial-lifecycle
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    description: >-
+      GitHub OIDC role for the World at Ruin custody witness trial. Creates and
+      deletes its two throwaway tables.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "Federated": "arn:aws:iam::939001610192:oidc-provider/token.actions.githubusercontent.com"
+            },
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": "repo:devantler-tech@178524219/world-at-ruin@1303188705:ref:refs/heads/main",
+                "token.actions.githubusercontent.com:job_workflow_ref": "devantler-tech/world-at-ruin/.github/workflows/custody-witness-trial-job.yaml@refs/heads/main",
+                "token.actions.githubusercontent.com:actor_id": "26203420"
+              }
+            }
+          }
+        ]
+      }
+    inlinePolicy:
+      - name: witness-trial-lifecycle
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "ManageTheTrialTable",
+                "Effect": "Allow",
+                "Action": [
+                  "dynamodb:CreateTable",
+                  "dynamodb:DeleteItem",
+                  "dynamodb:DeleteTable",
+                  "dynamodb:DescribeContinuousBackups",
+                  "dynamodb:DescribeTable",
+                  "dynamodb:GetItem",
+                  "dynamodb:RestoreTableToPointInTime",
+                  "dynamodb:UpdateContinuousBackups",
+                  "dynamodb:UpdateTable"
+                ],
+                "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial"
+              },
+              {
+                "Sid": "FillAndRemoveTheRestoredCopy",
+                "Effect": "Allow",
+                "Action": [
+                  "dynamodb:BatchWriteItem",
+                  "dynamodb:DeleteItem",
+                  "dynamodb:DeleteTable",
+                  "dynamodb:DescribeTable",
+                  "dynamodb:GetItem",
+                  "dynamodb:PutItem",
+                  "dynamodb:Query",
+                  "dynamodb:Scan",
+                  "dynamodb:UpdateItem"
+                ],
+                "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial-restored"
+              }
+            ]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
