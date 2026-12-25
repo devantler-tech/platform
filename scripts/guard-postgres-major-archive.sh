@@ -71,7 +71,7 @@ while IFS= read -r file; do
   while IFS='|' read -r name complete image catalog major archivers server; do
     [[ -n "$name" ]] || continue
     checked=$((checked + 1))
-    if [[ "$complete" != true && ( -n "$image" || "$catalog" == true ) ]]; then
+    if [[ "$complete" != true && (-n "$image" || "$catalog" == true) ]]; then
       refuse "$file" "sets the PostgreSQL image of $name in a patch; set it in the Cluster itself"
       continue
     fi
