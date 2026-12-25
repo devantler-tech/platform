@@ -22,7 +22,7 @@ fail() {
 org_label() { printf '%s' "$1"; }
 assert_bilingual_guidance() {
   jq -e '
-    (.loginText.description | contains("Log ind"))
+    (.loginText.description | contains("Log ind") and contains("Need help? / Brug for hjælp? ned@devantler.tech"))
     and (.selectAccountText.otherUser == "Use another account / Brug en anden konto")
     and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
       and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))

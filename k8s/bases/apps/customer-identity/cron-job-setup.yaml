@@ -1701,7 +1701,7 @@ spec:
                   # write by a moment; then the next run only writes the same texts again.
                   desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
                     title: "Sign in to your client portal",
-                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
+                    description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation. Need help? / Brug for hjælp? ned@devantler.tech",
                     userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
                     footerText: {help: "Back to website (opens in a new tab)"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
@@ -1738,7 +1738,7 @@ spec:
                       . * $guidance |
                       .loginText.title="Sign in to Devantler Tech" |
                       .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
-                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto. Need help? / Brug for hjælp? ned@devantler.tech") |
                       .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
                     if [[ $shared_text != "$desired_shared_text" ]]; then
                       api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null
