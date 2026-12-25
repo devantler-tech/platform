@@ -53,7 +53,12 @@ rules:
             {'toCIDR': ['169.254.169.254/32']}
           ],
           'egress': [
-            {'toEntities': ['kube-apiserver']},
+            {
+              'toEntities': ['kube-apiserver'],
+              'toPorts': [{'ports': [
+                {'port': '6443', 'protocol': 'TCP'}
+              ]}]
+            },
             {
               'toFQDNs': [
                 {'matchName': 'ghcr.io'},
@@ -719,6 +724,13 @@ rules:
   # compared as written, like the resolver policy's.
   # The anti-affinity policy (#4997) acts on the same workloads, and only adds a
   # preferred pod anti-affinity to their pod template. It is compared the same way.
+  # Four more policies (#4997) are compared the same way. add-recommended-labels
+  # only adds a name label that a Deployment, StatefulSet, DaemonSet or its pod
+  # template lacks; it never replaces one. add-resource-defaults only adds missing
+  # container requests and limits. disable-default-sa-automount only turns off the
+  # token mount of `default` ServiceAccounts, on existing ones too. The Flagger
+  # primary policy only sets one annotation and the rollout strategy of one named
+  # Deployment.
   - name: reject-cel-policy-producers
     expression: >-
       !has(object.apiVersion) ||
@@ -767,6 +779,110 @@ rules:
              'jsonPatch': {'expression': object.spec.mutations[0].jsonPatch.expression}
            }]
          })) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {'resourceRules': [
+           {'apiGroups': ['apps'], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['deployments', 'statefulsets', 'daemonsets']}
+         ]},
+         'matchConditions': [
+           {'name': 'outside-system-namespaces',
+            'expression': "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease'])"},
+           {'name': 'a-label-is-missing',
+            'expression': "!object.metadata.?labels[?'app'].hasValue() || !object.metadata.?labels[?'app.kubernetes.io/name'].hasValue() || !object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].hasValue()"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """(has(object.metadata.labels) ? [] : [JSONPatch{op: "add", path: "/metadata/labels", value: {}}]) + (object.metadata.?labels[?"app"].hasValue() ? [] : [JSONPatch{op: "add", path: "/metadata/labels/app", value: object.metadata.name}]) + (object.metadata.?labels[?"app.kubernetes.io/name"].hasValue() ? [] : [JSONPatch{op: "add", path: "/metadata/labels/app.kubernetes.io~1name", value: object.metadata.name}]) + """ +
+             """(has(object.spec.template.metadata) ? [] : [JSONPatch{op: "add", path: "/spec/template/metadata", value: {}}]) + (object.spec.template.?metadata.?labels.hasValue() ? [] : [JSONPatch{op: "add", path: "/spec/template/metadata/labels", value: {}}]) + (object.spec.template.?metadata.?labels[?"app.kubernetes.io/name"].hasValue() ? [] : [JSONPatch{op: "add", path: "/spec/template/metadata/labels/app.kubernetes.io~1name", value: object.metadata.name}])"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {'resourceRules': [
+           {'apiGroups': [''], 'apiVersions': ['v1'],
+            'operations': ['CREATE'],
+            'resources': ['pods']},
+           {'apiGroups': ['batch'], 'apiVersions': ['v1'],
+            'operations': ['CREATE'],
+            'resources': ['jobs']},
+           {'apiGroups': ['batch'], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['cronjobs']},
+           {'apiGroups': ['apps'], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['deployments', 'statefulsets', 'daemonsets', 'replicasets']},
+           {'apiGroups': [''], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['replicationcontrollers']}
+         ]},
+         'matchConditions': [
+           {'name': 'outside-excluded-namespaces',
+            'expression': "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease', 'longhorn-system', 'kubescape'])"}
+         ],
+         'variables': [
+           {'name': 'podSpecPath',
+            'expression': "object.kind == 'Pod' ? '/spec' : object.kind == 'CronJob' ? '/spec/jobTemplate/spec/template/spec' : '/spec/template/spec'"},
+           {'name': 'podSpec',
+            'expression': "object.kind == 'Pod' ? object.spec : object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec"},
+           {'name': 'targets',
+            'expression': "['containers', 'initContainers'].map(field, lists.range(size(variables.podSpec[?field].orValue([]))).map(i, { 'path': dyn(variables.podSpecPath + '/' + field + '/' + string(i) + '/resources'), 'container': dyn(variables.podSpec[field][i])})).flatten()"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """variables.targets.map(target, (has(target.container.resources) ? [] : [JSONPatch{op: "add", path: target.path, value: {}}]) + (target.container.?resources.?requests.hasValue() ? [] : [JSONPatch{op: "add", path: target.path + "/requests", value: {"cpu": "15m", "memory": "128Mi"}}]) + (target.container.?resources.?limits.hasValue() ? [] : [JSONPatch{op: "add", path: target.path + "/limits", value: {"cpu": "500m", "memory": "512Mi"}}]) ).flatten()"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}, 'mutateExisting': {'enabled': true}},
+         'matchConstraints': {'resourceRules': [
+           {'apiGroups': [''], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['serviceaccounts']}
+         ]},
+         'matchConditions': [
+           {'name': 'the-default-account',
+            'expression': "object.metadata.?name.orValue('') == 'default'"},
+           {'name': 'outside-system-namespaces',
+            'expression': "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease'])"},
+           {'name': 'token-still-mounted',
+            'expression': "object.?automountServiceAccountToken.orValue(true) != false"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/automountServiceAccountToken", value: false}]"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {'resourceRules': [
+           {'apiGroups': ['apps'], 'apiVersions': ['v1'],
+            'operations': ['CREATE', 'UPDATE'],
+            'resources': ['deployments']}
+         ]},
+         'matchConditions': [
+           {'name': 'umami-primary',
+            'expression': "object.metadata.?namespace.orValue('') == 'umami' && object.metadata.?name.orValue('') == 'umami-umami-primary'"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """(has(object.metadata.annotations) ? [] : [JSONPatch{op: "add", path: "/metadata/annotations", value: {}}]) + [JSONPatch{op: "add", path: "/metadata/annotations/secret.reloader.stakater.com~1reload", value: "umami-db-active"}, JSONPatch{op: "add", path: "/spec/strategy", value: { "type": dyn("RollingUpdate"), "rollingUpdate": dyn({"maxSurge": 0, "maxUnavailable": 1})}}]"""}
+         }]
+       }) ||
       (object.apiVersion == 'policies.kyverno.io/v1' &&
        object.kind == 'MutatingPolicy' &&
        has(object.spec) &&
@@ -926,7 +1042,7 @@ rules:
          '^[^"\\x5c]*("[^"\\x5c\\s]*"[^"\\x5c]*)*$') &&
        ((object.spec.matchConstraints.resourceRules[0].resources == ['deployments'] &&
          object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') ==
-           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-deployment"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn("RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="crossplane-system"&&(string(object.metadata.name).startsWith("provider-aws-iam-")||string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-"))?"640Mi":"6Gi"})}]})})}])')
+           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-deployment"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn("RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="crossplane-system"&&string(object.metadata.name)=="crossplane"?"1280Mi":string(object.metadata.namespace)=="crossplane-system"&&(string(object.metadata.name).startsWith("provider-aws-iam-")||string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")||string(object.metadata.name).startsWith("upbound-provider-family-aws-"))?"640Mi":"6Gi"})}]})})}])')
         || (object.spec.matchConstraints.resourceRules[0].resources == ['daemonsets'] &&
          object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') ==
            'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-daemonset"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"DaemonSet","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"DaemonSet","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu"]),"controlledValues":dyn("RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m"}),"maxAllowed":dyn({"cpu":"1"})}]})})}])')

@@ -10,6 +10,7 @@ name: Publish Email Bootstrap
       - internal/maildrift/**
       - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
+      - scripts/tests/lib/pinned-download.shlib
       - go.mod
       - go.sum
   push:
@@ -20,6 +21,7 @@ name: Publish Email Bootstrap
       - internal/maildrift/**
       - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
+      - scripts/tests/lib/pinned-download.shlib
       - go.mod
       - go.sum
 
