@@ -145,6 +145,15 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
   **Why**  The upstream default downloads the latest release, which egress blocks, so every score was zero. See
   [Spam filter rules](#spam-filter-rules).
 
+- **Network and country of a sender**
+
+  **Value**  not looked up: the lookup names no source (1.x only)
+
+  **Why**  The server downloads four lists from GitHub for this, and egress blocks that. It tried again every
+  minute and filled the log. No setting or spam rule here uses them. "Disabled" is the default, which an empty store
+  does not keep, so the server would add its own lists at its first start. The hourly check's key cannot read
+  this setting, so only a start checks it.
+
 ### Reports
 
 - **DMARC, DKIM and SPF failure reports**
@@ -812,10 +821,6 @@ declared on those listeners:
 - Bans and the sender IP throttle on the SMTP and IMAP listeners.
 
 ## Not declared
-
-- **ASN lookups.** Disabled is the default value, so declaring it stores nothing,
-  and at first normal start the server seeds a download source that egress then
-  blocks. The drift check found this on the serving fixture.
 
 - **Password policy.** The upstream minimum is 8 characters at strength three.
   Generated passwords are 40 or more random characters, so the policy binds only
