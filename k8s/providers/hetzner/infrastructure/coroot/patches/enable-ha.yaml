@@ -95,7 +95,8 @@ spec:
     className: hcloud
     size: 2Gi
   # Coroot is bursty (trace and log ingestion), so its memory limit is well above its
-  # request. A 4.1Gi limit was once too small for it (2026-06-16).
+  # request. A limit of about this size was once too small (2026-06-16), before GOMEMLIMIT
+  # below was set. A short restart of one replica is still better than losing a server.
   #
   # The limit is fixed on purpose. The generated VPA for this server and for ClickHouse
   # is RequestsOnly (cluster-policies/best-practices/auto-vpa-statefulset.yaml), so it
@@ -103,7 +104,7 @@ spec:
   # grow larger than a server, and then a burst takes the server down instead of one
   # container. Keep this limit plus the one for ClickHouse below what one server has
   # free, because both can run on the same one. Leave out the huge pages reserved for
-  # Longhorn V2: they look free, but no other program can use them.
+  # Longhorn V2 and about 1Gi for the kernel: the usage metrics do not show either.
   #
   # GOMEMLIMIT makes the Go runtime free memory before Coroot reaches the limit. It is
   # about 90% of the limit; change both together.
@@ -112,14 +113,14 @@ spec:
   # catch up after an interruption.
   env:
     - name: GOMEMLIMIT
-      value: 4096MiB
+      value: 3686MiB
   resources:
     requests:
       cpu: 250m
       memory: 1Gi
     limits:
       cpu: "4"
-      memory: 4608Mi
+      memory: 4Gi
   prometheus:
     # The bundled Prometheus (the metrics TSDB, also queried by Flagger and KEDA)
     # had no explicit resources, so the auto-vpa floor (~128Mi req / 512Mi
