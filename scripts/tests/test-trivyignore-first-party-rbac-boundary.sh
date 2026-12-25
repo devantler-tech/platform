@@ -111,6 +111,9 @@ readonly reviewed_pairs=(
   "KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml"
   "KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml"
   "KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml"
+  # Premises asserted in section 7 below.
+  "KSV-0048:k8s/bases/infrastructure/tenants/fleetdm/role.yaml"
+  "KSV-0049:k8s/bases/infrastructure/tenants/fleetdm/role.yaml"
 )
 while IFS= read -r pair; do
   [ -n "$pair" ] || continue
@@ -366,6 +369,23 @@ if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructur
       all(.[0].rules[]; all(.apiGroups[], .verbs[]; . != "*"))) and
     all(.[] | select(.kind == "Deployment"); .spec.template.spec.serviceAccountName != $n)' <<<"$khoist" >/dev/null; then
   printf 'PREMISE BROKEN: the KHoist deploy account reaches beyond its reviewed roles; the KSV-0048, KSV-0056 and KSV-0113 dispositions assume exactly two bindings, no wildcard and no exec\n' >&2
+  status=1
+fi
+
+# 7. Fleet's release identity holds exactly one role in its own namespace, for ConfigMaps and
+#    CronJobs, and nothing else is bound to it.
+if ! fleet="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure/tenants" | yq ea -o=json '[.]' | jq -c .)" ||
+  ! jq -e '
+    "fleet-config" as $n |
+    ([.[] | select(.kind == "Role" and .metadata.name == $n)] | map([.metadata.namespace, .rules])) ==
+      [["fleetdm", [
+        {apiGroups: [""], resources: ["configmaps"], verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]},
+        {apiGroups: ["batch"], resources: ["cronjobs"], verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]}]]] and
+    ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") |
+        select(.roleRef.name == $n or any(.subjects[]?; .name == $n))] |
+      map([.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, [.subjects[] | "\(.kind)/\(.namespace)/\(.name)"]])) ==
+      [["RoleBinding", "fleetdm", "Role", $n, ["ServiceAccount/fleetdm/\($n)"]]]' <<<"$fleet" >/dev/null; then
+  printf 'PREMISE BROKEN: the Fleet release identity reaches beyond ConfigMaps and CronJobs in its own namespace; the KSV-0048 and KSV-0049 dispositions assume exactly that role and one binding\n' >&2
   status=1
 fi
 
