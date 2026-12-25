@@ -149,7 +149,7 @@ func checkRetainedOpenBaoRecoveryLog(raw []byte, err error) error {
 	count := 0
 	for line := range bytes.SplitSeq(raw, []byte("\n")) {
 		stamp, message, found := bytes.Cut(bytes.TrimSuffix(line, []byte("\r")), []byte(" "))
-		if !found || !bytes.Equal(message, []byte("OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3")) {
+		if !found || !bytes.Equal(message, []byte("OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4")) {
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339Nano, string(stamp)); err == nil {

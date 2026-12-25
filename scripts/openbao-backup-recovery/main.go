@@ -26,8 +26,8 @@ import (
 
 // The production proof requires live health to report the pinned server
 // release and restores the snapshot in the published image for that release.
-const serverVersion = "2.7.3"
-const serverImage = "quay.io/openbao/openbao:" + serverVersion + "@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+const serverVersion = "2.7.4"
+const serverImage = "quay.io/openbao/openbao:" + serverVersion + "@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
 const localAPI = "http://127.0.0.1:8200"
 
 type stageError string
