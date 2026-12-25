@@ -16,6 +16,7 @@ name: Rehearse PostgreSQL Major Upgrade
       - k8s/**/cluster.yaml
       - k8s/bases/apps/tenants/business-site/cluster-portal-db.yaml
       - k8s/providers/hetzner/infrastructure/coroot/object-store.yaml
+      - k8s/bases/infrastructure/controllers/cert-manager/**
       - k8s/bases/infrastructure/controllers/cloudnative-pg/**
       - k8s/bases/infrastructure/controllers/plugin-barman-cloud/**
       - k8s/providers/docker/infrastructure/controllers/minio/**
@@ -29,7 +30,7 @@ jobs:
   rehearse:
     name: Upgrade a disposable database and restore both archives
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     env:

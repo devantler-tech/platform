@@ -21,8 +21,12 @@ spec:
 ```
 
 `scripts/guard-postgres-major-archive.sh` refuses a change that moves only one of
-them. CI runs it on every manifest change. PostgreSQL 18 archives predate the
-rule and keep their names.
+them, and an image set by a patch. CI runs it on every manifest change.
+PostgreSQL 18 archives predate the rule and keep their names.
+
+Two things it cannot see. `wedding-db` is declared in the wedding-app repository.
+A Flux variable is judged by its default, so check that no ConfigMap overrides
+`umami_backup_server`.
 
 The old archive stays restorable on its own major only: PostgreSQL 19 cannot
 start an 18 backup, and recovery cannot cross the upgrade. Retention follows the
@@ -62,9 +66,25 @@ Do not start, or stop before the next database, when any of these holds:
 - For `umami-db`: `scripts/restore-umami-rebuild` still accepts only PostgreSQL
   18 images and archive names without `-pg19`. A cluster rebuild could not
   restore it.
+- For `business-site-portal-db`: `scripts/verify-portal-db-restore` accepts only
+  PostgreSQL 18 images and refuses any `serverName`.
+- For `wedding-db`: `scripts/verify-wedding-dedicated-restore` accepts only
+  PostgreSQL 18, and `scripts/verify-wedding-backup-cutover.sh` requires the
+  current archive name.
 - After an upgrade: the upgrade Job failed, WAL is not archiving to the new
   archive, or the first base backup on the new major has not completed.
 
+## After the upgrade
+
+`pg_upgrade` does not carry over the planner statistics, so run `ANALYZE` in each
+database. It also leaves an extension at its old version when the new image ships
+a newer one; the rehearsal shows this for `pg_stat_statements`. Update those as
+the [upgrade guide](https://cloudnative-pg.io/docs/1.31/postgres_upgrades/)
+describes.
+
+## Way back
+
+The rehearsal does not exercise a failed upgrade; this follows the upgrade guide.
 If the upgrade Job fails, revert the image **and** `serverName` in one change.
 The operator deletes the Job and starts the old major on its untouched data. Once
 the new major has started there is no way back in place: recover the old archive

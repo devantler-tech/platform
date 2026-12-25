@@ -7,7 +7,7 @@
 # cert-manager and S3 store are the versions this repository pins. The upgrade
 # goes from the oldest PostgreSQL major its Clusters pin to the newest one, so a
 # pull request that moves a pin rehearses that image. While every Cluster is on
-# one major, the target is `next_image` below.
+# one major, `next_image` or `previous_image` below supplies the other side.
 #
 # Order: back up and restore the old major, refuse the image-only change,
 # upgrade with a separate archive, back up and restore the new major, and
@@ -27,6 +27,10 @@ source "$root/scripts/tests/lib/helm-pull.shlib"
 # The target while no Cluster pins a newer major. The digest is the tag's index
 # digest at ghcr.io, and the one #6523 pins for the Umami jobs.
 readonly next_image='ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie@sha256:9bcb0686d78d4e9cd31e704c30356364d705233284e88c30f219460edf2257bf'
+# The source once every Cluster has left it.
+readonly previous_image='ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701'
+# The WAL segment open at the upgrade may never reach the archive.
+readonly max_lost_writes=60
 readonly namespace=postgres-rehearsal database=coroot-db plugin=barman-cloud.cloudnative-pg.io
 readonly controllers="$root/k8s/bases/infrastructure/controllers"
 readonly source_database="$root/k8s/providers/hetzner/infrastructure/coroot"
@@ -80,11 +84,13 @@ read_images() {
   old_major="$(major_of "$old_image")"
   new_major="$(major_of "$new_image")"
   old_image="$(with_digest "$old_image")"
-  if [[ "$old_major" == "$new_major" ]]; then
+  new_image="$(with_digest "$new_image")"
+  if [[ "$old_major" == "$new_major" && "$(major_of "$next_image")" -gt "$old_major" ]]; then
     new_image="$next_image"
     new_major="$(major_of "$new_image")"
-  else
-    new_image="$(with_digest "$new_image")"
+  elif [[ "$old_major" == "$new_major" ]]; then
+    old_image="$previous_image"
+    old_major="$(major_of "$old_image")"
   fi
   [[ "$new_major" -gt "$old_major" ]] || fail "nothing to rehearse: $old_image to $new_image"
   old_archive="$database"
@@ -212,6 +218,8 @@ install() {
 
 install_platform() {
   local access secret sidecar
+  [[ -z "$(k get namespace cert-manager cnpg-system "$namespace" --ignore-not-found -o name)" ]] ||
+    fail "$KUBE_CONTEXT is already in use; the rehearsal needs a new kind cluster"
   install cert-manager cert-manager "$controllers/cert-manager/helm-release.yaml" \
     "$controllers/cert-manager/helm-repository.yaml" --set crds.enabled=true
   install cloudnative-pg cnpg-system "$controllers/cloudnative-pg/helm-release.yaml" \
@@ -333,7 +341,7 @@ diagnose() {
 
 rehearse() {
   local started upgrade_started writable_at redundant_at gap gap_start restore_started
-  local before_restore after_restore new_backup_ready image lost_writes extension image_only=0
+  local before_restore after_restore new_backup_ready image lost_writes probe_before probe_restored extension image_only=0
 
   step "Installing the operator, the Barman plugin and the S3 store"
   install_platform
@@ -353,6 +361,10 @@ rehearse() {
 
   step "Backing up PostgreSQL $old_major to archive $old_archive"
   take_backup backup-old
+  # Written after the base backup, so only WAL replay can restore them.
+  sql "$database" "INSERT INTO known (era, note) SELECT 'before', 'row ' || n FROM generate_series(20001, 20500) AS n"
+  known_rows="$(known "$database")"
+  [[ "$known_rows" == '20500 '* ]] || fail "unexpected known rows: $known_rows"
   archive_wal
 
   step "Restoring PostgreSQL $old_major from its archive before the upgrade"
@@ -400,8 +412,11 @@ rehearse() {
   after_restore=$((SECONDS - restore_started))
   expect_restore restore-old-after "$old_major" 0
   # Writes acknowledged on the old major that its archive does not hold.
-  lost_writes=$(($(sql "$database" "SELECT count(*) FROM probe WHERE at < to_timestamp($gap_start + 1)") - \
-    $(sql restore-old-after 'SELECT count(*) FROM probe')))
+  probe_before="$(sql "$database" "SELECT count(*) FROM probe WHERE at < to_timestamp($gap_start + 1)")"
+  probe_restored="$(sql restore-old-after 'SELECT count(*) FROM probe')"
+  lost_writes=$((probe_before - probe_restored))
+  [[ "$probe_restored" -gt 0 && "$lost_writes" -ge 0 && "$lost_writes" -le "$max_lost_writes" ]] ||
+    fail "the $old_major archive holds $probe_restored of $probe_before probe writes"
 
   step 'Listing both archives'
   k apply -f "$work/list-archives.yaml" >/dev/null
@@ -418,7 +433,7 @@ rehearse() {
 | From | \`$old_image\` |
 | To | \`$new_image\` |
 | Running image | \`$image\` |
-| Writes interrupted | $gap s (includes pulling the new image) |
+| Longest write interruption | $gap s (includes pulling the new image) |
 | All three instances back | $((redundant_at - upgrade_started)) s after the change |
 | New base backup and WAL archived | $((new_backup_ready - writable_at)) s after writes resumed |
 | Restore from the $old_major archive before the upgrade | $before_restore s |
