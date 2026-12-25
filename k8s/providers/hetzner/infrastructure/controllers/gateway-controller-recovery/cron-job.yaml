@@ -10,8 +10,8 @@
 # repeats the check. Traffic is not affected: the agents and Envoy carry it, not
 # the operator.
 #
-# Cilium logs the same line when a Gateway API definition is really missing or may
-# not be read. A restart cannot fix that, so the job then fails and evicts nothing.
+# Cilium logs the same line when a Gateway API definition or its version is really
+# missing. A restart cannot fix that, so the job then fails and evicts nothing.
 #
 # Remove this directory when we run a Cilium release that has the fix
 # (cilium/cilium#50615 for 1.20).
@@ -104,9 +104,11 @@ spec:
                       echo "OK: no failed start in the readable log of $pod"
                       continue
                     fi
-                    # The message itself says "not found", so look only at the error after it.
+                    # Look only at the error, because the message itself says "not found".
+                    # A refused request is no reason to stop: an API server that is
+                    # starting can refuse one for a moment.
                     if grep -F "$failed_start" "$HOME/operator.log" | sed 's/.* error=//' |
-                      grep -Eq 'not found|does not have version|forbidden|Unauthorized'; then
+                      grep -Eq 'customresourcedefinitions\.apiextensions\.k8s\.io [^ ]+ not found|does not have version'; then
                       echo "ERROR: $pod runs without its Gateway API controller, and a restart cannot fix the cause; not restarting"
                       result=1
                       continue

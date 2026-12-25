@@ -82,10 +82,18 @@ check 'an unreadable pod list fails the job' 1 '' FAIL_PODS=true
 for cause in \
   'customresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" not found' \
   'CRD \"TLSRoute.gateway.networking.k8s.io\" does not have version \"v1\"' \
-  'customresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" is forbidden: User cannot get resource' \
   'net/http: TLS handshake timeout\ncustomresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" not found'; do
   printf '%s"%s"\n' "${line_start}" "${cause}" >"${CASE_DIR}/operator-a.log"
   check "no eviction for: ${cause}" 1 ''
+done
+
+# An API server that is starting can refuse a request for a moment.
+for cause in \
+  'Unauthorized' \
+  'net/http: TLS handshake timeout\nUnauthorized' \
+  'customresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" is forbidden: User cannot get resource: clusterrole.rbac.authorization.k8s.io \"cilium-operator\" not found'; do
+  printf '%s"%s"\n' "${line_start}" "${cause}" >"${CASE_DIR}/operator-a.log"
+  check "eviction for: ${cause}" 0 'operator-a'
 done
 printf '%s\n' "${broken}" >"${CASE_DIR}/operator-a.log"
 
