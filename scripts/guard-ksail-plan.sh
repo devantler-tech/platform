@@ -144,8 +144,7 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
   def added: if [.oldValue, .newValue] | all(test("^[0-9]+$")) then (.newValue | tonumber) - (.oldValue | tonumber) else 0 end;
   # A new pool, or a higher limit. No limit at all in total is written as 0.
   def adds_capacity:
-    (.field | startswith("cluster.autoscaler.node.")) and
-    (.field | ltrimstr("cluster.autoscaler.node.")) as $setting
+    (.field | if startswith("cluster.autoscaler.node.") then ltrimstr("cluster.autoscaler.node.") else "" end) as $setting
     | if $setting | test("^pools\\[[^]]+\\]$") then .oldValue == "" and .newValue == "Added"
       elif $setting | test("^pools\\[[^]]+\\][.](min|max)$") then added > 0
       elif $setting == "maxNodesTotal" then added > 0 and .oldValue != "0"
