@@ -5,8 +5,9 @@
 // primary's pod is lost in that moment, the Pending member waits for the primary
 // and the operator waits for the Pending member. Removing that one pod
 // ends the wait: the operator recreates the primary from the primary's own claim
-// first, and the other member after it. No claim or volume is deleted. The other
-// member is either still making its first copy or finds no server with room.
+// first, and the other member after it. No claim or volume is deleted. The program
+// accepts only a member that never finished its first copy: that one cannot start
+// without the primary, so it can never take the primary's place.
 //
 // The operator's own alpha.cnpg.io/unrecoverable mark is not enough here: it is
 // ignored once the first copy has failed and restarted.
@@ -286,9 +287,9 @@ func (r releaser) checkWaitingMember(ctx context.Context, s *stuck) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return errors.New("the other member is not waiting")
 	}
-	// A member with a finished copy is stuck in the same way only while no server
-	// has room for it. Once it has a server, it starts by itself. This variant was
-	// read in the operator's source, not rehearsed.
+	// A member with a finished copy can be stuck in the same way, but the operator
+	// could promote it while the primary still recovers, and the latest writes
+	// would be lost. That case needs a person, so it refuses.
 	claim, err := read[corev1.PersistentVolumeClaim](ctx, r.client.Resource(claims).Namespace(namespace), pod.Name)
 	if err != nil {
 		return fmt.Errorf("read the other member's claim: %w", err)
@@ -297,11 +298,8 @@ func (r releaser) checkWaitingMember(ctx context.Context, s *stuck) error {
 		claim.DeletionTimestamp != nil {
 		return errors.New("the other member's claim is not that of a waiting member")
 	}
-	switch status := claim.Annotations["cnpg.io/pvcStatus"]; {
-	case status == "initializing":
-	case status == "ready" && pod.Spec.NodeName == "":
-	default:
-		return errors.New("the other member's copy is finished on a server, or in an unknown state")
+	if claim.Annotations["cnpg.io/pvcStatus"] != "initializing" {
+		return errors.New("the other member may hold a finished copy; this needs a person")
 	}
 	s.waitingMember, s.waitingUID, s.placedOnNode = pod.Name, pod.UID, pod.Spec.NodeName != ""
 	if !s.placedOnNode {
