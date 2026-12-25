@@ -1,0 +1,49 @@
+---
+name: Offboard a Hosted Project
+
+# Deletes what a removed hosted project leaves on the platform. Follow
+# docs/operations/offboard-hosted-project.md. "list" and "check" only read.
+# "delete" needs the code that "list" printed, and deletes only that list.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the confirmation; the program checks every argument.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: offboard-hosted-project"
+        required: true
+        type: string
+      command:
+        description: What to do
+        required: true
+        type: choice
+        default: list
+        options:
+          - list
+          - delete
+          - check
+      project:
+        description: Name of the project
+        required: true
+        type: string
+      details:
+        description: "delete: <end date> <code from list> [on-request]. check: <deletion date> [no-database]. list: empty."
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  offboard:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: offboard-hosted-project
+      confirm: ${{ inputs.confirm }}
+      program: scripts/offboard-hosted-project
+      args: ${{ inputs.command }} ${{ inputs.project }} ${{ inputs.details }}
+      timeout-minutes: 35

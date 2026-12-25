@@ -703,8 +703,12 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			t.Fatalf("%s: concurrency belongs to prod-operation.yaml", name)
 		}
 		inputs, _ := dispatch["inputs"].(map[string]any)
+		// Offboarding is the one operation that must be told its target. Its program refuses
+		// every project that Git still names, and deletes only a list whose code it is given.
+		offboarding := name == "offboard-hosted-project.yaml"
 		for key := range inputs {
-			if key != "confirm" && key != "operation" {
+			if key != "confirm" && key != "operation" &&
+				!(offboarding && (key == "command" || key == "project" || key == "details")) {
 				t.Fatalf("%s: dispatch input %q could steer the operation", name, key)
 			}
 		}
@@ -750,7 +754,12 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			if len(mains) == 0 {
 				t.Fatalf("%s: program %s has no Go source", name, program)
 			}
-			if args, ok := j.With["args"]; ok {
+			if offboarding && (j.With["operation"] != "offboard-hosted-project" ||
+				j.With["program"] != "scripts/offboard-hosted-project" ||
+				j.With["args"] != "${{ inputs.command }} ${{ inputs.project }} ${{ inputs.details }}") {
+				t.Fatal("the offboarding inputs reach only the offboarding program")
+			}
+			if args, ok := j.With["args"]; ok && !offboarding {
 				s, _ := args.(string)
 				if strings.Contains(s, "${{") && !regexp.MustCompile(`^\$\{\{ inputs\.operation == '[a-z0-9-]+' && '[a-z0-9 -]+' \|\| '[a-z0-9 -]+' \}\}$`).MatchString(s) {
 					t.Fatalf("%s: args must be literal or chosen by the fixed operation, got %q", name, s)
