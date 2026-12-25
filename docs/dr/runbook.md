@@ -1048,7 +1048,8 @@ When a pull fails with 401 or 403:
    basic-auth credential with 403 even for a public package. Check the client:
    a local `~/.docker/config.json` login (use an empty `DOCKER_CONFIG`), or a
    Talos node that still holds a retired login. A node can hold one in two
-   places, and **a reboot clears only the second**:
+   places, and **a reboot alone clears neither for good**, because containerd reads
+   the first one again when it starts:
 
    - **Its machine configuration.** Talos reads the login there each time it
      verifies an image signature. A login in the older
@@ -1060,18 +1061,18 @@ When a pull fails with 401 or 403:
 
    Repair the nodes in this order:
 
-   1. Run the read-only **Observe Registry Logins** workflow (#8634). It says
-      for each node, as yes or no, whether its configuration holds a login.
-      Never print the configuration itself: it contains secrets.
-   2. Remove the login from the configuration of every node that has it,
-      through a reviewed production operation. Remove only the login, because
-      the same block can hold registry mirrors. Run the check again: every node
-      must say no.
-   3. Allow no new pods on any affected node before you empty the first one.
+   1. Dispatch `retire-registry-sign-in.yaml` with `check-registry-sign-in`. It
+      changes nothing and says for each node, as yes or no, whether its
+      configuration holds a login. Never print the configuration itself: it
+      contains secrets.
+   2. Allow no new pods on any affected node before you empty the first one.
       Otherwise its pods can land on another node that cannot pull their image.
-   4. Reboot one node at a time through the normal rolling procedure
-      (Scenario 2).
-   5. Prove each node with the pull of a `ghcr.io` image it does not have yet.
+   3. Take one node at a time. Remove its login with the same workflow, and run
+      the check again: the node must say no.
+   4. Reboot that node through the normal rolling procedure (Scenario 2). This is
+      always needed: Talos cannot restart containerd on its own, and until then
+      containerd still presents the login. The removal does not reboot anything.
+   5. Prove the node with the pull of a `ghcr.io` image it does not have yet.
       Allow new pods on it only after that.
 
 **Before you delete a registry token**, check that nothing presents it any more.
@@ -1079,7 +1080,7 @@ Deleting it cannot be undone, and an affected node then fails on every image
 from that registry, public ones included. The last-used date of a token does not
 show who uses it. All of these must hold:
 
-- **Observe Registry Logins** says no for every node, in the active and in the
+- `check-registry-sign-in` says no for every node. It reads the running and the
   saved configuration. One `unknown` means not checked.
 - Every node has booted after its configuration became clean.
 - No open issue says to keep the token.
