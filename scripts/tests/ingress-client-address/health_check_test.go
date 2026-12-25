@@ -57,8 +57,13 @@ func gatewayHealthCheck(t *testing.T) healthCheck {
 		}
 		return v
 	}
-	if value("health-check-protocol") != "http" {
-		t.Fatal("only an HTTP check notices a server that accepts connections but no longer answers")
+	switch value("health-check-protocol") {
+	case "http":
+	case "tcp":
+		// The way back. It must stay possible without a change to this test.
+		t.Skip("the Gateway is on the TCP health check")
+	default:
+		t.Fatal("the health check must be http, or tcp as the way back")
 	}
 	// Without a port the check goes to each listener's own port. A fixed port
 	// would name a generated node port, which changes when the Service does.
@@ -86,7 +91,7 @@ func (c healthCheck) accepts(status int) bool {
 
 func TestGatewayHealthCheckSettings(t *testing.T) {
 	check := gatewayHealthCheck(t)
-	for _, status := range []int{200, 301, 308, 404} {
+	for _, status := range []int{200, 301, 308, 400, 404, 426} {
 		if !check.accepts(status) {
 			t.Fatalf("status %d proves that Envoy answers, but would take every server out", status)
 		}
@@ -183,35 +188,43 @@ func connects(address string) error {
 	return conn.Close()
 }
 
-// answers runs the check that the annotations configure.
-func (c healthCheck) answers(address string, proxyHeader bool) error {
+// What the provider sends besides the PROXY header isn't documented, so each of
+// these must count as healthy.
+const (
+	proxied  = "PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\n"
+	withHost = " HTTP/1.1\r\nHost: 192.0.2.9\r\nConnection: close\r\n\r\n"
+	noHost   = " HTTP/1.1\r\nConnection: close\r\n\r\n"
+	oldHTTP  = " HTTP/1.0\r\n\r\n"
+)
+
+// status sends one check and returns the answer's status.
+func (c healthCheck) status(address, header, rest string) (int, error) {
 	conn, err := net.DialTimeout("tcp4", address, checkTimeout)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(checkTimeout)); err != nil {
-		return err
+		return 0, err
 	}
-	header := ""
-	if proxyHeader {
-		header = "PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\n"
-	}
-	// No Host name is configured, so send none.
-	if _, err := fmt.Fprintf(conn, "%sGET %s HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n", header, c.path); err != nil {
-		return err
+	if _, err := fmt.Fprintf(conn, "%sGET %s%s", header, c.path, rest); err != nil {
+		return 0, err
 	}
 	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_ = response.Body.Close()
-	if !c.accepts(response.StatusCode) {
-		return fmt.Errorf("unhealthy status %d", response.StatusCode)
-	}
-	return nil
+	return response.StatusCode, response.Body.Close()
 }
 
+// answers runs the check that the annotations configure.
+func (c healthCheck) answers(address, header, rest string) error {
+	status, err := c.status(address, header, rest)
+	if err == nil && !c.accepts(status) {
+		err = fmt.Errorf("unhealthy status %d", status)
+	}
+	return err
+}
 func TestNativeHealthCheckNoticesAFrozenProxy(t *testing.T) {
 	if os.Getenv("EMAIL_CLIENT_IDENTITY_NATIVE_TEST") != "1" {
 		t.Skip("opt-in native Linux container proof")
@@ -260,10 +273,17 @@ func TestNativeHealthCheckNoticesAFrozenProxy(t *testing.T) {
 			t.Fatalf("Envoy did not start: %.2000s", out)
 		}
 	}
-	if err := check.answers(address, true); err != nil {
-		t.Fatalf("a healthy server would be taken out: %v", err)
+	if status, err := check.status(address, proxied, withHost); err != nil || status != redirectStatus(t) {
+		t.Fatalf("a check with a host name got %d instead of the redirect: %v", status, err)
 	}
-	if check.answers(address, false) == nil {
+	for _, rest := range []string{withHost, noHost, oldHTTP} {
+		if err := check.answers(address, proxied, rest); err != nil {
+			t.Fatalf("a healthy server would be taken out after %q: %v", rest, err)
+		}
+		status, _ := check.status(address, proxied, rest)
+		t.Logf("%q is answered with %d", rest, status)
+	}
+	if check.answers(address, "", noHost) == nil {
 		t.Fatal("Envoy answered without the PROXY header, so this fixture does not match the Gateway")
 	}
 
@@ -271,12 +291,12 @@ func TestNativeHealthCheckNoticesAFrozenProxy(t *testing.T) {
 	if err := connects(address); err != nil {
 		t.Fatalf("a frozen server no longer accepts connections, so this test proves nothing: %v", err)
 	}
-	if check.answers(address, true) == nil {
+	if check.answers(address, proxied, noHost) == nil {
 		t.Fatal("a frozen server would keep receiving requests")
 	}
 
 	docker("unpause", name)
-	if err := check.answers(address, true); err != nil {
+	if err := check.answers(address, proxied, noHost); err != nil {
 		t.Fatalf("a recovered server would stay out: %v", err)
 	}
 }

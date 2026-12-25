@@ -21,14 +21,16 @@ spec:
       load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
       # Ask each server's own Envoy for an answer instead of only opening a
       # port: a frozen server still accepts connections. Envoy answers plain
-      # HTTP on both listener ports with the HTTPS redirect, for every host and
-      # without any app. The provider sends the PROXY header here too. Any
-      # answer below 500 counts, so a changed route can't take out every server.
-      # Way back: delete these three. See
+      # HTTP on both listener ports by itself, without any app: with the HTTPS
+      # redirect, or with 400 or 426 if the check sends no host name. That is why
+      # 4?? must stay. The provider sends the PROXY header here too.
+      #
+      # Way back: set the protocol to tcp. Deleting these lines changes nothing,
+      # because Cilium never removes an annotation from the Service. See
       # docs/operations/ingress-client-address.md#health-check.
       #
-      # Gateway API allows 8 annotations here and this makes 8, so the
-      # provider's own interval, timeout and retries apply.
+      # Gateway API allows 8 annotations here and this makes 8, so the interval,
+      # timeout and retries stay as they are at the provider.
       load-balancer.hetzner.cloud/health-check-protocol: http
       load-balancer.hetzner.cloud/health-check-http-path: /
       load-balancer.hetzner.cloud/http-status-codes: "2??,3??,4??"
