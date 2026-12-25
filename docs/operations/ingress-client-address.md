@@ -28,3 +28,32 @@ These settings alone do not establish client-address preservation or Email
 availability. Those acceptance checks remain tracked in
 [#5448](https://github.com/devantler-tech/platform/issues/5448) and
 [#5412](https://github.com/devantler-tech/platform/issues/5412).
+
+## Health check
+
+The load balancer asks every server for a plain HTTP answer on both Gateway
+ports. The server's own Envoy answers with the redirect to HTTPS, for every host
+name and without an app. The provider's default check only opens the port. A
+server that has stopped working can still accept a connection, so it kept
+receiving requests ([#8657](https://github.com/devantler-tech/platform/issues/8657)).
+
+- **What it notices:** a server, or its Envoy, that no longer answers. The
+  provider takes it out after its configured number of failed checks and puts it
+  back after the same number of good ones.
+- **What it does not notice:** an app that fails while Envoy still answers. That
+  must not take a server out.
+- **PROXY protocol:** the check carries the PROXY header while
+  `uses-proxyprotocol` is `"true"`. The provider doesn't document this; it was
+  [seen on a real load balancer](https://github.com/deutschland-schild/schild/pull/106)
+  by another project. Envoy refuses a check without the header, so if this
+  changes, every server becomes unhealthy at once.
+- **Port:** none is set, so each listener's own node port is checked.
+
+After a change to these settings, confirm in the provider console that both
+services show every server as healthy, then open a site that doesn't go through
+Cloudflare.
+
+**Way back:** delete the three `health-check` and `http-status-codes`
+annotations. The controller then sets the TCP check on the listener's port again.
+The provider change needs a deploy, so in an outage first set both services'
+health check to TCP in the provider console, then make the same change in Git.
