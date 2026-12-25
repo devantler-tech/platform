@@ -118,7 +118,7 @@ spec:
             - port: "8200"
               protocol: TCP
     # Umami's API, in-cluster, for devantler-tech-provider-umami's management
-    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami
+    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami-primary
     # Service sends to the primary pods on 3000; Umami's own ingress policy
     # admits only that provider's pods from this namespace.
     - toEndpoints:
