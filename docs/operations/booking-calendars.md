@@ -42,11 +42,12 @@ calendars need at Google and Apple is set up by hand, and stays a recorded excep
    gh workflow run verify-portal-google-calendar.yaml -R devantler-tech/platform -f confirm=verify-portal-icloud-calendar
    ```
 
-Starting a check says nothing about its result. A credential is verified only when its run ends in
-success, which this lists:
+Starting a check says nothing about its result. Each command prints the address of the run that it
+started. A credential is verified only when that run succeeds. To wait for it, use the number at the
+end of the address:
 
 ```sh
-gh run list -R devantler-tech/platform --workflow verify-portal-google-calendar.yaml --limit 2
+gh run watch <number> -R devantler-tech/platform --exit-status
 ```
 
 After a new key passes, delete the old one in Google Cloud.
