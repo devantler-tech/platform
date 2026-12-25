@@ -124,23 +124,29 @@ func TestCleanupRetainsChangedPlatformObjects(t *testing.T) {
 // rename fails here instead of retaining every restored copy.
 func TestGeneratedLimitsMatchTheirDeclaredPolicies(t *testing.T) {
 	declared := map[string][2]string{}
-	for _, path := range []string{"add-default-limitrange.yaml", "add-ns-quota.yaml"} {
-		data, err := os.ReadFile("../../k8s/bases/infrastructure/cluster-policies/best-practices/" + path)
+	for _, name := range []string{"add-default-limitrange", "add-ns-quota"} {
+		data, err := os.ReadFile("../../k8s/bases/infrastructure/cluster-policies/best-practices/" + name + ".yaml")
 		if err != nil {
 			t.Fatal(err)
 		}
-		var policy object
+		var policy struct {
+			Metadata struct{ Name string }
+			Spec     struct {
+				Generate []struct{ Expression string }
+			}
+		}
 		if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&policy); err != nil {
 			t.Fatal(err)
 		}
-		for _, rule := range items(child(policy, "spec"), "rules") {
-			generate := child(rule, "generate")
-			if text(generate, "apiVersion") != "v1" || text(generate, "namespace") != "{{request.object.metadata.name}}" || generate["synchronize"] != true {
-				continue
-			}
-			key := text(generate, "kind") + "/" + text(generate, "name")
-			if _, seen := declared[key]; !seen {
-				declared[key] = [2]string{text(child(policy, "metadata"), "name"), text(rule, "name")}
+		if len(policy.Spec.Generate) != 1 {
+			t.Fatalf("%s: expected one generate expression", name)
+		}
+		for key, rule := range generatedLimits {
+			kind, object, _ := strings.Cut(key, "/")
+			expression := policy.Spec.Generate[0].Expression
+			if strings.Contains(expression, `"kind": dyn("`+kind+`")`) && strings.Contains(expression, `"name": dyn("`+object+`")`) &&
+				strings.Contains(expression, `"generate.kyverno.io/rule-name": "`+rule[1]+`"`) {
+				declared[key] = [2]string{policy.Metadata.Name, rule[1]}
 			}
 		}
 	}

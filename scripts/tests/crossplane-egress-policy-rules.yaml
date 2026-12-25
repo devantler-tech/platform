@@ -387,115 +387,11 @@ rules:
                 (!has(item.namespace) ||
                  !item.namespace.matches(
                    '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$') ||
-                 item.namespace == 'crossplane-system'))))))) &&
-        !(object.apiVersion == 'kyverno.io/v1' &&
-          object.kind == 'ClusterPolicy' &&
-          object.metadata.name == 'add-default-deny' &&
-          !has(object.metadata.namespace) &&
-          object.spec == {'useServerSideApply': true, 'rules': [{
-             'name': 'generate-default-deny',
-             'match': {'any': [{'resources': {'kinds': ['Namespace']}}]},
-             'exclude': {'any': [{'resources': {'names': [
-               'kube-system', 'kube-public', 'kube-node-lease'
-             ]}}]},
-             'generate': {
-               'generateExisting': true,
-               'apiVersion': 'cilium.io/v2',
-               'kind': 'CiliumNetworkPolicy',
-               'name': 'default-deny',
-               'synchronize': true,
-               'orphanDownstreamOnPolicyDelete': true,
-               'namespace': '{{request.object.metadata.name}}',
-               'data': {'spec': {
-                 'endpointSelector': {},
-                 'ingress': [{}],
-                 'egress': [{}],
-                 'enableDefaultDeny': {'ingress': true, 'egress': true}
-               }}
-             }
-           }, {
-             'name': 'generate-allow-dns',
-             'match': {'any': [{'resources': {'kinds': ['Namespace']}}]},
-             'exclude': {'any': [{'resources': {'names': [
-               'kube-system', 'kube-public', 'kube-node-lease'
-             ]}}]},
-             'generate': {
-               'generateExisting': true,
-               'apiVersion': 'cilium.io/v2',
-               'kind': 'CiliumNetworkPolicy',
-               'name': 'allow-dns',
-               'synchronize': true,
-               'orphanDownstreamOnPolicyDelete': true,
-               'namespace': '{{request.object.metadata.name}}',
-               'data': {'spec': {
-                 'endpointSelector': {},
-                 'egress': [{
-                   'toEndpoints': [{'matchLabels': {
-                     'k8s:io.kubernetes.pod.namespace': 'kube-system',
-                     'k8s-app': 'kube-dns'
-                   }}],
-                   'toPorts': [{'ports': [
-                     {'port': '53', 'protocol': 'UDP'},
-                     {'port': '53', 'protocol': 'TCP'}
-                   ]}]
-                 }]
-               }}
-             }
-           }, {
-             'name': 'generate-allow-cnpg-operator',
-             'match': {'any': [{'resources': {'kinds': ['Namespace']}}]},
-             'exclude': {'any': [{'resources': {'names': [
-               'kube-system', 'kube-public', 'kube-node-lease'
-             ]}}]},
-             'generate': {
-               'generateExisting': true,
-               'apiVersion': 'cilium.io/v2',
-               'kind': 'CiliumNetworkPolicy',
-               'name': 'allow-cnpg-operator',
-               'synchronize': true,
-               'orphanDownstreamOnPolicyDelete': true,
-               'namespace': '{{request.object.metadata.name}}',
-               'data': {'spec': {
-                 'endpointSelector': {'matchExpressions': [
-                   {'key': 'k8s:cnpg.io/cluster', 'operator': 'Exists'}
-                 ]},
-                 'ingress': [{
-                   'fromEndpoints': [{'matchLabels': {
-                     'k8s:io.kubernetes.pod.namespace': 'cnpg-system',
-                     'k8s:app.kubernetes.io/name': 'cloudnative-pg',
-                     'k8s:app.kubernetes.io/instance': 'cloudnative-pg'
-                   }}],
-                   'toPorts': [{'ports': [
-                     {'port': '8000', 'protocol': 'TCP'},
-                     {'port': '5432', 'protocol': 'TCP'}
-                   ]}]
-                 }]
-               }}
-             }
-           }, {
-             'name': 'generate-default-deny-networkpolicy',
-             'match': {'any': [{'resources': {'kinds': ['Namespace']}}]},
-             'exclude': {'any': [{'resources': {'names': [
-               'kube-system', 'kube-public', 'kube-node-lease'
-             ]}}]},
-             'generate': {
-               'generateExisting': true,
-               'apiVersion': 'networking.k8s.io/v1',
-               'kind': 'NetworkPolicy',
-               'name': 'default-deny',
-               'synchronize': true,
-               'orphanDownstreamOnPolicyDelete': true,
-               'namespace': '{{request.object.metadata.name}}',
-               'data': {'spec': {
-                 'podSelector': {},
-                 'policyTypes': ['Ingress', 'Egress']
-               }}
-             }
-           }]})
+                 item.namespace == 'crossplane-system')))))))
       )
     message: >-
-      Helm-rendered Kyverno policies must not generate network policies beyond
-      the reviewed add-default-deny rules
+      Classic Kyverno policies must not generate network policies; the reviewed
+      add-default-deny GeneratingPolicy does that
     severity: error
 
   - name: reject-kyverno-network-policy-mutations
@@ -726,6 +622,10 @@ rules:
   # only adds a topology spread to their pod template. It cannot change a network
   # policy, or the labels network policies select Pods by. Its whole spec is
   # compared as written, like the resolver policy's.
+  # The three namespace-default policies (#4999) act only on Namespaces.
+  # add-default-deny is the one policy that may generate network policies. Name,
+  # conditions, settings and the whole expression are compared, the expression
+  # under the same no-whitespace-in-literals rule as the auto-vpa expressions.
   # The anti-affinity policy (#4997) acts on the same workloads, and only adds a
   # preferred pod anti-affinity to their pod template. It is compared the same way.
   # Four more policies (#4997) are compared the same way. add-recommended-labels
@@ -1004,6 +904,55 @@ rules:
          ('#' + mutation.jsonPatch.expression).split('op').filter(part,
            !part.matches('^\\s*:\\s*"(add|replace)"\\s*[,}]')
          ).size() == 1)) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'GeneratingPolicy' &&
+       !has(object.metadata.namespace) &&
+       has(object.spec) && has(object.spec.generate) &&
+       object.spec.generate.size() == 1 &&
+       has(object.spec.generate[0].expression) &&
+       type(object.spec.generate[0].expression) == string &&
+       object.spec.generate[0].expression.matches(
+         '^[^"\\x5c]*("[^"\\x5c\\s]*"[^"\\x5c]*)*$') &&
+       [
+         {'name': 'add-default-deny',
+          'conditions': [
+            {'name': 'exclude-system-namespaces',
+             'expression': '!(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease"])'}
+          ],
+          'expression': 'generator.Apply(string(object.metadata.name),[{"apiVersion":dyn("cilium.io/v2"),"kind":dyn("CiliumNetworkPolicy"),"metadata":dyn({"name":dyn("default-deny"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-default-deny"})}),"spec":dyn({"endpointSelector":dyn({}),"ingress":dyn([{}]),"egress":dyn([{}]),"enableDefaultDeny":dyn({"ingress":true,"egress":true})})},{"apiVersion":dyn("cilium.io/v2"),"kind":dyn("CiliumNetworkPolicy"),"metadata":dyn({"name":dyn("allow-dns"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-allow-dns"})}),"spec":dyn({"endpointSelector":dyn({}),"egress":dyn([{"toEndpoints":dyn([{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s-app":"kube-dns"}}]),"toPorts":dyn([{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}])}])})},{"apiVersion":dyn("cilium.io/v2"),"kind":dyn("CiliumNetworkPolicy"),"metadata":dyn({"name":dyn("allow-cnpg-operator"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-allow-cnpg-operator"})}),"spec":dyn({"endpointSelector":dyn({"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]}),"ingress":dyn([{"fromEndpoints":dyn([{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"cnpg-system","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:app.kubernetes.io/instance":"cloudnative-pg"}}]),"toPorts":dyn([{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}])}])})},{"apiVersion":dyn("networking.k8s.io/v1"),"kind":dyn("NetworkPolicy"),"metadata":dyn({"name":dyn("default-deny"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-default-deny-networkpolicy"})}),"spec":dyn({"podSelector":dyn({}),"policyTypes":dyn(["Ingress","Egress"])})}])'},
+         {'name': 'add-default-limitrange',
+          'conditions': [
+            {'name': 'exclude-system-namespaces',
+             'expression': '!(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease", "flux-system", "longhorn-system"])'},
+            {'name': 'exclude-terminating-namespaces',
+             'expression': '!has(object.metadata.deletionTimestamp)'}
+          ],
+          'expression': 'generator.Apply(string(object.metadata.name),[{"apiVersion":dyn("v1"),"kind":dyn("LimitRange"),"metadata":dyn({"name":dyn("default-limitrange"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-limitrange"})}),"spec":dyn({"limits":[{"type":dyn("Container"),"default":dyn({"cpu":"500m","memory":"512Mi"}),"defaultRequest":dyn({"cpu":"15m","memory":"128Mi"})}]})}])'},
+         {'name': 'add-ns-quota',
+          'conditions': [
+            {'name': 'exclude-system-namespaces',
+             'expression': '!(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease", "flux-system", "observability", "longhorn-system", "velero"])'},
+            {'name': 'exclude-terminating-namespaces',
+             'expression': '!has(object.metadata.deletionTimestamp)'}
+          ],
+          'expression': 'generator.Apply(string(object.metadata.name),[{"apiVersion":dyn("v1"),"kind":dyn("ResourceQuota"),"metadata":dyn({"name":dyn("default-resourcequota"),"labels":dyn({"generate.kyverno.io/policy-namespace":"","generate.kyverno.io/rule-name":"generate-resourcequota"})}),"spec":dyn({"hard":{"requests.cpu":"8","requests.memory":"16Gi"}})}])'}
+       ].exists(approved,
+         object.metadata.name == approved.name &&
+         object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') == approved.expression &&
+         object.spec == {
+           'evaluation': {
+             'generateExisting': {'enabled': true},
+             'synchronize': {'enabled': true},
+             'orphanDownstreamOnPolicyDelete': {'enabled': true}
+           },
+           'useServerSideApply': true,
+           'matchConstraints': {'resourceRules': [
+             {'apiGroups': [''], 'apiVersions': ['v1'],
+              'operations': ['CREATE', 'UPDATE'], 'resources': ['namespaces']}
+           ]},
+           'matchConditions': approved.conditions,
+           'generate': [{'expression': object.spec.generate[0].expression}]
+         })) ||
       (object.kind == 'GeneratingPolicy' &&
        has(object.spec) &&
        object.spec.all(key, key in ['evaluation', 'matchConstraints', 'generate']) &&

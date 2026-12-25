@@ -205,7 +205,7 @@ spec:
                 - update
                 - patch
                 - delete
-            # The add-default-deny ClusterPolicy generates CiliumNetworkPolicy
+            # The add-default-deny GeneratingPolicy generates CiliumNetworkPolicy
             # objects in every namespace.
             - apiGroups:
                 - cilium.io

@@ -172,7 +172,7 @@ spec:
 
 # A Cilium policy with no rule in any direction is rejected by the agent
 # (Valid=False) although the API server accepts it, so nothing in it is
-# enforced. The add-default-deny ClusterPolicy generated exactly this shape into
+# enforced. The add-default-deny policy generated exactly this shape into
 # every namespace for ~101 days (#3501).
 assert_rejected 'cilium-policy-empty-direction-lists' 'apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -412,18 +412,18 @@ spec:
           namespace: kube-system
           name: template'
 
-# The real generator and the copy Flux applies in oauth2-proxy, as committed and
-# with their directions emptied the way they shipped before #3501, so the rules
-# are proven against the real documents' layout rather than only hand-written
-# fixtures.
-readonly default_deny_policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
+# What add-default-deny generates (pinned by test-namespace-defaults.sh) and the
+# copy Flux applies in oauth2-proxy, as committed and with their directions
+# emptied the way they shipped before #3501, so the rules are proven against the
+# real documents' layout rather than only hand-written fixtures.
+readonly generated_defaults="${root_dir}/scripts/tests/namespace-defaults/expected.yaml"
 readonly oauth2_proxy_default_deny="${root_dir}/k8s/bases/infrastructure/controllers/oauth2-proxy/cilium-network-policy-default-deny.yaml"
-assert_accepted 'committed-default-deny' "$(cat "${default_deny_policy}")
+assert_accepted 'committed-default-deny' "$(cat "${generated_defaults}")
 ---
 $(cat "${oauth2_proxy_default_deny}")"
-assert_rejected 'committed-default-deny-generator-emptied' "$(yq '
-  (.spec.rules[] | select(.name == "generate-default-deny") | .generate.data.spec)
-    |= (.ingress = [] | .egress = [])' "${default_deny_policy}")" 'require-generated-cilium-policy-rules'
+assert_rejected 'generated-default-deny-emptied' "$(yq '
+  select(.kind == "CiliumNetworkPolicy" and .metadata.name == "default-deny")
+    | .spec.ingress = [] | .spec.egress = []' "${generated_defaults}")" 'require-cilium-policy-rules'
 assert_rejected 'committed-oauth2-proxy-default-deny-emptied' "$(yq '
   .spec.ingress = [] | .spec.egress = []' "${oauth2_proxy_default_deny}")" 'require-cilium-policy-rules'
 
