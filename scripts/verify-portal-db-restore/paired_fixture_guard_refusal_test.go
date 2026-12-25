@@ -30,6 +30,10 @@ func TestGuardRefusalNamesTheCheckThatStoppedIt(t *testing.T) {
 		"provider policy edited": {want: "identity-policy", edit: func(_, identity map[string]object, _ object) {
 			identity[policy]["metadata"].(object)["generation"] = 2
 		}},
+		"provider deployment edited": {want: "identity-deployment", edit: func(_, identity map[string]object, _ object) {
+			identity[identityProviderKey]["metadata"].(object)["generation"] = 2
+			identity[identityProviderKey]["status"].(object)["readyReplicas"] = 0
+		}},
 		"provider pod not ready": {want: "fixture-identity-pod", edit: func(_, _ map[string]object, pod object) {
 			value(pod, "status", "containerStatuses").([]any)[0].(object)["ready"] = false
 		}},

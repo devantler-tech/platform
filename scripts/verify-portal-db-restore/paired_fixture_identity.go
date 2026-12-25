@@ -158,8 +158,10 @@ func pairedFixtureIdentityDeployment(run, namespace, domain, databaseCASecret, d
 		"args":  []any{"start", "--tlsMode", "enabled", "--masterkeyFile", "/run/fixture-masterkey/masterkey"},
 		"env":   pairedFixtureIdentityEnvironment(domain, denylist),
 		"ports": []any{object{"name": "https", "containerPort": pairedProviderPort}},
+		// The probe starts a second copy of the provider. On a busy server that
+		// took longer than three seconds, three times in a row.
 		"readinessProbe": object{
-			"exec": object{"command": []any{"/app/zitadel", "ready"}}, "periodSeconds": 5, "timeoutSeconds": 3,
+			"exec": object{"command": []any{"/app/zitadel", "ready"}}, "periodSeconds": 15, "timeoutSeconds": 10,
 		},
 		"resources": object{
 			"requests": object{"cpu": "100m", "memory": "128Mi"}, "limits": object{"memory": "512Mi"},
