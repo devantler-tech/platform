@@ -1,14 +1,17 @@
 ---
 # Restarts a Cilium operator that runs without its Gateway API controller (#6793).
 #
-# When an operator becomes leader, it checks that the Gateway API is installed.
-# If the API server answers that check too late, Cilium 1.20 takes the API for
-# missing, logs it, and keeps running without the controller. Route changes and
-# renewed certificates then no longer reach the gateway.
+# Every operator checks once, when it starts, that the Gateway API is installed. If
+# the API server answers that check too late, Cilium 1.20 takes the API for
+# missing, logs it, and keeps running without the controller. Once that operator
+# leads, route changes and renewed certificates no longer reach the gateway.
 #
-# This job looks for that log line and evicts the pod. The standby operator takes
-# over and repeats the check. Traffic is not affected: the agents and Envoy carry
-# it, not the operator.
+# This job looks for that log line and evicts the pod, so that a new operator
+# repeats the check. Traffic is not affected: the agents and Envoy carry it, not
+# the operator.
+#
+# Cilium logs the same line when a Gateway API definition is really missing or may
+# not be read. A restart cannot fix that, so the job then fails and evicts nothing.
 #
 # Remove this directory when we run a Cilium release that has the fix
 # (cilium/cilium#50615 for 1.20).
@@ -98,7 +101,14 @@ spec:
                       continue
                     fi
                     if ! grep -Fq "$failed_start" "$HOME/operator.log"; then
-                      echo "OK: $pod"
+                      echo "OK: no failed start in the readable log of $pod"
+                      continue
+                    fi
+                    # The message itself says "not found", so look only at the error after it.
+                    if grep -F "$failed_start" "$HOME/operator.log" | sed 's/.* error=//' |
+                      grep -Eq 'not found|does not have version|forbidden|Unauthorized'; then
+                      echo "ERROR: $pod runs without its Gateway API controller, and a restart cannot fix the cause; not restarting"
+                      result=1
                       continue
                     fi
                     # A restart only helps when the API is really there and answers now.

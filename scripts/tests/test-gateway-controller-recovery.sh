@@ -49,7 +49,8 @@ chmod +x "${tmp_dir}/bin/kubectl"
 
 readonly healthy='level=info msg="Starting Controller" controller=gateway controllerGroup=gateway.networking.k8s.io'
 # Written by Cilium 1.20.5 when the API server answered after 12 seconds.
-readonly broken='level=error msg="Required GatewayAPI resources are not found, please refer to docs for installation instructions" error="net/http: TLS handshake timeout"'
+readonly line_start='time=2026-12-25T14:04:20.325Z level=error msg="Required GatewayAPI resources are not found, please refer to docs for installation instructions" module=operator.operator-controlplane.leader-lifecycle.gateway-api error='
+readonly broken="${line_start}"'"Get \"https://api.test:6443/apis/apiextensions.k8s.io/v1/customresourcedefinitions/gatewayclasses.gateway.networking.k8s.io\": net/http: TLS handshake timeout"'
 
 # check <name> <expected exit code> <expected evicted pods> [VAR=value]...
 # The case directory holds the pods and their logs.
@@ -76,6 +77,17 @@ check 'only the broken operator is evicted' 0 'operator-a'
 check 'a refused eviction fails the job' 1 '' FAIL_EVICTION=true
 check 'no eviction while the Gateway API does not answer' 1 '' FAIL_API=true
 check 'an unreadable pod list fails the job' 1 '' FAIL_PODS=true
+
+# Cilium writes the same line for causes that a restart cannot fix.
+for cause in \
+  'customresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" not found' \
+  'CRD \"TLSRoute.gateway.networking.k8s.io\" does not have version \"v1\"' \
+  'customresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" is forbidden: User cannot get resource' \
+  'net/http: TLS handshake timeout\ncustomresourcedefinitions.apiextensions.k8s.io \"tlsroutes.gateway.networking.k8s.io\" not found'; do
+  printf '%s"%s"\n' "${line_start}" "${cause}" >"${CASE_DIR}/operator-a.log"
+  check "no eviction for: ${cause}" 1 ''
+done
+printf '%s\n' "${broken}" >"${CASE_DIR}/operator-a.log"
 
 rm "${CASE_DIR}/operator-b.log"
 check 'an unreadable log fails the job and does not hide the other pod' 1 'operator-a'
