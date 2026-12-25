@@ -42,16 +42,24 @@ name: Production Operation
         required: false
         type: boolean
         default: false
+      talos-config:
+        description: Give the program the Talos client configuration (TALOSCONFIG).
+        required: false
+        type: boolean
+        default: false
       timeout-minutes:
         required: false
         type: number
         default: 15
-    # Each caller passes both credentials to resolve the production API endpoint.
+    # Each caller passes the first two to resolve the production API endpoint. Only a
+    # caller that sets talos-config also passes TALOS_CONFIG.
     secrets:
       KUBE_CONFIG:
         required: true
       HCLOUD_TOKEN:
         required: true
+      TALOS_CONFIG:
+        required: false
 
 permissions: {}
 
@@ -180,6 +188,8 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
+          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+          KEEP_TALOS_CONFIG: ${{ inputs.talos-config }}
         run: |
           set +x
           set -euo pipefail
@@ -204,11 +214,22 @@ jobs:
             printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
             exit 2
           fi
+          if [[ "${KEEP_TALOS_CONFIG}" != true ]]; then
+            unset TALOS_CONFIG
+          elif [[ -z "${TALOS_CONFIG}" || ${#TALOS_CONFIG} -gt 1048576 ]]; then
+            printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
+            exit 2
+          fi
           credential_dir="$(mktemp -d /dev/shm/prod-operation.XXXXXX)"
           trap 'rm -rf "${credential_dir}"' EXIT
           export KUBECONFIG="${credential_dir}/kubeconfig"
           printf '%s' "${KUBE_CONFIG}" > "${KUBECONFIG}"
           unset KUBE_CONFIG
+          if [[ "${KEEP_TALOS_CONFIG}" == true ]]; then
+            export TALOSCONFIG="${credential_dir}/talosconfig"
+            printf '%s' "${TALOS_CONFIG}" > "${TALOSCONFIG}"
+          fi
+          unset TALOS_CONFIG KEEP_TALOS_CONFIG
           if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
             exit 2
