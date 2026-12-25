@@ -22,6 +22,7 @@ const (
 	nvme     = "/usr/local/sbin/nvme"
 	lsblk    = "/usr/bin/lsblk"
 	nsenter  = "/usr/bin/nsenter"
+	manager  = "/usr/local/bin/longhorn-instance-manager"
 	enter    = "--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net "
 )
 
@@ -33,11 +34,12 @@ type filter struct {
 	Namespace      []string `json:"namespace"`
 	PodRegex       []string `json:"pod_regex"`
 	BinaryRegex    []string `json:"binary_regex"`
+	ParentRegex    []string `json:"parent_binary_regex"`
 	ArgumentsRegex []string `json:"arguments_regex"`
 }
 
 type event struct {
-	kind, namespace, pod, binary, arguments string
+	kind, namespace, pod, parent, binary, arguments string
 }
 
 func matchesAny(t *testing.T, patterns []string, value string) bool {
@@ -63,6 +65,7 @@ func dropped(t *testing.T, filters []filter, ev event) bool {
 			(len(f.Namespace) == 0 || slices.Contains(f.Namespace, ev.namespace)) &&
 			matchesAny(t, f.PodRegex, ev.pod) &&
 			matchesAny(t, f.BinaryRegex, ev.binary) &&
+			matchesAny(t, f.ParentRegex, ev.parent) &&
 			matchesAny(t, f.ArgumentsRegex, ev.arguments) {
 			return true
 		}
@@ -79,23 +82,25 @@ func loadDenyList(t *testing.T) []filter {
 	}
 	var found []filter
 	for _, document := range bytes.Split(raw, []byte("\n---\n")) {
-		var release struct {
-			Kind string `json:"kind"`
-			Spec struct {
-				Values struct {
-					Tetragon struct {
-						ExportDenyList string `json:"exportDenyList"`
-					} `json:"tetragon"`
-				} `json:"values"`
-			} `json:"spec"`
-		}
+		var release map[string]any
 		if err := yaml.Unmarshal(document, &release); err != nil {
 			t.Fatal(err)
 		}
-		if release.Kind != "HelmRelease" {
+		if release["kind"] != "HelmRelease" {
 			continue
 		}
-		decoder := json.NewDecoder(bytes.NewBufferString(release.Spec.Values.Tetragon.ExportDenyList))
+		// Helm matches keys by exact case, so read them the same way: decoding
+		// into a struct would also accept a misspelled key that Helm ignores.
+		value := any(release)
+		for _, key := range []string{"spec", "values", "tetragon", "exportDenyList"} {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				t.Fatalf("no mapping holds %q", key)
+			}
+			value = fields[key]
+		}
+		list, _ := value.(string)
+		decoder := json.NewDecoder(bytes.NewBufferString(list))
 		decoder.DisallowUnknownFields()
 		for {
 			var f filter
@@ -119,7 +124,7 @@ func TestChartDefaultsAreKept(t *testing.T) {
 		t.Error("the health check line is missing")
 	}
 	for _, namespace := range []string{"", "cilium", "kube-system"} {
-		if !dropped(t, filters, event{"PROCESS_EXEC", namespace, "any", "/bin/sh", "-c id"}) {
+		if !dropped(t, filters, event{"PROCESS_EXEC", namespace, "any", "/bin/bash", "/bin/sh", "-c id"}) {
 			t.Errorf("events from namespace %q are no longer left out", namespace)
 		}
 	}
@@ -141,15 +146,15 @@ func TestLonghornPollingIsDropped(t *testing.T) {
 	}
 	names := map[string]string{nvme: "nvme ", lsblk: "lsblk "}
 	for _, kind := range []string{"PROCESS_EXEC", "PROCESS_EXIT"} {
-		if !dropped(t, filters, event{kind, longhorn, pod, nsenter, "-V"}) {
+		if !dropped(t, filters, event{kind, longhorn, pod, manager, nsenter, "-V"}) {
 			t.Errorf("%s nsenter -V is still exported", kind)
 		}
 		for binary, list := range commands {
 			for _, arguments := range list {
-				if !dropped(t, filters, event{kind, longhorn, pod, binary, arguments}) {
+				if !dropped(t, filters, event{kind, longhorn, pod, nsenter, binary, arguments}) {
 					t.Errorf("%s %s %s is still exported", kind, binary, arguments)
 				}
-				if !dropped(t, filters, event{kind, longhorn, pod, nsenter, enter + names[binary] + arguments}) {
+				if !dropped(t, filters, event{kind, longhorn, pod, manager, nsenter, enter + names[binary] + arguments}) {
 					t.Errorf("%s nsenter %s%s is still exported", kind, names[binary], arguments)
 				}
 			}
@@ -161,28 +166,32 @@ func TestEverythingElseIsExported(t *testing.T) {
 	filters := loadDenyList(t)
 	const exec = "PROCESS_EXEC"
 	for name, ev := range map[string]event{
-		"nvme connect":              {exec, longhorn, pod, nvme, "connect -t tcp --nqn nqn.example -a 192.0.2.1 -s 1 -o json"},
-		"nvme disconnect":           {exec, longhorn, pod, nvme, "disconnect --nqn nqn.example"},
-		"nvme discover":             {exec, longhorn, pod, nvme, "discover -t tcp -a 192.0.2.1 -s 1 -o json"},
-		"nvme format":               {exec, longhorn, pod, nvme, "format /dev/nvme1n1"},
-		"nvme without arguments":    {exec, longhorn, pod, nvme, ""},
-		"nvme list with more":       {exec, longhorn, pod, nvme, "list -o json --verbose"},
-		"nvme list, second line":    {exec, longhorn, pod, nvme, "list -o json\nformat /dev/nvme1n1"},
-		"nvme elsewhere on disk":    {exec, longhorn, pod, "/tmp/nvme", "list -o json"},
-		"lsblk of another path":     {exec, longhorn, pod, lsblk, "/etc/shadow -n -o NAME,MAJ:MIN --nodeps"},
-		"lsblk without arguments":   {exec, longhorn, pod, lsblk, ""},
-		"nsenter shell":             {exec, longhorn, pod, nsenter, enter + "sh"},
-		"nsenter shell with nvme":   {exec, longhorn, pod, nsenter, enter + `sh -c "nvme list -o json"`},
-		"nsenter nvme connect":      {exec, longhorn, pod, nsenter, enter + "nvme connect -t tcp"},
-		"nsenter host namespaces":   {exec, longhorn, pod, nsenter, "--mount=/host/proc/1/ns/mnt --ipc=/host/proc/1/ns/ipc --net=/host/proc/1/ns/net nvme list -o json"},
-		"nsenter other process":     {exec, longhorn, pod, nsenter, "--mount=/proc/42/ns/mnt --ipc=/proc/42/ns/ipc --net=/proc/42/ns/net nvme list -o json"},
-		"nsenter target":            {exec, longhorn, pod, nsenter, "-t 1 -m nvme list -o json"},
-		"another program":           {exec, longhorn, pod, "/bin/sh", "list -o json"},
-		"another Longhorn pod":      {exec, longhorn, "longhorn-manager-abcde", nvme, "list -o json"},
-		"pod with a similar name":   {exec, longhorn, pod + "-x", nvme, "list -o json"},
-		"another namespace":         {exec, "default", pod, nvme, "list -o json"},
-		"a traced kernel function":  {"PROCESS_KPROBE", longhorn, pod, nvme, "list -o json"},
-		"a traced file access hook": {"PROCESS_LSM", longhorn, pod, nsenter, "-V"},
+		"nvme connect":              {exec, longhorn, pod, nsenter, nvme, "connect -t tcp --nqn nqn.example -a 192.0.2.1 -s 1 -o json"},
+		"nvme disconnect":           {exec, longhorn, pod, nsenter, nvme, "disconnect --nqn nqn.example"},
+		"nvme discover":             {exec, longhorn, pod, nsenter, nvme, "discover -t tcp -a 192.0.2.1 -s 1 -o json"},
+		"nvme format":               {exec, longhorn, pod, nsenter, nvme, "format /dev/nvme1n1"},
+		"nvme from a shell":         {exec, longhorn, pod, "/bin/bash", nvme, "list -o json"},
+		"lsblk from a shell":        {exec, longhorn, pod, "/bin/bash", lsblk, "-l -n -o NAME,MAJ:MIN"},
+		"nsenter from a shell":      {exec, longhorn, pod, "/bin/bash", nsenter, enter + "nvme list -o json"},
+		"nvme, parent unknown":      {exec, longhorn, pod, "", nvme, "list -o json"},
+		"nvme without arguments":    {exec, longhorn, pod, nsenter, nvme, ""},
+		"nvme list with more":       {exec, longhorn, pod, nsenter, nvme, "list -o json --verbose"},
+		"nvme list, second line":    {exec, longhorn, pod, nsenter, nvme, "list -o json\nformat /dev/nvme1n1"},
+		"nvme elsewhere on disk":    {exec, longhorn, pod, nsenter, "/tmp/nvme", "list -o json"},
+		"lsblk of another path":     {exec, longhorn, pod, nsenter, lsblk, "/etc/shadow -n -o NAME,MAJ:MIN --nodeps"},
+		"lsblk without arguments":   {exec, longhorn, pod, nsenter, lsblk, ""},
+		"nsenter shell":             {exec, longhorn, pod, manager, nsenter, enter + "sh"},
+		"nsenter shell with nvme":   {exec, longhorn, pod, manager, nsenter, enter + `sh -c "nvme list -o json"`},
+		"nsenter nvme connect":      {exec, longhorn, pod, manager, nsenter, enter + "nvme connect -t tcp"},
+		"nsenter host namespaces":   {exec, longhorn, pod, manager, nsenter, "--mount=/host/proc/1/ns/mnt --ipc=/host/proc/1/ns/ipc --net=/host/proc/1/ns/net nvme list -o json"},
+		"nsenter other process":     {exec, longhorn, pod, manager, nsenter, "--mount=/proc/42/ns/mnt --ipc=/proc/42/ns/ipc --net=/proc/42/ns/net nvme list -o json"},
+		"nsenter target":            {exec, longhorn, pod, manager, nsenter, "-t 1 -m nvme list -o json"},
+		"another program":           {exec, longhorn, pod, nsenter, "/bin/sh", "list -o json"},
+		"another Longhorn pod":      {exec, longhorn, "longhorn-manager-abcde", nsenter, nvme, "list -o json"},
+		"pod with a similar name":   {exec, longhorn, pod + "-x", nsenter, nvme, "list -o json"},
+		"another namespace":         {exec, "default", pod, nsenter, nvme, "list -o json"},
+		"a traced kernel function":  {"PROCESS_KPROBE", longhorn, pod, nsenter, nvme, "list -o json"},
+		"a traced file access hook": {"PROCESS_LSM", longhorn, pod, manager, nsenter, "-V"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if dropped(t, filters, ev) {
