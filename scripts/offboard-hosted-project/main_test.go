@@ -28,7 +28,7 @@ import (
 const (
 	leaving = "harbour"
 	staying = "orchard"
-	ended   = "2027-03-01"
+	ended   = "2027-02-28"
 )
 
 var today = time.Date(2027, 3, 31, 9, 0, 0, 0, time.UTC)
@@ -37,14 +37,18 @@ var today = time.Date(2027, 3, 31, 9, 0, 0, 0, time.UTC)
 // does what the cluster does next: a namespace takes its contents along, a database takes
 // its claim along, and the provisioner removes storage once the policy is Delete.
 type platform struct {
-	mu        sync.Mutex
-	objects   map[string]map[string]any
-	writes    int
-	failWrite int  // this write fails
-	afterward bool // and it takes effect first, as when the answer is lost
-	stuck     bool // the provisioner does nothing
-	slow      int  // the provisioner acts after this many reads
-	failRead  string
+	mu          sync.Mutex
+	objects     map[string]map[string]any
+	writes      int
+	failWrite   int    // this write fails
+	afterward   bool   // and it takes effect first, as when the answer is lost
+	stuck       bool   // the provisioner does nothing
+	keepStorage bool   // the volume goes, its storage stays
+	stayBound   string // this volume is not released yet
+	slow        int    // the provisioner acts after this many reads
+	reads       int
+	onRead      func(reads int, path string) // what others do meanwhile
+	failRead    string
 }
 
 func (p *platform) put(path string, fields map[string]any) {
@@ -72,6 +76,10 @@ const (
 	rule     = "/apis/cloudflare.m.crossplane.io/v1alpha1/namespaces/cloudflare/r2bucketlifecycles/"
 	velero   = "/apis/velero.io/v1/namespaces/velero/"
 	binding  = "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/"
+	role     = "/apis/rbac.authorization.k8s.io/v1/namespaces/kube-system/rolebindings/"
+	attached = "/apis/storage.k8s.io/v1/volumeattachments/"
+
+	objectStore = "/apis/barmancloud.cnpg.io/v1/namespaces/%[1]s/objectstores/%[1]s-db"
 )
 
 func (p *platform) volume(name, project, claim, phase string) {
@@ -103,6 +111,8 @@ func newPlatform() *platform {
 		p.put(storage+"pvc-"+project+"-orphan", map[string]any{"status": map[string]any{
 			"state": "detached", "kubernetesStatus": map[string]any{"namespace": project},
 		}})
+		p.put(role+project+"-external-dns", map[string]any{"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "external-dns", "namespace": project}}})
+		p.put(fmt.Sprintf(objectStore, project), map[string]any{"spec": map[string]any{"configuration": map[string]any{"destinationPath": "s3://" + project + "-db-backups/" + project + "-db"}}})
 		p.put(binding+project+"-external-dns", map[string]any{"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "external-dns", "namespace": project}}})
 		p.put(bucket+project+"-db-backups", map[string]any{"spec": map[string]any{"forProvider": map[string]any{"name": project + "-db-backups"}}})
 		p.put(rule+project+"-db-backups", map[string]any{
@@ -142,12 +152,14 @@ func (p *platform) follow() {
 		}
 		pv := &unstructured.Unstructured{Object: object}
 		claim := core + "namespaces/" + text(pv, "spec", "claimRef", "namespace") + "/persistentvolumeclaims/" + text(pv, "spec", "claimRef", "name")
-		if _, ok := p.objects[claim]; !ok {
+		if _, ok := p.objects[claim]; !ok && (p.stayBound == "" || !strings.HasSuffix(path, p.stayBound)) {
 			_ = unstructured.SetNestedField(object, "Released", "status", "phase")
 		}
 		if text(pv, "status", "phase") == "Released" && text(pv, "spec", reclaimPolicy) == "Delete" && !p.stuck && p.slow == 0 {
 			delete(p.objects, path)
-			delete(p.objects, storage+text(pv, "spec", "csi", "volumeHandle"))
+			if !p.keepStorage {
+				delete(p.objects, storage+text(pv, "spec", "csi", "volumeHandle"))
+			}
 		}
 	}
 }
@@ -166,6 +178,10 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	object, exists := p.objects[path]
 	if r.Method == http.MethodGet {
+		if p.reads++; p.onRead != nil {
+			p.onRead(p.reads, path)
+			object, exists = p.objects[path]
+		}
 		if p.slow > 0 {
 			if p.slow--; p.slow == 0 {
 				p.follow()
@@ -197,7 +213,7 @@ func (p *platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				found = append(found, p.objects[key])
 			}
 		}
-		if known := regexp.MustCompile(`^(namespaces|persistentvolumeclaims|persistentvolumes|volumeattachments|clusterrolebindings|clusters|volumes|tenants|r2buckets|r2bucketlifecycles|backups|backuprepositories|deployments|statefulsets|secrets|configmaps)$`); !known.MatchString(resource) {
+		if known := regexp.MustCompile(`^(namespaces|rolebindings|objectstores|persistentvolumeclaims|persistentvolumes|volumeattachments|clusterrolebindings|clusters|volumes|tenants|r2buckets|r2bucketlifecycles|backups|backuprepositories|deployments|statefulsets|secrets|configmaps)$`); !known.MatchString(resource) {
 			refuse(http.StatusNotFound, "NotFound")
 			return
 		}
@@ -277,7 +293,7 @@ type fixture struct {
 	*platform
 	t    *testing.T
 	root string
-	now  time.Time
+	now  func() time.Time
 }
 
 func setup(t *testing.T) *fixture {
@@ -286,7 +302,7 @@ func setup(t *testing.T) *fixture {
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants/kustomization.yaml"), "resources:\n  - "+staying+"/\n")
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants", staying, "tenant.yaml"), "name: "+staying+"\n")
 	write(t, filepath.Join(root, "scripts/migrate-longhorn-v2/host_reboot.go"), "\""+staying+"/"+staying+"-db\": {},\n")
-	return &fixture{newPlatform(), t, root, today}
+	return &fixture{newPlatform(), t, root, func() time.Time { return today }}
 }
 
 func write(t *testing.T, path, content string) {
@@ -480,7 +496,7 @@ func TestAProjectStillInUseIsRefused(t *testing.T) {
 	f.refused("still exists", "list", leaving)
 	f = setup(t)
 	f.put(core+"namespaces/"+leaving+"-dev", nil)
-	f.refused("harbour-dev exists", "list", leaving)
+	f.refused("harbour-dev is still there", "list", leaving)
 	f = setup(t)
 	f.put(core+"namespaces/"+leaving, map[string]any{"labels": map[string]any{"app.kubernetes.io/managed-by": "Helm"}})
 	f.refused("does not belong to a hosted project", "list", leaving)
@@ -494,6 +510,7 @@ func TestAProjectStillInUseIsRefused(t *testing.T) {
 
 func TestAnUnreadableAnswerIsNeverAnEmptyOne(t *testing.T) {
 	for _, resource := range []string{
+		"/rolebindings", "/objectstores",
 		"/namespaces/" + leaving, "/namespaces/" + leaving + "-dev", "/clusters", "/clusterrolebindings", "/persistentvolumes",
 		"/longhorn-system/volumes", "/tenants", "/r2buckets", "/r2bucketlifecycles", "/velero.io/v1/backups", "/backuprepositories", "/secrets",
 	} {
@@ -656,5 +673,205 @@ func TestStorageThatTakesTimeIsWaitedFor(t *testing.T) {
 	f.must("delete", leaving, ended, code)
 	if left := f.goes(); len(left) > 0 {
 		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// meanwhile runs a deletion during which change happens once, when it reads the
+// released volume and has done some reads.
+func meanwhile(t *testing.T, prepare func(*fixture), after int, change func(*fixture)) (*fixture, string, error) {
+	t.Helper()
+	f := setup(t)
+	prepare(f)
+	code := f.code()
+	start, done := f.reads, false
+	f.onRead = func(reads int, path string) {
+		if !done && reads >= start+after && (path == core+"persistentvolumes/pvc-harbour-old" || path == storage+"pvc-harbour-orphan") {
+			done = true
+			change(f)
+		}
+	}
+	out, err := f.run("delete", leaving, ended, code)
+	f.onRead = nil
+	return f, out, err
+}
+
+func attach(f *fixture) {
+	f.put(attached+"csi-1", map[string]any{"spec": map[string]any{"source": map[string]any{"persistentVolumeName": "pvc-harbour-old"}}})
+}
+
+func setState(f *fixture, state string) {
+	f.objects[storage+"pvc-harbour-orphan"]["status"].(map[string]any)["state"] = state
+}
+
+func nothing(*fixture) {}
+
+func TestStorageInUseIsWaitedForAndNeverDeleted(t *testing.T) {
+	const old = core + "persistentvolumes/pvc-harbour-old"
+	f, out, err := meanwhile(t, attach, 60, func(f *fixture) { delete(f.objects, attached+"csi-1") })
+	if err != nil || len(f.goes()) > 0 {
+		t.Fatalf("a volume that detached late was not deleted: %v\n%s", err, out)
+	}
+	f, _, err = meanwhile(t, attach, 0, nothing)
+	if err == nil || f.objects[old] == nil || text(&unstructured.Unstructured{Object: f.objects[old]}, "spec", reclaimPolicy) != "Retain" {
+		t.Fatalf("an attached volume was touched: %v", err)
+	}
+	f, out, err = meanwhile(t, func(f *fixture) { setState(f, "attached") }, 90, func(f *fixture) { setState(f, "detached") })
+	if err != nil || len(f.goes()) > 0 {
+		t.Fatalf("storage that detached late was not deleted: %v\n%s", err, out)
+	}
+	f, _, err = meanwhile(t, func(f *fixture) { setState(f, "attached") }, 0, nothing)
+	if err == nil || f.objects[storage+"pvc-harbour-orphan"] == nil {
+		t.Fatalf("storage in use was deleted: %v", err)
+	}
+}
+
+// The run is past its checks when the volume changes. Holding it with an attachment first
+// makes sure of that.
+func TestAVolumeThatChangesDuringTheRunStays(t *testing.T) {
+	const old = core + "persistentvolumes/pvc-harbour-old"
+	for name, change := range map[string]func(map[string]any){
+		"made again": func(pv map[string]any) { pv["metadata"].(map[string]any)["uid"] = "made-again" },
+		"claimed again": func(pv map[string]any) {
+			pv["spec"].(map[string]any)["claimRef"].(map[string]any)["namespace"] = staying
+		},
+		"other phase": func(pv map[string]any) { pv["status"].(map[string]any)["phase"] = "Available" },
+	} {
+		for _, policy := range []string{"Retain", "Delete"} {
+			f, _, err := meanwhile(t, func(f *fixture) {
+				attach(f)
+				f.stuck = true
+				f.volume("pvc-harbour-uploads", "elsewhere", "x", "Released")
+				f.volume("pvc-harbour-db", "elsewhere", "x", "Released")
+			}, 60, func(f *fixture) {
+				pv := f.objects[old]
+				pv["metadata"].(map[string]any)["resourceVersion"] = "2"
+				change(pv)
+				pv["spec"].(map[string]any)[reclaimPolicy] = policy
+				delete(f.objects, attached+"csi-1")
+			})
+			if err == nil || !strings.Contains(err.Error(), "no longer the volume") && !strings.Contains(err.Error(), "unexpected phase") {
+				t.Errorf("%s, %s: %v", name, policy, err)
+			}
+			if got := text(&unstructured.Unstructured{Object: f.objects[old]}, "spec", reclaimPolicy); got != policy {
+				t.Errorf("%s: the policy became %s", name, got)
+			}
+		}
+	}
+}
+
+// The provisioner may drop the PersistentVolume first. Its storage must be gone as well.
+func TestStorageThatOutlivesItsVolumeIsNoticed(t *testing.T) {
+	f, _, err := meanwhile(t, func(f *fixture) { f.keepStorage = true }, 0, nothing)
+	if err == nil || !strings.Contains(err.Error(), "stopped before everything was gone") {
+		t.Fatalf("storage without a volume went unnoticed: %v", err)
+	}
+	f.refused("not gone", "check", leaving, "2027-03-31")
+}
+
+func TestSomethingNewDuringTheDeletionIsNoticed(t *testing.T) {
+	f := setup(t)
+	code := f.code()
+	f.onRead = func(int, string) {
+		if f.writes > 0 && f.objects[core+"persistentvolumes/pvc-late"] == nil {
+			f.volume("pvc-late", leaving, "late", "Released")
+		}
+	}
+	if _, err := f.run("delete", leaving, ended, code); err == nil || !strings.Contains(err.Error(), "appeared during the deletion") {
+		t.Fatal(err)
+	}
+}
+
+func TestAPreviewLeftBehindIsNoticed(t *testing.T) {
+	for name, add := range map[string]func(*fixture){
+		"volume": func(f *fixture) { f.volume("pvc-p", leaving+"-dev", "db", "Released") },
+		"storage": func(f *fixture) {
+			f.put(storage+"pvc-q", map[string]any{"status": map[string]any{"kubernetesStatus": map[string]any{"namespace": leaving + "-dev"}}})
+		},
+		"cluster role binding": func(f *fixture) {
+			f.put(binding+"p", map[string]any{"subjects": []any{map[string]any{"namespace": leaving + "-dev"}}})
+		},
+		"role binding": func(f *fixture) {
+			f.put(role+"p", map[string]any{"subjects": []any{map[string]any{"namespace": leaving + "-dev"}}})
+		},
+	} {
+		f := setup(t)
+		f.must("delete", leaving, ended, f.code())
+		add(f)
+		t.Log(name)
+		f.refused("preview harbour-dev is still there", "check", leaving, "2027-03-31")
+	}
+}
+
+func TestAGrantToTheWholeNamespaceIsFound(t *testing.T) {
+	for _, name := range []string{"system:serviceaccounts:harbour", "system:serviceaccount:harbour:web"} {
+		f := setup(t)
+		f.put(role+"group", map[string]any{"subjects": []any{map[string]any{"kind": "Group", "name": name}}})
+		if out := f.must("list", leaving); !strings.Contains(out, "kube-system/group") {
+			t.Errorf("%s is not on the list:\n%s", name, out)
+		}
+	}
+}
+
+func TestBackupsElsewhereStopTheDeletion(t *testing.T) {
+	f := setup(t)
+	f.put("/apis/barmancloud.cnpg.io/v1/namespaces/harbour/objectstores/second", map[string]any{
+		"spec": map[string]any{"configuration": map[string]any{"destinationPath": "s3://harbour-db-backups-old/x"}},
+	})
+	f.refused("also backed up", "list", leaving)
+	f = setup(t)
+	f.objects[fmt.Sprintf(database, leaving)]["spec"] = map[string]any{"backup": map[string]any{"barmanObjectStore": map[string]any{"destinationPath": "s3://shared/harbour"}}}
+	f.refused("also backed up", "list", leaving)
+}
+
+func TestCheckLooksAtTheDatesOfTheCopies(t *testing.T) {
+	f := setup(t)
+	f.must("delete", leaving, ended, f.code())
+	f.refused("in the future", "check", leaving, "2027-04-01")
+	out := f.must("check", leaving, "2027-03-01")
+	if !strings.Contains(out, "daily was made on 2027-03-30, after the deletion date") {
+		t.Errorf("a skipped copy is not shown:\n%s", out)
+	}
+	if strings.Contains(out, staying) {
+		t.Errorf("check names the other project:\n%s", out)
+	}
+	f.now = func() time.Time { return today.AddDate(0, 1, 0) }
+	f.refused("still there", "check", leaving, "2027-03-31")
+}
+
+func TestTheDeletionDateIsWhenEverythingWasGone(t *testing.T) {
+	f := setup(t)
+	code := f.code()
+	f.now = func() time.Time {
+		if f.writes > 0 {
+			return today.Add(24 * time.Hour)
+		}
+		return today
+	}
+	if out := f.must("delete", leaving, ended, code); !strings.Contains(out, "Deletion date: 2027-04-01") {
+		t.Error(out)
+	}
+}
+
+func TestALateDeletionSaysSo(t *testing.T) {
+	f := setup(t)
+	if out := f.must("delete", leaving, "2027-02-20", f.code()); !strings.Contains(out, "8 days ago") {
+		t.Error(out)
+	}
+	f = setup(t)
+	if out := f.must("delete", leaving, ended, f.code()); strings.Contains(out, "Late") {
+		t.Error(out)
+	}
+}
+
+func TestAVolumeThatIsReleasedLateIsWaitedFor(t *testing.T) {
+	f, out, err := meanwhile(t, func(f *fixture) {
+		f.stayBound = "pvc-harbour-old"
+		f.volume("pvc-harbour-old", leaving, "gone", "Bound")
+	}, 60, func(f *fixture) {
+		f.stayBound = ""
+		f.follow()
+	})
+	if err != nil || len(f.goes()) > 0 {
+		t.Fatalf("a volume that was released late was not deleted: %v\n%s", err, out)
 	}
 }

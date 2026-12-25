@@ -18,8 +18,9 @@ never starts by itself. It first shows a list of everything that goes, and it de
 given the project's name and the code of exactly that list.
 [#7926](https://github.com/devantler-tech/platform/issues/7926) tracks this procedure.
 
-**Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
-days`; only the backup copies expire later. Velero's backups of the namespace
+**Dates.** Write the end date `E`, the last day of hosting, in the ticket. The customer can ask for a copy
+for 30 days after it, so steps 2 to 4 happen on `E + 31 days`, or sooner only when the customer asked for
+that. Only the backup copies expire later. Velero's backups of the namespace
 keep 14 days and expire by themselves. The namespace's Kopia repository stays until
 repository maintenance clears it. Step 5 checks it and says what to do. Write `D` for the day the platform data is deleted and
 `V` for the day the last backup copy is gone; `V` must be no later than `D + 30 days` (section 9
@@ -80,9 +81,13 @@ bring the data back.
 3. Copy uploaded files and other content from the tenant's volumes the same way, or from the
    product's own storage.
 4. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
-   the customer confirms receipt, or at `E + 30 days`, whichever comes first. Record both dates.
+   the customer confirms receipt, or at `E + 31 days`, whichever comes first. Record both dates.
 
 ## 2. Stop the tenant and remove it from Git
+
+**Do not queue the removal pull request before `E + 31 days`, unless the customer asked for an earlier
+deletion.** For a kro `Tenant`, the removal itself deletes the namespace and the database, and the tool
+in step 3 cannot hold that back.
 
 Removal follows the GitOps way: one pull request that deletes the tenant's declaration, then a
 deliberate deletion of what production protects from pruning.
@@ -141,19 +146,20 @@ Run the **Offboard a Hosted Project** workflow from `main`. Its output is encryp
 [described here](../../scripts/read-prod-operation-output/README.md).
 
 1. **list**, with the project's name. It changes nothing. It shows the databases, the namespace and
-   what is in it, the cluster role bindings, every volume with its storage, and the day the last
-   backup copy is gone. It ends with a code. It refuses a project that Git still names, and stops if
-   a backup would outlive the agreement.
+   what is in it, the role bindings elsewhere that name it, every volume with its storage, and the day the last
+   backup copy is gone. It ends with a code. It refuses a project that Git still names, a preview
+   (`<project>-dev`) that is still there, and a backup that would outlive the agreement.
 2. Read the list. Check that every line belongs to this project, and that step 1 is done.
 3. **delete**, with the project's name and, as details, the end date `E` and the code:
-   `2027-03-01 0123456789abcdef`. Before `E + 30 days`, add `on-request`, and only if the customer
+   `2027-03-01 0123456789abcdef`. Before `E + 31 days`, add `on-request`, and only if the customer
    asked for it. If anything on the list changed since, it refuses and changes nothing. Go back to 1.
-4. **check**, with the project's name and the deletion date. Add `no-database` if the project never
-   had one. It fails as long as anything is left.
+4. **check**, with the project's name and the deletion date that **delete** printed. Add `no-database`
+   if step 0 found no database. It fails as long as anything is left.
 
 **If a run stops halfway**, it fails and says so. Nothing needs to be undone: run **list** again, read
 what is left, and delete that with the new code. Running it again after everything is gone changes
-nothing. If the namespace sticks in `Terminating`, find what it waits on
+nothing. The project's name and the dates are visible in the public run; the output is not. If the
+namespace sticks in `Terminating`, find what it waits on
 (`kubectl get namespace <tenant> -o yaml`) and resolve that; do not remove finalizers to force it.
 
 The tool does not reach these. Check each one and delete what is left:
@@ -167,6 +173,8 @@ The tool does not reach these. Check each one and delete what is left:
 - **Certificates and other cluster-scoped objects.** Look for other cluster-scoped objects the
   tenant's directory created, such as a `ClusterRole` or a `ClusterPolicy` exception:
   `kubectl get clusterrolebinding,clusterrole -o name | grep <tenant>`.
+- **Hetzner volumes.** Look in the Hetzner project for a detached volume that no PersistentVolume names.
+  The tool finds such storage in Longhorn only.
 - **Container images and packages.** The tenant's signed artifacts in the registry are the
   tenant repository's data. Delete package versions that hold customer data (a baked-in dataset,
   for example) there; a plain application image holds none.
@@ -180,7 +188,8 @@ the database is deleted, so the bucket is empty 30 days later at the latest.
 1. The `destinationPath` recorded in step 0 must start with `s3://<project>-db-backups/`. If it does
    not, the backups may never expire: ask the maintainer on the ticket to delete exactly that folder,
    and do not continue to step 7 before it is empty. The tool in step 3 refuses such a
-   project while its database exists, because it cannot show that those backups expire.
+   project while its namespace exists. For a kro tenant the namespace is already gone by then, so only
+   this check finds it.
 2. Nothing may write there any more. The database Cluster and its `ScheduledBackup` are gone (step 2);
    confirm that `kubectl get cluster.postgresql.cnpg.io -A` no longer shows the Cluster.
 3. The rule must be in effect. **check** in step 3 fails when it is not, or when the bucket's manifest
@@ -229,7 +238,7 @@ an assumption.
 | Check | How | Expect |
 | --- | --- | --- |
 | The tenant is gone from Git | `grep -rn "<tenant>" k8s` | no tenant manifest remains |
-| Nothing left in the cluster | **check** in step 3 | succeeds; it covers the namespace, databases, bindings, volumes and their storage |
+| Nothing left in the cluster | **check** in step 3 | succeeds; it covers the namespace, databases, role bindings, volumes and their Longhorn storage |
 | No tenant objects in any namespace | `kubectl get all,pvc,cluster.postgresql.cnpg.io,externalsecret -A \| grep <tenant>` | none |
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
 | No DNS | each hostname, on public DNS | no record to the platform |

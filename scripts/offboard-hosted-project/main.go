@@ -59,6 +59,8 @@ var (
 	claims      = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
 	volumes     = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
 	attachments = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
+	roles       = schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}
+	stores      = schema.GroupVersionResource{Group: "barmancloud.cnpg.io", Version: "v1", Resource: "objectstores"}
 	bindings    = schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}
 	databases   = schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
 	longhorn    = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
@@ -105,14 +107,14 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return offboarding{kube: kube, root: ".", out: os.Stdout, now: time.Now().UTC(), poll: 2 * time.Second}.run(ctx, args)
+	return offboarding{kube: kube, root: ".", out: os.Stdout, now: func() time.Time { return time.Now().UTC() }, poll: 2 * time.Second}.run(ctx, args)
 }
 
 type offboarding struct {
 	kube dynamic.Interface
 	root string // the repository as it is on main
 	out  io.Writer
-	now  time.Time
+	now  func() time.Time
 	poll time.Duration
 }
 
@@ -191,15 +193,19 @@ func (o offboarding) list(ctx context.Context, project string) error {
 		return err
 	}
 	o.say("\nNothing was changed. To delete exactly this list, give delete the code %s\n", code(project, items))
-	return o.expire(ctx, project, o.now, hasDatabase(project, items))
+	return o.expire(ctx, project, o.now(), hasDatabase(project, items))
 }
 
 func (o offboarding) delete(ctx context.Context, project string, end time.Time, shown string, onRequest bool) error {
-	if end.After(o.now) {
+	if end.After(o.now()) {
 		return errors.New("the hosting has not ended yet")
 	}
-	if first := end.Add(exportDays * day); o.now.Before(first) && !onRequest {
-		return fmt.Errorf("the customer can ask for a copy until %s; add on-request only if the customer asked for an earlier deletion", first.Format(time.DateOnly))
+	// The end date is the last day of hosting, so 30 days after the end is the start of day 31.
+	last := end.Add(exportDays * day)
+	if first := last.Add(day); o.now().Before(first) && !onRequest {
+		return fmt.Errorf("the customer can ask for a copy until %s; add on-request only if the customer asked for an earlier deletion", last.Format(time.DateOnly))
+	} else if late := int(o.now().Sub(first) / day); late > 0 {
+		o.say("Late: the agreement says 30 days after the end, and that was %d days ago.\n", late)
 	}
 	if err := o.removed(ctx, project); err != nil {
 		return err
@@ -216,7 +222,7 @@ func (o offboarding) delete(ctx context.Context, project string, end time.Time, 
 		o.print(items)
 		return errors.New("this is not the list that was shown; nothing was changed. Run list again and read it")
 	}
-	if err := o.expire(ctx, project, o.now, hasDatabase(project, items)); err != nil {
+	if err := o.expire(ctx, project, o.now(), hasDatabase(project, items)); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	o.say("Deleting:\n")
@@ -232,12 +238,12 @@ func (o offboarding) delete(ctx context.Context, project string, end time.Time, 
 		o.print(left)
 		return errors.New("something of the project appeared during the deletion, run list again")
 	}
-	o.say("\nEverything on the list is gone. Deletion date: %s\n", o.now.Format(time.DateOnly))
+	o.say("\nEverything on the list is gone. Deletion date: %s\n", o.now().Format(time.DateOnly))
 	return nil
 }
 
 func (o offboarding) check(ctx context.Context, project string, deleted time.Time, hasDatabase bool) error {
-	if deleted.After(o.now) {
+	if deleted.After(o.now()) {
 		return errors.New("the deletion date is in the future")
 	}
 	if err := o.removed(ctx, project); err != nil {
@@ -252,6 +258,7 @@ func (o offboarding) check(ctx context.Context, project string, deleted time.Tim
 		return errors.New("the project is not gone from the platform")
 	}
 	o.say("Nothing of %s is left in the cluster.\n", project)
+	o.say("The deletion date %s must be the one that delete printed.\n", deleted.Format(time.DateOnly))
 	if err := o.expire(ctx, project, deleted.Add(day-time.Second), hasDatabase); err != nil {
 		return err
 	}
@@ -259,6 +266,7 @@ func (o offboarding) check(ctx context.Context, project string, deleted time.Tim
 Not visible from here, so check by hand (docs/operations/offboard-hosted-project.md):
   - secrets under apps/%[1]s/ in OpenBao, and the policy app-%[1]s-readonly there
   - DNS records of the project
+  - volumes in the Hetzner project that no PersistentVolume names
   - the backup key in Cloudflare, revoked
   - after the last date above: the bucket %[1]s-db-backups and the folder kopia/%[1]s/ are empty
 `, project)
@@ -399,21 +407,29 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 		if err != nil {
 			return nil, fmt.Errorf("read the preview namespace: %w", err)
 		}
-		return nil, fmt.Errorf("the namespace %s-dev exists: offboard it first, under its own name", project)
+		return nil, previewLeft(project, "namespace "+project+"-dev")
 	}
-	granted, err := o.kube.Resource(bindings).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list cluster role bindings: %w", err)
-	}
-	for _, binding := range granted.Items {
-		subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
-		for _, subject := range subjects {
-			if fields, ok := subject.(map[string]any); ok && fields["namespace"] == project {
-				if len(subjects) > 1 {
-					return nil, fmt.Errorf("the ClusterRoleBinding %s names the project beside others: remove it there by hand", binding.GetName())
-				}
-				add(bindings, &binding, "")
+	for _, resource := range []schema.GroupVersionResource{bindings, roles} {
+		granted, err := o.kube.Resource(resource).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", resource.Resource, err)
+		}
+		for i := range granted.Items {
+			binding := &granted.Items[i]
+			if binding.GetNamespace() == project {
+				continue // goes with the namespace
 			}
+			subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
+			if slices.ContainsFunc(subjects, subjectOf(project+"-dev")) {
+				return nil, previewLeft(project, resource.Resource+" "+binding.GetName())
+			}
+			if !slices.ContainsFunc(subjects, subjectOf(project)) {
+				continue
+			}
+			if len(subjects) > 1 {
+				return nil, fmt.Errorf("%s %s names the project beside others: remove it there by hand", resource.Resource, binding.GetName())
+			}
+			add(resource, binding, "")
 		}
 	}
 	all, err := o.kube.Resource(volumes).List(ctx, metav1.ListOptions{})
@@ -424,7 +440,10 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 	for i := range all.Items {
 		pv := &all.Items[i]
 		present[text(pv, "spec", "csi", "volumeHandle")] = true
-		if text(pv, "spec", "claimRef", "namespace") == project {
+		switch text(pv, "spec", "claimRef", "namespace") {
+		case project + "-dev":
+			return nil, previewLeft(project, "volume "+pv.GetName())
+		case project:
 			add(volumes, pv, ", with its storage, from the claim "+text(pv, "spec", "claimRef", "name"))
 		}
 	}
@@ -433,12 +452,33 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 		return nil, fmt.Errorf("list Longhorn volumes: %w", err)
 	}
 	for i := range storage.Items {
+		v := &storage.Items[i]
+		if present[v.GetName()] {
+			continue
+		}
 		// Storage whose PersistentVolume is gone: nothing else would ever name it again.
-		if v := &storage.Items[i]; !present[v.GetName()] && text(v, "status", "kubernetesStatus", "namespace") == project {
+		switch text(v, "status", "kubernetesStatus", "namespace") {
+		case project + "-dev":
+			return nil, previewLeft(project, "storage "+v.GetName())
+		case project:
 			add(longhorn, v, ", storage without a volume")
 		}
 	}
 	return items, nil
+}
+
+// previewLeft stops the work: a preview has its own namespace and is offboarded like a project.
+func previewLeft(project, what string) error {
+	return fmt.Errorf("the preview %s-dev is still there (%s): offboard it first, under its own name", project, what)
+}
+
+// subjectOf matches a service account of the namespace, and the group of all of them.
+func subjectOf(namespace string) func(any) bool {
+	return func(subject any) bool {
+		fields, _ := subject.(map[string]any)
+		return fields["namespace"] == namespace || fields["name"] == "system:serviceaccounts:"+namespace ||
+			strings.HasPrefix(fmt.Sprint(fields["name"]), "system:serviceaccount:"+namespace+":")
+	}
 }
 
 // remove deletes the items in order. Each deletion names the UID that was shown, so a new
@@ -461,12 +501,14 @@ func (o offboarding) remove(ctx context.Context, project string, items []item) e
 func (o offboarding) deleteExact(ctx context.Context, i item) error {
 	uid := types.UID(i.uid)
 	if i.resource == longhorn {
-		storage, err := o.kube.Resource(i.resource).Namespace(i.namespace).Get(ctx, i.name, metav1.GetOptions{})
-		if err != nil {
-			return ignoreGone(err)
-		}
-		if text(storage, "status", "state") != "detached" {
-			return errors.New("the storage is still in use")
+		if err := wait.PollUntilContextCancel(ctx, o.poll, true, func(ctx context.Context) (bool, error) {
+			storage, err := o.kube.Resource(i.resource).Namespace(i.namespace).Get(ctx, i.name, metav1.GetOptions{})
+			if err != nil {
+				return apierrors.IsNotFound(err), ignoreGone(err)
+			}
+			return text(storage, "status", "state") == "detached", nil
+		}); err != nil {
+			return fmt.Errorf("the storage is still in use: %w", err)
 		}
 	}
 	err := o.kube.Resource(i.resource).Namespace(i.namespace).Delete(ctx, i.name, metav1.DeleteOptions{
@@ -482,7 +524,7 @@ func (o offboarding) deleteExact(ctx context.Context, i item) error {
 // policy Delete, the provisioner removes the storage and then the PersistentVolume.
 func (o offboarding) discard(ctx context.Context, project string, i item) error {
 	var pv *unstructured.Unstructured
-	// A volume is released a moment after its claim is gone.
+	// After the claim is gone, the volume is released and detached a moment later.
 	if err := wait.PollUntilContextCancel(ctx, o.poll, true, func(ctx context.Context) (bool, error) {
 		var err error
 		pv, err = o.kube.Resource(volumes).Get(ctx, i.name, metav1.GetOptions{})
@@ -490,9 +532,18 @@ func (o offboarding) discard(ctx context.Context, project string, i item) error 
 			pv = nil
 			return true, nil
 		}
-		return err == nil && text(pv, "status", "phase") != "Bound", err
+		if err != nil || text(pv, "status", "phase") == "Bound" {
+			return false, err
+		}
+		attached, err := o.kube.Resource(attachments).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, fmt.Errorf("list volume attachments: %w", err)
+		}
+		return !slices.ContainsFunc(attached.Items, func(a unstructured.Unstructured) bool {
+			return text(&a, "spec", "source", "persistentVolumeName") == i.name
+		}), nil
 	}); err != nil {
-		return err
+		return fmt.Errorf("the volume is still in use: %w", err)
 	}
 	if pv != nil {
 		if string(pv.GetUID()) != i.uid || text(pv, "spec", "claimRef", "namespace") != project {
@@ -500,15 +551,6 @@ func (o offboarding) discard(ctx context.Context, project string, i item) error 
 		}
 		if phase := text(pv, "status", "phase"); phase != "Released" && phase != "Failed" {
 			return fmt.Errorf("unexpected phase %q", phase)
-		}
-		attached, err := o.kube.Resource(attachments).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return fmt.Errorf("list volume attachments: %w", err)
-		}
-		for a := range attached.Items {
-			if text(&attached.Items[a], "spec", "source", "persistentVolumeName") == i.name {
-				return errors.New("the volume is still attached")
-			}
 		}
 		if policy := text(pv, "spec", reclaimPolicy); policy != "Delete" {
 			patch, err := json.Marshal([]map[string]any{
@@ -566,12 +608,15 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 	o.say("\nBackups:\n")
 	switch {
 	case len(declared) == 0 && len(rules) == 0 && !hasDatabase:
-		o.say("  - the project had no database, and there is no bucket %s\n", bucket)
+		o.say("  - no bucket %s and no sign of a database here; step 0 of the runbook says whether there was one\n", bucket)
 	case len(declared) != 1 || len(rules) != 1 || !expires(&rules[0]):
 		return fmt.Errorf("no active rule deletes everything in the bucket %s after 29 days, so its backups would stay. If the project had no database, or its bucket was already emptied and removed, use check with no-database", bucket)
 	default:
 		last = deleted.Add(backupDays * day)
 		o.say("  - the bucket %s is empty by %s\n", bucket, last.Format(time.DateOnly))
+	}
+	if err := o.stored(ctx, project, bucket); err != nil {
+		return err
 	}
 	copies, err := o.kube.Resource(backups).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -580,12 +625,19 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 	for i := range copies.Items {
 		b := &copies.Items[i]
 		started := b.GetCreationTimestamp().Time
-		if started.After(deleted) || !covers(b, project) {
+		if !covers(b, project) {
+			continue
+		}
+		if started.After(deleted) {
+			o.say("  - the Velero backup %s was made on %s, after the deletion date, so it is taken not to hold the project\n", b.GetName(), started.Format(time.DateOnly))
 			continue
 		}
 		expiry, err := time.Parse(time.RFC3339, text(b, "status", "expiration"))
 		if err != nil {
 			return fmt.Errorf("the Velero backup %s has no expiry", b.GetName())
+		}
+		if o.now().After(expiry.Add(day)) {
+			return fmt.Errorf("the Velero backup %s expired on %s but is still there", b.GetName(), expiry.Format(time.DateOnly))
 		}
 		if expiry.After(limit) {
 			return fmt.Errorf("the Velero backup %s expires on %s, more than %d days after the deletion", b.GetName(), expiry.Format(time.DateOnly), backupDays)
@@ -606,6 +658,34 @@ func (o offboarding) expire(ctx context.Context, project string, deleted time.Ti
 		}
 	}
 	o.say("Last backup copy gone: %s at the latest. The agreement allows until %s.\n", last.Format(time.DateOnly), limit.Format(time.DateOnly))
+	return nil
+}
+
+// stored refuses a project whose database, while it is still here, is backed up anywhere but
+// in the bucket whose rule was checked.
+func (o offboarding) stored(ctx context.Context, project, bucket string) error {
+	found, err := o.kube.Resource(stores).Namespace(project).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list object stores: %w", err)
+	}
+	clusters, err := o.kube.Resource(databases).Namespace(project).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list databases: %w", err)
+	}
+	var paths []string
+	for i := range found.Items {
+		paths = append(paths, text(&found.Items[i], "spec", "configuration", "destinationPath"))
+	}
+	for i := range clusters.Items {
+		if path := text(&clusters.Items[i], "spec", "backup", "barmanObjectStore", "destinationPath"); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
+		if !strings.HasPrefix(path, "s3://"+bucket+"/") {
+			return fmt.Errorf("the project is also backed up to %q, where nothing is known to delete it", path)
+		}
+	}
 	return nil
 }
 
