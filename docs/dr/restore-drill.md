@@ -328,6 +328,19 @@ isolated routes before cleanup.
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
 
+## Full restore measurement
+
+`measure-full-restore.yaml` answers two questions about a full Velero restore: how much memory
+Velero needs, and whether everything comes back. It is started by hand, and runs on a pull request
+that changes it. It uses two throwaway clusters inside the runner, made-up data only, and no secret.
+
+The first cluster is filled, listed and backed up. The second starts empty and is restored from that
+backup. Objects and files are compared with the list, not with what Velero reports. A second restore
+then runs over applications that already exist and whose volumes are empty.
+
+It does **not** show how long a restore of real volumes takes, because its volumes are small. It also
+leaves out volume snapshots, admission policies, Jobs, links between objects and databases.
+
 ## Velero namespace drill
 
 > **No longer runs in CI.** CI no longer boots a cluster — the local Docker
