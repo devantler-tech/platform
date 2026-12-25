@@ -40,6 +40,9 @@ type fake struct {
 	configErrors                       map[string]error
 	now                                health
 	disks                              int
+	stuck                              string
+	stuckError                         error
+	closedAgain                        bool
 	drainError, openError, rebootError error
 	afterDrain, afterReboot, afterOpen func(*fake)
 }
@@ -117,7 +120,7 @@ var allowed = regexp.MustCompile(`^(` + strings.Join([]string{
 	`prod-worker-3 accepts the change without a restart`,
 	`prod-worker-3 old-block=no document=(yes|no) restarted=no`,
 	`prod-worker-3 (is being emptied|is empty and gets one restart|restarted and is open|old-block=no; everything is healthy)`,
-	`(database|StatefulSet|volume|server) [a-z0-9/-]+ [a-zA-Z ,;-]+`,
+	`(database|Deployment|StatefulSet|volume|server|pod) [a-z0-9/-]+ [a-zA-Z :,;-]+`,
 	`[a-z0-9-]+ (active    |persistent) (machine=(yes|no) document=(yes|no) mirror=(yes|no) other=(yes|no)|unknown [A-Za-z]+) *`,
 	`[a-zA-Z' ,;-]+`,
 }, "|") + `)$`)

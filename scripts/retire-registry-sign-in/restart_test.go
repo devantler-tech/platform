@@ -11,12 +11,15 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func (f *fake) health(context.Context) (health, error) { return f.now, nil }
 
 func (f *fake) attached(context.Context, string) (int, error) { return f.disks, nil }
+
+func (f *fake) immovable(context.Context, string) (string, error) { return f.stuck, f.stuckError }
 
 func (f *fake) drain(_ context.Context, name string) error {
 	f.calls = append(f.calls, "drain "+name)
@@ -33,7 +36,7 @@ func (f *fake) open(ctx context.Context, name string) error {
 	}
 	f.calls = append(f.calls, "open "+name)
 	if f.openError == nil {
-		f.nodes[2].closed = false
+		f.nodes[2].closed = f.closedAgain
 	}
 	if f.afterOpen != nil {
 		f.afterOpen(f)
@@ -53,6 +56,7 @@ func healthy() health {
 	return health{
 		databases:    []database{{name: "a/db", instances: 3, ready: 3, healthy: true, primaryReady: true, primaryNode: "prod-worker-1"}},
 		statefulSets: []statefulSet{{"a/set", 3, 3}},
+		deployments:  []deployment{{"a/up", 2, 2}, {"a/down", 1, 0}},
 		volumes:      []volume{{"pvc-1", "healthy", 3}},
 		pluginReady:  true,
 	}
@@ -119,6 +123,8 @@ func TestRestartRefusesAnUnhealthyStart(t *testing.T) {
 		"set member":       func(f *fake) { f.now.statefulSets[0].ready = 2 },
 		"volume":           func(f *fake) { f.now.volumes[0].robustness = "degraded" },
 		"single copy":      func(f *fake) { f.now.volumes[0].copies = 1 },
+		"a budget holds":   func(f *fake) { f.stuck = "a/db-1" },
+		"budgets unread":   func(f *fake) { f.stuckError = errLeaky },
 		"no databases":     func(f *fake) { f.now.databases = nil },
 		"no sets":          func(f *fake) { f.now.statefulSets = nil },
 		"no volumes":       func(f *fake) { f.now.volumes = nil },
@@ -169,6 +175,11 @@ func TestRestartOpensAgainWhenTheServerCannotBeEmptied(t *testing.T) {
 			if code, out := operate(t, f, restartTarget); code != 3 || !strings.Contains(out, "still closed") {
 				t.Fatalf("exit %d, output:\n%s", code, out)
 			}
+			f = newRestartFake(t)
+			f.drainError, f.closedAgain = errLeaky, true
+			if code, out := operate(t, f, restartTarget); code != 3 || !strings.Contains(out, "still closed") {
+				t.Fatalf("closed again: exit %d, output:\n%s", code, out)
+			}
 		})
 	}
 }
@@ -196,6 +207,8 @@ func TestRestartReportsABadReturn(t *testing.T) {
 			f.settings[target] = s
 			f.nodes[2].boot = "2"
 		}, 3, "restart no other"},
+		"closed again":          {func(f *fake) { comeBack(f); f.closedAgain = true }, 3, "still closed"},
+		"program stays down":    {func(f *fake) { comeBack(f); f.now.deployments = []deployment{{"a/up", 2, 1}} }, 3, "Deployment a/up has fewer pods than before"},
 		"database stays broken": {func(f *fake) { comeBack(f); f.now.databases[0].ready = 2 }, 3, "restart no other"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -320,5 +333,68 @@ func TestEachRestartHasOneServer(t *testing.T) {
 	}
 	if len(restartable) != 3 {
 		t.Errorf("got %v", restartable)
+	}
+}
+
+func TestLostIgnoresWhatWasAlreadyDown(t *testing.T) {
+	before := health{deployments: []deployment{{"a/up", 2, 2}, {"a/down", 1, 0}, {"a/half", 2, 1}}}
+	for name, tc := range map[string]struct {
+		now  []deployment
+		want string
+	}{
+		"same":        {before.deployments, ""},
+		"better":      {[]deployment{{"a/up", 2, 2}, {"a/down", 1, 1}, {"a/half", 2, 2}}, ""},
+		"scaled down": {[]deployment{{"a/up", 1, 1}, {"a/half", 2, 1}}, ""},
+		"fewer":       {[]deployment{{"a/up", 2, 1}}, "a/up"},
+		"half gone":   {[]deployment{{"a/up", 2, 2}, {"a/half", 2, 0}}, "a/half"},
+	} {
+		got := health{deployments: tc.now}.lost(before)
+		if (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+}
+
+func TestImmovablePodFollowsTheBudgets(t *testing.T) {
+	budget := func(allowed, healthy, desired int64) unstructured.Unstructured {
+		return object("a", "budget", map[string]any{
+			"spec":   map[string]any{"selector": map[string]any{"matchLabels": map[string]any{databaseLabel: "db"}}},
+			"status": map[string]any{"disruptionsAllowed": allowed, "currentHealthy": healthy, "desiredHealthy": desired, "expectedPods": healthy},
+		})
+	}
+	cluster := func(instances int64) []unstructured.Unstructured {
+		return []unstructured.Unstructured{object("a", "db", map[string]any{"spec": map[string]any{"instances": instances}})}
+	}
+	labeled := func(key, value string) unstructured.Unstructured {
+		pod := member("db-1", target, "True")
+		pod.SetLabels(map[string]string{databaseLabel: "db", key: value})
+		return pod
+	}
+	primary := labeled("cnpg.io/instanceRole", "primary")
+	daemon := member("db-1", target, "True")
+	daemon.SetOwnerReferences([]metav1.OwnerReference{{Kind: "DaemonSet"}})
+	foreign := member("db-1", target, "True")
+	foreign.SetNamespace("b")
+	for name, tc := range map[string]struct {
+		pod     unstructured.Unstructured
+		budget  unstructured.Unstructured
+		members int64
+		stuck   bool
+	}{
+		"only member":               {primary, budget(0, 1, 1), 1, true},
+		"main copy with another":    {primary, budget(0, 1, 1), 2, false},
+		"ordinary pod":              {member("db-1", target, "True"), budget(0, 1, 1), 1, true},
+		"eviction allowed":          {member("db-1", target, "True"), budget(1, 2, 1), 1, false},
+		"not ready, others healthy": {member("db-1", target, "False"), budget(0, 1, 1), 1, false},
+		"not ready, too few":        {member("db-1", target, "False"), budget(0, 0, 1), 1, true},
+		"another server":            {member("db-1", "n1", "True"), budget(0, 1, 1), 1, false},
+		"another namespace":         {foreign, budget(0, 1, 1), 1, false},
+		"DaemonSet":                 {daemon, budget(0, 1, 1), 1, false},
+		"instance manager":          {labeled("longhorn.io/component", "instance-manager"), budget(0, 1, 1), 1, false},
+	} {
+		got, err := immovablePod(target, []unstructured.Unstructured{tc.pod}, []unstructured.Unstructured{tc.budget}, cluster(tc.members))
+		if err != nil || (got != "") != tc.stuck {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
 	}
 }

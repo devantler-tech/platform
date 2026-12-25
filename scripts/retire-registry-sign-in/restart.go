@@ -36,6 +36,10 @@ type (
 		name        string
 		want, ready int
 	}
+	deployment struct {
+		name            string
+		want, available int
+	}
 	volume struct {
 		name, robustness string
 		copies           int
@@ -46,6 +50,7 @@ type (
 type health struct {
 	databases    []database
 	statefulSets []statefulSet
+	deployments  []deployment
 	volumes      []volume
 	pluginReady  bool // without the backup plugin no database can switch over
 }
@@ -96,6 +101,21 @@ func (h health) serving(emptied string) string {
 	return h.volumesHealthy()
 }
 
+// lost returns a Deployment with fewer pods than before, or nothing. One that was
+// already down does not count, so it cannot block a repair.
+func (h health) lost(before health) string {
+	now := map[string]deployment{}
+	for _, d := range h.deployments {
+		now[d.name] = d
+	}
+	for _, d := range before.deployments {
+		if current, exists := now[d.name]; exists && current.available < min(d.available, current.want) {
+			return "Deployment " + d.name + " has fewer pods than before"
+		}
+	}
+	return ""
+}
+
 // volumesHealthy requires every copy, because one of them can be on the server
 // that restarts.
 func (h health) volumesHealthy() string {
@@ -130,13 +150,23 @@ func (o operation) restart(ctx context.Context, name string) error {
 	if reason := o.notReady(ctx, name, health.complete); reason != "" {
 		return fmt.Errorf("%s; nothing changed", reason)
 	}
+	start, err := o.cluster.health(ctx)
+	if err != nil {
+		return errors.New("the state of the cluster could not be read; nothing changed")
+	}
+	if stuck, err := o.cluster.immovable(ctx, name); err != nil || stuck != "" {
+		if err != nil {
+			return errors.New("the disruption budgets could not be read; nothing changed")
+		}
+		return fmt.Errorf("pod %s has a budget that allows no eviction; nothing changed", stuck)
+	}
 
 	o.print("%s is being emptied", name)
 	if err := o.empty(ctx, target, before.boot); err != nil {
 		// Also after a cancel: a closed server would keep its pods away.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*requestTimeout)
 		defer cancel()
-		if o.cluster.open(cleanup, name) != nil {
+		if !o.opened(cleanup, name) {
 			return errStaysClosed
 		}
 		return fmt.Errorf("%w; the server was not restarted and is open again", err)
@@ -156,7 +186,7 @@ func (o operation) restart(ctx context.Context, name string) error {
 	}) {
 		return errNotBack
 	}
-	if o.cluster.open(ctx, name) != nil {
+	if !o.opened(ctx, name) {
 		return errStaysClosed
 	}
 	o.print("%s restarted and is open", name)
@@ -168,11 +198,30 @@ func (o operation) restart(ctx context.Context, name string) error {
 	if found, err := inspectText(after.running); err != nil || found.machine || !sameSettings(after.running, after.saved) {
 		return errNotHealthy
 	}
-	if !o.wait(ctx, 20*time.Minute, func() bool { return o.notReady(ctx, "", health.complete) == "" }) {
-		return errNotHealthy
+	problem := ""
+	if !o.wait(ctx, 20*time.Minute, func() bool {
+		problem = o.notReady(ctx, "", func(h health) string {
+			if reason := h.complete(); reason != "" {
+				return reason
+			}
+			return h.lost(start)
+		})
+		return problem == ""
+	}) {
+		return fmt.Errorf("%s: %w", problem, errNotHealthy)
 	}
 	o.print("%s old-block=no; everything is healthy", name)
 	return nil
+}
+
+// opened reads the server again, because a late answer to the drain could have
+// closed it once more.
+func (o operation) opened(ctx context.Context, name string) bool {
+	if o.cluster.open(ctx, name) != nil {
+		return false
+	}
+	now, err := o.find(ctx, name)
+	return err == nil && !now.closed
 }
 
 // empty moves the pods away and returns once the server may be restarted.

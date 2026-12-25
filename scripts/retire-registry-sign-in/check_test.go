@@ -170,3 +170,13 @@ func TestRunAcceptsTheCheck(t *testing.T) {
 		t.Fatalf("a confirmation for another operation was accepted: %v", err)
 	}
 }
+
+func TestCheckNeverReportsSettingsWithoutAMachine(t *testing.T) {
+	f := newFake(t)
+	only := []byte(strings.TrimPrefix(authDocument, "---\n"))
+	f.settings[target] = settings{only, only, "1"}
+	code, out := operate(t, f, check)
+	if code != 3 || strings.Count(out, target+" active     unknown") != 1 || strings.Contains(out, target+" active     machine=") {
+		t.Fatalf("exit %d, output:\n%s", code, out)
+	}
+}

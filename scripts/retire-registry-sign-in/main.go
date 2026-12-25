@@ -69,6 +69,8 @@ type cluster interface {
 	// These serve the restart.
 	health(context.Context) (health, error)
 	attached(ctx context.Context, name string) (int, error)
+	// immovable names a pod on the server that no eviction could move now.
+	immovable(ctx context.Context, name string) (string, error)
 	drain(ctx context.Context, name string) error
 	open(ctx context.Context, name string) error
 	restart(context.Context, server) error

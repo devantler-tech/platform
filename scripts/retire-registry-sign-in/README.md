@@ -33,7 +33,8 @@ cover a control plane.
 | 1 | Nothing changed |
 | Any other, or a cancelled run | The worker may have changed: check again before anything else |
 
-The worker keeps using the sign-in until it is restarted.
+The worker keeps using the sign-in until it is restarted. Use the operation below, not
+a hard power reset: Talos may still be writing the change to disk.
 
 ## Restart
 
@@ -48,10 +49,13 @@ the deploy lock, so no deploy runs meanwhile.
 3. It waits until no disk is attached there and every database serves from another
    server. If that takes too long, it opens the worker again and restarts nothing.
 4. It restarts the worker once, waits for a new start and opens it.
-5. It waits until everything from step 1 is true again.
+5. It waits up to 20 minutes until everything from step 1 is true again and no
+   Deployment has fewer pods than before. Otherwise it exits 3 and names the first
+   problem, for example two members of one database on the same server.
 
-A database with one member is down while its pod moves. A disruption budget that
-allows no eviction stops the restart at step 2.
+It also refuses to start while a disruption budget would keep a pod on the worker, and
+names that pod. A database with one member and no such budget is down while its pod
+moves.
 
 | Exit code | Meaning |
 | --- | --- |

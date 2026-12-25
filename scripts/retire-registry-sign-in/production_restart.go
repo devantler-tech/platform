@@ -7,8 +7,11 @@ import (
 	"slices"
 
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -20,6 +23,7 @@ var (
 	statefulSetResource = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
 	deploymentResource  = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	volumeResource      = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
+	budgetResource      = schema.GroupVersionResource{Group: "policy", Version: "v1", Resource: "poddisruptionbudgets"}
 	attachmentResource  = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
 )
 
@@ -47,6 +51,7 @@ func (p *production) health(ctx context.Context) (health, error) {
 	return health{
 		databases:    databases(lists[0], lists[1]),
 		statefulSets: statefulSets(lists[2]),
+		deployments:  deployments(lists[4]),
 		volumes:      attachedVolumes(lists[3]),
 		pluginReady: slices.ContainsFunc(lists[4], func(d unstructured.Unstructured) bool {
 			return fullName(d) == "cnpg-system/plugin-barman-cloud" && number(d, 0, "status", "availableReplicas") > 0
@@ -88,6 +93,14 @@ func statefulSets(items []unstructured.Unstructured) []statefulSet {
 	return out
 }
 
+func deployments(items []unstructured.Unstructured) []deployment {
+	var out []deployment
+	for _, item := range items {
+		out = append(out, deployment{fullName(item), number(item, 1, "spec", "replicas"), number(item, 0, "status", "availableReplicas")})
+	}
+	return out
+}
+
 func attachedVolumes(items []unstructured.Unstructured) []volume {
 	var out []volume
 	for _, item := range items {
@@ -118,6 +131,54 @@ func number(item unstructured.Unstructured, missing int, path ...string) int {
 		return missing
 	}
 	return int(value)
+}
+
+func (p *production) immovable(ctx context.Context, name string) (string, error) {
+	var lists [3][]unstructured.Unstructured
+	for i, resource := range []schema.GroupVersionResource{podResource, budgetResource, databaseResource} {
+		var err error
+		if lists[i], err = p.list(ctx, resource, ""); err != nil {
+			return "", err
+		}
+	}
+	return immovablePod(name, lists[0], lists[1], lists[2])
+}
+
+// immovablePod judges the pods the drain would evict. The operator moves the main
+// copy of a database that has another member, so its budget is no obstacle.
+func immovablePod(server string, pods, budgets, clusters []unstructured.Unstructured) (string, error) {
+	members := map[string]int{}
+	for _, cluster := range clusters {
+		members[fullName(cluster)] = number(cluster, 1, "spec", "instances")
+	}
+	for _, pod := range pods {
+		node, _, _ := unstructured.NestedString(pod.Object, "spec", "nodeName")
+		phase, _, _ := unstructured.NestedString(pod.Object, "status", "phase")
+		set := pod.GetLabels()
+		if node != server || phase == "Succeeded" || phase == "Failed" || set["longhorn.io/component"] == "instance-manager" ||
+			slices.ContainsFunc(pod.GetOwnerReferences(), func(o metav1.OwnerReference) bool { return o.Kind == "DaemonSet" }) ||
+			set["cnpg.io/instanceRole"] == "primary" && members[pod.GetNamespace()+"/"+set[databaseLabel]] > 1 {
+			continue
+		}
+		for _, item := range budgets {
+			var budget policyv1.PodDisruptionBudget
+			if runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, &budget) != nil {
+				return "", errKubernetes
+			}
+			selector, err := metav1.LabelSelectorAsSelector(budget.Spec.Selector)
+			if err != nil {
+				return "", errKubernetes
+			}
+			if budget.Namespace != pod.GetNamespace() || !selector.Matches(labels.Set(set)) || budget.Status.DisruptionsAllowed > 0 {
+				continue
+			}
+			// A pod that is not ready may leave while enough others are healthy.
+			if podReady(pod) || budget.Status.CurrentHealthy < budget.Status.DesiredHealthy {
+				return fullName(pod), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // attached counts the disks Kubernetes still attaches to the server.
