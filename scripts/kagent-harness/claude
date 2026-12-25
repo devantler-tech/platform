@@ -128,20 +128,37 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
   lane_native_plugin=1
 fi
 if [ "${lane_prompt}" = 1 ]; then
+  # kagent names its workspace with --add-dir. The run starts in the checkout
+  # inside it, and only that folder's settings were checked above, so the rest
+  # of the workspace gives Claude Code no skills or instructions. Any other
+  # folder is refused.
   lane_value=0
   for lane_arg in "$@"; do
     shift
-    if [ "${lane_value}" = 1 ]; then
+    if [ "${lane_value}" = add-dir ] && [ "${lane_arg}" = /data/workspace ]; then
+      lane_value=0
+      continue
+    elif [ "${lane_value}" = add-dir ]; then
+      break
+    elif [ "${lane_value}" = 1 ]; then
       lane_arg="$(lane_with_project "${lane_arg}")"
       lane_value=0
     else
       case "${lane_arg}" in
+        --add-dir)
+          lane_value=add-dir
+          continue
+          ;;
         --setting-sources) lane_value=1 ;;
         --setting-sources=*) lane_arg="--setting-sources=$(lane_with_project "${lane_arg#--setting-sources=}")" ;;
       esac
     fi
     set -- "$@" "${lane_arg}"
   done
+  if [ "${lane_value}" = add-dir ]; then
+    echo 'claude: a folder beside the workspace this lane knows; nothing was run' >&2
+    exit 1
+  fi
 fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
@@ -239,7 +256,7 @@ while [ "${lane_left}" -gt 0 ]; do
     -p | --print | --verbose | --include-partial-messages | --dangerously-skip-permissions) ;;
     --strict-mcp-config) continue ;;
     --settings | --setting-sources | --input-format | --output-format | --permission-prompt-tool | --model | \
-      --append-system-prompt-file | --agents | --mcp-config | --plugin-dir | --resume)
+      --append-system-prompt-file | --system-prompt-snapshot | --agents | --mcp-config | --plugin-dir | --resume)
       lane_value=given
       ;;
     *)
