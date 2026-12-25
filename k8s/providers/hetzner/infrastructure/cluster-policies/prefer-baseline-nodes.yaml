@@ -74,45 +74,6 @@ metadata:
       as baseline.
 spec:
   rules:
-    # TEMPORARY, remove with #8632: three baseline workers cannot download new versions of our own
-    # images. Pods that use one prefer the autoscaled nodes until that is fixed. It is a preference,
-    # so a pod still starts on a baseline worker when the autoscaled nodes have no room. Pods with a
-    # volume claim keep the rule below. This rule must come first: whichever adds nodeAffinity wins.
-    - name: prefer-autoscaled-nodes-for-own-images
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - flux-system
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.[containers, initContainers][][].image || `[]` }}"
-            operator: AnyIn
-            value: ghcr.io/devantler-tech/*
-          - key: "{{ length(request.object.spec.volumes[?persistentVolumeClaim || ephemeral] || `[]`) }}"
-            operator: Equals
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          spec:
-            affinity:
-              +(nodeAffinity):
-                preferredDuringSchedulingIgnoredDuringExecution:
-                  - weight: 100
-                    preference:
-                      matchExpressions:
-                        - key: ksail.io/autoscaled
-                          operator: Exists
     - name: prefer-baseline-nodes
       match:
         any:
