@@ -58,7 +58,7 @@
 # (default 3), waiting POST_RENDERER_GUARD_PULL_BACKOFF seconds (default 2) and twice as long
 # after each failure, before it counts as failed. Historical preserveValues and revision-dependent templates are
 # also UNKNOWN: helm template --is-upgrade still renders revision 1, not the deployed revision. Only a
-# template listed as reviewed in flux-render.shlib may name the revision, where the values never reach it.
+# chart archive listed as reviewed in flux-render.shlib may name the revision, where the values never reach it.
 # Rendering uses the unmodified Helm 4.3.1 command built with Go 1.27.3 and no version linker
 # flags, matching the controller's complete embedded-SDK build metadata. The official release
 # CLI is used only to pull charts: it injects v4.3.1 rather than the controller's v4.3 capability.

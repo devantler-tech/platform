@@ -355,31 +355,27 @@ flux_render_pull_chart() { # <reason-file> <puller> <ref> <repo-url or ""> <vers
   find "$dir" -maxdepth 1 -name '*.tgz'
 }
 
-# Chart templates a person has read, as "<sha256>  <chart>/<path>": each reads the revision only as
-# a plain .Release.Revision, and only the chart's own values decide whether it is reached. A changed
-# file no longer matches, so read it again before updating its row. Tests may name another list.
-# As for every other chart, a read that hides the name (`toJson .Release`) is not detected.
-# The rows below are nodeAgent.sandboxPolicy.fenceRetirement, off by default.
-flux_render_reviewed_revision_reads="${FLUX_RENDER_REVIEWED_REVISION_READS:-
-589a1a7954bd1d74a5f3907f0f97f7d9d83a45d24f3dd31e250bcfd2973efcce  kubescape-operator/templates/node-agent/fence-release-configmap.yaml
-695a05068c0dd52bef0825cd8ec2e7780fc52d9f4b1ef2fb6a95a582c6beee76  kubescape-operator/templates/node-agent/fence-retirement-hook.yaml
-}"
-readonly flux_render_reviewed_revision_reads
+# Chart archives a person has read, as "<sha256>  <chart>-<version>". Each names the release revision
+# only in templates that chart values can switch off. Every new version is refused until someone has
+# checked that it reads the revision only as a plain .Release.Revision, that chart values alone decide
+# whether a read is reached (no lookup, cluster capability or Secret), and that it prints no whole
+# .Release object. Tests may name another list.
+# kubescape-operator: nodeAgent.sandboxPolicy.fenceRetirement, off by default.
+flux_render_reviewed_charts="${FLUX_RENDER_REVIEWED_CHARTS:-2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23  kubescape-operator-1.43.0}"
+readonly flux_render_reviewed_charts
 
-# Checks that only reviewed templates name the revision and that this release's values reach none of
-# those reads: in a copy of the chart they abort the render, and the copy must still render as an
-# install and as an upgrade. Returns 1 otherwise. Needs flux_render_values to have run.
-flux_render_revision_unused() { # <record> <work> <chart description>
-  local record="$1" work="$2" chart_desc="$3" probe="$2/revision-probe" links hash path file name release namespace mode args
-  links="$(find "$work/chart" -type l)" && [ -z "$links" ] || return 1
+# Checks that a chart is a reviewed archive and that this release's values reach none of its revision
+# reads: in a copy they abort the render, and the copy must still render as an install and as an
+# upgrade. Returns 1 otherwise. Needs flux_render_values to have run.
+flux_render_revision_unused() { # <record> <chart.tgz> <work> <chart description>
+  local record="$1" tgz="$2" work="$3" chart_desc="$4" probe="$3/revision-probe" digest file name release namespace mode args
+  digest="$(flux_render_sha256 <"$tgz")" && [ -n "$digest" ] || return 1
+  grep -q "^$digest  " <<<"$flux_render_reviewed_charts" || return 1
   mkdir "$probe" && cp -R "$work/chart" "$probe/chart" || return 1
-  while read -r hash path; do
-    file="$probe/chart/$path"
-    [ -f "$file" ] || continue
-    # A changed file keeps its read, so the scan below refuses it.
-    [ "$(flux_render_sha256 <"$file")" = "$hash" ] || continue
+  grep -R -l -F '.Release.Revision' "$probe/chart" >"$probe/files" || return 1
+  while IFS= read -r file; do
     sed 's/\.Release\.Revision/(fail "reads the release revision")/g' "$file" >"$probe/edited" && cp "$probe/edited" "$file" || return 1
-  done <<<"$flux_render_reviewed_revision_reads"
+  done <"$probe/files"
   grep -R -E -q "$flux_render_revision_read" "$probe/chart" "$work/dependencies" "$work/template-inputs"
   [ "$?" = 1 ] || return 1
   # Packed again, because Helm drops .helmignore matches from a directory but not from an archive.
@@ -405,7 +401,7 @@ readonly flux_render_revision_read="\\.[[:space:]]*Revision|[\"'\`]Revision[\"'\
 # running chart code or fetching anything) and the release's template values (inline, and the
 # selected ConfigMap values, which `tpl` can evaluate) are inspected. Returns 1 with the reason in
 # <reason-file> when the chart is refused or cannot be inspected: a failed inspection is never clean.
-# The one exception is a read in a reviewed template that these values never reach.
+# The one exception is a reviewed chart archive whose reads these values never reach.
 flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description> <reason-file>
   local record="$1" tgz="$2" work="$3" chart_desc="$4" reason_file="$5" dependency pending inspected=0
   refuse() {
@@ -439,7 +435,7 @@ flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description
   grep -R -E -q "$flux_render_revision_read" "$work/chart" "$work/dependencies" "$work/template-inputs"
   case $? in
     0)
-      if ! flux_render_revision_unused "$record" "$work" "$chart_desc"; then
+      if ! flux_render_revision_unused "$record" "$tgz" "$work" "$chart_desc"; then
         refuse "revision-dependent chart $chart_desc needs release history this guard cannot render" && return 1
       fi
       ;;
