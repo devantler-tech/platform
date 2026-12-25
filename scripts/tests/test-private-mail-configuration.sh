@@ -50,6 +50,49 @@ test_diagnostic_log_privacy() (
   echo 'PASS: diagnostic log privacy controls'
 )
 test_diagnostic_log_privacy
+# The Dockerfile fetches pinned files from GitHub, and one lost download fails
+# the build. The build context holds no fixture credential, so its output is safe
+# to show.
+build_bootstrap_image() {
+  local tag=$1 context=$2 log=$3 wait=${4:-15} attempt
+  for attempt in 1 2 3; do
+    if docker build --progress plain --tag "$tag" "$context" >"$log" 2>&1; then
+      return 0
+    fi
+    echo "Image build attempt $attempt of 3 failed. The end of its output:" >&2
+    tail -n 40 "$log" >&2
+    if [ "$attempt" -lt 3 ]; then sleep "$((attempt * wait))"; fi
+  done
+  echo 'FAIL: the bootstrap image could not be built' >&2
+  return 1
+}
+test_bootstrap_image_build() (
+  local proof failures expected builds rc
+  proof=$(mktemp -d)
+  trap 'rm -rf "$proof"' EXIT
+  docker() {
+    echo build >>"$proof/builds"
+    echo "build output $(wc -l <"$proof/builds" | tr -d ' ')"
+    [ "$(wc -l <"$proof/builds")" -gt "$failures" ]
+  }
+  for failures in 0 1 2 3; do
+    : >"$proof/builds"
+    rc=0
+    build_bootstrap_image image context "$proof/log" 0 2>"$proof/result" || rc=$?
+    builds=$(wc -l <"$proof/builds" | tr -d ' ')
+    expected=$((failures < 3 ? failures + 1 : 3))
+    if [ "$builds" != "$expected" ] || [ "$rc" != "$((failures == 3))" ]; then
+      echo "FAIL: $failures failed image builds gave $builds builds and exit $rc" >&2
+      exit 1
+    fi
+    if [ "$(grep -c '^build output' "$proof/result")" != "$failures" ]; then
+      echo 'FAIL: a failed image build did not show its output' >&2
+      exit 1
+    fi
+  done
+  echo 'PASS: image build retries and output'
+)
+test_bootstrap_image_build
 if [ "${1:-}" = --test-log-privacy ]; then exit 0; fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture_user="$(id -u):$(id -g)"
@@ -108,7 +151,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" build -trimpath -ldflags='-s
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/email-recovery-native.test" ./scripts/verify-email-data-recovery
 cp "$root/scripts/private-mail-config/Dockerfile" "$scratch/build/Dockerfile"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/build"
-docker build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log" 2>&1
+build_bootstrap_image "$name-bootstrap-image" "$scratch/build" "$scratch/build.log"
 mkdir "$scratch/reader-proof"
 docker run --rm --network none --read-only --user "$fixture_user" --cpus 1 --memory 128m \
   --cap-drop ALL --security-opt no-new-privileges:true --env EMAIL_RECOVERY_NATIVE_TEST=1 \
