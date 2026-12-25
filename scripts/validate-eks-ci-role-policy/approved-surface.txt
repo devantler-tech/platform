@@ -140,6 +140,8 @@ policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf4
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-install-crds 1ed20f54e88df43ffee44a3a9a2f71ca0c0dea6ee707b90bfe3738fa8a5e78c7
 
+policies.kyverno.io/v1|MutatingPolicy||insert-pod-antiaffinity ef976cedf339ad263af19a636cff488b34efff584df246e3b48d8bedb4947a42
+
 policies.kyverno.io/v1|MutatingPolicy||set-observability-dns-ndots a388fe5ddc7630682171ce9cf1a394e0ca1d8161f1197b76e79aa04f3c43dc18
 
 policies.kyverno.io/v1|MutatingPolicy||spread-pods 7ff80e3abf8054927bb8066013ffec76bc468a054e5700915aeafe1c419813ce
