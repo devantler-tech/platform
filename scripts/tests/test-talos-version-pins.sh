@@ -12,12 +12,11 @@
 # names a file that does not exist.
 #
 # It also holds the server image at what production runs today (devantler-tech/ksail#9151).
-# When the Talos version, the extensions or the kernel arguments change, KSail deletes the
-# autoscaler pool servers one after another without waiting for their storage copies, and
-# three of those servers hold every copy of production's Longhorn volumes. The fix makes KSail
-# stop there instead, so on its own it is not enough. The hold stays until production runs a
-# KSail with that fix and every start condition on #8273 is met. The pull request that then
-# updates Talos also removes the hold, its cases and its line in the Renovate checklist.
+# When the Talos version, the extensions or the kernel arguments change, KSail would delete
+# storage servers without waiting for their copies. The fix makes KSail stop there instead, so
+# on its own it is not enough. The hold stays until production runs a KSail with that fix and
+# every start condition on #8273 is met. The pull request that then updates Talos also removes
+# the hold, its cases and its line in the Renovate checklist.
 
 set -euo pipefail
 
@@ -220,7 +219,7 @@ check_image_hold() {
 rc=0
 out="$(check_image_hold "$root_dir")" || rc=$?
 [ "$rc" -eq 0 ] || fail "$(printf '%s\n' \
-  'this changes the Talos image, and the next deploy would delete the servers that hold every storage copy.' \
+  'this changes the Talos image, and KSail would delete storage servers without waiting for their copies.' \
   'Blocked by https://github.com/devantler-tech/ksail/issues/9151. Do not change the held values to get past this.' \
   "$out")"
 
