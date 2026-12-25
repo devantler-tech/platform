@@ -67,7 +67,10 @@ assert_no_deployment_write "${rendered_file}" 'the Kyverno controller base'
 
 # Prove the check can fail: the grants it exists to refuse must be found.
 for refused in Role ClusterRole; do
-  { cat "${rendered_file}"; printf -- '---\nkind: %s\nmetadata:\n  name: refused\nrules:\n  - apiGroups: [apps]\n    resources: [deployments]\n    resourceNames: [umami-umami-primary]\n    verbs: [patch]\n' "${refused}"; } >"${rendered_file}.${refused}"
+  {
+    cat "${rendered_file}"
+    printf -- '---\nkind: %s\nmetadata:\n  name: refused\nrules:\n  - apiGroups: [apps]\n    resources: [deployments]\n    resourceNames: [umami-umami-primary]\n    verbs: [patch]\n' "${refused}"
+  } >"${rendered_file}.${refused}"
   if (assert_no_deployment_write "${rendered_file}.${refused}" 'the control') 2>/dev/null; then
     fail "the Deployment write check must refuse a ${refused} that names one Deployment"
   fi
