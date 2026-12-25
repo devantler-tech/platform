@@ -1732,9 +1732,9 @@ assert_kube_api_contract() {
       in_kube_api_egress { print }
     ' <<<"${candidate_policy}"
   )"
-  expected_contract=$'  - toEntities:\n    - kube-apiserver'
+  expected_contract=$'  - toEntities:\n    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
   [ "${actual_contract}" = "${expected_contract}" ] ||
-    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule'
+    fail 'Crossplane Kubernetes API egress must remain the exact kube-apiserver entity rule on TCP/6443'
 }
 
 assert_egress_shape() {
@@ -1890,9 +1890,11 @@ if (assert_kube_api_contract "${host_entity_policy}") >/dev/null 2>&1; then
 fi
 
 kube_api_port_rule=$'    - kube-apiserver\n    toPorts:\n    - ports:\n      - port: "6443"\n        protocol: TCP'
-kube_api_port_policy="${policy/    - kube-apiserver/${kube_api_port_rule}}"
-if (assert_kube_api_contract "${kube_api_port_policy}") >/dev/null 2>&1; then
-  fail 'the regression guard must reject a restricted Kubernetes API transport'
+kube_api_any_port_policy="${policy/"${kube_api_port_rule}"/    - kube-apiserver}"
+[ "${kube_api_any_port_policy}" != "${policy}" ] ||
+  fail 'the any-port Kubernetes API fixture must differ from the policy'
+if (assert_kube_api_contract "${kube_api_any_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Kubernetes API egress on every port'
 fi
 
 widened_port_policy="${policy/port: \"443\"/port: \"8443\"}"
@@ -1900,13 +1902,15 @@ if (assert_direct_https_contract "${widened_port_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress port'
 fi
 
-widened_protocol_policy="${policy/protocol: TCP/protocol: UDP}"
+https_port_rule=$'port: "443"\n        protocol: TCP'
+https_udp_rule=$'port: "443"\n        protocol: UDP'
+widened_protocol_policy="${policy/"${https_port_rule}"/${https_udp_rule}}"
 if (assert_direct_https_contract "${widened_protocol_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress protocol'
 fi
 
-l7_proxy_rule=$'protocol: TCP\n      rules:\n        http:\n        - method: GET'
-l7_proxy_policy="${policy/protocol: TCP/${l7_proxy_rule}}"
+l7_proxy_rule=$'port: "443"\n        protocol: TCP\n      rules:\n        http:\n        - method: GET'
+l7_proxy_policy="${policy/"${https_port_rule}"/${l7_proxy_rule}}"
 if (assert_direct_https_contract "${l7_proxy_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject HTTPS L7 proxy rules'
 fi
