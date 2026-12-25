@@ -185,6 +185,9 @@ patches:
         namespace: kubescape
       spec:
         values:
+          # Only workers with a large disk: each daily refresh writes a new vulnerability
+          # database (about 4 GB) before the old one is removed. On the V2 worker, with
+          # its much smaller disk, that comes close to where the kubelet evicts Pods.
           kubevuln:
             affinity:
               nodeAffinity:
@@ -197,7 +200,7 @@ patches:
                     - matchExpressions:
                         - key: storage.platform.devantler.tech/migration-pool
                           operator: In
-                          values: [v2]
+                          values: [v1]
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

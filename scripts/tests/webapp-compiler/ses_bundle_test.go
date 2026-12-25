@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -48,11 +47,7 @@ func TestBusinessSiteSESBundleScope(t *testing.T) {
 		return objects
 	}
 	const apps = "k8s/providers/hetzner/apps"
-	for _, obj := range render(apps) {
-		if strings.HasPrefix(obj.GetName(), "business-site-ses") {
-			t.Fatal("the staged application bundle is active in the production apps layer")
-		}
-	}
+	production := render(apps)
 	infrastructure := render("k8s/providers/hetzner/infrastructure")
 	if infrastructure["ValidatingAdmissionPolicy//business-site-ses-workload"].Object == nil ||
 		infrastructure["ValidatingAdmissionPolicyBinding//business-site-ses-workload"].Object == nil {
@@ -66,6 +61,11 @@ func TestBusinessSiteSESBundleScope(t *testing.T) {
 		objects["MutatingAdmissionPolicy//business-site-ses-projection"].Object == nil ||
 		objects["MutatingAdmissionPolicyBinding//business-site-ses-projection"].Object == nil {
 		t.Fatal("the standalone bundle must render the isolated sender and its admission bindings")
+	}
+	for key, obj := range objects {
+		if !reflect.DeepEqual(production[key].Object, obj.Object) {
+			t.Fatalf("the production apps layer does not run the reviewed sender object %s", key)
+		}
 	}
 	trust, _, err := unstructured.NestedString(role.Object, "spec", "forProvider", "assumeRolePolicy")
 	if err != nil {
