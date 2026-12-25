@@ -130,7 +130,7 @@ finish() {
   if ((rc != 0)) && [[ -n $cluster ]]; then
     kubectl get pods -A --field-selector=status.phase!=Succeeded -o wide | grep -vE ' Running ' | head -30 || true
     kubectl -n velero get backups,restores,backupstoragelocations,podvolumebackups,podvolumerestores -o wide | head -60 || true
-    kubectl -n velero logs deployment/velero --tail=30 | cut -c1-400 || true
+    kubectl -n velero logs -l name=velero --tail=-1 | grep -E 'level=(error|warning|fatal)|panic' | cut -c1-600 | tail -25 || true
   fi
   docker rm -f made-up-storage >/dev/null 2>&1 || true
   for name in source target; do kind delete cluster --name "$name" >/dev/null 2>&1 || true; done
@@ -181,8 +181,10 @@ install_velero() {
   ! grep -vE '^ *#' "$work/values.yaml" | grep '\${' || fail 'a production setting has no value here'
   kubectl create namespace velero
   printf '[default]\naws_access_key_id=%s\naws_secret_access_key=%s\n' "$access_key" "$secret_key" >"$work/cloud"
+  # The second key encrypts the copied files. Production keeps both in one Secret too.
   for name in velero-r2-credentials velero-repo-credentials; do
-    kubectl -n velero create secret generic "$name" --from-file=cloud="$work/cloud"
+    kubectl -n velero create secret generic "$name" --from-file=cloud="$work/cloud" \
+      --from-literal=repository-password=made-up-password
   done
   helm install velero velero --repo "$(yq -e .spec.url "$controllers/velero/helm-repository.yaml")" \
     --version "$(yq -e .spec.chart.spec.version "$release")" --namespace velero --values "$work/values.yaml" \
