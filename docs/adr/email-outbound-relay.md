@@ -103,9 +103,15 @@ sign-in, recovery or public submission work, and it cannot reach any mailbox.
   [short-lived identity of its own](../../k8s/providers/hetzner/apps/business-site-ses/README.md),
   still from `no-reply@devantler.tech`. The send-only credential and the egress to
   `email-smtp.eu-central-1.amazonaws.com` on port 587 stay for switching back.
-- **Stopping the site's mail.** Remove the send permission from the
-  `business-site-ses` role. The rotation and revocation steps below cover only the
-  credential kept for switching back, and do not stop the site.
+- **Stopping the site's mail.** In the `business-site-ses` role, change the
+  policy's `Effect` from `Allow` to `Deny`, and update its test and its line in
+  `approved-surface.txt` in the same change. Do not delete the `inlinePolicy`
+  block: Crossplane then stops managing the policy, and AWS keeps it. The change
+  also covers sessions already issued, within a few minutes. Confirm it in AWS,
+  because a synced status alone does not prove it. When it cannot wait for a
+  deploy, the maintainer attaches `AWSDenyAll` to the role in AWS. The rotation
+  and revocation steps below cover only the credential kept for switching back,
+  and do not stop the site.
 - **Sender verification.** Run **Seed Website Mail Credential** on `main`
   with confirmation `verify-business-site-smtp` to check the stored pair
   through the SES success simulator. The workflow sends one synthetic message
