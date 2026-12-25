@@ -130,14 +130,20 @@ func TestListenerCredentialFalsePositiveRequiresPublicContentEnforcement(t *test
 			"resources": []any{"configmaps"}, "resourceNames": []any{"arc-openbao-listener"},
 		}
 	}
-	if !reflect.DeepEqual(spec["matchConstraints"], map[string]any{"resourceRules": []any{rule("*"), rule("v1")}}) {
+	// Deleting a collection sends no name, so that rule covers every ConfigMap and the
+	// reserved-name condition picks the listener from the stored object.
+	collection := map[string]any{
+		"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": []any{"DELETE"},
+		"resources": []any{"configmaps"},
+	}
+	if !reflect.DeepEqual(spec["matchConstraints"], map[string]any{"resourceRules": []any{rule("*"), rule("v1"), collection}}) {
 		t.Fatal("listener admission must cover its name in every namespace")
 	}
 	names := []any{}
 	for _, condition := range spec["matchConditions"].([]any) {
 		names = append(names, field(t, condition, "name"))
 	}
-	if !reflect.DeepEqual(names, []any{"exact-generated-name", "not-grandfathered-update"}) {
+	if !reflect.DeepEqual(names, []any{"reserved-name", "not-grandfathered-update"}) {
 		t.Fatal("listener admission must not skip any other request")
 	}
 	validations := spec["validations"].([]any)
