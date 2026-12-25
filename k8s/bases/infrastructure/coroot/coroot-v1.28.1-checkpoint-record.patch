@@ -1,3 +1,174 @@
+diff --git a/api/mcp.go b/api/mcp.go
+index 014d68c..e8fd7ef 100644
+--- a/api/mcp.go
++++ b/api/mcp.go
+@@ -1166,6 +1166,10 @@ const (
+ 	mcpMetricsMaxRange      = 24 * timeseries.Hour
+ )
+ 
++// mcpLookupMaxRange limits how much of the project's state the log and trace tools load. They need it
++// only to find applications; the logs and traces themselves are read from ClickHouse.
++const mcpLookupMaxRange = timeseries.Day
++
+ type mcpQuerySeries struct {
+ 	Labels map[string]string `json:"labels,omitempty"`
+ 	Values []*float32        `json:"values"`
+@@ -1382,6 +1386,25 @@ func (h *MCPHandler) toolGetNodeDetails(ctx context.Context, req mcp.CallToolReq
+ 	return MCPJSON(map[string]any{"report": report, "sparklines": sparklines})
+ }
+ 
++// loadLookupWorld loads the project's state for looking up applications in a requested time range.
++// Loading takes memory in proportion to the range, for every application in the project, so only the
++// most recent part of a long range is loaded. The returned world still describes the whole range.
++func (h *MCPHandler) loadLookupWorld(ctx context.Context, project *db.Project, from, to timeseries.Time) (*model.World, error) {
++	loadFrom := from
++	if to.Sub(from) > mcpLookupMaxRange {
++		loadFrom = to.Add(-mcpLookupMaxRange)
++	}
++	world, _, err := h.Api.LoadWorld(ctx, project, loadFrom, to)
++	if err != nil || world == nil {
++		return nil, err
++	}
++	if loadFrom != from {
++		world.Ctx.From = from
++		world.Ctx.Step = increaseStepForBigDurations(from, world.Ctx.To, world.Ctx.Step)
++	}
++	return world, nil
++}
++
+ func (h *MCPHandler) runTracesQuery(ctx context.Context, req mcp.CallToolRequest, q overview.Query) (*overview.Traces, *mcp.CallToolResult) {
+ 	user, project, errResult := h.RequireUserAndProject(ctx)
+ 	if errResult != nil {
+@@ -1391,7 +1414,7 @@ func (h *MCPHandler) runTracesQuery(ctx context.Context, req mcp.CallToolRequest
+ 		return nil, mcp.NewToolResultError("forbidden: no permission to view traces in this project")
+ 	}
+ 	from, to, _, _ := h.Api.getTimeContext(project.Id, req.GetString("from", ""), req.GetString("to", ""), "", "")
+-	world, _, err := h.Api.LoadWorld(ctx, project, from, to)
++	world, err := h.loadLookupWorld(ctx, project, from, to)
+ 	if err != nil || world == nil {
+ 		klog.Errorln("mcp: traces:", err)
+ 		return nil, mcp.NewToolResultError("failed to load world")
+@@ -1590,7 +1613,7 @@ func (h *MCPHandler) toolQueryLogs(ctx context.Context, req mcp.CallToolRequest)
+ 		source = model.LogSourceAgent
+ 	}
+ 
+-	world, _, err := h.Api.LoadWorld(ctx, project, from, to)
++	world, err := h.loadLookupWorld(ctx, project, from, to)
+ 	if err != nil {
+ 		klog.Errorln("mcp: query_logs:", err)
+ 		return mcp.NewToolResultError("failed to load world"), nil
+diff --git a/api/mcp_test.go b/api/mcp_test.go
+new file mode 100644
+index 0000000..6797ee9
+--- /dev/null
++++ b/api/mcp_test.go
+@@ -0,0 +1,106 @@
++package api
++
++import (
++	"context"
++	"encoding/json"
++	"strconv"
++	"testing"
++
++	"github.com/coroot/coroot/config"
++	"github.com/coroot/coroot/db"
++	"github.com/coroot/coroot/model"
++	"github.com/coroot/coroot/rbac"
++	"github.com/coroot/coroot/timeseries"
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/stretchr/testify/require"
++)
++
++type mcpTestSession struct{}
++
++func (mcpTestSession) Initialize()                                         {}
++func (mcpTestSession) Initialized() bool                                   { return true }
++func (mcpTestSession) NotificationChannel() chan<- mcp.JSONRPCNotification { return nil }
++func (mcpTestSession) SessionID() string                                   { return "test" }
++
++type mcpLoadedRange struct {
++	from, to timeseries.Time
++}
++
++// newMCPTestHandler returns a handler with a selected project that records which range of the
++// project's state every tool call loads.
++func newMCPTestHandler(t *testing.T) (*MCPHandler, context.Context, *db.Project, *[]mcpLoadedRange) {
++	t.Helper()
++	database, err := db.NewSqlite(t.TempDir(), false)
++	require.NoError(t, err)
++	require.NoError(t, database.Migrate())
++	project := &db.Project{Name: "test"}
++	require.NoError(t, database.SaveProject(project))
++
++	var loaded []mcpLoadedRange
++	loadWorld := func(_ context.Context, _ *db.Project, from, to timeseries.Time) (*model.World, error) {
++		loaded = append(loaded, mcpLoadedRange{from: from, to: to})
++		step := increaseStepForBigDurations(from, to, 30*timeseries.Second)
++		return model.NewWorld(from, to, step, step), nil
++	}
++	a := NewApi(&config.Config{}, nil, database, nil, nil, nil, rbac.NewStaticRoleManager(), nil, nil, nil, "", "", loadWorld)
++	h := a.SetupMCP("")
++	ctx := context.WithValue(context.Background(), mcpUserCtxKey{}, &db.User{Roles: []rbac.RoleName{rbac.RoleAdmin}})
++	ctx = h.Server.WithContext(ctx, mcpTestSession{})
++	h.sessionState(ctx).projectId = project.Id
++	return h, ctx, project, &loaded
++}
++
++func epochMs(t timeseries.Time) string {
++	return strconv.FormatInt(t.ToStandard().UnixMilli(), 10)
++}
++
++// Looking up applications must not load the metrics of the whole requested range: a search over
++// weeks would otherwise need several gigabytes of memory before the first log entry is read.
++func TestMCPSearchesLoadABoundedState(t *testing.T) {
++	to := timeseries.Time(1_800_000_000)
++	tools := []string{"query_logs", "traces_summary", "traces_errors", "traces_outliers", "get_trace"}
++	ranges := []struct {
++		name            string
++		requested, want timeseries.Duration
++	}{
++		{"one hour", timeseries.Hour, timeseries.Hour},
++		{"exactly the limit", timeseries.Day, timeseries.Day},
++		{"just over the limit", timeseries.Day + timeseries.Minute, timeseries.Day},
++		{"30 days", 30 * timeseries.Day, timeseries.Day},
++	}
++	for _, tool := range tools {
++		for _, r := range ranges {
++			t.Run(tool+"/"+r.name, func(t *testing.T) {
++				h, ctx, _, loaded := newMCPTestHandler(t)
++				from := to.Add(-r.requested)
++				msg, err := json.Marshal(map[string]any{
++					"jsonrpc": "2.0", "id": 1, "method": "tools/call",
++					"params": map[string]any{"name": tool, "arguments": map[string]any{
++						"from": epochMs(from), "to": epochMs(to), "trace_id": "abc",
++					}},
++				})
++				require.NoError(t, err)
++				h.Server.HandleMessage(ctx, msg)
++				require.Equal(t, []mcpLoadedRange{{from: to.Add(-r.want), to: to}}, *loaded)
++			})
++		}
++	}
++}
++
++// The trace tools take the range to search from the loaded state, so it must still describe the
++// whole requested range, with the same step as before.
++func TestMCPLookupWorldDescribesTheWholeRange(t *testing.T) {
++	h, ctx, project, _ := newMCPTestHandler(t)
++	to := timeseries.Time(1_800_000_000)
++	for _, r := range []struct{ requested, step timeseries.Duration }{
++		{timeseries.Hour, 30 * timeseries.Second},
++		{timeseries.Day, 10 * timeseries.Minute},
++		{30 * timeseries.Day, timeseries.Hour},
++	} {
++		world, err := h.loadLookupWorld(ctx, project, to.Add(-r.requested), to)
++		require.NoError(t, err)
++		require.Equal(t, to.Add(-r.requested), world.Ctx.From)
++		require.Equal(t, to, world.Ctx.To)
++		require.Equal(t, r.step, world.Ctx.Step)
++	}
++}
 diff --git a/auditor/postgres.go b/auditor/postgres.go
 index 673a8e9..c85443f 100644
 --- a/auditor/postgres.go
