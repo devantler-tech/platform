@@ -73,6 +73,12 @@ spec:
   providerRef:
     name: alertmanager
   eventSeverity: error
+  # A health check that Flux itself interrupts, because a newer revision arrived
+  # or the controller restarted during a deploy, says nothing about the health of
+  # what it checked. The next check decides, and a real failure ends in a timeout
+  # or a failed status, which still alerts. Such an interruption opened #8472.
+  exclusionList:
+    - '^health check failed after [0-9a-zµ.]+: context canceled$'
   eventSources:
     - kind: Kustomization
       name: "*"
