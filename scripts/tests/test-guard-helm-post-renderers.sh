@@ -864,6 +864,50 @@ new_tree
 yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
 run_guard "$TREE"
 assert_rc 'revision-dependent charts cannot be proven by --is-upgrade revision one' 2
+# A chart that names the revision is accepted only as a reviewed archive whose reads stay unreached.
+reviewed_chart="$scratch/charts/revision-sensitive"
+rev="$reviewed_chart/templates/revision.yaml"
+rev_original="$(cat "$rev")"
+pack_chart() { # a new archive of the chart, which every pull then returns
+  rm -f "$scratch/packed/revision-sensitive-0.50.0.tgz"
+  "$HELM_SHIM_REAL" package "$reviewed_chart" --version 0.50.0 --destination "$scratch/packed" >/dev/null || exit 1
+}
+review_chart() {
+  pack_chart
+  FLUX_RENDER_REVIEWED_CHARTS="$(sha256sum <"$HELM_SHIM_ARCHIVE" | cut -d ' ' -f 1)  revision-sensitive-0.50.0"
+}
+refused_despite_review() { # <label>
+  run_guard "$TREE"
+  assert_rc "$1" 2
+  assert_contains "$1: says why" 'revision-dependent chart'
+}
+export HELM_SHIM_ARCHIVE="$scratch/packed/revision-sensitive-0.50.0.tgz" FLUX_RENDER_REVIEWED_CHARTS=''
+pr_3580 | release
+yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
+printf '%s\n' '{{ if .Values.revisionSensitive }}' "$rev_original" '{{ end }}' >"$rev"
+pack_chart
+refused_despite_review 'an unreached read in a chart nobody reviewed is refused'
+review_chart
+run_guard "$TREE"
+assert_rc 'an unreached read in a reviewed chart is accepted' 0
+yq -i '.spec.values.extra = "{{ .Release.Revision }}"' "$TREE/k8s/controllers/test/helm-release.yaml"
+refused_despite_review 'a read in the release values is refused'
+yq -i 'del(.spec.values.extra) | .spec.values.revisionSensitive = true' "$TREE/k8s/controllers/test/helm-release.yaml"
+refused_despite_review 'a reviewed read that the values reach is refused'
+yq -i 'del(.spec.values.revisionSensitive)' "$TREE/k8s/controllers/test/helm-release.yaml"
+printf '%s\n' '{{/* any other file */}}' >"$reviewed_chart/templates/_helper.tpl"
+pack_chart
+refused_despite_review 'a reviewed chart that changed anywhere is refused until it is read again'
+rm "$reviewed_chart/templates/_helper.tpl"
+# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
+for read in '{{ $x := .Release.Revision }}' '{{ if .Release.IsUpgrade }}{{ $x := .Release.Revision }}{{ end }}' \
+  '{{ if false }}{{ .Release.Revision }}{{ end }}{{ $r := .Release }}{{ if false }}{{ $r.Revision }}{{ end }}'; do
+  printf '%s\n' "$read" >"$rev"
+  review_chart
+  refused_despite_review "a reviewed chart is still refused with: $read"
+done
+unset HELM_SHIM_ARCHIVE FLUX_RENDER_REVIEWED_CHARTS
+printf '%s\n' "$rev_original" >"$rev"
 # shellcheck disable=SC2016 # Helm template variables, not shell expansions.
 printf '%s\n' '{{ $r := .Release }}{{ if eq $r.Revision 1 }}' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: revision-one' '{{ end }}' \
   >"$scratch/charts/revision-sensitive/templates/revision.yaml"
