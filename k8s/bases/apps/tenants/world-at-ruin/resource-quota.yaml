@@ -9,9 +9,10 @@ spec:
   hard:
     requests.cpu: "500m"
     requests.memory: "256Mi"
-    # Two servers run side by side while a new version starts.
+    # Two servers run side by side while a new version starts. The memory limit
+    # leaves room for the autoscaler to give each server more.
     limits.cpu: "2"
-    limits.memory: "512Mi"
+    limits.memory: "1Gi"
     pods: "2"
     persistentvolumeclaims: "0"
     services.loadbalancers: "0"
