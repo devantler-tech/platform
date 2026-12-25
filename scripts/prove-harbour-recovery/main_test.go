@@ -5,142 +5,252 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
+// Reading the cluster is slow and answering a visitor is fast, as in production.
+const (
+	readTime   = 700 * time.Millisecond
+	answerTime = 100 * time.Millisecond
+	image      = "khoist@sha256:a"
+)
+
+var monday = time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
+
 // cluster is a small Harbour: evicting a copy brings a new one after a delay.
 type cluster struct {
-	clock              time.Time
-	evictions          []string
-	evictedAt          time.Time
-	returnsAfter       time.Duration
-	failFor            int // requests that fail after the eviction
-	changedBody        bool
-	newImage           string
-	ready, allowed     int
-	sameNode           bool
-	releasing          bool
-	refuse             bool
-	host               string
-	requestsAfterEvict int
+	mu        sync.Mutex
+	start     time.Time
+	evictions []string
+	evictedAt time.Time
+	reads     map[string]int
+
+	returnsAfter time.Duration
+	ready        int
+	allowed      int
+	firstReady   string
+	secondImage  string
+	secondNode   string
+	newImage     string
+	newNode      string
+	secondUID    string // replaces the untouched copy's UID after the eviction
+	host         string
+	refuse       bool
+	staleFor     time.Duration // how long old readings stay after the eviction
+	podReadFails time.Duration // how long Pod reads fail after the eviction
+
+	staleDeployment, staleBudget, staleRelease bool
+	releaseReady, reconciling                  string
+	unsafeFromRead                             int // the budget refuses from this read on
+
+	answer func(sinceEviction time.Duration, evicted bool, path string) (int, string)
 }
 
 func fresh() *cluster {
 	return &cluster{
-		clock: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC), returnsAfter: 20 * time.Second,
-		newImage: "khoist@sha256:a", ready: 2, allowed: 1, host: "harbour-data.example.test",
+		start: monday, reads: map[string]int{}, returnsAfter: 20 * time.Second, ready: 2, allowed: 1, firstReady: "True",
+		secondImage: image, secondNode: "two", newImage: image, newNode: "one", secondUID: "uid-b",
+		host: "harbour-data.example.test", releaseReady: "True", reconciling: "False",
+		answer: func(time.Duration, bool, string) (int, string) { return 200, "same" },
 	}
 }
 
+func generation(stale bool) int {
+	if stale {
+		return 2
+	}
+	return 3
+}
+
 func (c *cluster) kubectl(_ context.Context, stdin string, args ...string) ([]byte, error) {
-	evicted := !c.evictedAt.IsZero()
-	back := evicted && c.clock.Sub(c.evictedAt) >= c.returnsAfter
-	ready := c.ready
-	if evicted && !back {
-		ready = 1
+	time.Sleep(readTime)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	kind := args[0] + " " + args[1]
+	c.reads[kind]++
+	evicted, since := !c.evictedAt.IsZero(), time.Since(c.evictedAt)
+	pod := func(id, uid, image, node, ready, deleted string) string {
+		return fmt.Sprintf(`{"metadata":{"name":"pod-%s","uid":%q%s},"spec":{"nodeName":%q,"containers":[{"image":%q}]},
+			"status":{"conditions":[{"type":"Ready","status":%q}]}}`, id, uid, deleted, node, image, ready)
 	}
-	pod := func(id, image, node string) string {
-		return fmt.Sprintf(`{"metadata":{"name":"pod-%s","uid":"uid-%s"},"spec":{"nodeName":%q,"containers":[{"image":%q}]},
-			"status":{"conditions":[{"type":"Ready","status":"True"}]}}`, id, id, node, image)
-	}
-	switch args[0] + " " + args[1] {
+	switch kind {
 	case "create --raw":
-		c.evictions = append(c.evictions, args[2]+" "+stdin)
+		c.evictions = append(c.evictions, strings.Join(args, " ")+"\n"+stdin)
 		if c.refuse {
 			return nil, errors.New("429 disruption budget")
 		}
-		c.evictedAt = c.clock
+		c.evictedAt = time.Now()
 		return nil, nil
 	case "get deployment":
-		return fmt.Appendf(nil, `{"metadata":{"generation":3},"spec":{"replicas":2},"status":{"observedGeneration":3,
-			"replicas":2,"updatedReplicas":2,"readyReplicas":%d,"availableReplicas":%d}}`, ready, ready), nil
+		ready := c.ready
+		if evicted && since >= c.staleFor && since < c.returnsAfter {
+			ready = 1
+		}
+		return fmt.Appendf(nil, `{"metadata":{"generation":3},"spec":{"replicas":2},"status":{"observedGeneration":%d,
+			"replicas":2,"updatedReplicas":2,"readyReplicas":%d,"availableReplicas":%d}}`, generation(c.staleDeployment), ready, ready), nil
 	case "get pods":
-		first, node := pod("a", "khoist@sha256:a", "one"), "two"
+		if !slices.Contains(args, "app.kubernetes.io/name=data-product-controller,"+
+			"app.kubernetes.io/instance=data-product-controller,app.kubernetes.io/component=harbour-product") {
+			return []byte(`{"items":[]}`), nil
+		}
+		if evicted && since < c.podReadFails {
+			return nil, errors.New("connection reset")
+		}
+		first := pod("a", "uid-a", image, "one", c.firstReady, "")
+		second := pod("b", "uid-b", c.secondImage, c.secondNode, "True", "")
 		if evicted {
-			first = pod("c", c.newImage, "one")
+			second = pod("b", c.secondUID, c.secondImage, c.secondNode, "True", "")
+			switch {
+			case since >= c.returnsAfter:
+				first = pod("c", "uid-c", c.newImage, c.newNode, "True", "")
+			case since >= c.staleFor:
+				first = pod("a", "uid-a", image, "one", "True", `,"deletionTimestamp":"2027-01-04T09:00:00Z"`)
+			}
 		}
-		if c.sameNode {
-			node = "one"
-		}
-		return fmt.Appendf(nil, `{"items":[%s,%s]}`, first, pod("b", "khoist@sha256:a", node)), nil
+		return fmt.Appendf(nil, `{"items":[%s,%s]}`, first, second), nil
 	case "get poddisruptionbudget":
-		return fmt.Appendf(nil, `{"metadata":{"generation":1},"status":{"observedGeneration":1,"disruptionsAllowed":%d}}`, c.allowed), nil
+		allowed := c.allowed
+		if c.unsafeFromRead > 0 && c.reads[kind] >= c.unsafeFromRead {
+			allowed = 0
+		}
+		return fmt.Appendf(nil, `{"metadata":{"generation":3},"status":{"observedGeneration":%d,"disruptionsAllowed":%d}}`,
+			generation(c.staleBudget), allowed), nil
 	case "get helmreleases.helm.toolkit.fluxcd.io":
-		return fmt.Appendf(nil, `{"metadata":{"generation":1},"status":{"observedGeneration":1,"conditions":[
-			{"type":"Ready","status":"True"},{"type":"Reconciling","status":%q}]}}`, map[bool]string{true: "True", false: "False"}[c.releasing]), nil
+		return fmt.Appendf(nil, `{"metadata":{"generation":3},"status":{"observedGeneration":%d,"conditions":[
+			{"type":"Ready","status":%q},{"type":"Reconciling","status":%q}]}}`,
+			generation(c.staleRelease), c.releaseReady, c.reconciling), nil
 	case "get httproutes.gateway.networking.k8s.io":
 		return fmt.Appendf(nil, `{"spec":{"hostnames":[%q]}}`, c.host), nil
 	}
 	return nil, fmt.Errorf("unexpected call %v", args)
 }
 
-func (c *cluster) fetch(context.Context, string) (int, []byte, error) {
-	if c.evictedAt.IsZero() {
-		return 200, []byte("same"), nil
+func (c *cluster) fetch(_ context.Context, url string) (int, []byte, error) {
+	c.mu.Lock()
+	evicted, since := !c.evictedAt.IsZero(), time.Since(c.evictedAt)
+	c.mu.Unlock()
+	path, query, _ := strings.Cut(strings.TrimPrefix(url, "https://"+c.host), "?")
+	status, body := c.answer(since, evicted, path)
+	time.Sleep(answerTime)
+	if query == "" {
+		return 0, nil, errors.New("a cache could answer this address")
 	}
-	c.requestsAfterEvict++
-	if c.requestsAfterEvict <= c.failFor {
-		return 503, nil, nil
-	}
-	if c.changedBody {
-		return 200, []byte("other"), nil
-	}
-	return 200, []byte("same"), nil
+	return status, []byte(body), nil
 }
 
-func (c *cluster) run(mode string) (string, error) {
+// run plays the test on a simulated clock that starts at c.start.
+func (c *cluster) run(t *testing.T, mode string, cancelAfter time.Duration) (string, error) {
+	t.Helper()
 	var out bytes.Buffer
-	err := run(context.Background(), &world{
-		kubectl: c.kubectl, fetch: c.fetch, out: &out,
-		now:   func() time.Time { return c.clock },
-		sleep: func(_ context.Context, d time.Duration) { c.clock = c.clock.Add(d) },
-	}, mode)
+	var err error
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(c.start))
+		ctx := t.Context()
+		if cancelAfter > 0 {
+			limited, cancel := context.WithTimeout(ctx, cancelAfter)
+			defer cancel()
+			ctx = limited
+		}
+		err = run(ctx, &world{kubectl: c.kubectl, fetch: c.fetch, out: &out}, mode)
+	})
 	return out.String(), err
+}
+
+func proved(out string, err error) bool {
+	return err == nil && strings.HasSuffix(out, "HARBOUR_RECOVERY=PROVED\n")
+}
+
+// during fails requests, or changes their answer, for a while after the eviction.
+func during(from, to time.Duration, status int, body string) func(time.Duration, bool, string) (int, string) {
+	return func(since time.Duration, evicted bool, _ string) (int, string) {
+		if evicted && since >= from && since < to {
+			return status, body
+		}
+		return 200, "same"
+	}
 }
 
 func TestProveRemovesExactlyOneNamedCopy(t *testing.T) {
 	c := fresh()
-	c.failFor = allowedFailures
-	out, err := c.run("prove")
-	if err != nil || !strings.Contains(out, "HARBOUR_RECOVERY=PROVED") {
+	out, err := c.run(t, "prove", 0)
+	if !proved(out, err) {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
-	if len(c.evictions) != 1 || !strings.Contains(c.evictions[0], "/pods/pod-a/eviction") ||
-		!strings.Contains(c.evictions[0], `"uid":"uid-a"`) {
+	want := "create --raw /api/v1/namespaces/data-product-controller/pods/pod-a/eviction -f -\n" +
+		`{"apiVersion":"policy/v1","deleteOptions":{"preconditions":{"uid":"uid-a"}},"kind":"Eviction",` +
+		`"metadata":{"name":"pod-a","namespace":"data-product-controller"}}`
+	if len(c.evictions) != 1 || c.evictions[0] != want {
 		t.Fatalf("evictions: %v", c.evictions)
 	}
-	if elapsed := c.clock.Sub(c.evictedAt); elapsed < c.returnsAfter+calmPeriod {
-		t.Fatalf("requests stopped after %s", elapsed)
+	// Four requests a second through the recovery and the calm period.
+	var sent int
+	if _, err := fmt.Sscanf(out[strings.Index(out, "removed the copy"):], "removed the copy pod-a\n"); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if _, err := fmt.Sscanf(lines[len(lines)-2], "%d requests:", &sent); err != nil || sent < int((c.returnsAfter+calmPeriod)/pace) {
+		t.Fatalf("sent %d, err=%v, out=%s", sent, err, out)
 	}
 }
 
-func TestObserveChangesNothing(t *testing.T) {
+func TestObserveChangesNothingAtAnyTime(t *testing.T) {
 	c := fresh()
-	c.clock = time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC)
-	out, err := c.run("observe")
-	if err != nil || !strings.Contains(out, "HARBOUR_RECOVERY=OBSERVED") || len(c.evictions) != 0 {
+	c.start = time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC)
+	out, err := c.run(t, "observe", 0)
+	if err != nil || !strings.HasSuffix(out, "HARBOUR_RECOVERY=OBSERVED\n") || len(c.evictions) != 0 {
 		t.Fatalf("err=%v out=%s evictions=%v", err, out, c.evictions)
 	}
 }
 
 func TestProveRefusesBeforeRemovingAnything(t *testing.T) {
+	at := func(year int, month time.Month, day, hour, minute int) func(*cluster) {
+		return func(c *cluster) { c.start = time.Date(year, month, day, hour, minute, 0, 0, time.UTC) }
+	}
+	calls := 0
 	for name, change := range map[string]func(*cluster){
-		"before the launch":    func(c *cluster) { c.clock = time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC) },
-		"weekend":              func(c *cluster) { c.clock = time.Date(2027, 1, 9, 9, 0, 0, 0, time.UTC) },
-		"night":                func(c *cluster) { c.clock = time.Date(2027, 1, 5, 2, 0, 0, 0, time.UTC) },
-		"one copy ready":       func(c *cluster) { c.ready = 1 },
-		"same server":          func(c *cluster) { c.sameNode = true },
-		"budget refuses":       func(c *cluster) { c.allowed = 0 },
-		"release in progress":  func(c *cluster) { c.releasing = true },
-		"unexpected hostname":  func(c *cluster) { c.host = "example.test" },
-		"hostname with a path": func(c *cluster) { c.host = "harbour-data.example.test/x" },
+		"before the launch":         at(2026, 12, 29, 9, 0),
+		"first of January":          at(2027, 1, 1, 9, 0),
+		"weekend":                   at(2027, 1, 9, 9, 0),
+		"just before eight":         at(2027, 1, 5, 7, 59),
+		"two in the afternoon":      at(2027, 1, 5, 14, 0),
+		"two passes while it looks": func(c *cluster) { c.start = time.Date(2027, 1, 5, 13, 59, 40, 0, time.UTC) },
+		"one copy ready":            func(c *cluster) { c.ready = 1 },
+		"a Pod is not ready":        func(c *cluster) { c.firstReady = "False" },
+		"old Deployment status":     func(c *cluster) { c.staleDeployment = true },
+		"same server":               func(c *cluster) { c.secondNode = "one" },
+		"different images":          func(c *cluster) { c.secondImage = "khoist@sha256:b" },
+		"budget refuses":            func(c *cluster) { c.allowed = 0 },
+		"budget refuses later":      func(c *cluster) { c.unsafeFromRead = 2 },
+		"old budget status":         func(c *cluster) { c.staleBudget = true },
+		"release not ready":         func(c *cluster) { c.releaseReady = "False" },
+		"release in progress":       func(c *cluster) { c.reconciling = "True" },
+		"old release status":        func(c *cluster) { c.staleRelease = true },
+		"unexpected hostname":       func(c *cluster) { c.host = "example.test" },
+		"hostname with a path":      func(c *cluster) { c.host = "harbour-data.example.test/x" },
+		"it does not answer": func(c *cluster) {
+			c.answer = func(time.Duration, bool, string) (int, string) { return 503, "" }
+		},
+		"changing answers": func(c *cluster) {
+			c.answer = func(time.Duration, bool, string) (int, string) { calls++; return 200, fmt.Sprint(calls) }
+		},
+		"it fails at the pace of the test": func(c *cluster) {
+			c.answer = func(time.Duration, bool, string) (int, string) {
+				if time.Since(c.start) > 15*time.Second {
+					return 429, ""
+				}
+				return 200, "same"
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := fresh()
 			change(c)
-			if out, err := c.run("prove"); err == nil || len(c.evictions) != 0 {
+			if out, err := c.run(t, "prove", 0); err == nil || len(c.evictions) != 0 {
 				t.Fatalf("err=%v evictions=%v out=%s", err, c.evictions, out)
 			}
 		})
@@ -152,23 +262,129 @@ func TestProveReportsWhatWentWrong(t *testing.T) {
 		change func(*cluster)
 		want   string
 	}{
-		"refused eviction":  {func(c *cluster) { c.refuse = true }, "run observe before"},
-		"visitors noticed":  {func(c *cluster) { c.failFor = allowedFailures + 1 }, "visitors noticed"},
-		"different answers": {func(c *cluster) { c.changedBody = true }, "visitors noticed"},
-		"slow recovery":     {func(c *cluster) { c.returnsAfter = expectedRecovery + 10*time.Second }, "longer than"},
-		"no recovery":       {func(c *cluster) { c.returnsAfter = time.Hour }, "do not remove the other one"},
-		"release ran":       {func(c *cluster) { c.newImage = "khoist@sha256:b" }, "another image"},
+		"refused eviction": {func(c *cluster) { c.refuse = true }, "run observe before"},
+		// This outage falls between two readings of the cluster.
+		"short outage": {func(c *cluster) {
+			c.answer = during(900*time.Millisecond, 2500*time.Millisecond, 503, "")
+		}, "visitors noticed"},
+		"outage in the calm period": {func(c *cluster) {
+			c.answer = during(time.Minute, 62*time.Second, 503, "")
+		}, "visitors noticed"},
+		"one different answer": {func(c *cluster) {
+			c.answer = during(time.Second, time.Second+pace, 200, "other")
+		}, "different answers"},
+		"slow recovery":           {func(c *cluster) { c.returnsAfter = expectedRecovery + 10*time.Second }, "longer than"},
+		"no recovery":             {func(c *cluster) { c.returnsAfter = time.Hour }, "do not remove the other one"},
+		"release ran":             {func(c *cluster) { c.newImage = "khoist@sha256:b" }, "another image"},
+		"the other copy went too": {func(c *cluster) { c.secondUID = "uid-d" }, "other copy was replaced"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := fresh()
 			test.change(c)
-			out, err := c.run("prove")
+			out, err := c.run(t, "prove", 0)
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(out, "PROVED") {
 				t.Fatalf("err=%v out=%s", err, out)
 			}
-			if len(c.evictions) != 1 {
-				t.Fatalf("evictions: %v", c.evictions)
+			if len(c.evictions) != 1 || !strings.Contains(out, " requests: ") {
+				t.Fatalf("evictions=%v out=%s", c.evictions, out)
 			}
 		})
+	}
+}
+
+func TestProveAcceptsWhatVisitorsWouldNotNotice(t *testing.T) {
+	for name, change := range map[string]func(*cluster){
+		"a blip under a second":   func(c *cluster) { c.answer = during(time.Second, 1600*time.Millisecond, 503, "") },
+		"failed cluster readings": func(c *cluster) { c.podReadFails = 10 * time.Second },
+		"both on one server":      func(c *cluster) { c.newNode = "two" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fresh()
+			change(c)
+			if out, err := c.run(t, "prove", 0); !proved(out, err) {
+				t.Fatalf("err=%v out=%s", err, out)
+			}
+		})
+	}
+}
+
+// Right after the eviction the cluster can still show the old, healthy picture,
+// and then the removed copy while it shuts down.
+func TestProveWaitsForTheNewCopy(t *testing.T) {
+	for name, stale := range map[string]time.Duration{"old picture": 10 * time.Second, "shutting down": 0} {
+		t.Run(name, func(t *testing.T) {
+			c := fresh()
+			c.staleFor = stale
+			if stale == 0 {
+				c.ready = 2
+			}
+			out, err := c.run(t, "prove", 0)
+			if !proved(out, err) || !strings.Contains(out, "ready again after 22s") && !strings.Contains(out, "ready again after 23s") {
+				t.Fatalf("err=%v out=%s", err, out)
+			}
+		})
+	}
+}
+
+func TestTerminatingCopyDoesNotCount(t *testing.T) {
+	c := fresh()
+	c.evictedAt = time.Now()
+	c.staleFor, c.returnsAfter, c.ready = 0, time.Hour, 2
+	w := &world{out: &bytes.Buffer{}, kubectl: func(ctx context.Context, in string, args ...string) ([]byte, error) {
+		if args[1] == "deployment" { // an old status that still says two of two
+			return fresh().kubectl(ctx, in, args...)
+		}
+		return c.kubectl(ctx, in, args...)
+	}}
+	if pods, err := w.healthy(t.Context()); err == nil {
+		t.Fatalf("a copy that shuts down was counted: %v", pods)
+	}
+}
+
+func TestCancellationNeverProves(t *testing.T) {
+	for name, test := range map[string]struct {
+		after     time.Duration
+		evictions int
+	}{
+		"while learning":      {4 * time.Second, 0},
+		"while warming up":    {20 * time.Second, 0},
+		"before the eviction": {31 * time.Second, 0},
+		"while waiting":       {45 * time.Second, 1},
+		"in the calm period":  {2 * time.Minute, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fresh()
+			out, err := c.run(t, "prove", test.after)
+			if !errors.Is(err, context.DeadlineExceeded) || len(c.evictions) != test.evictions || strings.Contains(out, "PROVED") {
+				t.Fatalf("err=%v evictions=%v out=%s", err, c.evictions, out)
+			}
+		})
+	}
+}
+
+func TestLearnRefusesChangingAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		v := &visitor{w: &world{fetch: func(context.Context, string) (int, []byte, error) {
+			calls++
+			return 200, fmt.Append(nil, calls), nil
+		}}}
+		if err := v.learn(t.Context()); err == nil || !strings.Contains(err.Error(), "changing answers") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+}
+
+func TestVerdictNeedsSteadyRequests(t *testing.T) {
+	for name, v := range map[string]*visitor{
+		"no requests":  {},
+		"a long pause": {sent: 100, longestPause: longestPause + time.Millisecond},
+	} {
+		if err := v.verdict(allowedOutage); err == nil || !strings.Contains(err.Error(), "not measured") {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+	if err := (&visitor{sent: 100, longestPause: longestPause}).verdict(0); err != nil {
+		t.Error(err)
 	}
 }

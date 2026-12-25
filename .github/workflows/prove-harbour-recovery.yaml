@@ -3,7 +3,7 @@ name: Prove Harbour Recovery
 
 # One controlled failure of the public Harbour sample (platform#4890). observe
 # reads only. prove removes one of its two copies, and refuses before
-# 2 January 2027, outside Monday to Friday 08:00-14:00 UTC, and whenever losing
+# 4 January 2027, outside Monday to Friday 08:00-14:00 UTC, and whenever losing
 # one copy is not safe. Remove this workflow and its program once it has passed.
 "on":
   # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.

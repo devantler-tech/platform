@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -43,13 +44,24 @@ const (
 	expectedRecovery = 2 * time.Minute
 	// calmPeriod is how long requests go on after both copies are ready.
 	calmPeriod = 2 * time.Minute
-	// allowedFailures is how many requests may fail while the copy shuts down.
-	allowedFailures = 1
-	maxBody         = 1 << 20
+	// finalLimit is how long the last look may wait for one clean reading.
+	finalLimit = time.Minute
+	// pace is the time between two requests; longestPause is the largest gap that
+	// still counts as measured.
+	pace         = 250 * time.Millisecond
+	longestPause = time.Second
+	// warmUp is how long the requests run before anything is removed.
+	warmUp       = 20 * time.Second
+	requestLimit = 5 * time.Second
+	// allowedOutage is how long requests may fail while the copy shuts down.
+	allowedOutage = time.Second
+
+	maxBody = 1 << 20
+	clock   = "15:04:05.000"
 )
 
-// notBefore keeps the test out of the launch days.
-var notBefore = time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+// notBefore keeps the test out of the launch days. It is a Monday.
+var notBefore = time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC)
 
 var paths = []string{"/healthz", "/api/observations"}
 
@@ -59,12 +71,13 @@ var hostname = regexp.MustCompile(`^harbour-data(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?
 type world struct {
 	kubectl func(ctx context.Context, stdin string, args ...string) ([]byte, error)
 	fetch   func(ctx context.Context, url string) (int, []byte, error)
-	now     func() time.Time
-	sleep   func(context.Context, time.Duration)
 	out     io.Writer
+	mu      sync.Mutex
 }
 
 func (w *world) printf(format string, a ...any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	_, _ = fmt.Fprintf(w.out, format+"\n", a...)
 }
 
@@ -183,16 +196,30 @@ func (w *world) precheck(ctx context.Context) ([]pod, error) {
 	return pods, nil
 }
 
-// visitor sends the requests a visitor would and keeps the score.
+// visitor asks the public addresses at a steady pace, apart from the reads of
+// the cluster, so a short outage cannot fall between two requests.
 type visitor struct {
-	w          *world
-	base       string
-	want       map[string][32]byte
-	sent, lost int
+	w    *world
+	base string
+	want map[string][32]byte
+
+	stopped, done chan struct{}
+	requests      sync.WaitGroup
+
+	mu           sync.Mutex
+	sent         int
+	lost         int
+	wrong        int
+	lastSent     time.Time
+	longestPause time.Duration
+	failedFrom   time.Time
+	failedUntil  time.Time
 }
 
-func (v *visitor) request(ctx context.Context, path string) ([32]byte, error) {
-	status, body, err := v.w.fetch(ctx, v.base+path)
+// request asks for one path. The number makes each address unique, so no cache
+// can answer for Harbour; Harbour ignores it.
+func (v *visitor) request(ctx context.Context, path string, number int) ([32]byte, error) {
+	status, body, err := v.w.fetch(ctx, fmt.Sprintf("%s%s?check=%d-%d", v.base, path, time.Now().UnixNano(), number))
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -205,9 +232,9 @@ func (v *visitor) request(ctx context.Context, path string) ([32]byte, error) {
 // learn records the answers from before the test. They must already be stable.
 func (v *visitor) learn(ctx context.Context) error {
 	v.want = map[string][32]byte{}
-	for range 5 {
+	for number := range 5 {
 		for _, path := range paths {
-			got, err := v.request(ctx, path)
+			got, err := v.request(ctx, path, number)
 			if err != nil {
 				return fmt.Errorf("%s does not answer: %w", path, err)
 			}
@@ -216,30 +243,94 @@ func (v *visitor) learn(ctx context.Context) error {
 			}
 			v.want[path] = got
 		}
-		v.w.sleep(ctx, time.Second)
+		pause(ctx, time.Second)
 	}
-	return nil
+	return ctx.Err()
 }
 
-func (v *visitor) visit(ctx context.Context) {
-	for _, path := range paths {
-		v.sent++
-		got, err := v.request(ctx, path)
-		if err == nil && got != v.want[path] {
-			err = errors.New("a different answer than before")
+// start sends one request every pace, without waiting for earlier answers.
+func (v *visitor) start(ctx context.Context) {
+	v.stopped, v.done = make(chan struct{}), make(chan struct{})
+	v.lastSent = time.Now()
+	go func() {
+		defer close(v.done)
+		ticker := time.NewTicker(pace)
+		defer ticker.Stop()
+		for number := 0; ; number++ {
+			select {
+			case <-v.stopped:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			path, sent := paths[number%len(paths)], time.Now()
+			v.mu.Lock()
+			v.sent++
+			v.longestPause = max(v.longestPause, sent.Sub(v.lastSent))
+			v.lastSent = sent
+			v.mu.Unlock()
+			v.requests.Go(func() {
+				got, err := v.request(ctx, path, number)
+				v.record(path, sent, got == v.want[path], err)
+			})
 		}
-		if err != nil {
-			v.lost++
-			v.w.printf("%s FAILED %s: %v", v.w.now().UTC().Format(time.TimeOnly), path, err)
-		}
+	}()
+}
+
+func (v *visitor) record(path string, sent time.Time, same bool, err error) {
+	if err == nil && same {
+		return
 	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err == nil {
+		v.wrong++
+		v.w.printf("%s WRONG %s: a different answer than before", sent.UTC().Format(clock), path)
+		return
+	}
+	v.lost++
+	if v.failedFrom.IsZero() || sent.Before(v.failedFrom) {
+		v.failedFrom = sent
+	}
+	if now := time.Now(); now.After(v.failedUntil) {
+		v.failedUntil = now
+	}
+	v.w.printf("%s FAILED %s: %v", sent.UTC().Format(clock), path, err)
+}
+
+// stop ends the requests, waits for the last answers and prints the score.
+func (v *visitor) stop() {
+	close(v.stopped)
+	<-v.done
+	pause := time.Since(v.lastSent)
+	v.requests.Wait()
+	v.longestPause = max(v.longestPause, pause)
+	v.w.printf("%d requests: %d failed over %s, %d wrong; longest pause between requests %s",
+		v.sent, v.lost, v.outage().Round(time.Millisecond), v.wrong, v.longestPause.Round(time.Millisecond))
+}
+
+// outage is the time from the first failed request to the last failed answer.
+func (v *visitor) outage() time.Duration { return v.failedUntil.Sub(v.failedFrom) }
+
+// verdict judges a stopped visitor's score.
+func (v *visitor) verdict(allowed time.Duration) error {
+	switch {
+	case v.wrong > 0:
+		return fmt.Errorf("visitors got %d different answers", v.wrong)
+	case v.lost > 0 && v.outage() > allowed:
+		return fmt.Errorf("visitors noticed: requests failed over %s, longer than %s", v.outage().Round(time.Millisecond), allowed)
+	case v.sent == 0 || v.longestPause > longestPause:
+		return fmt.Errorf("not measured: up to %s passed without a request", v.longestPause.Round(time.Millisecond))
+	}
+	return nil
 }
 
 // allowedNow keeps the test to working hours after the launch.
 func allowedNow(t time.Time) error {
 	t = t.UTC()
 	if t.Before(notBefore) {
-		return errors.New("the test waits until 2 January 2027, after the launch")
+		return errors.New("the test waits until Monday 4 January 2027, after the launch")
 	}
 	if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday || t.Hour() < 8 || t.Hour() >= 14 {
 		return errors.New("the test runs only Monday to Friday, 08:00-14:00 UTC")
@@ -247,12 +338,54 @@ func allowedNow(t time.Time) error {
 	return nil
 }
 
+// errSecondCopy ends the test: something else replaced the copy it left alone.
+var errSecondCopy = errors.New("not proved: the other copy was replaced too, by something else than this test")
+
+// replaced reports whether a new copy stands beside the untouched one.
+func (w *world) replaced(ctx context.Context, gone, kept pod) ([]pod, error) {
+	pods, err := w.healthy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	has := func(uid string) bool {
+		return slices.ContainsFunc(pods, func(p pod) bool { return p.Metadata.UID == uid })
+	}
+	switch {
+	case !has(kept.Metadata.UID):
+		return nil, errSecondCopy
+	case has(gone.Metadata.UID):
+		return nil, errors.New("the removed copy is still listed")
+	case pods[0].image() != gone.image() || pods[1].image() != gone.image():
+		return nil, errNewImage
+	}
+	return pods, nil
+}
+
+var errNewImage = errors.New("not proved: the new copy runs another image, so a release ran during the test")
+
+// await repeats replaced until it succeeds, the limit passes or the test is void.
+func (w *world) await(ctx context.Context, gone, kept pod, limit time.Duration) ([]pod, error) {
+	for deadline := time.Now().Add(limit); ; {
+		pods, err := w.replaced(ctx, gone, kept)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("interrupted; Kubernetes still replaces the copy: %w", ctx.Err())
+		}
+		if err == nil || errors.Is(err, errSecondCopy) || errors.Is(err, errNewImage) {
+			return pods, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("no healthy second copy within %s: %w; read its events and do not remove the other one", limit, err)
+		}
+		pause(ctx, time.Second)
+	}
+}
+
 func run(ctx context.Context, w *world, mode string) error {
 	if mode != "observe" && mode != "prove" {
 		return errors.New("expected observe or prove")
 	}
 	if mode == "prove" {
-		if err := allowedNow(w.now()); err != nil {
+		if err := allowedNow(time.Now()); err != nil {
 			return err
 		}
 	}
@@ -270,81 +403,77 @@ func run(ctx context.Context, w *world, mode string) error {
 	if err := v.learn(ctx); err != nil {
 		return fmt.Errorf("not safe to test: %w", err)
 	}
+
+	// The same pace as the real test, so a limit on requests shows up here.
+	v.start(ctx)
+	pause(ctx, warmUp)
+	v.stop()
+	if err := errors.Join(ctx.Err(), v.verdict(0)); err != nil {
+		return fmt.Errorf("not safe to test: %w", err)
+	}
 	w.printf("OK two ready copies on two servers, one may go, and the answers are stable")
 	if mode == "observe" {
 		w.printf("HARBOUR_RECOVERY=OBSERVED")
 		return nil
 	}
+	return w.prove(ctx, &visitor{w: w, base: v.base, want: v.want})
+}
 
-	// Learning took a few seconds, so look again right before the change.
-	pods, err := w.precheck(ctx)
-	if err != nil {
-		return fmt.Errorf("not safe to test: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	gone := pods[0]
-	eviction, err := json.Marshal(map[string]any{
-		"apiVersion": "policy/v1", "kind": "Eviction",
-		"metadata":      map[string]string{"name": gone.Metadata.Name, "namespace": namespace},
-		"deleteOptions": map[string]any{"preconditions": map[string]string{"uid": gone.Metadata.UID}},
-	})
+// prove removes one copy, once, while v keeps asking.
+func (w *world) prove(ctx context.Context, v *visitor) error {
+	v.start(ctx)
+	recovered, err := w.replaceOne(ctx)
+	v.stop()
 	if err != nil {
 		return err
 	}
-	started := w.now()
-	if _, err := w.kubectl(ctx, string(eviction), "create", "--raw",
-		"/api/v1/namespaces/"+namespace+"/pods/"+gone.Metadata.Name+"/eviction", "-f", "-"); err != nil {
-		return fmt.Errorf("the eviction failed or its answer was lost; run observe before anything else: %w", err)
-	}
-	w.printf("%s removed the copy %s", started.UTC().Format(time.TimeOnly), gone.Metadata.Name)
-
-	recovered, last := time.Duration(0), error(nil)
-	for recovered == 0 {
-		v.visit(ctx)
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("interrupted; Kubernetes still replaces the copy: %w", err)
-		}
-		now, err := w.healthy(ctx)
-		switch {
-		case err != nil:
-			last = err
-		case slices.ContainsFunc(now, func(p pod) bool { return p.Metadata.UID == gone.Metadata.UID }):
-			last = errors.New("the removed copy is still listed")
-		case slices.ContainsFunc(now, func(p pod) bool { return p.image() != gone.image() }):
-			return errors.New("the new copy runs another image; a release ran during the test")
-		default:
-			recovered = max(w.now().Sub(started), 1)
-			continue
-		}
-		if w.now().Sub(started) > settleLimit {
-			return fmt.Errorf("no second copy after %s (%w); %d of %d requests failed; read the new copy's events and do not remove the other one",
-				settleLimit, last, v.lost, v.sent)
-		}
-		w.sleep(ctx, time.Second)
-	}
-	w.printf("%s two copies ready again after %s", w.now().UTC().Format(time.TimeOnly), recovered.Round(time.Second))
-
-	for calm := w.now(); w.now().Sub(calm) < calmPeriod; {
-		v.visit(ctx)
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("interrupted after the recovery: %w", err)
-		}
-		w.sleep(ctx, time.Second)
-	}
-	if _, err := w.precheck(ctx); err != nil {
-		return fmt.Errorf("not healthy at the end: %w", err)
-	}
-	w.printf("%d requests, %d failed", v.sent, v.lost)
-	if v.lost > allowedFailures {
-		return fmt.Errorf("visitors noticed: %d requests failed, at most %d may", v.lost, allowedFailures)
+	if err := v.verdict(allowedOutage); err != nil {
+		return err
 	}
 	if recovered > expectedRecovery {
 		return fmt.Errorf("the new copy took %s, longer than %s", recovered.Round(time.Second), expectedRecovery)
 	}
 	w.printf("HARBOUR_RECOVERY=PROVED")
 	return nil
+}
+
+func (w *world) replaceOne(ctx context.Context) (time.Duration, error) {
+	// The preparation took a while, so look again right before the change.
+	pods, err := w.precheck(ctx)
+	if err := errors.Join(err, allowedNow(time.Now()), ctx.Err()); err != nil {
+		return 0, fmt.Errorf("not safe to test: %w", err)
+	}
+	gone, kept := pods[0], pods[1]
+	eviction, err := json.Marshal(map[string]any{
+		"apiVersion": "policy/v1", "kind": "Eviction",
+		"metadata":      map[string]string{"name": gone.Metadata.Name, "namespace": namespace},
+		"deleteOptions": map[string]any{"preconditions": map[string]string{"uid": gone.Metadata.UID}},
+	})
+	if err != nil {
+		return 0, err
+	}
+	started := time.Now()
+	if _, err := w.kubectl(ctx, string(eviction), "create", "--raw",
+		"/api/v1/namespaces/"+namespace+"/pods/"+gone.Metadata.Name+"/eviction", "-f", "-"); err != nil {
+		return 0, fmt.Errorf("the eviction failed or its answer was lost; run observe before anything else: %w", err)
+	}
+	w.printf("%s removed the copy %s", started.UTC().Format(clock), gone.Metadata.Name)
+
+	if _, err := w.await(ctx, gone, kept, settleLimit); err != nil {
+		return 0, err
+	}
+	recovered := time.Since(started)
+	w.printf("%s two copies ready again after %s", time.Now().UTC().Format(clock), recovered.Round(time.Second))
+
+	pause(ctx, calmPeriod)
+	pods, err = w.await(ctx, gone, kept, finalLimit)
+	if err != nil {
+		return 0, fmt.Errorf("after the recovery: %w", err)
+	}
+	if pods[0].Spec.NodeName == pods[1].Spec.NodeName {
+		w.printf("NOTE both copies now run on one server; Harbour prefers two servers but does not require it")
+	}
+	return recovered, nil
 }
 
 func native(ctx context.Context, stdin string, args ...string) ([]byte, error) {
@@ -361,7 +490,7 @@ func native(ctx context.Context, stdin string, args ...string) ([]byte, error) {
 
 // client opens a new connection for each request, as separate visitors do.
 var client = &http.Client{
-	Timeout:       5 * time.Second,
+	Timeout:       requestLimit,
 	Transport:     &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyFromEnvironment},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
@@ -394,9 +523,9 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 14*time.Minute)
 	defer cancel()
-	w := &world{kubectl: native, fetch: fetch, now: time.Now, sleep: pause, out: os.Stdout}
+	w := &world{kubectl: native, fetch: fetch, out: os.Stdout}
 	if err := run(ctx, w, os.Args[1]); err != nil {
 		w.printf("HARBOUR_RECOVERY=UNVERIFIED")
 		_, _ = fmt.Fprintln(os.Stderr, err)
