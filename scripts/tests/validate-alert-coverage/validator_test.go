@@ -23,13 +23,15 @@ var layers = []string{
 	"k8s/providers/hetzner/bootstrap",
 	"k8s/providers/hetzner/infrastructure/controllers",
 	"k8s/providers/hetzner/infrastructure",
+	"k8s/providers/hetzner/infrastructure/services",
+	"k8s/providers/hetzner/infrastructure/operations",
 	"k8s/providers/hetzner/infrastructure/tenants",
 	"k8s/providers/hetzner/infrastructure/stalwart", "k8s/providers/hetzner/infrastructure/khoist",
 	"k8s/providers/hetzner/apps",
 }
 
-// healthPath is the Flux Kustomization that lists every health-checked resource.
-const healthPath = "k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml"
+// healthPath is the last document of a rendered layer, so a test can append to its list.
+const healthPath = "k8s/clusters/prod/resources.yaml"
 
 type validatorFixture struct {
 	workspace string
@@ -276,18 +278,33 @@ func TestNoRenderedProviderOrDatabaseFailsClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read fixture layer: %v", err)
 			}
-			writeFile(t, path, strings.ReplaceAll(string(contents), "apiVersion: "+group+"/v1", "apiVersion: example.com/v1"), 0o600)
+			writeFile(t, path, strings.ReplaceAll(string(contents), "\napiVersion: "+group+"/v1", "\napiVersion: example.com/v1"), 0o600)
 			fixture.requireFailure(t, "Rendered no "+group)
 		})
 	}
 }
 
-func TestMissingHealthCheckListFailsClosed(t *testing.T) {
-	fixture := newValidatorFixture(t)
-	if err := os.Remove(filepath.Join(fixture.workspace, healthPath)); err != nil {
-		t.Fatalf("remove health check list: %v", err)
+// Only the one list Flux acts on counts, and only entries of the right kind.
+func TestOtherHealthChecksDoNotCount(t *testing.T) {
+	for _, change := range []struct{ name, old, new, missing string }{
+		{"list under another name", "  name: infrastructure-operations\n", "  name: another\n", "- Provider -/provider-0\n"},
+		{"provider listed as another kind", "      kind: Provider\n", "      kind: Function\n", "- Provider -/provider-0\n"},
+		{"database listed in another API group", "    - apiVersion: postgresql.cnpg.io/v1\n", "    - apiVersion: example.com/v1\n", "- Cluster flux-system/db-0\n"},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			path := filepath.Join(fixture.workspace, healthPath)
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read fixture list: %v", err)
+			}
+			if strings.Count(string(contents), change.old) != 1 {
+				t.Fatalf("fixture does not contain %q exactly once", change.old)
+			}
+			writeFile(t, path, strings.Replace(string(contents), change.old, change.new, 1), 0o600)
+			fixture.requireFailure(t, change.missing)
+		})
 	}
-	fixture.requireFailure(t, "the health check list cannot be read")
 }
 
 // Only Flux's source API counts: another group's OCIRepository is not a Flux
@@ -388,13 +405,11 @@ metadata:
   name: db-0
   namespace: flux-system
 `)
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(workspace, healthPath)), 0o700); err != nil {
-		t.Fatalf("create fixture cluster directory: %v", err)
-	}
-	writeFile(t, filepath.Join(workspace, healthPath), `apiVersion: kustomize.toolkit.fluxcd.io/v1
+	appendFixture(t, filepath.Join(workspace, healthPath), `---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: operations
+  name: infrastructure-operations
   namespace: flux-system
 spec:
   healthChecks:
@@ -405,7 +420,7 @@ spec:
       kind: Cluster
       name: db-0
       namespace: flux-system
-`, 0o600)
+`)
 	fixture.writeAlert(t, true)
 	return fixture
 }

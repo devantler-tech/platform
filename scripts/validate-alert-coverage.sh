@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fail if a Flux HelmRelease, Kustomization or OCIRepository lives in a namespace the
-# reconciliation Alert does not watch.
+# reconciliation Alert does not watch, or if a Crossplane Provider or CloudNativePG
+# database is missing from Flux's list of health checks.
 #
 # notification-controller has NO namespace wildcard: it defaults an omitted
 # eventSources[].namespace to the Alert's own namespace and then matches on strict
@@ -36,6 +37,8 @@ readonly LAYERS=(
   "k8s/providers/hetzner/bootstrap"
   "k8s/providers/hetzner/infrastructure/controllers"
   "k8s/providers/hetzner/infrastructure"
+  "k8s/providers/hetzner/infrastructure/services"
+  "k8s/providers/hetzner/infrastructure/operations"
   "k8s/providers/hetzner/infrastructure/tenants"
   "k8s/providers/hetzner/infrastructure/stalwart" "k8s/providers/hetzner/infrastructure/khoist"
   "k8s/providers/hetzner/apps"
@@ -195,11 +198,9 @@ done
 # a fixed list of names (#6269), so a new one is watched only once it is listed.
 # A database that a tenant defines in its own repository is not rendered here and
 # has to be added to the list by hand.
-readonly HEALTH_FILE="k8s/clusters/prod/flux-kustomization-infrastructure-operations.yaml"
-[[ -f "${HEALTH_FILE}" ]] || {
-  echo "::error::${HEALTH_FILE} not found, so the health check list cannot be read."
-  exit 64
-}
+# The list is read from the rendered cluster overlay, so patches count.
+readonly HEALTH_KUSTOMIZATION="infrastructure-operations"
+readonly HEALTH_FILE="k8s/clusters/prod/flux-kustomization-${HEALTH_KUSTOMIZATION}.yaml"
 for kind in Provider Cluster; do
   declared="${work_dir}/health-declared-${kind}.txt"
   listed="${work_dir}/health-listed-${kind}.txt"
@@ -218,10 +219,12 @@ for kind in Provider Cluster; do
     | ((.metadata.namespace // \"-\") + \"/\" + .metadata.name)
   " "${rendered}" >"${declared}.raw"
   yq e -r "
-    .spec.healthChecks[]
+    select(.kind == \"Kustomization\" and (.apiVersion | test(\"^kustomize.toolkit.fluxcd.io/\")))
+    | select(.metadata.name == \"${HEALTH_KUSTOMIZATION}\" and .metadata.namespace == \"flux-system\")
+    | .spec.healthChecks[]
     | select(.kind == \"${kind}\" and (.apiVersion | test(\"^${group}/\")))
     | ((.namespace // \"-\") + \"/\" + .name)
-  " "${HEALTH_FILE}" >"${listed}.raw"
+  " "${rendered}" >"${listed}.raw"
   awk 'NF && $0 != "---"' "${declared}.raw" | LC_ALL=C sort -u >"${declared}"
   awk 'NF && $0 != "---"' "${listed}.raw" | LC_ALL=C sort -u >"${listed}"
 
