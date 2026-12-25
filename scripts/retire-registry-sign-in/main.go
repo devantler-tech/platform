@@ -1,10 +1,11 @@
 // Command retire-registry-sign-in finds a retired registry sign-in in the Talos
-// configuration of the servers and removes it from one worker. KSail carries it
-// over from the running configuration on every update, so no deploy removes it.
+// configuration of the servers, removes it from one worker and restarts that
+// worker. KSail carries it over from the running configuration on every update, so
+// no deploy removes it.
 //
-// It changes the worker only when Talos accepts the change without a restart. The
-// worker keeps presenting the sign-in until it is restarted, which this program
-// does not do. It never prints a value, a length or a library's error text,
+// A removal changes the worker only when Talos accepts the change without a restart. The
+// worker keeps presenting the sign-in until it is restarted, which is an operation
+// of its own. It never prints a value, a length or a library's error text,
 // because those can quote the configuration.
 package main
 
@@ -42,6 +43,8 @@ var errAfterWrite = errors.New("the server may have changed; run check-registry-
 type server struct {
 	name, address, hardware string
 	ready, controlPlane     bool
+	closed                  bool   // takes no new pods
+	boot                    string // the start Kubernetes knows of
 }
 
 // settings are a server's running configuration, the copy it starts from, and the
@@ -62,6 +65,13 @@ type cluster interface {
 	// apply sends the configuration in the mode that refuses a change needing a
 	// restart. A dry run changes nothing.
 	apply(ctx context.Context, s server, config []byte, dryRun bool) error
+
+	// These serve the restart.
+	health(context.Context) (health, error)
+	attached(ctx context.Context, name string) (int, error)
+	drain(ctx context.Context, name string) error
+	open(ctx context.Context, name string) error
+	restart(context.Context, server) error
 }
 
 type operation struct {
@@ -90,8 +100,10 @@ func exitCode(err error, stderr io.Writer) int {
 		return 0
 	}
 	_, _ = fmt.Fprintln(stderr, err)
-	if errors.Is(err, errAfterWrite) || errors.Is(err, errUnknown) {
-		return 3
+	for _, look := range []error{errAfterWrite, errUnknown, errStaysClosed, errNotBack, errNotHealthy} {
+		if errors.Is(err, look) {
+			return 3
+		}
 	}
 	return 1
 }
@@ -99,9 +111,10 @@ func exitCode(err error, stderr io.Writer) int {
 func run() error {
 	name := os.Getenv("PROD_OPERATION")
 	target, known := removable[name]
+	worker, restart := restartable[name]
 	if len(os.Args) != 1 || os.Getenv("GITHUB_WORKFLOW_REF") != workflow ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
-		!known && name != checkOperation || os.Getenv("PROD_OPERATION_CONFIRM") != name {
+		!known && !restart && name != checkOperation || os.Getenv("PROD_OPERATION_CONFIRM") != name {
 		return errors.New("retiring a registry sign-in requires its protected first-attempt dispatch")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -114,6 +127,9 @@ func run() error {
 	o := operation{cluster: production, out: os.Stdout, poll: 5 * time.Second}
 	if name == checkOperation {
 		return o.check(ctx)
+	}
+	if restart {
+		return o.restart(ctx, worker)
 	}
 	return o.remove(ctx, target)
 }

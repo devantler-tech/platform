@@ -95,7 +95,7 @@ func (p *production) servers(ctx context.Context) ([]server, error) {
 }
 
 func fromNode(node corev1.Node) server {
-	s := server{name: node.Name, hardware: node.Status.NodeInfo.SystemUUID}
+	s := server{name: node.Name, hardware: node.Status.NodeInfo.SystemUUID, boot: node.Status.NodeInfo.BootID, closed: node.Spec.Unschedulable}
 	_, s.controlPlane = node.Labels["node-role.kubernetes.io/control-plane"]
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {

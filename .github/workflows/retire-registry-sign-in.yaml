@@ -3,18 +3,21 @@ name: Retire Registry Sign-In
 
 # Finds a retired registry sign-in in the Talos configuration of the servers and
 # removes it from one worker. KSail carries that block over on every update, so no
-# deploy removes it. Start with check-registry-sign-in, which changes nothing.
+# deploy removes it. A worker stops using the sign-in only after a restart, which is
+# an operation of its own. Start with check-registry-sign-in, which changes nothing.
 #
 # A check exits 0 when every server was read, whatever was found. A removal exits 0
 # when it is done and 1 when nothing changed. After any other exit code, or a
 # cancelled run, the worker may have changed: check again before anything else.
-# After a removal the worker must be restarted before it stops using the sign-in.
+# A restart exits 0 when the worker is back and everything is healthy, and 1 when it
+# was not restarted and is open. After any other exit code, look at the worker and
+# restart no other one.
 "on":
   # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
   workflow_dispatch:
     inputs:
       operation:
-        description: The check, or the one worker to remove the sign-in from
+        description: The check, or the one worker to change or restart
         required: true
         type: choice
         options:
@@ -22,6 +25,9 @@ name: Retire Registry Sign-In
           - remove-registry-sign-in-worker-3
           - remove-registry-sign-in-worker-2
           - remove-registry-sign-in-worker-1
+          - restart-worker-3
+          - restart-worker-2
+          - restart-worker-1
       confirm:
         description: Type the selected operation exactly
         required: true
@@ -43,4 +49,4 @@ jobs:
       confirm: ${{ inputs.confirm }}
       program: scripts/retire-registry-sign-in
       talos-config: true
-      timeout-minutes: 15
+      timeout-minutes: 75
