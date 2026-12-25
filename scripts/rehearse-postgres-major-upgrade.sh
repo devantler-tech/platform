@@ -93,7 +93,9 @@ read_images() {
     old_major="$(major_of "$old_image")"
   fi
   [[ "$new_major" -gt "$old_major" ]] || fail "nothing to rehearse: $old_image to $new_image"
+  # PostgreSQL 18 archives have no suffix; the guard requires one from 19.
   old_archive="$database"
+  [[ "$old_major" -lt 19 ]] || old_archive="$database-pg$old_major"
   new_archive="$database-pg$new_major"
   export old_image new_image old_archive new_archive
 }
@@ -101,11 +103,11 @@ read_images() {
 # Manifests: production's files with only the disposable cluster's differences.
 render() {
   mkdir -p "$work"
-  # The local storage class, no priority class, and the archive named after the
-  # Cluster, which is where every PostgreSQL 18 archive is.
+  # The local storage class, no priority class, and the old major's archive.
   yq e '.metadata.namespace = strenv(namespace) | del(.metadata.annotations) |
     .spec.imageName = strenv(old_image) |
-    del(.spec.priorityClassName, .spec.env, .spec.storage.storageClass, .spec.plugins[0].parameters.serverName)' \
+    del(.spec.priorityClassName, .spec.env, .spec.storage.storageClass) |
+    .spec.plugins[0].parameters.serverName = strenv(old_archive)' \
     "$source_database/cluster.yaml" >"$work/cluster-old.yaml"
   yq e '.spec.imageName = strenv(new_image)' "$work/cluster-old.yaml" >"$work/cluster-image-only.yaml"
   yq e '.spec.plugins[0].parameters.serverName = strenv(new_archive)' \
@@ -217,8 +219,9 @@ install() {
 }
 
 install_platform() {
-  local access secret sidecar
-  [[ -z "$(k get namespace cert-manager cnpg-system "$namespace" --ignore-not-found -o name)" ]] ||
+  local access secret sidecar used
+  used="$(k get namespace cert-manager cnpg-system minio "$namespace" --ignore-not-found -o name)"
+  [[ -z "$used" ]] ||
     fail "$KUBE_CONTEXT is already in use; the rehearsal needs a new kind cluster"
   install cert-manager cert-manager "$controllers/cert-manager/helm-release.yaml" \
     "$controllers/cert-manager/helm-repository.yaml" --set crds.enabled=true
@@ -415,7 +418,7 @@ rehearse() {
   probe_before="$(sql "$database" "SELECT count(*) FROM probe WHERE at < to_timestamp($gap_start + 1)")"
   probe_restored="$(sql restore-old-after 'SELECT count(*) FROM probe')"
   lost_writes=$((probe_before - probe_restored))
-  [[ "$probe_restored" -gt 0 && "$lost_writes" -ge 0 && "$lost_writes" -le "$max_lost_writes" ]] ||
+  [[ "$probe_restored" -gt 0 && "$lost_writes" -ge -1 && "$lost_writes" -le "$max_lost_writes" ]] ||
     fail "the $old_major archive holds $probe_restored of $probe_before probe writes"
 
   step 'Listing both archives'

@@ -21,7 +21,7 @@ spec:
 ```
 
 `scripts/guard-postgres-major-archive.sh` refuses a change that moves only one of
-them, and an image set by a patch. CI runs it on every manifest change.
+them, and the usual ways to set an image by a patch. CI runs it on every manifest change.
 PostgreSQL 18 archives predate the rule and keep their names.
 
 Two things it cannot see. `wedding-db` is declared in the wedding-app repository.
@@ -76,8 +76,8 @@ Do not start, or stop before the next database, when any of these holds:
 
 ## After the upgrade
 
-`pg_upgrade` does not carry over the planner statistics, so run `ANALYZE` in each
-database. It also leaves an extension at its old version when the new image ships
+`pg_upgrade` carries over most planner statistics but not all, so run `ANALYZE` in
+each database. It also leaves an extension at its old version when the new image ships
 a newer one; the rehearsal shows this for `pg_stat_statements`. Update those as
 the [upgrade guide](https://cloudnative-pg.io/docs/1.31/postgres_upgrades/)
 describes.

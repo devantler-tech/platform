@@ -29,7 +29,8 @@ metadata:
   name: demo-db
 spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 3
+  storage:
+    size: 1Gi
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
@@ -59,8 +60,11 @@ expect 2 'a file without a Cluster' '.kind = "Backup"' 'No CloudNativePG Cluster
 expect 2 'a file without CloudNativePG' '.apiVersion = "v1"' 'No CloudNativePG manifest found'
 
 # An image the guard cannot judge together with its archive is refused.
-expect 1 'an upgrade in a strategic-merge patch' "$to19 | del(.spec.plugins, .spec.instances)" 'sets the PostgreSQL image of demo-db in a patch'
-expect 0 'a patch that leaves the image alone' 'del(.spec.plugins, .spec.instances, .spec.imageName) | .spec.priorityClassName = "x"'
+expect 1 'an upgrade in a strategic-merge patch' "$to19 | del(.spec.plugins, .spec.storage)" 'sets the PostgreSQL image of demo-db in a patch'
+expect 1 'an upgrade in a patch that also sets the instances' "$to19 | del(.spec.plugins, .spec.storage) | .spec.instances = 3" 'sets the PostgreSQL image of demo-db in a patch'
+expect 1 'an archiver switched by a Flux variable' "$to19 | .spec.plugins[0].isWALArchiver = \"\${on:=true}\"" 'demo-db runs PostgreSQL 19 but archives to'
+expect 1 'an upgrade in an inline JSON patch' "$to19 | {\"kind\": \"Kustomization\", \"spec\": {\"patches\": [{\"patch\": (. | to_json)}]}}" 'sets a PostgreSQL image in an inline patch'
+expect 0 'a patch that leaves the image alone' 'del(.spec.plugins, .spec.storage, .spec.imageName) | .spec.priorityClassName = "x"'
 expect 1 'a quoted API version' "$to19 | .apiVersion style=\"double\"" 'demo-db runs PostgreSQL 19 but archives to'
 expect 1 'a later API version' "$to19 | .apiVersion = \"postgresql.cnpg.io/v2\"" 'demo-db runs PostgreSQL 19 but archives to'
 expect 1 'a Cluster inside a List' "$to19 | {\"apiVersion\": \"v1\", \"kind\": \"List\", \"items\": [.]}" 'demo-db runs PostgreSQL 19 but archives to'
