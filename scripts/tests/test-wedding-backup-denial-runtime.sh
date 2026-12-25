@@ -6,6 +6,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
 # Configure the hosted daemon before this fixture's own pinned build.
 if [ "${GITHUB_ACTIONS:-}" = true ] &&
   [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
@@ -37,7 +39,7 @@ done
 
 printf 'FROM %s AS toolbox\nFROM %s\nUSER 0\nCOPY --from=toolbox /bin/busybox /tools/busybox\nRUN ["/tools/busybox", "--install", "-s", "/tools"]\nENV PATH=/tools:/usr/local/bin:/usr/bin:/bin\n' \
   "${tools_image}" "${mc_image}" >"${work_dir}/Dockerfile"
-docker build --network none --tag "${image}" "${work_dir}"
+docker_download build --network none --tag "${image}" "${work_dir}"
 docker run --rm --network none --read-only --user 65532:65532 \
   --cap-drop ALL --security-opt no-new-privileges --entrypoint /tools/sh \
   "${image}" -ec 'mc --version; for tool in sed grep awk sort tail sha256sum cut date cat sleep mkdir rm; do command -v "$tool" >/dev/null; done'
