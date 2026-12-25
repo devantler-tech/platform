@@ -3,9 +3,11 @@
 # trial (platform#6395, world-at-ruin#1443). It holds no IAM permission at all.
 #
 # Trust needs all four: GitHub's audience for AWS, world-at-ruin's protected main
-# branch, the one reviewed trial workflow, and a run started by the maintainer's
-# account. The subject carries GitHub's permanent owner and repository numbers, so
-# a renamed or recreated repository does not match.
+# branch, the one reviewed trial workflow file, and a run first started by the
+# maintainer's account, which agents also use. The subject carries GitHub's permanent owner and repository numbers, so
+# a renamed or recreated repository does not match. AWS cannot see whether a run is a
+# re-run or which workflow called the trial file. The trial file must refuse both
+# before it signs in, as its first step does today.
 #
 # On the trial table:
 #   CreateTable, DescribeTable, DeleteTable    create it, wait for it, remove it.
@@ -22,6 +24,9 @@
 # write actions there, because a restore fills the copy with the caller's rights.
 #
 # It cannot write a record to the trial table, so it cannot forge the witness.
+#
+# AWS offers no condition on a table's capacity, so this role cannot cap cost. The
+# trial has to create its tables on demand and always run its cleanup.
 apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: Role
 metadata:

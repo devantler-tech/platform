@@ -82,6 +82,8 @@ iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identit
 
 iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity-readback a3688b77e6e2aa11d342427981e04e7b8eeaea5708f8dd4d1e11b86b4af2112f
 
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|world-at-ruin-witness-trial cb417fd9655e811077acdc7ae7cc5284edb0b0327dbf685c8679f556c87289a2
+
 iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c6378805eea1c2e7936abe200e28611e1f0ffbe351e3f210ee8bd2c9da740b8e
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57be350460ace99b78eb1c91f0ec721f55d2314acc444ef7
@@ -99,6 +101,10 @@ iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|ses-account-setup eff0ed78c345d438aa7d8b0337eb4ea5806dc44f73e564ec92ca2a5cebd6d9ea
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|world-at-ruin-witness-trial-custodian 2dcacb72450890037ebe75a0acfbe929b6945eba99dd7d6107f7f1e8c282dcb7
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|world-at-ruin-witness-trial-lifecycle 4d8964f405b6d768600c3f4974347f2f93c404d8537817cb5e62e321dab18757
 
 iam.aws.m.upbound.io/v1beta1|UserPolicyAttachment|aws|business-site-smtp-send 7754f3bb28a5182e770ad590d197fcc8d34fbf5aa62c56a4d22df8f33f6c3e2c
 

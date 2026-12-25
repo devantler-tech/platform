@@ -147,14 +147,15 @@ func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
 	}
 }
 
-// AWS may only register the witness trial's sign-in provider while the trial's
-// public address is on (platform#6395). Only that provider and the role that trusts
-// it may wait. Every other AWS identity still holds the stage until it is ready.
+// AWS might refuse the witness trial's sign-in provider while the trial's public
+// address is off, and nothing in production uses the trial (platform#6395). Only its
+// three objects may wait. Every other AWS identity still holds the stage.
 func TestOnlyTheWitnessTrialIdentityMayWaitForAWS(t *testing.T) {
 	spec := tenantStage(t, "infrastructure-tenants")
 	exempt := map[string]bool{
 		"OpenIDConnectProvider/world-at-ruin-witness-trial": true,
 		"Role/world-at-ruin-witness-trial-custodian":        true,
+		"Role/world-at-ruin-witness-trial-lifecycle":        true,
 	}
 	waiting, gated := 0, 0
 	for _, object := range tenantStageResources(t, spec) {

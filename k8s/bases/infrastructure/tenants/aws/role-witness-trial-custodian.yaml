@@ -7,8 +7,9 @@
 #   GetItem        read one record.
 #   PutItem        write one record.
 #
-# It cannot delete a record, write in batches, or change, delete, back up or
-# restore a table. AWS cannot require a write to be conditional, so the forward-only
+# It cannot delete a record, or change, delete, back up or restore a table. Batch
+# writes need an action it does not have. Transactions need no action of their own,
+# only PutItem or GetItem, so they are denied by name. AWS cannot require a write to be conditional, so the forward-only
 # order is the adapter's own rule, and this role does not enforce it.
 #
 # Trust needs the trial's issuer, its exact audience and the exact custodian
@@ -67,6 +68,23 @@ spec:
                 "Effect": "Allow",
                 "Action": "dynamodb:DescribeTable",
                 "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial-restored"
+              },
+              {
+                "Sid": "RefuseTransactions",
+                "Effect": "Deny",
+                "Action": [
+                  "dynamodb:GetItem",
+                  "dynamodb:PutItem"
+                ],
+                "Resource": "arn:aws:dynamodb:eu-central-1:939001610192:table/world-at-ruin-witness-trial",
+                "Condition": {
+                  "ForAnyValue:StringEquals": {
+                    "dynamodb:EnclosingOperation": [
+                      "TransactGetItems",
+                      "TransactWriteItems"
+                    ]
+                  }
+                }
               }
             ]
           }

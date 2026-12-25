@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -23,12 +24,12 @@ const (
 )
 
 type witnessStatement struct {
-	Sid       string                       `json:"Sid"`
-	Effect    string                       `json:"Effect"`
-	Principal map[string]string            `json:"Principal"`
-	Action    any                          `json:"Action"`
-	Resource  any                          `json:"Resource"`
-	Condition map[string]map[string]string `json:"Condition"`
+	Sid       string                    `json:"Sid"`
+	Effect    string                    `json:"Effect"`
+	Principal map[string]string         `json:"Principal"`
+	Action    any                       `json:"Action"`
+	Resource  any                       `json:"Resource"`
+	Condition map[string]map[string]any `json:"Condition"`
 }
 
 // witnessGrants maps each resource to the actions a role may take on it.
@@ -82,15 +83,23 @@ func witnessStrings(t *testing.T, value any) []string {
 // loadWitnessRole returns a role's single trust statement and everything it grants.
 func loadWitnessRole(t *testing.T, file string) (witnessStatement, witnessGrants) {
 	t.Helper()
-	var manifest struct {
-		Spec struct {
-			ForProvider map[string]any `yaml:"forProvider"`
-		} `yaml:"spec"`
+	manifest := fixtureDocument(t, file, readRepositoryFixture(t, witnessTrialDirectory+file))
+	metadata, _ := manifest["metadata"].(map[string]any)
+	spec, _ := manifest["spec"].(map[string]any)
+	provider, _ := spec["forProvider"].(map[string]any)
+	// An external-name annotation could point at another role, and initProvider could
+	// attach a policy that forProvider does not show.
+	for _, part := range []struct {
+		fields map[string]any
+		want   []string
+	}{
+		{metadata, []string{"labels", "name", "namespace"}},
+		{spec, []string{"forProvider", "providerConfigRef"}},
+	} {
+		if got := slices.Sorted(maps.Keys(part.fields)); !slices.Equal(got, part.want) {
+			t.Fatalf("%s sets %v, want exactly %v", file, got, part.want)
+		}
 	}
-	if err := yaml.Unmarshal(readRepositoryFixture(t, witnessTrialDirectory+file), &manifest); err != nil {
-		t.Fatal(err)
-	}
-	provider := manifest.Spec.ForProvider
 	// A managed policy would add access that the inline policy does not show.
 	fields := slices.Sorted(maps.Keys(provider))
 	if want := []string{"assumeRolePolicy", "description", "inlinePolicy", "maxSessionDuration"}; !slices.Equal(fields, want) {
@@ -112,6 +121,10 @@ func loadWitnessRole(t *testing.T, file string) (witnessStatement, witnessGrants
 	document, _ := entry["policy"].(string)
 	grants := witnessGrants{}
 	for _, statement := range witnessPolicyStatements(t, document) {
+		// A Deny only takes access away. TestWitnessCustodianCannotUseTransactions pins the one there is.
+		if statement.Effect == "Deny" {
+			continue
+		}
 		if statement.Effect != "Allow" || statement.Principal != nil || statement.Condition != nil {
 			t.Fatalf("%s: statement %s must be a plain Allow", file, statement.Sid)
 		}
@@ -172,7 +185,7 @@ func TestWitnessTrialRolesRefuseEverythingElse(t *testing.T) {
 		{"copy the table to another region", "dynamodb:CreateTableReplica", witnessTrialTable},
 		{"keep a paid backup", "dynamodb:CreateBackup", witnessTrialTable},
 		{"replace a record without the adapter", "dynamodb:UpdateItem", witnessTrialTable},
-		{"write in batches", "dynamodb:BatchWriteItem", witnessTrialTable},
+		{"write in batches with BatchWriteItem", "dynamodb:BatchWriteItem", witnessTrialTable},
 		{"create a role", "iam:CreateRole", "arn:aws:iam::939001610192:role/world-at-ruin-witness-trial-custodian"},
 		{"widen its own role", "iam:PutRolePolicy", "arn:aws:iam::939001610192:role/world-at-ruin-witness-trial-lifecycle"},
 		{"trust another issuer", "iam:CreateOpenIDConnectProvider", "arn:aws:iam::939001610192:oidc-provider/example.com"},
@@ -212,6 +225,31 @@ func TestWitnessTrialRolesRefuseEverythingElse(t *testing.T) {
 	}
 }
 
+// A transaction needs no action of its own: AWS checks each part of it as a plain
+// GetItem or PutItem. Without this Deny the custodian could replace many records at
+// once, although it holds no batch action.
+func TestWitnessCustodianCannotUseTransactions(t *testing.T) {
+	manifest := fixtureDocument(t, witnessCustodianFile, readRepositoryFixture(t, witnessTrialDirectory+witnessCustodianFile))
+	provider := manifest["spec"].(map[string]any)["forProvider"].(map[string]any)
+	document, _ := provider["inlinePolicy"].([]any)[0].(map[string]any)["policy"].(string)
+	denied := make([]witnessStatement, 0, 1)
+	for _, statement := range witnessPolicyStatements(t, document) {
+		if statement.Effect == "Deny" {
+			denied = append(denied, statement)
+		}
+	}
+	want := []witnessStatement{{
+		Sid: "RefuseTransactions", Effect: "Deny", Resource: witnessTrialTable,
+		Action: []any{"dynamodb:GetItem", "dynamodb:PutItem"},
+		Condition: map[string]map[string]any{"ForAnyValue:StringEquals": {
+			"dynamodb:EnclosingOperation": []any{"TransactGetItems", "TransactWriteItems"},
+		}},
+	}}
+	if !reflect.DeepEqual(denied, want) {
+		t.Errorf("denied %+v, want %+v", denied, want)
+	}
+}
+
 func TestWitnessTrialRolesTrustOnlyTheReviewedIdentity(t *testing.T) {
 	var issuer struct {
 		Spec struct {
@@ -236,13 +274,13 @@ func TestWitnessTrialRolesTrustOnlyTheReviewedIdentity(t *testing.T) {
 
 	for file, want := range map[string]struct {
 		provider string
-		claims   map[string]string
+		claims   map[string]any
 	}{
-		witnessCustodianFile: {host, map[string]string{
+		witnessCustodianFile: {host, map[string]any{
 			host + ":aud": audience,
 			host + ":sub": "spiffe://war-fixture.test/role/custodian",
 		}},
-		witnessLifecycleFile: {githubOIDCProvider, map[string]string{
+		witnessLifecycleFile: {githubOIDCProvider, map[string]any{
 			githubOIDCProvider + ":aud":              "sts.amazonaws.com",
 			githubOIDCProvider + ":sub":              "repo:devantler-tech@178524219/world-at-ruin@1303188705:ref:refs/heads/main",
 			githubOIDCProvider + ":job_workflow_ref": "devantler-tech/world-at-ruin/.github/workflows/custody-witness-trial-job.yaml@refs/heads/main",
