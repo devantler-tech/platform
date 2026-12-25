@@ -14,7 +14,8 @@ import (
 
 // undatedGHCRDependencies get no release date from Renovate, like the
 // flux-operator chart, so the repository-wide minimumReleaseAge never lets an
-// update of them through (#5008). Each row says how Renovate extracts the
+// update of them through (#5008, #7374). One rule covers every registry but
+// Docker Hub; the rows are samples of it from each manager. Each row says how Renovate extracts the
 // dependency, so the policy check judges the rules that really apply to it.
 var undatedGHCRDependencies = []renovateDependency{
 	{"ghcr.io/m0nsterrr/helm-charts/homepage", "flux", "docker", "k8s/bases/apps/homepage/oci-repository.yaml"},
@@ -23,6 +24,8 @@ var undatedGHCRDependencies = []renovateDependency{
 	{"ghcr.io/coroot/coroot", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootCheckpoint.Dockerfile"},
 	{"ghcr.io/coroot/coroot-cluster-agent", "dockerfile", "docker", "k8s/bases/infrastructure/coroot/CorootClusterAgentCheckpoint.Dockerfile"},
 	{"ghcr.io/umami-software/umami", "kubernetes", "docker", "k8s/bases/infrastructure/umami/cron-job.yaml"},
+	{"ghcr.io/kagent-dev/substrate/helm/substrate", "flux", "docker", "k8s/bases/infrastructure/substrate/oci-repository-control-plane.yaml"},
+	{"registry.k8s.io/coredns/coredns", "kubernetes", "docker", "k8s/providers/docker/infrastructure/controllers/coredns/deployment.yaml"},
 	// Pinned by digest with no version tag, so no release exists to age a
 	// digest update against (#5982).
 	{"docker.io/badouralix/curl-jq", "kubernetes", "docker", "k8s/providers/hetzner/infrastructure/coroot/cron-job-crossplane-sync-alerter.yaml"},
@@ -32,7 +35,12 @@ var undatedGHCRDependencies = []renovateDependency{
 // unreviewed. Vulnerability-fix PRs keep the repository-wide vulnerabilityAlerts
 // fast path, which Renovate applies after package rules and checkUpdatePolicy
 // deliberately does not model.
-var undatedGHCRUpdatePolicy = map[string]any{"automerge": false, "minimumReleaseAge": "0 days"}
+func undatedUpdatePolicy(dep renovateDependency) map[string]any {
+	if strings.HasPrefix(dep.packageName, "docker.io/") {
+		return map[string]any{"automerge": false, "minimumReleaseAge": "0 days"}
+	}
+	return map[string]any{"automerge": false, "minimumReleaseAgeBehaviour": "timestamp-optional"}
+}
 
 func TestUndatedGHCRDependenciesAreProposedAndReviewed(t *testing.T) {
 	root := repositoryRoot(t)
@@ -46,10 +54,68 @@ func TestUndatedGHCRDependenciesAreProposedAndReviewed(t *testing.T) {
 			if err := extractedAs(config, dep, string(text)); err != nil {
 				t.Fatal(err)
 			}
-			if err := checkUpdatePolicy(config.PackageRules, dep, undatedGHCRUpdatePolicy); err != nil {
+			if err := checkUpdatePolicy(config.PackageRules, dep, undatedUpdatePolicy(dep)); err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Docker Hub images have a release date, so they must keep the wait.
+func TestDockerHubImagesKeepTheReleaseAgeWait(t *testing.T) {
+	config := readRenovateConfig(t)
+	for _, name := range []string{"docker.io/library/traefik", "docker.io/library/mysql", "caddy"} {
+		dep := renovateDependency{name, "kubernetes", "docker", "k8s/bases/any.yaml"}
+		for _, updateType := range []string{"major", "minor", "patch"} {
+			for _, setting := range []string{"minimumReleaseAge", "minimumReleaseAgeBehaviour"} {
+				if got := effectiveValues(config.PackageRules, dep, updateType, setting); !slices.Equal(got, []string{notSetHere}) {
+					t.Fatalf("%s updates of %s: %s may resolve to %v, want the repository-wide wait", updateType, name, setting, got)
+				}
+			}
+		}
+	}
+}
+
+// The Umami chart's repository redates every version on each publish (#7370).
+func TestUmamiChartIsProposedAndReviewed(t *testing.T) {
+	const file = "k8s/bases/infrastructure/umami/helm-release.yaml"
+	release := readDocument(t, filepath.Join(repositoryRoot(t), file))
+	if chart := object(object(object(release, "spec"), "chart"), "spec")["chart"]; chart != "umami" {
+		t.Fatalf("the Umami release names chart %v", chart)
+	}
+	dep := renovateDependency{"umami", "flux", "helm", file}
+	want := map[string]any{"automerge": false, "minimumReleaseAge": "0 days"}
+	if err := checkUpdatePolicy(readRenovateConfig(t).PackageRules, dep, want); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ZITADEL is read from its Helm values, which extractedAs does not model. Its
+// security releases waited forever (#7374), so its policy is checked by name.
+func TestZitadelIsProposedAndReviewed(t *testing.T) {
+	const file = "k8s/bases/apps/customer-identity/helm-release-zitadel.yaml"
+	text, err := os.ReadFile(filepath.Join(repositoryRoot(t), file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "repository: ghcr.io/zitadel/zitadel\n") {
+		t.Fatal("the ZITADEL release no longer names its image here")
+	}
+	dep := renovateDependency{"ghcr.io/zitadel/zitadel", "flux", "docker", file}
+	if err := checkUpdatePolicy(readRenovateConfig(t).PackageRules, dep, undatedUpdatePolicy(dep)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Kyverno 1.20 removes APIs the platform still uses (#4994). The images have no
+// release date, so nothing but this cap holds them once the wait is gone.
+func TestKyvernoImagesStayBelow120(t *testing.T) {
+	rules := readRenovateConfig(t).PackageRules
+	for _, name := range []string{"background-controller", "kyverno-cli", "reports-controller"} {
+		dep := renovateDependency{"reg.kyverno.io/kyverno/" + name, "dockerfile", "docker", "k8s/bases/infrastructure/controllers/kyverno/any.Dockerfile"}
+		if err := checkUpdatePolicy(rules, dep, map[string]any{"allowedVersions": "<1.20.0"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -58,16 +124,20 @@ func TestUndatedGHCRDependenciesAreProposedAndReviewed(t *testing.T) {
 func TestUndatedGHCRGuardRejectsMissingExemptionAndWrongManager(t *testing.T) {
 	root := repositoryRoot(t)
 	config := readRenovateConfig(t)
-	exemption := slices.IndexFunc(config.PackageRules, func(rule map[string]any) bool {
+	exemptions := 0
+	withoutExemption := slices.DeleteFunc(slices.Clone(config.PackageRules), func(rule map[string]any) bool {
 		names, _ := rule["matchPackageNames"].([]any)
-		return slices.Contains(names, any(undatedGHCRDependencies[0].packageName))
+		exempts := slices.Contains(names, any("!docker.io/**")) || slices.Contains(names, any("docker.io/badouralix/curl-jq"))
+		if exempts {
+			exemptions++
+		}
+		return exempts
 	})
-	if exemption < 0 {
-		t.Fatal("cannot find the undated ghcr.io exemption rule")
+	if exemptions != 2 {
+		t.Fatalf("found %d undated exemption rules, want 2", exemptions)
 	}
-	withoutExemption := slices.Delete(slices.Clone(config.PackageRules), exemption, exemption+1)
 	for _, dep := range undatedGHCRDependencies {
-		for setting, want := range undatedGHCRUpdatePolicy {
+		for setting, want := range undatedUpdatePolicy(dep) {
 			err := checkUpdatePolicy(withoutExemption, dep, map[string]any{setting: want})
 			if err == nil || !strings.Contains(err.Error(), setting) {
 				t.Fatalf("%s: removing the exemption was not caught by the %s check: %v", dep.packageName, setting, err)
