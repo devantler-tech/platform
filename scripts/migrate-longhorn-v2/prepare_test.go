@@ -178,7 +178,7 @@ func (f *preparationAPI) run(_ context.Context, input []byte, program string, ar
 				setting := resource(args[2])
 				setting["value"] = cmp.Or(f.overProvisioning, strconv.Itoa(longhornOverProvisioningPercent))
 				if args[2] == "storage-minimal-available-percentage" {
-					setting["value"] = strconv.Itoa(longhornMinimalAvailablePercent)
+					setting["value"] = "25"
 				}
 				if args[2] == "v2-data-engine" {
 					setting["value"] = "true"
