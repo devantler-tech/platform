@@ -339,7 +339,8 @@ backup. Objects and files are compared with the list, not with what Velero repor
 then runs over applications that already exist and whose volumes are empty.
 
 It does **not** show how long a restore of real volumes takes, because its volumes are small. It also
-leaves out volume snapshots, admission policies, Jobs, links between objects and databases.
+leaves out volume snapshots, admission policies, Jobs, links between objects, databases, and objects
+that an extra API server stores, such as scan results.
 
 ## Velero namespace drill
 

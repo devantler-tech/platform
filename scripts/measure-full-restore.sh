@@ -109,7 +109,7 @@ esac
 
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_TEMP:-} == /* ]] || fail 'run the measurement only inside a GitHub Actions runner'
 readonly work="$RUNNER_TEMP/full-restore"
-readonly total=${OBJECTS:?} limit=${RESTORE_MEMORY_LIMIT:?}
+readonly object_count=${OBJECTS:?} limit=${RESTORE_MEMORY_LIMIT:?}
 export KUBECONFIG="$work/kubeconfig"
 mkdir -p "$work"
 report="${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -155,6 +155,7 @@ start_storage() {
   image=$(yq -e '.spec.template.spec.containers[0].image' "$root/k8s/providers/docker/infrastructure/controllers/minio/deployment.yaml")
   printf '{"identities":[{"name":"made-up","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}' \
     "$access_key" "$secret_key" >"$work/s3.json"
+  docker pull --quiet "$image"
   docker run -d --name made-up-storage --network kind -v "$work/s3.json:/etc/s3.json:ro" --entrypoint /usr/bin/weed "$image" \
     server -dir=/data -filer -s3 -s3.port=9000 -s3.config=/etc/s3.json -master.telemetry=false \
     -master.volumeSizeLimitMB=256 -volume.max=60 >/dev/null
@@ -326,7 +327,7 @@ record() {
     "$object_result" "$file_result" | tee -a "$report"
 }
 
-printf '### %s objects, restore with a limit of %s\n\n' "$total" "$limit" | tee -a "$report"
+printf '### %s objects, restore with a limit of %s\n\n' "$object_count" "$limit" | tee -a "$report"
 {
   printf '| Run | Velero says | Seconds | Server, program MiB | Server, peak MiB | Node agent, peak MiB | Helpers, peak MiB | Restarts | Objects missing / changed / listed | File entries missing / changed / listed |\n'
   printf '|---|---|---|---|---|---|---|---|---|---|\n'
@@ -336,8 +337,8 @@ step 'Start the first cluster and the storage'
 start_cluster source
 start_storage
 
-step "Create $total objects"
-objects "$total" >"$work/objects.json"
+step "Create $object_count objects"
+objects "$object_count" >"$work/objects.json"
 head -n "$((namespaces + kinds))" "$work/objects.json" | kubectl create --validate=false -f - >/dev/null
 kubectl wait crd --all --for=condition=Established --timeout=3m >/dev/null
 tail -n "+$((namespaces + kinds + 1))" "$work/objects.json" | split -l 500 - "$work/chunk-"
