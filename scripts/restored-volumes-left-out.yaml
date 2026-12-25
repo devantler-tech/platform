@@ -1,0 +1,25 @@
+# Claims whose files the restore does not copy, and why. scripts/verify-restored-volumes.sh
+# reads this list. Any other claim in the backup must have all its files back.
+#
+# One entry per claim, as namespace/name. A * stands for any part of a name, for
+# claims that a controller numbers. Remove an entry when its claim is gone.
+- claims:
+    - umami/umami-db-*
+  reason: scripts/dr-restore-umami.sh restores the database from its own archive and verifies it.
+- claims:
+    - openbao/data-openbao-*
+  reason: The vault comes back from its own snapshot.
+- claims:
+    - openbao/audit-openbao-*
+  reason: The restored vault starts a new audit log. The old one can be read from the backup.
+- claims:
+    - observability/coroot-db-*
+    - observability/data-coroot-*
+  reason: Monitoring history. Monitoring starts again with new history.
+- claims:
+    - kubescape/kubescape-storage-v2
+  reason: Scan results. Kubescape computes them again.
+- claims:
+    - testkube/testkube-db-*
+    - testkube/testkube-minio-pv-claim-testkube
+  reason: Results of finished tests. The next tests write new ones.

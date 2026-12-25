@@ -28,6 +28,8 @@
 #      location uses the restored vault's credentials. It runs after credential
 #      refresh and key locking, so a failure here cannot leave
 #      the deploy credentials stale or the keys unlocked.
+#      scripts/verify-restored-volumes.sh then compares every volume in that
+#      backup with the copies that came back.
 #   8. (restore=false) give the new vault, which stays, the recovery bucket's
 #      credential, so its snapshots are mirrored and Velero's backup location
 #      validates; the summary says what is left to do
@@ -849,6 +851,8 @@ jobs:
         if: ${{ inputs.restore }}
         # Restore the other objects from the same backup that supplied the
         # verified Stalwart data. Existing resources keep their current state.
+        # Pods and claims are left out, so that no old files are written under
+        # an application that already runs.
         env:
           BACKUP: ${{ steps.restore_stalwart.outputs.backup }}
           BACKUP_UID: ${{ steps.restore_stalwart.outputs.backup_uid }}
@@ -876,6 +880,10 @@ jobs:
               - kube-system
               - velero
               - flux-system
+            excludedResources:
+              - pods
+              - persistentvolumeclaims
+              - persistentvolumes
           EOF
           phase=""
           for ((attempt = 0; attempt < 180; attempt++)); do
@@ -896,6 +904,14 @@ jobs:
             echo "::error::Velero restore did not finish (phase: ${phase:-<none>})."
             exit 1
           fi
+
+      - name: 🧮 Compare the restored volumes with the backup
+        id: verify_restored_volumes
+        if: ${{ inputs.restore }}
+        env:
+          BACKUP: ${{ steps.restore_stalwart.outputs.backup }}
+          BACKUP_UID: ${{ steps.restore_stalwart.outputs.backup_uid }}
+        run: bash scripts/verify-restored-volumes.sh "$BACKUP" "$BACKUP_UID"
 
       - name: 🔑 Give the new OpenBao the snapshot bucket credential
         id: seed_new_vault_recovery_credential
@@ -959,6 +975,7 @@ jobs:
         env:
           RESTORED: ${{ inputs.restore }}
           UMAMI_RECOVERED: ${{ steps.restore_umami.outcome }}
+          VOLUMES_VERIFIED: ${{ steps.verify_restored_volumes.outcome }}
           KEYS_LOCKED: ${{ steps.lock_rebuilt_vault_keys.outcome }}
           NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
@@ -968,6 +985,7 @@ jobs:
           echo "- Load balancer IP: ${IP:-<pending>}"
           if [ "${RESTORED}" = "true" ]; then
             echo "- Umami restore and new archive verification: ${UMAMI_RECOVERED}"
+            echo "- Files of every volume in the backup: ${VOLUMES_VERIFIED}"
           fi
           # Without a restore the cluster keeps a new vault, so these show as
           # annotations on the run page, not only in this log.

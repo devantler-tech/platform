@@ -91,6 +91,7 @@ scripts/register-talos-factory-schematic.sh
 scripts/rehearsal-session-handoff.shlib
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
+scripts/restored-volumes-left-out.yaml
 scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
@@ -103,6 +104,7 @@ scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml
 scripts/tests/test-flux-force-safety.sh
 scripts/tests/test-pvc-prune-safety.sh
+scripts/unrestored-volumes.jq
 scripts/use-prod-stable-api-endpoint.sh
 scripts/verify-flux-handoff-phase.sh
 scripts/verify-flux-handoff.sh
@@ -112,6 +114,7 @@ scripts/verify-longhorn-csi-registration.sh
 scripts/verify-matcher-accepts-digest.sh
 scripts/verify-prod-recovery-source.sh
 scripts/verify-published-evidence.sh
+scripts/verify-restored-volumes.sh
 scripts/verify-talos-schematic-readback.sh
 scripts/verify-wedding-backup-staging.mjs
 scripts/wait-for-dr-flux-ready.sh
