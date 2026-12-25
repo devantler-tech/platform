@@ -42,8 +42,7 @@ spec:
   #   wrote. The recovery scripts recognise the objects by them.
   # - useServerSideApply: takes over an object in place and keeps its other fields,
   #   labels and annotations. Once taken over, the whole object is held as it is: a
-  #   label or annotation that a manifest adds later is put back until the policy
-  #   applies again.
+  #   label or annotation that a manifest adds later is removed again.
   evaluation:
     generateExisting:
       enabled: true
