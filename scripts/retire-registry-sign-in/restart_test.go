@@ -378,6 +378,8 @@ func TestImmovablePodFollowsTheBudgets(t *testing.T) {
 	primary := labeled("cnpg.io/instanceRole", "primary")
 	daemon := member("db-1", target, "True")
 	daemon.SetOwnerReferences([]metav1.OwnerReference{{Kind: "DaemonSet"}})
+	pending := member("db-1", target, "False")
+	pending.Object["status"].(map[string]any)["phase"] = "Pending"
 	foreign := member("db-1", target, "True")
 	foreign.SetNamespace("b")
 	for name, tc := range map[string]struct {
@@ -392,6 +394,7 @@ func TestImmovablePodFollowsTheBudgets(t *testing.T) {
 		"eviction allowed":          {member("db-1", target, "True"), budget(1, 2, 1), 1, false},
 		"not ready, others healthy": {member("db-1", target, "False"), budget(0, 1, 1), 1, false},
 		"not ready, too few":        {member("db-1", target, "False"), budget(0, 0, 1), 1, true},
+		"not started":               {pending, budget(0, 0, 1), 1, false},
 		"another server":            {member("db-1", "n1", "True"), budget(0, 1, 1), 1, false},
 		"another namespace":         {foreign, budget(0, 1, 1), 1, false},
 		"DaemonSet":                 {daemon, budget(0, 1, 1), 1, false},

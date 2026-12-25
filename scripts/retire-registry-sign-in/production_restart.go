@@ -144,7 +144,8 @@ func (p *production) immovable(ctx context.Context, name string) (string, error)
 	return immovablePod(name, lists[0], lists[1], lists[2])
 }
 
-// immovablePod judges the pods the drain would evict. The operator moves the main
+// immovablePod judges the pods the drain would evict. Kubernetes evicts a
+// pod that has not started or has ended whatever its budget says. The operator moves the main
 // copy of a database that has another member, so its budget is no obstacle.
 func immovablePod(server string, pods, budgets, clusters []unstructured.Unstructured) (string, error) {
 	members := map[string]int{}
@@ -155,7 +156,7 @@ func immovablePod(server string, pods, budgets, clusters []unstructured.Unstruct
 		node, _, _ := unstructured.NestedString(pod.Object, "spec", "nodeName")
 		phase, _, _ := unstructured.NestedString(pod.Object, "status", "phase")
 		set := pod.GetLabels()
-		if node != server || phase == "Succeeded" || phase == "Failed" || set["longhorn.io/component"] == "instance-manager" ||
+		if node != server || slices.Contains([]string{"Succeeded", "Failed", "Pending"}, phase) || set["longhorn.io/component"] == "instance-manager" ||
 			slices.ContainsFunc(pod.GetOwnerReferences(), func(o metav1.OwnerReference) bool { return o.Kind == "DaemonSet" }) ||
 			set["cnpg.io/instanceRole"] == "primary" && members[pod.GetNamespace()+"/"+set[databaseLabel]] > 1 {
 			continue
