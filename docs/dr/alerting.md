@@ -374,7 +374,7 @@ permanent servers follows `ksail.prod.yaml`, and a test keeps the two equal.
 
 Replacing or resizing a permanent server removes it from the node list, and so
 does raising the number of permanent servers until the new one has joined. Each
-reports a failure at once, so expect one issue and close it afterwards.
+reports a failure at once, so expect one issue per server and close them afterwards.
 
 GitHub sends a phone notification for a mention, not for an issue in a watched
 repository. The `mention-on-outside-alert.yaml` workflow therefore comments on
