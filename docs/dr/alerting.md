@@ -91,7 +91,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
-| Any other Alertmanager alert | `platform-alert` | Platform alert requires investigation |
+| Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
 
@@ -271,7 +271,18 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   still running or not yet taken is not seen, so the previous day's result
   decides and a late schedule reads as a missed night. The test checks only the
   ScheduledBackups in this repository.
-- **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
+- **A CronJob that keeps failing alerts.** The detector finds every CronJob in the
+  cluster and reports one whose newest finished run failed and that has not
+  succeeded for an hour (#6269). A job that runs every few minutes must therefore
+  fail several times in a row, while an hourly or daily one is reported on its
+  first failure. The alert clears with the next success. Suspended CronJobs are
+  left out, and so are those in `REPORTED_ELSEWHERE`: the detectors the publisher
+  reads directly, and the publisher and the two heartbeats, which Healthchecks
+  watches from outside the cluster. An alert about the publisher therefore never
+  travels through the publisher.
+
+  The CronJobs in its `WATCH` list have limits of their own and are also reported
+  when they stop finishing.
   The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
   months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
   alerts on its first failed run and after 26 hours without a finished one.
@@ -286,21 +297,27 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   as stale between healthy runs (#3739).
   `bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml`
   carries a per-target failure threshold and completion-age window, and also
-  alerts when a watched CronJob no longer exists. Each watched namespace grants
-  it `get` on that CronJob and `list` on Jobs, and nothing else. The detector is
-  active after its read-only production validation. The hourly
+  alerts when a watched CronJob no longer exists. Its
+  ClusterRole grants `get` and `list` on CronJobs and `list` on Jobs, and nothing
+  else. The hourly
   `private-mail/private-mail-drift-check` alerts on its first failed run, which is
   a drift or a check that could not run, and after two and a half hours without a
   finished run ([the check](../operations/email-secure-defaults.md#drift-check)).
-  Its grant is applied with the mail app, a layer later than the detector, so on a
-  rebuild the detector's own runs fail until that app is applied (#6802).
+  On a rebuild the detector's own runs fail until the mail app is applied (#6802).
   The 15-minute `customer-identity/customer-identity-setup`, which keeps customer
   sign-in configured in ZITADEL and renews the portal's and Crossplane's ZITADEL
   tokens, uses Umami's thresholds: one failed run is absorbed, two in a row or an
-  hour without a finished run alert. Its grant is applied with its app, like the
-  mail one. A watched CronJob the detector cannot read, for example while its
-  app's grant lags a rollout, is reported in the Job log with the HTTP code,
+  hour without a finished run alert. A watched
+  CronJob the detector cannot read is reported in the Job log with the HTTP code,
   next to the other watches' findings, and the run fails like any finding.
+- **A workload that cannot download its image alerts.** The 15-minute
+  `stranded-autoscaler-node-alerter` raises `ImagePullFailing` for a workload that has
+  waited 15 minutes for an image (#8667), so it reaches the publisher within half an
+  hour. The clock and the alert belong to the workload: a replaced pod keeps both, and
+  each workload has one alert. The run after the image arrives no longer renews the
+  alert, which then ends within 45 minutes. It opens the `platform-alert` issue; the
+  Job log and the alert name the workload
+  ([what to do](runbook.md#a-workload-cannot-download-its-image)).
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged

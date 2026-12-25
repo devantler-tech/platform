@@ -400,6 +400,9 @@ any_failure apps nightly-9 nightly 200 | any_list >"${dir}/all-jobs.body"
 expect_firing "$dir" 'a daily job alerts on its first failed run' 'apps/nightly' nightly-9
 printf '' | any_list >"${dir}/all-jobs.body"
 expect_quiet "$dir" 'a daily run in progress is not a failure' 'none failing'
+any_cronjob apps/nightly 8640000 7200 7300 | any_list >"${dir}/all-cronjobs.body"
+any_failure apps nightly-8 nightly 93600 | any_list >"${dir}/all-jobs.body"
+expect_quiet "$dir" 'a failed run from before the last success does not count' 'none failing'
 
 dir="$(setup_scenario other-never)"
 healthy_watch "$dir"
