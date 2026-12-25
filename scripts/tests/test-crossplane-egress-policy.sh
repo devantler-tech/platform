@@ -1400,8 +1400,9 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-# They keep one memory ceiling: only the Deployment policy lowers it, for
-# Crossplane and its three AWS providers (#7922).
+# They keep one memory ceiling, except that the Deployment policy lowers it for
+# Crossplane and its three AWS providers (#7922), and the StatefulSet policy caps the
+# request and leaves the limit alone for the Coroot server and its database.
 auto_vpa_catalog_ceiling_fixture="$(sed \
   -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
@@ -1415,6 +1416,16 @@ auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"depl
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture//\"kind\": \"Deployment\"/\"kind\": \"StatefulSet\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/InPlaceOrRecreate/Initial}"
+assert_reviewed_generation_variant_rejected \
+  'auto-vpa-generating-policy-statefulset-without-fixed-limits' \
+  "${auto_vpa_statefulset_fixture}" \
+  'the StatefulSet policy without the fixed limits for Coroot is not the reviewed one'
+# In a sed replacement an ampersand stands for the match, so it is escaped.
+auto_vpa_fixed_limit_condition='string(object.metadata.namespace) == "observability" \&\& (string(object.metadata.name) == "coroot-coroot" || string(object.metadata.name) == "coroot-clickhouse-shard-0")'
+auto_vpa_statefulset_fixture="$(sed \
+  -e "s#dyn(\"RequestsAndLimits\")#dyn(${auto_vpa_fixed_limit_condition} ? \"RequestsOnly\" : \"RequestsAndLimits\")#" \
+  -e "s#\"memory\": \"6Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"6Gi\"#" \
+  <<<"${auto_vpa_statefulset_fixture}")"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
   "${auto_vpa_statefulset_fixture}" \
