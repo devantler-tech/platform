@@ -14,7 +14,8 @@ fail() {
 yq -o=json '.' "$policy" | jq -e '
   .kind == "ValidatingPolicy" and .spec.failurePolicy == "Fail" and
   .spec.validationActions == ["Deny"] and .spec.evaluation.background.enabled == true and
-  .spec.matchConstraints.resourceRules == [{apiGroups:[""],apiVersions:["*"],operations:["*"],resources:["configmaps"],resourceNames:["arc-openbao-listener"]}]
+  .spec.matchConstraints == {resourceRules:[["*"],["v1"] | {apiGroups:[""],apiVersions:.,operations:["*"],resources:["configmaps"],resourceNames:["arc-openbao-listener"]}]} and
+  (.spec.matchConditions | map(.name)) == ["exact-generated-name","not-grandfathered-update"]
 ' >/dev/null || fail 'scope, background reporting or fail-closed disposition changed'
 GITHUB_OUTPUT="$scratch/version" bash "$root/.github/scripts/kyverno-version.sh"
 engine_version="$(cd "$root/scripts/tests/tenant-webapp-admission" && go list -m -f '{{.Version}}' github.com/kyverno/kyverno)"
@@ -61,10 +62,34 @@ done
 bad_old="$(jq '.data.extra="old"' <<<"$good")"
 bad_new="$(jq '.data["listener.hcl"] += "new invalid content\n"' <<<"$good")"
 check distinct-existing-violations "$bad_new" "$bad_old" UPDATE skip
+# The reserved name is judged for every operation, and only the reserved name. A request without
+# a name is judged on its generateName, which the API server has not turned into a name yet.
+bad="$(jq '.metadata.namespace = "elsewhere"' <<<"$good")"
+named() { jq --arg name "$1" '.metadata.name = $name' <<<"$bad"; }
+generated() { jq --arg name "$1" 'del(.metadata.name) | .metadata.generateName = $name' <<<"$bad"; }
+check generated-reserved-name "$(generated arc-openbao-listener)" null CREATE fail
+check generated-longer-name "$(generated arc-openbao-listener-)" null CREATE skip
+check generated-other-name "$(generated other-)" null CREATE excluded
+check reserved-name-with-generate-name "$(jq '.metadata.generateName = "other-"' <<<"$bad")" null CREATE fail
+check longer-name "$(named arc-openbao-listener-2)" null CREATE excluded
+check other-name-update "$(named other)" "$(named other)" UPDATE excluded
+check other-name-delete null "$(named other)" DELETE excluded
 (
   cd "$root/scripts/tests/tenant-webapp-admission"
   go test -mod=readonly -count=1 -timeout 60s ./...
   go build -mod=readonly -o "$scratch/admission" .
 )
 "$scratch/admission" "$policy" <"$scratch/controls.jsonl"
+# The cases above must notice a policy that covers less or more than it should.
+for broken in \
+  '.spec.matchConstraints.resourceRules[].operations = ["CREATE", "UPDATE"]' \
+  '.spec.matchConstraints.resourceRules[].operations = ["CREATE", "DELETE"]' \
+  '.spec.matchConstraints.resourceRules[].resourceNames = ["other"]' \
+  'del(.spec.matchConditions[] | select(.name == "exact-generated-name"))' \
+  'del(.spec.matchConditions[] | select(.name == "not-grandfathered-update"))'; do
+  yq "$broken" "$policy" >"$scratch/broken.yaml"
+  if "$scratch/admission" "$scratch/broken.yaml" <"$scratch/controls.jsonl" >/dev/null 2>&1; then
+    fail "the cases did not notice: $broken"
+  fi
+done
 printf 'ARC listener admission: %s distinct-transition controls submitted.\n' "$count"
