@@ -164,26 +164,33 @@ setup_findings() {
   files="$(find "$1/k8s" -type f -path '*/apps/tenants/*/*' \( -name '*.yaml' -o -name '*.yml' \))" || return 2
   policies="$(yq -er '.. | select(tag == "!!str")' "$job")" || return 2
   rendered="$(kubectl kustomize "$1/k8s/providers/hetzner/apps")" || return 2
-  applied="$(yq -o=json -I=0 'select(. != null)' <<<"$rendered" | jq -s '.')" || return 2
+  # A file, since Linux takes no argument of this size.
+  applied="$work/applied.json"
+  yq -o=json -I=0 'select(. != null)' <<<"$rendered" | jq -s '.' >"$applied" || return 2
   while IFS= read -r project; do
     # Devantler Tech's own portal, and Wedding, whose database is in its own repository.
     [[ -n "$project" && "$project" != business-site && "$project" != wedding-app ]] || continue
     written=''
     while IFS= read -r file; do
-      [[ "$file" == */apps/tenants/"$project"/* ]] || continue
+      # The local test cluster is not production.
+      [[ "$file" == */apps/tenants/"$project"/* && "$file" != */k8s/providers/docker/* ]] || continue
       written+="$(yq -o=json -I=0 'select(. != null)' "$file")"$'\n' || return 2
     done <<<"$files"
-    jq -rs --arg project "$project" --argjson applied "$applied" '
+    jq -rs --arg project "$project" --slurpfile applied "$applied" '
       .[] | select(type == "object") | select(.kind | IN("Cluster", "ObjectStore", "ExternalSecret", "ScheduledBackup"))
       | . as $object
-      | select(any($applied[]; .kind == $object.kind and .metadata.name == $object.metadata.name and .metadata.namespace == $project) | not)
-      | "\($project): \(.kind) \(.metadata.name) is not applied, so list it in the kustomizations"
+      | (.metadata.namespace // $project) as $namespace
+      | if any($applied[0][]; .kind == $object.kind and .metadata.name == $object.metadata.name and .metadata.namespace == $namespace) | not
+        then "\($project): \(.kind) \(.metadata.name) is not applied, so list it in the kustomizations"
+        elif .kind == "Cluster" and $namespace != $project
+        then "\($project): the database \(.metadata.name) is in the namespace \($namespace), want \($project)"
+        else empty end
     ' <<<"$written" || return 2
     databases="$(jq -r --arg project "$project" '
       [.[] | select(.metadata.namespace == $project)
         | if .kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/")) then .metadata.name
           elif .kind == "ObjectStore" then (.spec.configuration.destinationPath // "") | split("/") | last // empty
-          else empty end] | unique[]' <<<"$applied")" || return 2
+          else empty end] | unique[]' "$applied")" || return 2
     [[ -n "$databases" ]] || continue
     jq -r --arg project "$project" '
       def missing(found; $text): if found then empty else "\($project): \($text)" end;
@@ -194,8 +201,7 @@ setup_findings() {
       | (
           $all[] | select(.kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/"))).metadata.name as $database
           | (first($all[] | select(.kind == "Cluster" and .metadata.name == $database)).spec.plugins // []) as $plugins
-          | missing($database != $project; "the database has exactly the name of the project, so it never starts"),
-            missing(any($plugins[]; .name == $plugin and .isWALArchiver == true and .enabled != false and
+          | missing(any($plugins[]; .name == $plugin and .isWALArchiver == true and .enabled != false and
                 (.parameters.barmanObjectName as $store | any($all[]; .kind == "ObjectStore" and .metadata.name == $store and
                   .spec.configuration.destinationPath == "s3://\($project)-db-backups/\($database)")));
               "the database \($database) does not archive to s3://\($project)-db-backups/\($database) through an ObjectStore"),
@@ -209,26 +215,40 @@ setup_findings() {
               | .spec as $spec
               | all([$used.accessKeyId, "access_key_id"], [$used.secretAccessKey, "secret_access_key"];
                   . as [$field, $property] | $field.name == $secret and
+                  ($spec.target.template.data == null or ($spec.target.template.data[$field.key] // "" | contains($field.key))) and
                   any($spec.data[]?; .secretKey == $field.key and .remoteRef.key == $key and .remoteRef.property == $property)));
             "no ExternalSecret gives the ObjectStore \($store) the key at \($key)")
         ),
         missing(any($everything[]; .kind == "Policy" and .spec.forProvider.name == "app-\($project)-readonly" and
             ((.spec.forProvider.policy // "") | test("path \"secret/data/\($key)\" \\{\\s*capabilities = \\[\"read\"\\]\\s*\\}")));
           "no applied OpenBao policy app-\($project)-readonly lets the platform read \($key)")
-    ' <<<"$applied" || return 2
+    ' "$applied" || return 2
     policy="app-$project-readonly"
     [[ "$policies" == *"path \"sys/policy/$policy\""* && "$policies" == *"path \"sys/policies/acl/$policy\""* ]] ||
       printf '%s: Crossplane may not write the policy %s\n' "$project" "$policy"
     grep -Eq "policies=([^ ]*,)?$policy(,|[[:space:]])" <<<"$(grep -A 6 'auth/kubernetes/role/external-secrets ' <<<"$policies" || true)" ||
       printf '%s: the external-secrets role lacks the policy %s\n' "$project" "$policy"
     while IFS= read -r database; do
+      [[ "$database" != "$project" ]] || printf '%s: the database has exactly the name of the project, so it never starts\n' "$project"
       grep -Eq "^[[:space:]]*\"$project/$database\":" "$maintenance" ||
         printf '%s: %s is not in hostDatabases in scripts/migrate-longhorn-v2/host_reboot.go\n' "$project" "$database"
     done <<<"$databases"
   done <<<"$(awk -F '/apps/tenants/' '{split($2, part, "/"); print part[1]}' <<<"$files" | sort -u)"
 }
 
-findings="$(setup_findings "$root")" || {
+# The isolation rules again, on what is applied: a patch in any format counts.
+applied_findings() { # <repository root>, after its setup_findings
+  local project
+  rm -rf -- "$work/applied"
+  while IFS= read -r project; do
+    mkdir -p "$work/applied/apps/tenants/$project"
+    jq --arg project "$project" '.[] | select(.metadata.namespace == $project)' "$work/applied.json" >"$work/applied/apps/tenants/$project/applied.json" || return 2
+    yq -p=json -o=yaml '.' "$work/applied/apps/tenants/$project/applied.json" >"$work/applied/apps/tenants/$project/applied.yaml" || return 2
+  done <<<"$(find "$1/k8s" -type d -path '*/apps/tenants/*' | awk -F '/apps/tenants/' '{split($2, part, "/"); print part[1]}' | sort -u)"
+  backup_findings "$work/applied"
+}
+
+findings="$(setup_findings "$root" && applied_findings "$root")" || {
   printf 'FAIL: the setup of a hosted database cannot be read\n' >&2
   exit 1
 }
@@ -281,7 +301,7 @@ setup() {
   rm -rf -- "$work/setup"
   cp -R "$complete" "$work/setup"
   (cd "$work/setup" && eval "$3")
-  got="$(setup_findings "$work/setup" 2>/dev/null)" || got='cannot be read'
+  got="$(setup_findings "$work/setup" 2>/dev/null && applied_findings "$work/setup" 2>/dev/null)" || got='cannot be read'
   if [[ -z "$1" && -n "$got" ]] || [[ -n "$1" && -z "$got" ]] || { [[ -n "$1" ]] && grep -vqF -- "$1" <<<"$got"; }; then
     printf 'FAIL: %s: got "%s", want "%s"\n' "$2" "$got" "$1" >&2
     exit 1
@@ -299,6 +319,12 @@ setup 'case-two-db is not in hostDatabases' 'a second complete database' "$secon
 setup 'does not archive' 'two databases in one place' "$second; sed -i.bak 's#/case-two-db\$#/case-db#' $tenant/two-object-store.yaml; sed -i.bak 's#\"case/case-db\": 1,#&\n\t\"case/case-two-db\": 1,#' scripts/migrate-longhorn-v2/host_reboot.go"
 setup 'is not applied' 'a project nobody lists' "printf 'resources: []\n' >$apps/tenants/kustomization.yaml"
 setup 'is not applied' 'an unlisted manifest beside a database in the project repository' "$(drop cluster.yaml); yq -i '.resources -= [\"scheduled-backup.yaml\"]' $tenant/kustomization.yaml"
+setup 'want 1d to 21d' 'a longer window from a JSON patch file' "printf '[{\"op\": \"replace\", \"path\": \"/spec/retentionPolicy\", \"value\": \"60d\"}]' >$tenant/x.json; yq -i '.patches = [{\"target\": {\"kind\": \"ObjectStore\"}, \"path\": \"x.json\"}]' $tenant/kustomization.yaml"
+setup 'is in the namespace case-dev' 'a database in another namespace' "sed 's/namespace: case}/namespace: case-dev}/' $tenant/cluster.yaml >$tenant/preview.yaml; yq -i '.resources += [\"preview.yaml\"]' $tenant/kustomization.yaml"
+setup '' 'a Secret for another namespace' "sed 's/^  namespace: case\$/  namespace: flux-system/' $tenant/external-secret-db-backup.yaml >$tenant/flux.yaml; yq -i '.resources += [\"flux.yaml\"]' $tenant/kustomization.yaml"
+setup '' 'a database of the local test cluster' "mkdir -p k8s/providers/docker/apps/tenants/case; sed 's/case-db/local-db/' $tenant/cluster.yaml >k8s/providers/docker/apps/tenants/case/cluster.yaml"
+setup 'no ExternalSecret gives' 'a Secret without the key in it' "yq -i 'del(.spec.target.template.data.SECRET_ACCESS_KEY)' $tenant/external-secret-db-backup.yaml"
+setup '' 'more manifests than one argument holds' "for i in {1..40}; do printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: big-%s, namespace: case}\ndata: {x: \"%08000d\"}\n---\n' \"\$i\" 0; done >$tenant/big.yaml; yq -i '.resources += [\"big.yaml\"]' $tenant/kustomization.yaml"
 setup 'does not archive' 'no backup location' "$(drop object-store.yaml)"
 setup 'does not archive' 'no archiving' "yq -i 'del(.spec.plugins)' $tenant/cluster.yaml"
 setup 'does not archive' 'archiving switched off' "yq -i '.spec.plugins[0].enabled = false' $tenant/cluster.yaml"

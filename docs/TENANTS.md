@@ -528,7 +528,8 @@ CI checks this in two tests:
 
 - `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
   a bucket with another name and a longer window. It also reads what production would apply, and names
-  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups.
+  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups and
+  lives in the namespace of the project.
   A project's database in its own repository is checked less: its schedule and archiving are not seen.
 - `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
   manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
