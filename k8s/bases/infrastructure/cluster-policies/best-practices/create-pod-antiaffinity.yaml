@@ -1,47 +1,62 @@
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Asks the scheduler to keep the replicas of a Deployment or StatefulSet apart.
+# It is a wish with the lowest weight, next to the firm rule spread-pods adds.
+#
+# A workload with an `affinity` field keeps it as it is, even an empty one. That
+# is how the old ClusterPolicy worked, and about 30 running workloads depend on
+# it: adding the wish to them would restart their pods for no gain. It also
+# makes the policy safe to apply twice, since nothing is left to add once the
+# field exists.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: insert-pod-antiaffinity
   annotations:
-    policies.kyverno.io/title: Add Pod Anti-Affinity
-    policies.kyverno.io/category: Sample
-    policies.kyverno.io/subject: Deployment, Pod
-    policies.kyverno.io/minversion: 1.6.0
+    policies.kyverno.io/title: Prefer Different Nodes for Replicas
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/subject: Deployment, StatefulSet, Pod
     policies.kyverno.io/description: >-
-      Applications may involve multiple replicas of the same Pod for availability as well as scale
-      purposes, yet Kubernetes does not by default provide a solution for availability. This policy
-      sets a Pod anti-affinity configuration on Deployments which contain an `app` label if it is
-      not already present.
+      Kubernetes does not try to keep the replicas of a service apart by itself.
+      This policy adds a preferred pod anti-affinity by node, unless the workload
+      already sets an affinity of its own.
 spec:
-  rules:
-    - name: insert-pod-antiaffinity
-      match:
-        any:
-        - resources:
-            kinds:
-              - Deployment
-      preconditions:
-        # This precondition selects Pods with the label `app` defined
-        all:
-        - key: "{{request.object.spec.template.metadata.labels.app || ''}}"
-          operator: NotEquals
-          value: ""
-      # Mutates the Deployment resource to add fields.
-      mutate:
-        patchStrategicMerge:
-          spec:
-            template:
-              spec:
-                # Add the `affinity`if not already specified.
-                +(affinity):
-                  +(podAntiAffinity):
-                    +(preferredDuringSchedulingIgnoredDuringExecution):
-                      - weight: 1
-                        podAffinityTerm:
-                          topologyKey: "kubernetes.io/hostname"
-                          labelSelector:
-                            matchExpressions:
-                            - key: app
-                              operator: In
-                              values:
-                              - "{{request.object.spec.template.metadata.labels.app}}"
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the workloads this policy still has to change.
+  matchConditions:
+    - name: outside-kube-system
+      expression: object.metadata.?namespace.orValue('') != 'kube-system'
+    # The agent workers are capacity, not replicas of one service (see
+    # spread-pods). They have no anti-affinity today, and adding it would restart
+    # every worker, with the runs on it.
+    - name: not-the-agent-worker-pool
+      expression: >-
+        !(object.kind == 'Deployment' &&
+        object.metadata.?namespace.orValue('') == 'agentic-engineer' &&
+        object.metadata.name == 'agent-workers')
+    - name: pods-carry-a-name-label
+      expression: object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''
+    - name: no-affinity-of-its-own
+      expression: "!has(object.spec.template.spec.affinity)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/template/spec/affinity", value: {
+          "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [{
+          "weight": dyn(1),
+          "podAffinityTerm": dyn({
+          "topologyKey": dyn("kubernetes.io/hostname"),
+          "labelSelector": dyn({"matchExpressions": [{
+          "key": dyn("app.kubernetes.io/name"),
+          "operator": dyn("In"),
+          "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})})}]}}}]
