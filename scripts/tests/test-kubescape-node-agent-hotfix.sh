@@ -72,10 +72,12 @@ grep -qF 'TestShouldLogSBOMGenerationError' "${patch_file}" ||
 # An image reserved by a node whose container ended first was skipped by every other
 # node, and containers that ended early used up its retries. The node must release
 # the image; a timeout would pass on an image that kills the agent (#5553).
-grep -qF '+				s.releaseReservation(sbomName)' "${patch_file}" ||
+grep -qF '+					s.releaseReservation(sbomName)' "${patch_file}" ||
   fail 'a node must release the image when its container ended first'
 grep -qF 'TestOnlyReleasedReservationIsTakenOver' "${patch_file}" ||
   fail 'the compatibility patch lacks the released-reservation regression test'
+grep -qF 'TestInheritedReservationIsKept' "${patch_file}" ||
+  fail 'the compatibility patch lacks the killed-agent reservation regression test'
 grep -qF 'TestVanishedFilesystemReleasesTheImage' "${patch_file}" ||
   fail 'the compatibility patch lacks the vanished-container retry regression test'
 grep -qF 'Warning("timeout while adding container to the container profile manager"' "${patch_file}" ||
