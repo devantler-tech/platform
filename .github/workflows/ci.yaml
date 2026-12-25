@@ -747,6 +747,9 @@ jobs:
               - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cnpg-backup-alert.sh'
               - 'scripts/tests/test-hosted-backup-isolation.sh'
+              - 'scripts/tests/test-hosted-backup-restore.sh'
+              - 'scripts/new-hosted-backup.sh'
+              - 'scripts/migrate-longhorn-v2/host_reboot.go'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
@@ -3066,8 +3069,15 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Each project has its own bucket, key and recovery window (#8236, #7926).
         run: |
-          shellcheck scripts/tests/test-hosted-backup-isolation.sh
+          shellcheck scripts/new-hosted-backup.sh scripts/tests/test-hosted-backup-isolation.sh scripts/tests/test-hosted-backup-restore.sh
           bash scripts/tests/test-hosted-backup-isolation.sh
+
+      - name: 🔐 Restore two hosted projects with their own backup keys
+        if: needs.changes.outputs.k8s == 'true'
+        # Backs up and restores two made-up databases in the pinned images, and
+        # proves that neither key opens the backups of the other (#8236).
+        timeout-minutes: 10
+        run: bash scripts/tests/test-hosted-backup-restore.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'

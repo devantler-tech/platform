@@ -497,31 +497,44 @@ leave its data in the cluster.
 Each hosted project backs up its database to its own bucket with its own key, so one project can never
 reach another's backups. Before the database goes live:
 
-1. **Bucket.** In [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare), declare
-   `<project>-db-backups` in `deploy/r2-buckets.yaml` and a rule in `deploy/r2-bucket-lifecycles.yaml`
-   that deletes every object in it after 29 days.
-2. **Key.** The operator creates an R2 key that can read and write objects in that bucket only, and
+1. **Write the manifests.** Run `scripts/new-hosted-backup.sh <project>`. It writes the `ExternalSecret`,
+   the `ObjectStore` and the daily `ScheduledBackup` in the project's directory, and the OpenBao policy
+   that lets the platform read the key. It also prints the bucket and its rule for the next step.
+2. **Bucket.** Add the printed `<project>-db-backups` and its rule to
+   [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare). The rule deletes every
+   object after 29 days, for running projects too, so keep the `retentionPolicy` at 21 days or less.
+3. **Key.** The operator creates an R2 key with **Object Read & Write** for that bucket only, and
    stores it in OpenBao at `apps/<project>/backup/r2` as `access_key_id` and `secret_access_key`. This is
    the only step outside Git. The key goes nowhere else.
-3. **Read access.** The platform reads the key, and may read only the paths it is granted. Beside
-   [`policy-app-wedding-readonly.yaml`](../k8s/providers/hetzner/apps/openbao/policy-app-wedding-readonly.yaml),
-   add a policy `app-<project>-readonly` for `secret/data/apps/<project>/backup/r2` only. In
+4. **Read access.** List the policy in
+   [the OpenBao kustomization](../k8s/providers/hetzner/apps/openbao/kustomization.yaml). In
    [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml), grant its name
    to Crossplane in the `openbao-crossplane` policy, and add it to the policies of the
    `external-secrets` role. Without this, the database has no key and makes no backups.
-4. **Manifests.** In the project's directory, copy the `ExternalSecret` and the `ObjectStore` from
-   `wedding-app` (`external-secret-db-backup-dedicated.yaml`, `object-store-dedicated.yaml`) and set the
-   project's names, the path from step 2, `destinationPath: s3://<project>-db-backups/<database>` and
-   `retentionPolicy: 21d` or less. The bucket deletes by age for running projects too, so a longer
-   window would lose backups the database still needs.
-5. **Name the database `<project>-db`**, never exactly `<project>`: it would share the project's service
-   account, which gets no API token, and never start.
-6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
-   it, the storage maintenance tool refuses to restart a server. The test project of
-   [#8246](https://github.com/devantler-tech/platform/pull/8246) is a working example of this and of the
+5. **Database.** Name it `<project>-db`, never exactly `<project>`: it would share the project's service
+   account, which gets no API token, and never start. Let it archive through the `ObjectStore`, with the
+   `barman-cloud.cloudnative-pg.io` plugin, `isWALArchiver: true` and `barmanObjectName: <project>-db`.
+   The test project of [#8246](https://github.com/devantler-tech/platform/pull/8246) shows this, and the
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
+6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
+   it, the storage maintenance tool refuses to restart a server.
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-`scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's
-key, a bucket with another name and a longer window in a project's directory.
+CI checks this in two tests:
+
+- `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
+  a bucket with another name and a longer window. It also names each of steps 1 and 4 to 6 that is
+  missing for a database in a project's directory.
+- `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
+  manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
+  against a local object store, so step 7 is still needed for the real key.
+
+### What it costs
+
+A bucket and a key are free. Cloudflare charges for the stored backups: $0.015 per GB-month, and
+$0.0185 from 15 March 2027 ([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). At most 29
+daily copies are kept. For each GB that one compressed copy takes, that is at most 29 GB, or **$0.44 a
+month per project, and $0.54 from 15 March 2027**. The change log between the copies comes on top and
+grows with how much the database writes. The account's free 10 GB-month is shared by all buckets, so do
+not count on it.
