@@ -17,7 +17,8 @@
 #
 # Usage: scan-image.sh <image> <build target>
 #   The target says what the scan must have examined: Alpine packages and binaries in a harness
-#   and in the controller, a binary in the memory service, and nothing in the plugin package, which holds only files.
+#   and in the controller, a binary in the memory service, and nothing in the plugin package,
+#   which holds only files.
 #
 # Exit codes: 0 may be signed · 1 blocked · 2 UNKNOWN (usage, a failed scan, an unusable report,
 # or a report that did not examine what the target holds). 2 is never "clean".

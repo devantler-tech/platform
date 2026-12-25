@@ -157,7 +157,7 @@ yq -o=json '.' "${publisher}" | jq -e --argjson after "${scanned}" '
   .jobs.publish.needs == "verify"
   and .jobs.publish.if == "github.ref == '\''refs/heads/main'\'' && github.event_name != '\''pull_request'\''"
   and ([.jobs[] | ., .steps[] | select(has("continue-on-error"))] | length) == 0
-  and ([.jobs.verify.steps[$after:][] | select((.run // "") | test("docker +(build|tag|pull|load|import|commit)"))] | length) == 0
+  and ([.jobs.verify.steps[$after:][] | select((.run // "") | test("docker +((image|buildx|builder|container) +)?(build|bake|tag|pull|load|import|commit)"))] | length) == 0
   and ([.jobs | to_entries[] | .key as $job | .value.steps[] | select((.run // "") | test("cosign +sign")) | $job]) == ["publish"]
   and ([.jobs.publish.steps[] | select((.run // "") | contains("= \"${IMAGE_ID}\""))] | length) == 1' >/dev/null ||
   fail 'the controller can be signed without the scan, or as another image'
