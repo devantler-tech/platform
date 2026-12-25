@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -528,6 +529,28 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 		return 0, errors.New("output closed")
 	}
 	return len(p), nil
+}
+
+// The rules in this program were read in one operator version. A chart update must
+// fail here, not refuse in an emergency: read the new version, then change both.
+func TestOperatorVersionMatchesTheDeployedChart(t *testing.T) {
+	raw, err := os.ReadFile("../../k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var release struct {
+		Spec struct {
+			Chart struct {
+				Spec struct{ Version string }
+			}
+		}
+	}
+	if err := yaml.Unmarshal(raw, &release); err != nil {
+		t.Fatal(err)
+	}
+	if got := release.Spec.Chart.Spec.Version; got != "0.30.0" || !strings.HasSuffix(operatorImage, ":1.31.0") {
+		t.Fatalf("chart %q and operator %q were not read together; chart 0.30.0 ships 1.31.0", got, operatorImage)
+	}
 }
 
 func TestLostOutputFailsTheRun(t *testing.T) {
