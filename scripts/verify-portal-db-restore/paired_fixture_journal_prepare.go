@@ -81,14 +81,16 @@ func (custody pairedFixtureJournalCustody) valid(run string, now time.Time) bool
 	if !pairedJournalAccount.MatchString(custody.Account) || !fixtureJournalBucket.MatchString(custody.Bucket) ||
 		!fixtureJournalBucket.MatchString(custody.ControlBucket) || custody.ControlBucket == custody.Bucket ||
 		!custody.Writer.valid(now) || !custody.Reader.valid(now) ||
-		custody.Writer.Access == custody.Reader.Access || custody.Writer.Secret == custody.Reader.Secret ||
+		custody.Writer.Secret == custody.Reader.Secret ||
 		!validFixtureJournalKey(custody.IndexKey) || !validFixtureJournalKey(custody.EnvelopeKey) ||
 		strings.EqualFold(custody.IndexKey, custody.EnvelopeKey) {
 		return false
 	}
 	if !custody.Writer.temporary() && !custody.Reader.temporary() {
-		return custody.Run == ""
+		return custody.Run == "" && custody.Writer.Access != custody.Reader.Access
 	}
+	// Cloudflare can give every temporary session the parent access key ID. The
+	// secret and the session token tell two sessions apart.
 	return digits.MatchString(run) && custody.Run == run && custody.Writer.temporary() && custody.Reader.temporary() &&
 		custody.Writer.SessionToken != custody.Reader.SessionToken
 }

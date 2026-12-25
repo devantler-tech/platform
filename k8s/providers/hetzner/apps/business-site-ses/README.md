@@ -7,16 +7,15 @@ for temporary AWS credentials and reads the renewed projection as needed.
 The workload admission policy confines the service account to the WebApp's
 Deployment and its controller-managed ReplicaSets and Pods.
 
-The bundle is available as a standalone render for review. The separate
-infrastructure admission policy must be enforcing before the apps overlay
-creates the service account and AWS role. Enable the bundle after confirming
-that policy, the Platform issuer, the token-request policy and the business site
-release with SES support. The authorization ledger must approve the activated
-render.
+The bundle does not change which sender the site uses. The projection reaches
+the pods when kro next applies the WebApp's Deployment, for example with the next
+site release.
 
-The portal settings select the SES transport using the regional endpoint, the
-send-only role ARN and the projected token path. A reviewed WebApp revision
-triggers the Deployment admission policy. Confirm that the resulting pods have
-the projection before switching the settings. Verify delivery through the portal
-and an STS renewal before retiring the SMTP credential. Rollback uses the
-retained SMTP settings and credential until that verification is complete.
+## Switching the sender
+
+The portal settings select the SES transport with `PORTAL_SES_REGION`,
+`PORTAL_SES_ROLE_ARN` and `PORTAL_SES_TOKEN_FILE`, in place of the two SMTP file
+settings. The site refuses to start when the token file is missing, so confirm
+that the running pods carry the `ses-identity` volume before switching. Verify
+delivery through the portal and an STS renewal before retiring the SMTP
+credential. Until then, rollback restores the SMTP settings.

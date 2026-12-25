@@ -989,6 +989,38 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
     'reject-cel-policy-producers'
 done
 
+# #4997: the anti-affinity policy only adds a preferred pod anti-affinity to the
+# pod template of Deployments and StatefulSets. Its whole spec is the reviewed
+# exception too.
+antiaffinity_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/create-pod-antiaffinity.yaml")"
+assert_helm_rules_accept \
+  'antiaffinity-policy' "${antiaffinity_fixture}" \
+  'the complete reviewed anti-affinity policy must be accepted'
+for target in network-policy-kind extra-kind missing-condition condition-side-effect label-patch patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  antiaffinity_candidate="${test_temp_root}/antiaffinity-${target}.yaml"
+  printf '%s\n' "${antiaffinity_fixture}" >"${antiaffinity_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${antiaffinity_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${antiaffinity_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[1])' "${antiaffinity_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${antiaffinity_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/affinity"; "/spec/template/metadata/labels")' "${antiaffinity_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${antiaffinity_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${antiaffinity_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${antiaffinity_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${antiaffinity_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${antiaffinity_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${antiaffinity_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${antiaffinity_candidate}" ;;
+  esac
+  changed_antiaffinity_fixture="$(cat "${antiaffinity_candidate}")"
+  [ "${changed_antiaffinity_fixture}" != "${antiaffinity_fixture}" ] || fail "antiaffinity/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "antiaffinity-policy-${target}" "${changed_antiaffinity_fixture}" \
+    'an altered anti-affinity policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # The variants below edit a reviewed fixture with ${fixture/pattern/replacement}.
 # Bash 3.2 (macOS /bin/bash) keeps a backslash in the replacement half and bash 5
 # removes it, so the replacement halves carry none: a slash needs no escape

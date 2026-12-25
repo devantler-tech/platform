@@ -695,6 +695,9 @@ spec:
                         .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
                     [[ $mail_relay_mode == active ]] || return 0
                     if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
+                      # Send one message through the relay to Amazon's mailbox simulator first.
+                      # When that fails, the run stops and the previous sender stays active.
+                      api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
                       api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
                       changes+=("activated mail relay")
                     fi

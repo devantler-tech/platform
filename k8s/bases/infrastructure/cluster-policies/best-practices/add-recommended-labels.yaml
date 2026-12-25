@@ -14,12 +14,10 @@
 # Scoped to the three workload kinds the drift-detection component manages
 # (Deployment/StatefulSet/DaemonSet).
 #
-# Two other policies act on app.kubernetes.io/name. insert-pod-antiaffinity is a
-# ClusterPolicy like this one: Kyverno evaluates its preconditions against the
-# original admission object, so it does not see the label added here. spread-pods
-# is a MutatingPolicy, which runs in a webhook of its own and can see it. A new
-# workload without the label may then get its spread when it is created, and not
-# only at its first update.
+# Two other policies act on app.kubernetes.io/name, insert-pod-antiaffinity and
+# spread-pods. Both are MutatingPolicies, which run in a webhook of their own and
+# can see the label added here. A new workload without the label may then get its
+# spread and anti-affinity when it is created, and not only at its first update.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
