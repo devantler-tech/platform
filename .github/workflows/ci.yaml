@@ -520,6 +520,7 @@ jobs:
               - 'scripts/tests/test-kyverno-umami-mutation-rbac.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
+              - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
@@ -2204,6 +2205,8 @@ jobs:
           bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
           shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
           bash scripts/tests/test-kyverno-github-team-report-rbac.sh
+          shellcheck scripts/tests/test-kyverno-background-watch-versions.sh
+          bash scripts/tests/test-kyverno-background-watch-versions.sh
           shellcheck scripts/tests/test-cilium-hubble-baseline-context.sh
           bash scripts/tests/test-cilium-hubble-baseline-context.sh
           shellcheck scripts/guard-coroot-baseline-context.sh scripts/tests/test-guard-coroot-baseline-context.sh

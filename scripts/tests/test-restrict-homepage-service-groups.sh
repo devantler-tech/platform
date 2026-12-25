@@ -32,10 +32,13 @@ fi
 # infrastructure layer lands first, so the route is deleted while its group is
 # already undeclared. The CLI cannot show this: a ValidatingPolicy's operations
 # only decide which requests the webhook receives.
-rules="$(yq -o=json -I=0 '[.spec.matchConstraints.resourceRules[] | {"group": .apiGroups[0], "resource": .resources[0], "operations": (.operations | sort)}]' "${policy}")"
-expected='[{"group":"gateway.networking.k8s.io","resource":"httproutes","operations":["CREATE","UPDATE"]},{"group":"networking.k8s.io","resource":"ingresses","operations":["CREATE","UPDATE"]}]'
+#
+# Each kind has two rules: "*" keeps every version guarded, and the named version
+# is what gets it background reports (#4929).
+rules="$(yq -o=json -I=0 '[.spec.matchConstraints.resourceRules[] | {"group": .apiGroups[0], "resource": .resources[0], "versions": .apiVersions, "operations": (.operations | sort)}]' "${policy}")"
+expected='[{"group":"gateway.networking.k8s.io","resource":"httproutes","versions":["*"],"operations":["CREATE","UPDATE"]},{"group":"gateway.networking.k8s.io","resource":"httproutes","versions":["v1"],"operations":["CREATE","UPDATE"]},{"group":"networking.k8s.io","resource":"ingresses","versions":["*"],"operations":["CREATE","UPDATE"]},{"group":"networking.k8s.io","resource":"ingresses","versions":["v1"],"operations":["CREATE","UPDATE"]}]'
 if [ "${rules}" != "${expected}" ]; then
-  echo "::error::the policy must match HTTPRoute and Ingress on CREATE and UPDATE only (found: ${rules})"
+  echo "::error::the policy must match HTTPRoute and Ingress in every version and in the named one, on CREATE and UPDATE only (found: ${rules})"
   exit 1
 fi
 
