@@ -195,16 +195,33 @@ Error: dial tcp 198.51.100.7:6443: i/o timeout
 LOG
 expect_public 'Kind of failure: a network timeout.'
 
+# The code of an older try that recovered is not the reason of a later server.
+provisioning_failure 1 <<'LOG'
+Creating 1 control-plane node(s)...
+  ⚠ Attempt 1/5 failed for made-up-server-1 in fsn1: slow down (rate_limit_exceeded). Retrying in 5s...
+Creating 3 worker node(s)...
+Error: server creation failed in all locations: made-up-server-2 (last error: all retry attempts failed in location fsn1)
+LOG
+expect_public 'Kind of failure: no location could create a server.'
+
+provisioning_failure 1 <<'LOG'
+Successfully created Talos cluster made-up-name
+Error: failed to install CNI: cilium installation failed: failed to install Cilium: context deadline exceeded
+LOG
+expect_public 'Kind of failure: the network plugin could not be installed.'
+
 provisioning_failure 137 <<'LOG'
 Bootstrapping etcd cluster...
 LOG
 expect_public 'Last step KSail reached: starting etcd.'
 expect_public 'KSail was killed: it ignored the 30-minute limit, or the runner ended it.'
+refuse_public 'Kind of failure:'
 
 provisioning_failure 127 <<'LOG'
 timeout: failed to run command 'made-up-ksail'
 LOG
 expect_public 'KSail did not run: the command could not be started.'
+refuse_public 'Kind of failure:'
 
 provisioning_failure 1 </dev/null
 expect_public 'Last step KSail reached: none that this check recognises.'

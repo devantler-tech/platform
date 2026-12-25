@@ -39,11 +39,10 @@ LC_ALL=C awk '
     next
   }
   index($0, "; continuing, because ") { next }
-  index($0, ". Retrying in ") { if (found = find("code")) retried = found; next }
+  index($0, ". Retrying in ") { retried = find("code"); next }
   found = find("step") {
-    if (found != step) retried = ""
     step = found
-    kind = broad = ""
+    kind = broad = retried = ""
     next
   }
   {
@@ -82,7 +81,7 @@ step|apid to be ready: |waiting for the Talos API on every server
 step|all nodes memory sizes: |checking the memory of the servers
 step|all nodes disk sizes: |checking the disks of the servers
 step|no diagnostics: |waiting for Talos to report no problems
-step|kubelet to be healthy: |waiting for the kubelet on every server
+step|kubelet to be healthy: |waiting for the kubelet on the control plane
 step|all nodes to finish boot sequence: |waiting for every server to finish starting
 step|all k8s nodes to report: |waiting for every server to join Kubernetes
 step|all control plane static pods to be running: |waiting for the control plane pods
@@ -91,7 +90,7 @@ step|Successfully created Talos cluster|installing components on the running clu
 code|resource_limit_exceeded|a Hetzner project limit was reached
 code|rate_limit_exceeded|Hetzner limited the number of requests
 code|resource_unavailable|Hetzner had no free servers of this type
-code|placement_error|Hetzner could not place the servers apart from each other
+code|placement_error|Hetzner could not place a server
 kind|timeout waiting for Talos API on|a timeout while waiting for Talos to answer on a new server
 kind|to become reachable after install|a timeout while waiting for a server to come back after the install
 kind|timeout waiting for node to be ready after installation|a timeout while waiting for the first control plane after the install
@@ -109,7 +108,7 @@ kind|failed to prepare Hetzner network|the network could not be prepared
 kind|failed to create firewall|the firewall could not be created
 kind|failed to create placement group|the placement group could not be created
 kind|cluster already exists|a cluster with this name already exists
-kind|Cilium installation failed|the network plugin could not be installed
+kind|cilium installation failed|the network plugin could not be installed
 kind|wait for node readiness after CNI install|the nodes were not ready after the network plugin was installed
 kind|nodes not schedulable after cloud provider initialization|the nodes were not usable after the Hetzner integration started
 kind|in-cluster API connectivity pre-flight check|pods could not reach the Kubernetes API
