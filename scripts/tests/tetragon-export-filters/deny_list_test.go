@@ -1,0 +1,193 @@
+// Package tetragonexportfilters checks which process events production's Tetragon
+// agent leaves out of its export file.
+package tetragonexportfilters
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+)
+
+const (
+	pod      = "instance-manager-0123456789abcdef0123456789abcdef"
+	longhorn = "longhorn-system"
+	nvme     = "/usr/local/sbin/nvme"
+	lsblk    = "/usr/bin/lsblk"
+	nsenter  = "/usr/bin/nsenter"
+	enter    = "--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net "
+)
+
+// filter holds the Tetragon filter fields this list uses. Unknown fields fail the
+// decode, so a condition this test does not evaluate cannot slip in.
+type filter struct {
+	HealthCheck    bool     `json:"health_check"`
+	EventSet       []string `json:"event_set"`
+	Namespace      []string `json:"namespace"`
+	PodRegex       []string `json:"pod_regex"`
+	BinaryRegex    []string `json:"binary_regex"`
+	ArgumentsRegex []string `json:"arguments_regex"`
+}
+
+type event struct {
+	kind, namespace, pod, binary, arguments string
+}
+
+func matchesAny(t *testing.T, patterns []string, value string) bool {
+	t.Helper()
+	for _, pattern := range patterns {
+		// Tetragon compiles these with the same package.
+		if regexp.MustCompile(pattern).MatchString(value) {
+			return true
+		}
+	}
+	return len(patterns) == 0
+}
+
+// dropped mirrors Tetragon: one matching line drops the event, and a line matches
+// only when every field it sets matches.
+func dropped(t *testing.T, filters []filter, ev event) bool {
+	t.Helper()
+	for _, f := range filters {
+		if f.HealthCheck {
+			continue
+		}
+		if (len(f.EventSet) == 0 || slices.Contains(f.EventSet, ev.kind)) &&
+			(len(f.Namespace) == 0 || slices.Contains(f.Namespace, ev.namespace)) &&
+			matchesAny(t, f.PodRegex, ev.pod) &&
+			matchesAny(t, f.BinaryRegex, ev.binary) &&
+			matchesAny(t, f.ArgumentsRegex, ev.arguments) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadDenyList(t *testing.T) []filter {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..",
+		"k8s", "bases", "infrastructure", "controllers", "tetragon", "helm-release.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []filter
+	for _, document := range bytes.Split(raw, []byte("\n---\n")) {
+		var release struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Values struct {
+					Tetragon struct {
+						ExportDenyList string `json:"exportDenyList"`
+					} `json:"tetragon"`
+				} `json:"values"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal(document, &release); err != nil {
+			t.Fatal(err)
+		}
+		if release.Kind != "HelmRelease" {
+			continue
+		}
+		decoder := json.NewDecoder(bytes.NewBufferString(release.Spec.Values.Tetragon.ExportDenyList))
+		decoder.DisallowUnknownFields()
+		for {
+			var f filter
+			if err := decoder.Decode(&f); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				t.Fatalf("deny list is not valid filter JSON: %v", err)
+			}
+			found = append(found, f)
+		}
+	}
+	if len(found) == 0 {
+		t.Fatal("no export deny list found; the chart's defaults would apply")
+	}
+	return found
+}
+
+func TestChartDefaultsAreKept(t *testing.T) {
+	filters := loadDenyList(t)
+	if !slices.ContainsFunc(filters, func(f filter) bool { return f.HealthCheck }) {
+		t.Error("the health check line is missing")
+	}
+	for _, namespace := range []string{"", "cilium", "kube-system"} {
+		if !dropped(t, filters, event{"PROCESS_EXEC", namespace, "any", "/bin/sh", "-c id"}) {
+			t.Errorf("events from namespace %q are no longer left out", namespace)
+		}
+	}
+}
+
+func TestLonghornPollingIsDropped(t *testing.T) {
+	filters := loadDenyList(t)
+	// The argument lists of longhorn-instance-manager v1.13.0 (go-spdk-helper
+	// nvmecli.go and device.go, longhorn-spdk-engine block.go).
+	commands := map[string][]string{
+		nvme: {
+			"--version", "--show-hostnqn", "list -o json",
+			"list-subsys -o json", "list-subsys -o json /dev/nvme1n1",
+		},
+		lsblk: {
+			"-l -n -o NAME,MAJ:MIN", "/dev/nvme1n1 -n -o NAME,MAJ:MIN --nodeps",
+			"--nodeps -l -J -n -o MAJ:MIN /dev/nvme1n1", "-O -J /dev/disk/by-id/nvme-a_b.1-part1",
+		},
+	}
+	names := map[string]string{nvme: "nvme ", lsblk: "lsblk "}
+	for _, kind := range []string{"PROCESS_EXEC", "PROCESS_EXIT"} {
+		if !dropped(t, filters, event{kind, longhorn, pod, nsenter, "-V"}) {
+			t.Errorf("%s nsenter -V is still exported", kind)
+		}
+		for binary, list := range commands {
+			for _, arguments := range list {
+				if !dropped(t, filters, event{kind, longhorn, pod, binary, arguments}) {
+					t.Errorf("%s %s %s is still exported", kind, binary, arguments)
+				}
+				if !dropped(t, filters, event{kind, longhorn, pod, nsenter, enter + names[binary] + arguments}) {
+					t.Errorf("%s nsenter %s%s is still exported", kind, names[binary], arguments)
+				}
+			}
+		}
+	}
+}
+
+func TestEverythingElseIsExported(t *testing.T) {
+	filters := loadDenyList(t)
+	const exec = "PROCESS_EXEC"
+	for name, ev := range map[string]event{
+		"nvme connect":              {exec, longhorn, pod, nvme, "connect -t tcp --nqn nqn.example -a 192.0.2.1 -s 1 -o json"},
+		"nvme disconnect":           {exec, longhorn, pod, nvme, "disconnect --nqn nqn.example"},
+		"nvme discover":             {exec, longhorn, pod, nvme, "discover -t tcp -a 192.0.2.1 -s 1 -o json"},
+		"nvme format":               {exec, longhorn, pod, nvme, "format /dev/nvme1n1"},
+		"nvme without arguments":    {exec, longhorn, pod, nvme, ""},
+		"nvme list with more":       {exec, longhorn, pod, nvme, "list -o json --verbose"},
+		"nvme list, second line":    {exec, longhorn, pod, nvme, "list -o json\nformat /dev/nvme1n1"},
+		"nvme elsewhere on disk":    {exec, longhorn, pod, "/tmp/nvme", "list -o json"},
+		"lsblk of another path":     {exec, longhorn, pod, lsblk, "/etc/shadow -n -o NAME,MAJ:MIN --nodeps"},
+		"lsblk without arguments":   {exec, longhorn, pod, lsblk, ""},
+		"nsenter shell":             {exec, longhorn, pod, nsenter, enter + "sh"},
+		"nsenter shell with nvme":   {exec, longhorn, pod, nsenter, enter + `sh -c "nvme list -o json"`},
+		"nsenter nvme connect":      {exec, longhorn, pod, nsenter, enter + "nvme connect -t tcp"},
+		"nsenter host namespaces":   {exec, longhorn, pod, nsenter, "--mount=/host/proc/1/ns/mnt --ipc=/host/proc/1/ns/ipc --net=/host/proc/1/ns/net nvme list -o json"},
+		"nsenter other process":     {exec, longhorn, pod, nsenter, "--mount=/proc/42/ns/mnt --ipc=/proc/42/ns/ipc --net=/proc/42/ns/net nvme list -o json"},
+		"nsenter target":            {exec, longhorn, pod, nsenter, "-t 1 -m nvme list -o json"},
+		"another program":           {exec, longhorn, pod, "/bin/sh", "list -o json"},
+		"another Longhorn pod":      {exec, longhorn, "longhorn-manager-abcde", nvme, "list -o json"},
+		"pod with a similar name":   {exec, longhorn, pod + "-x", nvme, "list -o json"},
+		"another namespace":         {exec, "default", pod, nvme, "list -o json"},
+		"a traced kernel function":  {"PROCESS_KPROBE", longhorn, pod, nvme, "list -o json"},
+		"a traced file access hook": {"PROCESS_LSM", longhorn, pod, nsenter, "-V"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if dropped(t, filters, ev) {
+				t.Errorf("this event would be left out: %+v", ev)
+			}
+		})
+	}
+}

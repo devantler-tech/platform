@@ -157,6 +157,28 @@ spec:
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
         {"fields": "parent.pod,parent.cap,parent.ns,parent.process_credentials", "action": "EXCLUDE"}
         {"event_set": ["PROCESS_EXIT"], "fields": "process.cap,process.ns,process.process_credentials,process.pod.container,process.pod.pod_labels", "action": "EXCLUDE"}
+      # Events the agent does not write to its export file. The first two lines
+      # are the chart's defaults, repeated because this value replaces them.
+      #
+      # The last three lines drop Longhorn's own disk polling (#6143). Its
+      # instance managers list NVMe and block devices many times a second. Those
+      # events were most of what the agent exported, and they filled Coroot's log
+      # store in less than a day, so the two-day history was never there.
+      #
+      # Every condition on a line must match: the instance manager's pod, the
+      # full path of one program, and one of the exact argument lists Longhorn
+      # uses to READ state. The same program with any other argument (connect,
+      # disconnect, discover, a shell through nsenter, the host's namespaces) is
+      # still exported. Filters run before fieldFilters removes the arguments, so
+      # arguments can be matched without being stored. tetragon_events_total still
+      # counts every dropped event by workload and program.
+      # scripts/tests/tetragon-export-filters checks both directions.
+      exportDenyList: |-
+        {"health_check": true}
+        {"namespace": ["", "cilium", "kube-system"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/sbin/nvme$"], "arguments_regex": ["^(--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/lsblk$"], "arguments_regex": ["^(-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nsenter$"], "arguments_regex": ["^-V$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
       prometheus:
         enabled: true
         # The default labels include the pod that ran the process, which adds a
