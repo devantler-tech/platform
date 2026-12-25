@@ -8,7 +8,8 @@
 #
 # Order: create objects and volumes, list them, back them up, delete the
 # cluster, restore into an empty one and compare with the list. Then empty the
-# volumes and restore again, over applications that already exist.
+# volumes and restore twice more, over applications that already exist: once with
+# the pods from the backup, once with new ones.
 #
 # Not covered: volume snapshots, admission policies, and how long a restore takes
 # with production's volumes. The volumes here are small.
@@ -405,13 +406,13 @@ fi
 record 'Restore, empty cluster'
 first_phase=$phase
 
-if [[ $first_phase == Completed && $lost == 0 ]]; then
-  step 'Empty the volumes and restore over the existing applications'
+# restore_over_existing <name> <what>: the volumes are empty, everything else exists.
+restore_over_existing() {
   each_volume empty_volume
   kubectl -n velero rollout restart deployment/velero
   kubectl -n velero rollout status deployment/velero --timeout=5m
-  start_watch existing
-  run_restore existing 60
+  start_watch "$1"
+  run_restore "$1" 60
   stop_watch
   list_objects >"$work/objects-after"
   compare "$work/objects-before" "$work/objects-after"
@@ -419,7 +420,18 @@ if [[ $first_phase == Completed && $lost == 0 ]]; then
   list_files >"$work/files-after"
   compare "$work/files-before" "$work/files-after"
   file_result="$missing / $changed / $listed"
-  record 'Restore, everything exists'
+  record "$2"
+}
+
+if [[ $first_phase == Completed && $lost == 0 ]]; then
+  step 'Empty the volumes and restore over the same running pods'
+  restore_over_existing same-pods 'Restore, applications exist, same pods'
+
+  # A Deployment that was created again has pods with other names.
+  step 'Replace the pods, empty the volumes and restore again'
+  kubectl delete pods -A -l app --wait
+  kubectl wait deployment -A -l example.test/stateful=true --for=condition=Available --timeout=5m >/dev/null
+  restore_over_existing new-pods 'Restore, applications exist, new pods'
 fi
 
 if [[ ${EXPECT_TOO_SMALL:-false} == true ]]; then
