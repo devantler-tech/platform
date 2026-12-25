@@ -4,19 +4,22 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 workflow="$root/.github/workflows/publish-kyverno-reports-hotfix.yaml"
 dockerfile="$root/k8s/bases/infrastructure/controllers/kyverno/ReportsWatchPlan.Dockerfile"
 patch="$root/k8s/bases/infrastructure/controllers/kyverno/reports-v1.19.2-watch-plan.patch"
-fail() { printf 'FAIL: reports runtime: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: reports runtime: %s\n' "$1" >&2
+  exit 1
+}
 [[ "$(yq -r '.permissions|length' "$workflow")" == 0 ]] || fail 'deny permissions by default'
 [[ "$(yq -r '.jobs.verify.permissions|length' "$workflow")" == 1 &&
-   "$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
+"$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
 [[ "$(yq -r '.jobs.publish.permissions|length' "$workflow")" == 3 &&
-   "$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
-   "$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
-   "$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
+"$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
+"$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
+"$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
 [[ "$(yq -r '.jobs.publish.if' "$workflow")" == "github.event_name == 'push' && github.ref == 'refs/heads/main'" &&
-   "$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
+"$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
 [[ "$(yq -r '.env.SOURCE_COMMIT' "$workflow")" == e63308f1e16c05cd009ac4864be6ec25c66b49be &&
-   "$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 2f78c4e761acd903000ec117f0f508f41da04186 &&
-   "$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-reports ]] || fail 'source or destination changed'
+"$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 2f78c4e761acd903000ec117f0f508f41da04186 &&
+"$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-reports ]] || fail 'source or destination changed'
 # shellcheck disable=SC2016
 [[ "$(yq -r '.env.IMAGE_TAG' "$workflow")" == 'v1.19.2-watch-plan.2-${{ github.sha }}' ]] || fail 'immutable image tag missing'
 while IFS= read -r action; do
@@ -24,9 +27,9 @@ while IFS= read -r action; do
 done < <(yq -r '.jobs[].steps[]|select(has("uses"))|.uses' "$workflow")
 for job in verify publish; do
   apply_step="$(JOB="$job" yq -r '.jobs[strenv(JOB)].steps[] | select(."working-directory" == "upstream") | .run' "$workflow")"
-  grep -Fxq 'git fetch --no-write-fetch-head --depth=1 origin +refs/tags/v1.19.2:refs/tags/v1.19.2' <<< "$apply_step" || fail "release tag missing in $job"
+  grep -Fxq 'git fetch --no-write-fetch-head --depth=1 origin +refs/tags/v1.19.2:refs/tags/v1.19.2' <<<"$apply_step" || fail "release tag missing in $job"
   # shellcheck disable=SC2016
-  grep -Fxq 'test "$(git rev-parse "refs/tags/v1.19.2^{commit}")" = "${SOURCE_COMMIT}"' <<< "$apply_step" || fail "release tag is not bound to exact source in $job"
+  grep -Fxq 'test "$(git rev-parse "refs/tags/v1.19.2^{commit}")" = "${SOURCE_COMMIT}"' <<<"$apply_step" || fail "release tag is not bound to exact source in $job"
   # Match executable source proof in each job independently.
   # shellcheck disable=SC2016
   JOB="$job" yq -e '
