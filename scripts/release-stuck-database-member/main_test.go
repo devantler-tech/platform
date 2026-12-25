@@ -196,10 +196,8 @@ func TestReleaseRemovesOnlyTheWaitingPodOnce(t *testing.T) {
 			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
 			unstructured.RemoveNestedField(o[waitingIndex], "status", "initContainerStatuses")
 		},
-		"finished copy and no server has room": func(o []map[string]any) {
-			set(t, o[waitingClaimIndex], "ready", "metadata", "annotations", "cnpg.io/pvcStatus")
-			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
-			unstructured.RemoveNestedField(o[waitingIndex], "status", "initContainerStatuses")
+		"empty fencing list": func(o []map[string]any) {
+			set(t, o[clusterIndex], "[]", "metadata", "annotations", "cnpg.io/fencedInstances")
 		},
 		"operator image has a digest": func(o []map[string]any) {
 			set(t, o[operatorIndex], []any{map[string]any{"image": operatorImage + "@sha256:0"}}, "spec", "template", "spec", "containers")
@@ -337,11 +335,17 @@ func TestReleaseRefusesAnyOtherState(t *testing.T) {
 			set(t, o[waitingIndex], "Running", "status", "phase")
 			return o
 		}},
-		"claim of a finished copy": {"finished on a server, or in an unknown state", func(o []map[string]any) []map[string]any {
+		"claim of a finished copy": {"may hold a finished copy", func(o []map[string]any) []map[string]any {
 			set(t, o[waitingClaimIndex], "ready", "metadata", "annotations", "cnpg.io/pvcStatus")
 			return o
 		}},
-		"claim with an unknown status": {"in an unknown state", func(o []map[string]any) []map[string]any {
+		"finished copy and no server has room": {"may hold a finished copy", func(o []map[string]any) []map[string]any {
+			set(t, o[waitingClaimIndex], "ready", "metadata", "annotations", "cnpg.io/pvcStatus")
+			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
+			unstructured.RemoveNestedField(o[waitingIndex], "status", "initContainerStatuses")
+			return o
+		}},
+		"claim with an unknown status": {"may hold a finished copy", func(o []map[string]any) []map[string]any {
 			set(t, o[waitingClaimIndex], "detached", "metadata", "annotations", "cnpg.io/pvcStatus")
 			unstructured.RemoveNestedField(o[waitingIndex], "spec", "nodeName")
 			return o
