@@ -4105,7 +4105,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+        uses: devantler-tech/.github/actions/validate-naming@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
 
       - name: Confirm naming validation completed
         env:
@@ -5245,7 +5245,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
         with:
           check-workflow-startup: "true"
           job-results: >-
