@@ -26,6 +26,10 @@ and keep their session.
 The publisher tests the patch, replaces the controller binary in the pinned
 upstream runtime image, and signs the verified image digest from `main`.
 Deploy the reviewed digest together with the matching kagent Helm chart after
-publication. Return to the upstream image once a supported release handles cold startup,
+publication. At every kagent update, also look through the high findings of the image
+scan for the controller and the agent images. The scan blocks critical ones with
+a fix; the others need a person to judge them.
+
+Return to the upstream image once a supported release handles cold startup,
 safe recovery of unused worker assignments, and rejected dispatches.
 [kagent scheduler tracking](https://github.com/kagent-dev/kagent/issues/3727)
