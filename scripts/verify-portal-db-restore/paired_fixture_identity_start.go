@@ -1,17 +1,5 @@
 package main
 
-import (
-	"context"
-	"time"
-)
-
-// A busy server can take the restored provider out of service for a moment after
-// it was accepted. That is the only state a later step waits for.
-const (
-	fixtureIdentityWait        = 5 * time.Minute
-	fixtureIdentityUnavailable = "identity-not-available"
-)
-
 type pairedFixtureIdentityStart struct {
 	Binding    pairedRestoreBinding        `json:"binding"`
 	Deployment pairedRestoreRevision       `json:"deployment"`
@@ -121,29 +109,7 @@ func (k client) matchesFixtureIdentity(identity pairedFixtureIdentityStart) bool
 	return k.checkFixtureIdentity(identity) == nil
 }
 
-// checkFixtureIdentity repeats the whole check while the provider is only
-// unavailable, so what it accepts was all true in one pass. Any other
-// difference refuses at once.
 func (k client) checkFixtureIdentity(identity pairedFixtureIdentityStart) error {
-	ctx, cancel := context.WithTimeout(k.ctx, fixtureIdentityWait)
-	defer cancel()
-	k.ctx = ctx
-	unavailable := refusal{fixtureIdentityUnavailable}
-	err := k.observeFixtureIdentity(identity)
-	for err == unavailable {
-		if k.pause() != nil {
-			return unavailable
-		}
-		err = k.observeFixtureIdentity(identity)
-		// Reads that the deadline cut off say nothing about the provider.
-		if err != nil && ctx.Err() != nil {
-			return unavailable
-		}
-	}
-	return err
-}
-
-func (k client) observeFixtureIdentity(identity pairedFixtureIdentityStart) error {
 	binding := identity.Binding
 	authority := pairedRestoreAuthority{
 		NamespaceUID: binding.NamespaceUID, Policy: binding.Policy, Portal: binding.Portal, Identity: binding.Identity,
@@ -173,7 +139,7 @@ func (k client) observeFixtureIdentity(identity pairedFixtureIdentityStart) erro
 		return refuseObject("identity-deployment", err)
 	}
 	if !fixtureDeploymentAvailable(live, identity.Deployment) {
-		return refusal{fixtureIdentityUnavailable}
+		return refusal{"identity-not-available"}
 	}
 	spec, _ := value(live, "spec", "template", "spec").(object)
 	podUID, err := k.verifyHeldFixturePod(binding, pairedIdentityWorkload, identity.Deployment, spec)

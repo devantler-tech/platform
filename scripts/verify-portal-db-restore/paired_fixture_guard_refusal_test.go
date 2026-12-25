@@ -11,6 +11,7 @@ import (
 // A refused rehearsal is not repeated the same day, so its log has to say
 // which object stopped the guard and whether that object was read at all.
 func TestGuardRefusalNamesTheCheckThatStoppedIt(t *testing.T) {
+	const identityProviderKey = "deployments.apps/accounts-restore"
 	const policy = "ciliumnetworkpolicies.cilium.io/fixture-identity-egress"
 	bumpVersion := func(resource object) { resource["metadata"].(object)["resourceVersion"] = "999" }
 	for name, trial := range map[string]struct {
@@ -32,6 +33,8 @@ func TestGuardRefusalNamesTheCheckThatStoppedIt(t *testing.T) {
 		}},
 		"provider deployment edited": {want: "identity-deployment", edit: func(_, identity map[string]object, _ object) {
 			identity[identityProviderKey]["metadata"].(object)["generation"] = 2
+		}},
+		"provider out of service": {want: "identity-not-available", edit: func(_, identity map[string]object, _ object) {
 			identity[identityProviderKey]["status"].(object)["readyReplicas"] = 0
 		}},
 		"provider pod not ready": {want: "fixture-identity-pod", edit: func(_, _ map[string]object, pod object) {
