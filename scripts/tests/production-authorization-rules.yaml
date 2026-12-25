@@ -211,7 +211,9 @@ rules:
     severity: error
 
   # The autoscaler raises a request to at most 2Gi and moves the limit along in the
-  # written ratio. Up to 4 times the request, that limit stops at 8Gi. The first two
+  # written ratio. Up to 4 times the request, that limit stops at 8Gi. Where a container
+  # has no requests or no memory limit, the rule uses the 128Mi and 512Mi that
+  # add-resource-defaults and the default LimitRange add. Both leave out three namespaces. The first two
   # names below keep their written limit (RequestsOnly in auto-vpa-deployment.yaml).
   # The others had a higher ratio before this rule and get the same treatment in #8675.
   - name: keep-autoscaled-memory-limits-below-a-server
@@ -238,17 +240,26 @@ rules:
          'observability/coroot-operator'
        ]) ||
       object.spec.template.spec.containers.all(container,
-        !has(container.resources) || container.resources == null ||
-        !has(container.resources.limits) || container.resources.limits == null ||
-        !has(container.resources.requests) || container.resources.requests == null ||
-        !('memory' in container.resources.limits) || !('memory' in container.resources.requests) ||
-        [[string(container.resources.limits.memory), string(container.resources.requests.memory)].map(memory,
-           memory.endsWith('Gi') ? double(memory.replace('Gi', '')) * 1024.0 :
-           memory.endsWith('Mi') ? double(memory.replace('Mi', '')) :
-           memory.endsWith('Ki') ? double(memory.replace('Ki', '')) / 1024.0 :
-           memory.endsWith('G') ? double(memory.replace('G', '')) * 953.67431640625 :
-           memory.endsWith('M') ? double(memory.replace('M', '')) / 1.048576 :
-           double(memory) / 1048576.0)].all(size, size[0] <= 4.0 * size[1]))
+        [{
+          'defaults': !has(object.metadata.namespace) ||
+            !(object.metadata.namespace in ['kube-system', 'longhorn-system', 'kubescape']),
+          'requests': has(container.resources) && container.resources != null &&
+            has(container.resources.requests) && container.resources.requests != null ?
+            dyn(container.resources.requests) : dyn(null),
+          'limits': has(container.resources) && container.resources != null &&
+            has(container.resources.limits) && container.resources.limits != null &&
+            'memory' in container.resources.limits ? dyn(container.resources.limits) : dyn(null)
+        }].all(written,
+          (!written.defaults && (written.requests == null || written.limits == null)) ||
+          (written.requests != null && !('memory' in written.requests)) ||
+          [[written.limits == null ? '512Mi' : string(written.limits.memory),
+            written.requests == null ? '128Mi' : string(written.requests.memory)].map(memory,
+             memory.endsWith('Gi') ? double(memory.replace('Gi', '')) * 1024.0 :
+             memory.endsWith('Mi') ? double(memory.replace('Mi', '')) :
+             memory.endsWith('Ki') ? double(memory.replace('Ki', '')) / 1024.0 :
+             memory.endsWith('G') ? double(memory.replace('G', '')) * 953.67431640625 :
+             memory.endsWith('M') ? double(memory.replace('M', '')) / 1.048576 :
+             double(memory) / 1048576.0)].all(size, size[0] <= 4.0 * size[1])))
     message: >-
       a Deployment or StatefulSet may not have a memory limit above 4 times its request,
       because the autoscaler raises both and the limit could grow past a server

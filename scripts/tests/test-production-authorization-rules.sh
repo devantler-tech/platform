@@ -475,6 +475,17 @@ assert_rejected 'memory-ratio-exception-elsewhere' "$(memory_workload Deployment
   'keep-autoscaled-memory-limits-below-a-server'
 assert_rejected 'memory-limit-known-exception' "$(memory_workload Deployment velero velero 128Mi 12Gi)" \
   'keep-memory-limits-below-a-server'
+# The cluster adds 128Mi and 512Mi where the manifest has no value.
+assert_rejected 'memory-ratio-default-limit' \
+  "$(memory_workload Deployment apps app 64Mi 512Mi | yq 'del(.spec.template.spec.containers[0].resources.limits)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_rejected 'memory-ratio-default-request' \
+  "$(memory_workload Deployment apps app 1Gi 1Gi | yq 'del(.spec.template.spec.containers[0].resources.requests)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_accepted 'memory-ratio-no-resources' \
+  "$(memory_workload Deployment apps app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources)')"
+assert_accepted 'memory-ratio-no-defaults-namespace' \
+  "$(memory_workload Deployment kubescape app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources.requests)')"
 assert_rejected 'memory-limit-cronjob-init-container' 'apiVersion: batch/v1
 kind: CronJob
 metadata:
