@@ -46,6 +46,9 @@ var runsAfterFailure = regexp.MustCompile(`always\(\)|cancelled\(\)|failure\(\)`
 // Something a step can have done only after the first change to production.
 var needsLaterResult = regexp.MustCompile(`steps\.(publish_platform_manifest|reconcile|wait_flux_revision|gateway_receiver)\.outcome == '(success|failure)'|steps\.cluster_update\.outcome != 'skipped'|steps\.cilium_rollout_gate\.outputs\.active == 'true'`)
 
+// A bare status function as one side of an "or" lets a step run whatever the other side says.
+var runsAnyway = regexp.MustCompile(`(always|cancelled|failure)\(\)\s*\|\||\|\|\s*!?\s*(always|cancelled|failure)\(\)`)
+
 // validateServerChecks pins where the shared deploy action looks at the permanent
 // servers (#8689): once as early as it can, once directly before the first step that
 // can change production, and once directly before the cluster update.
@@ -94,7 +97,7 @@ func validateServerChecks(action string) error {
 		return errors.New("a server check must run whenever the change it guards can run")
 	}
 	for _, step := range steps[second+1:] {
-		if runsAfterFailure.MatchString(step.If) && !needsLaterResult.MatchString(step.If) {
+		if runsAnyway.MatchString(step.If) || runsAfterFailure.MatchString(step.If) && !needsLaterResult.MatchString(step.If) {
 			return fmt.Errorf("step %q could change production after a server check stopped the deploy", step.Name)
 		}
 	}
@@ -128,6 +131,36 @@ func validateServerCheckModes(workflow string) error {
 			} else if set {
 				return fmt.Errorf("job %s may not choose how it treats an unavailable server", name)
 			}
+		}
+	}
+	return nil
+}
+
+// validateServerCheckFilter makes a change that only allows itself to pass, or only
+// changes the check, start the deploy job, which runs for the k8s path filter alone.
+func validateServerCheckFilter(workflow string) error {
+	var parsed struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				ID   string            `yaml:"id"`
+				With map[string]string `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+		return fmt.Errorf("parse workflow: %w", err)
+	}
+	var filters map[string][]string
+	for _, step := range parsed.Jobs["changes"].Steps {
+		if step.ID == "filter" {
+			if err := yaml.Unmarshal([]byte(step.With["filters"]), &filters); err != nil {
+				return fmt.Errorf("parse path filters: %w", err)
+			}
+		}
+	}
+	for _, path := range []string{"docs/deploys-during-server-maintenance.md", "scripts/check-production-servers.sh"} {
+		if !slices.Contains(filters["k8s"], path) {
+			return fmt.Errorf("a change to %s alone must start the deploy job", path)
 		}
 	}
 	return nil

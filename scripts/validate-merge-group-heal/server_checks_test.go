@@ -41,6 +41,7 @@ func TestServerCheckContract(t *testing.T) {
 		{"the default restores", "    default: deploy\n", "    default: restore\n"},
 		{"any step reports production untouched", " || steps.servers_still_ready.outputs.stopped", " || steps.servers_still_ready.outputs.stopped || steps.reconcile.outputs.stopped"},
 		{"a later step always runs", "      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}\n", "      if: always()\n"},
+		{"a later step runs whatever the result is", "      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}\n", "      if: always() || steps.wait_flux_revision.outcome == 'success'\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broken := strings.Replace(action, tc.from, tc.to, 1)
@@ -240,6 +241,11 @@ func TestServerCheck(t *testing.T) {
 		{name: "all ready", answer: allReady, deploy: true, restore: true, updates: true, restoresAll: true},
 		{name: "autoscaled server is down", answer: with(6, func(s *server) { s.ready = "False" }), deploy: true, restore: true, updates: true, restoresAll: true},
 		{name: "autoscaled server is closed", answer: with(6, func(s *server) { s.cordoned = true }), deploy: true, restore: true, updates: true, restoresAll: true},
+		{name: "autoscaled server without its label", answer: with(6, func(s *server) { s.name, s.autoscaled, s.cordoned = "autoscale-secret-1", false, true }), deploy: true, restore: true, updates: true, restoresAll: true},
+		{name: "autoscaled server without its label hides no lost worker", answer: permanent(func(s []server) []server {
+			s[6].name, s[6].autoscaled = "autoscale-secret-1", false
+			return slices.Delete(s, 5, 6)
+		}), restore: true},
 		{name: "no autoscaled server", answer: without(6), deploy: true, restore: true, updates: true, restoresAll: true},
 
 		{name: "worker is closed", answer: closed, restore: true},
@@ -406,5 +412,26 @@ func TestServerCheckMessage(t *testing.T) {
 	}
 	if !strings.Contains(readRepository(t, "docs/dr/runbook.md"), "## Scenario 1 — Single node loss") {
 		t.Error("the message names a scenario that the runbook no longer has")
+	}
+}
+
+// TestServerCheckFilter keeps a pull request that only adds its line from merging
+// without the deploy that the line is for.
+func TestServerCheckFilter(t *testing.T) {
+	workflow := readRepository(t, ".github/workflows/ci.yaml")
+	if err := validateServerCheckFilter(workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"              - 'docs/deploys-during-server-maintenance.md'\n",
+		"              - 'scripts/check-production-servers.sh'\n",
+	} {
+		broken := strings.Replace(workflow, line, "", 1)
+		if broken == workflow {
+			t.Fatalf("%q is not in the workflow", line)
+		}
+		if validateServerCheckFilter(broken) == nil {
+			t.Errorf("a change without the filter entry %q was accepted", line)
+		}
 	}
 }

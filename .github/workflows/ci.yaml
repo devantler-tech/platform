@@ -345,6 +345,10 @@ jobs:
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
+              # The deploy job runs only for this filter, and a change that repairs a server
+              # may do no more than add its line here.
+              - 'docs/deploys-during-server-maintenance.md'
+              - 'scripts/check-production-servers.sh'
               - '.github/workflows/dr-rebuild.yaml'
               - '.github/workflows/validate-image-verifier-liveness.yaml'
               - 'scripts/tests/test-openbao-oidc-role.sh'

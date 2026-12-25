@@ -2,7 +2,9 @@
 #
 # Stops a production deploy while a permanent server is not ready, is closed for new
 # programs (cordoned) or is missing (#8689). Autoscaled servers come and go, so they
-# do not count. The declared numbers in ksail.prod.yaml say how many there must be.
+# do not count: they have the label ksail.io/autoscaled, or only the name KSail gives them,
+# because a server can predate the label. The declared numbers in ksail.prod.yaml say how
+# many permanent servers there must be.
 #
 #   check-production-servers.sh before-production      nothing has been changed yet
 #   check-production-servers.sh before-cluster-update  the manifests are already live
@@ -64,7 +66,8 @@ read_servers() {
     select(length == 1) | .[0]
     | select((.items | type) == "array" and (.items | length) > 0)
     | select(all(.items[]; (.metadata.name | type) == "string"))
-    | [.items[] | select((.metadata.labels // {}) | has("ksail.io/autoscaled") | not)
+    | [.items[]
+        | select(((.metadata.labels // {}) | has("ksail.io/autoscaled") | not) and (.metadata.name | startswith("autoscale-") | not))
         | {
             control: ((.metadata.labels // {}) | has("node-role.kubernetes.io/control-plane")),
             usable: (.spec.unschedulable != true and .metadata.deletionTimestamp == null
