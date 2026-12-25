@@ -383,7 +383,10 @@ healthy_watch() { job run-1 Complete 60 | job_list >"$1/jobs.body"; }
 dir="$(setup_scenario other-frequent)"
 healthy_watch "$dir"
 any_cronjob apps/sync 864000 3000 300 | any_list >"${dir}/all-cronjobs.body"
-{ any_failure apps sync-2 sync 1200; any_failure apps sync-3 sync 240; } | any_list >"${dir}/all-jobs.body"
+{
+  any_failure apps sync-2 sync 1200
+  any_failure apps sync-3 sync 240
+} | any_list >"${dir}/all-jobs.body"
 expect_quiet "$dir" 'a frequent job failing for under an hour stays quiet' 'watched and 1 other CronJob(s)'
 any_cronjob apps/sync 864000 3600 300 | any_list >"${dir}/all-cronjobs.body"
 expect_firing "$dir" 'a frequent job without a success for an hour alerts, naming its newest failed run' \
@@ -420,7 +423,10 @@ expect_firing "$dir" 'a failed run that is no longer retained still alerts' 'app
 # Failures belong to the CronJob in the same namespace, and only to it.
 dir="$(setup_scenario other-namesake)"
 healthy_watch "$dir"
-{ any_cronjob apps/sync 864000 7200 7300; any_cronjob other/sync 864000 60 90; } | any_list >"${dir}/all-cronjobs.body"
+{
+  any_cronjob apps/sync 864000 7200 7300
+  any_cronjob other/sync 864000 60 90
+} | any_list >"${dir}/all-cronjobs.body"
 any_failure other sync-1 sync 200 | any_list >"${dir}/all-jobs.body"
 expect_quiet "$dir" 'a failure in another namespace is not this job'"'"'s' 'watched and 2 other'
 
@@ -445,7 +451,10 @@ expect_firing "$dir" 'every page of the list is judged' 'apps/late'
 # A read that fails is never "none failing", and never hides a watched finding.
 for list in all-cronjobs all-jobs; do
   dir="$(setup_scenario "other-broken-${list}")"
-  { job run-4 Failed 60; job run-3 Failed 960; } | job_list >"${dir}/jobs.body"
+  {
+    job run-4 Failed 60
+    job run-3 Failed 960
+  } | job_list >"${dir}/jobs.body"
   printf 403 >"${dir}/${list}.code"
   expect_alert_and_error "$dir" "an unreadable ${list} list fails the run beside the watched finding" \
     'HTTP 403' 'the last 2 runs all failed' 'could not read or judge'
