@@ -50,7 +50,7 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
 - **`check-deploy-sign-ins.yaml`** — runs every Monday and on `workflow_dispatch`. It fails from 60 days before a
   certificate in `KUBE_CONFIG` or `TALOS_CONFIG` expires, because deploys stop when one does. To renew them, follow
-  [Renew the deploy sign-ins](talos-access.md#renew-the-deploy-sign-ins). The log is public, so it shows neither
+  [Renew the deploy sign-ins](renew-deploy-sign-ins.md). The log is public, so it shows neither
   the dates nor any value.
 - **`watch-control-plane-price.yaml`** — runs once a day and on `workflow_dispatch`. It reads Hetzner's server
   types and comments on #7976 when a cheaper type that is large enough for the control planes can be ordered. It

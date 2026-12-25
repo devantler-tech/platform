@@ -149,7 +149,7 @@ func check(now time.Time, kube, talos string, out io.Writer) int {
 		case err != nil:
 			status, verdict = 1, "UNKNOWN, its certificates cannot be read"
 		case end.Before(now.Add(margin)):
-			status, verdict = 1, "RENEW NOW, a certificate has less than 60 days left; see docs/talos-access.md"
+			status, verdict = 1, "RENEW NOW, a certificate has less than 60 days left; see docs/renew-deploy-sign-ins.md"
 		}
 
 		_, _ = fmt.Fprintf(out, "%s: %s\n", config.name, verdict)
