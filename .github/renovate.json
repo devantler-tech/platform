@@ -520,6 +520,17 @@
       "automerge": false
     },
     {
+      "description": "Temporary hold for the move to kagent 1.1 (#8407). These images are now built from kagent 1.1.1, and production's controller is still 1.0.1. The change that deploys the 1.1.1 controller pins their digests and removes this rule.",
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
+        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
+        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
+        "ghcr.io/devantler-tech/platform-kagent-native-harness",
+        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Keep Fleet's chart/server and database-preparation image together. Independent publication timing can still produce a one-sided group; the native Fleet Deployment image check must pass before merge.",
       "matchPackageNames": ["fleet", "fleetdm/fleet"],
       "groupName": "fleet",
