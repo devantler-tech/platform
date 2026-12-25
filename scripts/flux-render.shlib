@@ -355,24 +355,36 @@ flux_render_pull_chart() { # <reason-file> <puller> <ref> <repo-url or ""> <vers
   find "$dir" -maxdepth 1 -name '*.tgz'
 }
 
-# Proves that a chart does not read the release revision with this release's values. Every plain
-# .Release.Revision in a copy of the chart becomes a call that aborts the render, so a copy that
-# renders as an install and as an upgrade never evaluated one. Returns 1 when the proof does not
-# hold: the render aborts, or the chart reads the revision in any other form. Needs
-# flux_render_values to have run for this release.
+# Chart templates a person has read, as "<sha256>  <chart>/<path>": each reads the revision only as
+# a plain .Release.Revision, and only the chart's own values decide whether it is reached. A changed
+# file no longer matches, so read it again before updating its row. Tests may name another list.
+# As for every other chart, a read that hides the name (`toJson .Release`) is not detected.
+# The rows below are nodeAgent.sandboxPolicy.fenceRetirement, off by default.
+flux_render_reviewed_revision_reads="${FLUX_RENDER_REVIEWED_REVISION_READS:-
+589a1a7954bd1d74a5f3907f0f97f7d9d83a45d24f3dd31e250bcfd2973efcce  kubescape-operator/templates/node-agent/fence-release-configmap.yaml
+695a05068c0dd52bef0825cd8ec2e7780fc52d9f4b1ef2fb6a95a582c6beee76  kubescape-operator/templates/node-agent/fence-retirement-hook.yaml
+}"
+readonly flux_render_reviewed_revision_reads
+
+# Checks that only reviewed templates name the revision and that this release's values reach none of
+# those reads: in a copy of the chart they abort the render, and the copy must still render as an
+# install and as an upgrade. Returns 1 otherwise. Needs flux_render_values to have run.
 flux_render_revision_unused() { # <record> <work> <chart description>
-  local record="$1" work="$2" chart_desc="$3" probe="$2/revision-probe" file name release namespace mode args
+  local record="$1" work="$2" chart_desc="$3" probe="$2/revision-probe" links hash path file name release namespace mode args
+  links="$(find "$work/chart" -type l)" && [ -z "$links" ] || return 1
   mkdir "$probe" && cp -R "$work/chart" "$probe/chart" || return 1
-  grep -R -l -E '\.Release\.Revision' "$probe/chart" >"$probe/files" || return 1
-  while IFS= read -r file; do
-    sed -E 's/(\$[A-Za-z0-9_]*)?\.Release\.Revision/(fail "reads the release revision")/g' "$file" >"$probe/edited" &&
-      cp "$probe/edited" "$file" || return 1
-  done <"$probe/files"
+  while read -r hash path; do
+    file="$probe/chart/$path"
+    [ -f "$file" ] || continue
+    # A changed file keeps its read, so the scan below refuses it.
+    [ "$(flux_render_sha256 <"$file")" = "$hash" ] || continue
+    sed 's/\.Release\.Revision/(fail "reads the release revision")/g' "$file" >"$probe/edited" && cp "$probe/edited" "$file" || return 1
+  done <<<"$flux_render_reviewed_revision_reads"
   grep -R -E -q "$flux_render_revision_read" "$probe/chart" "$work/dependencies" "$work/template-inputs"
   [ "$?" = 1 ] || return 1
   # Packed again, because Helm drops .helmignore matches from a directory but not from an archive.
   name="$(ls -A "$probe/chart")" || return 1
-  COPYFILE_DISABLE=1 tar -czf "$probe/chart.tgz" -C "$probe/chart" "$name" || return 1
+  COPYFILE_DISABLE=1 tar -czf "$probe/chart.tgz" -C "$probe/chart" -- "$name" || return 1
   release="$(flux_render_release_name "$record" "$chart_desc")" || return 1
   namespace="$(jq -r '.release.spec.targetNamespace // .release.metadata.namespace' "$record")" || return 1
   flux_render_ensure_renderer
@@ -393,7 +405,7 @@ readonly flux_render_revision_read="\\.[[:space:]]*Revision|[\"'\`]Revision[\"'\
 # running chart code or fetching anything) and the release's template values (inline, and the
 # selected ConfigMap values, which `tpl` can evaluate) are inspected. Returns 1 with the reason in
 # <reason-file> when the chart is refused or cannot be inspected: a failed inspection is never clean.
-# A chart that names the revision only in templates these values never reach is accepted.
+# The one exception is a read in a reviewed template that these values never reach.
 flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description> <reason-file>
   local record="$1" tgz="$2" work="$3" chart_desc="$4" reason_file="$5" dependency pending inspected=0
   refuse() {
@@ -470,6 +482,13 @@ flux_render_values() { # <record> <work> <reason-file> <label>
   done < <(jq -c '.valuesRefs[]' "$record")
 }
 
+# Prints the SHA-256 of standard input, in hex.
+flux_render_sha256() {
+  local sum
+  if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum)"; else sum="$(shasum -a 256)"; fi || return 1
+  printf '%s\n' "${sum%% *}"
+}
+
 # Prints the Helm release name helm-controller installs a release record under: spec.releaseName,
 # or <targetNamespace>-<name>, shortened past 53 characters as helm-controller does.
 flux_render_release_name() { # <record> <label>
@@ -478,13 +497,8 @@ flux_render_release_name() { # <record> <label>
       "\(.release.spec.targetNamespace)-\(.release.metadata.name)" else .release.metadata.name end)' "$record")" ||
     die "$label: cannot read its release name"
   if [ "$(jq '.release.spec.releaseName == null' "$record")" = true ] && [ "${#release}" -gt 53 ]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      hash="$(printf '%s' "$release" | sha256sum)" || die "$label: cannot hash its release name"
-    elif command -v shasum >/dev/null 2>&1; then
-      hash="$(printf '%s' "$release" | shasum -a 256)" || die "$label: cannot hash its release name"
-    else
-      die "$label: sha256sum or shasum is required to shorten its release name"
-    fi
+    hash="$(printf '%s' "$release" | flux_render_sha256)" ||
+      die "$label: cannot hash its release name (needs sha256sum or shasum)"
     release="${release:0:40}-${hash:0:12}"
   fi
   printf '%s\n' "$release"

@@ -864,30 +864,54 @@ new_tree
 yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
 run_guard "$TREE"
 assert_rc 'revision-dependent charts cannot be proven by --is-upgrade revision one' 2
-# A read behind a feature the release leaves off changes nothing, at any revision.
+# A read in a reviewed template is accepted only while the values never reach it.
 rev="$scratch/charts/revision-sensitive/templates/revision.yaml"
-cp "$rev" "$scratch/revision.yaml.orig"
-printf '%s\n' '{{ if .Values.revisionSensitive }}' "$(cat "$scratch/revision.yaml.orig")" '{{ end }}' >"$rev"
-run_guard "$TREE"
-assert_rc 'a gated revision read that the values reach is refused' 2
+rev_original="$(cat "$rev")"
+review_revision_template() {
+  FLUX_RENDER_REVIEWED_REVISION_READS="$(sha256sum <"$rev" | cut -d ' ' -f 1)  revision-sensitive/templates/revision.yaml"
+  export FLUX_RENDER_REVIEWED_REVISION_READS
+}
 pr_3580 | release
 yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
+printf '%s\n' '{{ if .Values.revisionSensitive }}' "$rev_original" '{{ end }}' >"$rev"
 run_guard "$TREE"
-assert_rc 'a revision read that the values never reach is accepted' 0
-# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
-for read in '{{ if .Release.IsUpgrade }}{{ $x := .Release.Revision }}{{ end }}' '{{ $x := $.Release.Revision }}' \
-  '{{ $root := . }}{{ $x := $root.Release.Revision | int }}' '{{ $x := default 1 .Release.Revision }}'; do
-  printf '%s\n' "$read" >"$rev"
+assert_rc 'an unreached read in a template nobody reviewed is refused' 2
+review_revision_template
+run_guard "$TREE"
+assert_rc 'an unreached read in a reviewed template is accepted' 0
+
+refused_despite_review() { # <label>
   run_guard "$TREE"
-  assert_rc "a reached read is refused: $read" 2
-  assert_contains "says why: $read" 'revision-dependent chart'
-done
-# A plain read that is never reached must not hide another form that is.
+  assert_rc "$1" 2
+  assert_contains "$1: says why" 'revision-dependent chart'
+}
+# Each read below is somewhere the reviewed template does not excuse.
+printf '%s\n' 'revisionPath: .Release.Revision' >>"$scratch/charts/revision-sensitive/values.yaml"
+refused_despite_review 'a revision path in the chart values is refused'
+cp "$chart/values.yaml" "$scratch/charts/revision-sensitive/values.yaml"
+printf '%s\n' '{{ if false }}{{ .Release.Revision }}{{ end }}' >"$scratch/charts/revision-sensitive/templates/other.yaml"
+refused_despite_review 'a read in a second, unreviewed template is refused'
+rm "$scratch/charts/revision-sensitive/templates/other.yaml"
+yq -i '.spec.values.extra = "{{ .Release.Revision }}"' "$TREE/k8s/controllers/test/helm-release.yaml"
+refused_despite_review 'a read in the release values is refused'
+yq -i 'del(.spec.values.extra)' "$TREE/k8s/controllers/test/helm-release.yaml"
+mkdir -p "$scratch/packaged/packaged-read/templates" "$scratch/charts/revision-sensitive/charts"
+printf '%s\n' 'apiVersion: v2' 'name: packaged-read' 'version: 1.0.0' >"$scratch/packaged/packaged-read/Chart.yaml"
 # shellcheck disable=SC2016 # Helm template variables, not shell expansions.
-printf '%s\n' '{{ if false }}{{ .Release.Revision }}{{ end }}{{ $r := .Release }}{{ $x := $r.Revision }}' >"$rev"
-run_guard "$TREE"
-assert_rc 'an unreached plain read does not excuse an aliased one' 2
-cp "$scratch/revision.yaml.orig" "$rev"
+printf '%s\n' '{{ $x := .Release.Revision }}' >"$scratch/packaged/packaged-read/templates/read.yaml"
+"$HELM_SHIM_REAL" package "$scratch/packaged/packaged-read" --destination "$scratch/charts/revision-sensitive/charts" >/dev/null || exit 1
+refused_despite_review 'a read in a packaged dependency is refused'
+rm -r "$scratch/charts/revision-sensitive/charts"
+printf '%s\n' '# changed after the review' >>"$rev"
+refused_despite_review 'a reviewed template that changed is refused until it is read again'
+# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
+for read in '{{ $x := .Release.Revision }}' '{{ if .Release.IsUpgrade }}{{ $x := .Release.Revision }}{{ end }}'; do
+  printf '%s\n' "$read" >"$rev"
+  review_revision_template
+  refused_despite_review "a reviewed read that is reached is refused: $read"
+done
+unset FLUX_RENDER_REVIEWED_REVISION_READS
+printf '%s\n' "$rev_original" >"$rev"
 # shellcheck disable=SC2016 # Helm template variables, not shell expansions.
 printf '%s\n' '{{ $r := .Release }}{{ if eq $r.Revision 1 }}' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: revision-one' '{{ end }}' \
   >"$scratch/charts/revision-sensitive/templates/revision.yaml"

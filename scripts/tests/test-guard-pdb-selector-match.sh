@@ -1739,8 +1739,9 @@ assert_contains 'says the chart cannot be rendered offline' 'HelmRelease demo/we
 printf '%s\n' '{{ if .Values.recordRevision }}' "$(cat "$scratch/charts/history/templates/revision.yaml")" '{{ end }}' \
   >"$scratch/charts/history/templates/revision.yaml.new"
 mv "$scratch/charts/history/templates/revision.yaml.new" "$scratch/charts/history/templates/revision.yaml"
-run_guard "$TREE"
-assert_rc 'a chart whose revision read the values never reach is rendered' 0
+FLUX_RENDER_REVIEWED_REVISION_READS="$(sha256sum <"$scratch/charts/history/templates/revision.yaml" | cut -d ' ' -f 1)  history/templates/revision.yaml" \
+  run_guard "$TREE"
+assert_rc 'a reviewed revision read that the values never reach is rendered' 0
 
 # A renderer that runs, but is not the audited build.
 cat >"$scratch/bin/other-helm" <<'EOF'
