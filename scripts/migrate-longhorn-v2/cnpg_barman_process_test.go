@@ -23,7 +23,7 @@ func barmanProcessFixture() (object, object, object, object) {
 		}
 	}
 	dep["status"].(object)["updatedReplicas"] = float64(1)
-	dep["spec"].(object)["strategy"] = object{"type": "Recreate"}
+	dep["spec"].(object)["strategy"] = object{"type": "RollingUpdate", "rollingUpdate": object{"maxSurge": float64(0), "maxUnavailable": float64(1)}}
 	value(rs, "metadata", "ownerReferences").([]any)[0].(object)["name"] = "plugin-barman-cloud"
 	value(rs, "metadata", "ownerReferences").([]any)[0].(object)["uid"] = "barman-deployment-uid"
 	container := object{"name": "barman-cloud", "image": "ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882", "args": []any{"operator", "--server-cert=/server/tls.crt", "--server-key=/server/tls.key", "--client-cert=/client/tls.crt", "--server-address=:9090", "--leader-elect", "--log-level=info"}, "env": []any{object{"name": "SIDECAR_IMAGE", "value": "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"}}}
@@ -67,8 +67,12 @@ func TestBarmanProcessRefusesUnboundReleaseOrConfiguration(t *testing.T) {
 		"foreign owner": func(p, _, _, _ object) {
 			value(p, "metadata", "ownerReferences").([]any)[0].(object)["uid"] = "foreign"
 		},
-		"unready": func(p, _, _, _ object) { value(p, "status", "containerStatuses").([]any)[0].(object)["ready"] = false },
-		"rolling": func(_, d, _, _ object) { d["spec"].(object)["strategy"] = object{"type": "RollingUpdate"} },
+		"unready":         func(p, _, _, _ object) { value(p, "status", "containerStatuses").([]any)[0].(object)["ready"] = false },
+		"default rollout": func(_, d, _, _ object) { d["spec"].(object)["strategy"] = object{"type": "RollingUpdate"} },
+		"surge pod": func(_, d, _, _ object) {
+			value(d, "spec", "strategy", "rollingUpdate").(object)["maxSurge"] = float64(1)
+		},
+		"recreated": func(_, d, _, _ object) { d["spec"].(object)["strategy"] = object{"type": "Recreate"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pod, dep, rs, node := barmanProcessFixture()
