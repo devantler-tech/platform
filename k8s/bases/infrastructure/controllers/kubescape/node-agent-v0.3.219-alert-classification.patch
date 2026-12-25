@@ -136,10 +136,10 @@ index 00000000..a9e23b0b
 +	}
 +}
 diff --git a/pkg/sbommanager/v1/sbom_manager.go b/pkg/sbommanager/v1/sbom_manager.go
-index 2961fde6..43fbe18a 100644
+index 2961fde6..05ca0a1d 100644
 --- a/pkg/sbommanager/v1/sbom_manager.go
 +++ b/pkg/sbommanager/v1/sbom_manager.go
-@@ -57,6 +57,19 @@ import (
+@@ -57,6 +57,25 @@ import (
  	_ "modernc.org/sqlite" // required for rpmdb and other features
  )
  
@@ -156,10 +156,25 @@ index 2961fde6..43fbe18a 100644
 +	return !k8serrors.IsConflict(err)
 +}
 +
++// reservationTimeout is how long another node may keep an image reserved without
++// saving its SBOM. A scan ends within 16 minutes. A reservation older than this is
++// left over from a node whose container went away first: that node never retries it,
++// so without a limit every other node skips the image for good.
++const reservationTimeout = time.Hour
++
  const (
  	digestDelim                   = "@"
  	NodeNameMetadataKey           = "kubescape.io/node-name"
-@@ -606,12 +619,21 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+@@ -431,7 +450,7 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+ 				return
+ 			}
+ 			// continue to create SBOM
+-		case wipSbom.Annotations[NodeNameMetadataKey] != s.cfg.NodeName:
++		case wipSbom.Annotations[NodeNameMetadataKey] != s.cfg.NodeName && time.Since(wipSbom.CreationTimestamp.Time) < reservationTimeout:
+ 			logger.L().Debug("SbomManager - SBOM is already being processed by another node, skipping",
+ 				helpers.String("namespace", notif.Container.K8s.Namespace),
+ 				helpers.String("pod", notif.Container.K8s.PodName),
+@@ -606,12 +625,24 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
  		}
  		syftSBOM, syftErr := syft.CreateSBOM(context.Background(), src, sbomCfg)
  		if syftErr != nil {
@@ -183,11 +198,14 @@ index 2961fde6..43fbe18a 100644
 +					helpers.String("pod", notif.Container.K8s.PodName),
 +					helpers.String("container", notif.Container.K8s.ContainerName),
 +					helpers.String("sbomName", sbomName))
++				// The container ended, which says nothing about the image: do not count it
++				// towards Incomplete, which would stop every later scan of the image.
++				return
 +			}
  			s.handleGenericFailure(sbomName)
  			s.reportFailure(notif, imageTag, imageID, scanfailure.ReasonSBOMGenerationFailed, syftErr)
  			return
-@@ -649,12 +671,21 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+@@ -649,12 +680,21 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
  	// save the SBOM
  	_, err = s.storageClient.ReplaceSBOM(wipSbom)
  	if err != nil {
@@ -217,10 +235,10 @@ index 2961fde6..43fbe18a 100644
  	}
 diff --git a/pkg/sbommanager/v1/sbom_manager_alerts_test.go b/pkg/sbommanager/v1/sbom_manager_alerts_test.go
 new file mode 100644
-index 00000000..26678b77
+index 00000000..7de5264b
 --- /dev/null
 +++ b/pkg/sbommanager/v1/sbom_manager_alerts_test.go
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,107 @@
 +package v1
 +
 +import (
@@ -228,8 +246,14 @@ index 00000000..26678b77
 +	"fmt"
 +	"os"
 +	"testing"
++	"time"
 +
++	helpersv1 "github.com/kubescape/k8s-interface/instanceidhandler/v1/helpers"
++	"github.com/kubescape/k8s-interface/names"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
++	"github.com/stretchr/testify/require"
 +	apierrors "k8s.io/apimachinery/pkg/api/errors"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 +	"k8s.io/apimachinery/pkg/runtime/schema"
 +)
 +
@@ -270,4 +294,55 @@ index 00000000..26678b77
 +			}
 +		})
 +	}
++}
++
++// A node reserves an image before it scans it. When its container ends first, the
++// reservation stays, and only another node still runs the image.
++func TestAbandonedReservationIsTakenOver(t *testing.T) {
++	notif, imageStatus, imageTag, imageID := testNotifAndImageStatus()
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	for name, tt := range map[string]struct {
++		age   time.Duration
++		scans bool
++	}{
++		"another node is scanning":       {age: 5 * time.Minute, scans: false},
++		"another node left it a day ago": {age: 24 * time.Hour, scans: true},
++	} {
++		t.Run(name, func(t *testing.T) {
++			fake := newFakeSbomClient()
++			fake.sboms[sbomName] = &v1beta1.SBOMSyft{ObjectMeta: metav1.ObjectMeta{
++				Name:              sbomName,
++				CreationTimestamp: metav1.NewTime(time.Now().Add(-tt.age)),
++				Annotations: map[string]string{
++					helpersv1.StatusMetadataKey:      helpersv1.Initializing,
++					helpersv1.ToolVersionMetadataKey: "v1.0.0",
++					NodeNameMetadataKey:              "node-2",
++				},
++			}}
++			mgr := newTestManager(fake, "v1.0.0")
++			mgr.processContainerWithMetadata(notif, nil, imageStatus, imageTag, imageID)
++			// The scanner fake always fails, so a counted failure means it was asked.
++			_, scanned := mgr.failureRetries.Get(sbomName)
++			require.Equal(t, tt.scans, scanned)
++		})
++	}
++}
++
++// A container that ends before its scan must not use up the image's retries.
++func TestVanishedFilesystemIsNotAnImageFailure(t *testing.T) {
++	notif, _, imageTag, imageID := testNotifAndImageStatus()
++	imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++	require.NoError(t, os.RemoveAll(mounts[0]))
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	fake := newFakeSbomClient()
++	mgr := newTestManagerInProcess(fake, "v1.0.0", 1<<30)
++	for range maxScanRetries {
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++	}
++	require.Equal(t, helpersv1.Initializing, fake.get(sbomName).Annotations[helpersv1.StatusMetadataKey])
++	require.Zero(t, fake.patchCalls, "a vanished container must not mark the image Incomplete")
 +}
