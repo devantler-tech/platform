@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,9 +30,10 @@ const stuckState = `
 - {apiVersion: apps/v1, kind: Deployment, metadata: {name: cloudnative-pg, namespace: cnpg-system},
    spec: {template: {spec: {containers: [{name: manager, image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"}]}}}, status: {readyReplicas: 2}}
 - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, metadata: {name: business-site-portal-db, namespace: business-site, uid: cluster-uid},
-   status: {currentPrimary: business-site-portal-db-1, targetPrimary: business-site-portal-db-1}}
+   status: {currentPrimary: business-site-portal-db-1, targetPrimary: business-site-portal-db-1, danglingPVC: [business-site-portal-db-1]}}
 - {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: business-site-portal-db-1, namespace: business-site, uid: claim-uid,
      labels: {cnpg.io/cluster: business-site-portal-db, cnpg.io/instanceName: business-site-portal-db-1, cnpg.io/instanceRole: primary},
+     ownerReferences: [{apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: business-site-portal-db, uid: cluster-uid, controller: true}],
      annotations: {cnpg.io/pvcStatus: ready}}, spec: {volumeName: volume-1}, status: {phase: Bound}}
 - {apiVersion: v1, kind: PersistentVolume, metadata: {name: volume-1, uid: volume-uid}, spec: {claimRef: {uid: claim-uid}}, status: {phase: Bound}}
 - {apiVersion: v1, kind: Pod, metadata: {name: business-site-portal-db-2, namespace: business-site, uid: waiting-uid,
@@ -173,18 +175,18 @@ func fixture(t *testing.T) []map[string]any {
 	return objects
 }
 
-// recoverPrimary acts like the operator: once the waiting member is marked, the
+// recoverPrimary acts like the operator: once the waiting pod is removed, the
 // primary's pod exists again.
 func recoverPrimary(ready string) func(*fakeAPI, string, string) int {
 	return func(a *fakeAPI, method, path string) int {
-		if method == http.MethodPatch && path == waitingPath {
+		if method == http.MethodDelete && path == waitingPath {
 			a.objects[primaryPath] = primaryPod(ready)
 		}
 		return 0
 	}
 }
 
-func TestReleaseMarksOnlyTheWaitingMemberOnce(t *testing.T) {
+func TestReleaseRemovesOnlyTheWaitingPodOnce(t *testing.T) {
 	cases := map[string]func([]map[string]any){
 		"copy waits for the primary": func([]map[string]any) {},
 		"copy failed and restarted": func(o []map[string]any) {
@@ -210,10 +212,14 @@ func TestReleaseMarksOnlyTheWaitingMemberOnce(t *testing.T) {
 			if len(api.writes) != 1 {
 				t.Fatalf("got writes %q, want 1", api.writes)
 			}
-			want := `PATCH ` + waitingPath + ` [{"op":"test","path":"/metadata/uid","value":"waiting-uid"},` +
-				`{"op":"add","path":"/metadata/annotations/alpha.cnpg.io~1unrecoverable","value":"true"}]`
-			if api.writes[0] != want {
-				t.Fatalf("got write %s, want %s", api.writes[0], want)
+			body, found := strings.CutPrefix(api.writes[0], "DELETE "+waitingPath+" ")
+			var options metav1.DeleteOptions
+			if err := json.Unmarshal([]byte(body), &options); !found || err != nil {
+				t.Fatalf("unexpected write %q: %v", api.writes[0], err)
+			}
+			if options.Preconditions == nil || options.Preconditions.UID == nil || *options.Preconditions.UID != "waiting-uid" ||
+				options.GracePeriodSeconds == nil || *options.GracePeriodSeconds != gracePeriod {
+				t.Fatalf("unexpected delete options %s", body)
 			}
 		})
 	}
@@ -253,6 +259,27 @@ func TestReleaseRefusesAnyOtherState(t *testing.T) {
 		}},
 		"primary has a pod": {"still has a pod", func(o []map[string]any) []map[string]any {
 			return append(o, primaryPod("False"))
+		}},
+		"primary pod still terminating": {"still being removed", func(o []map[string]any) []map[string]any {
+			pod := primaryPod("False")
+			set(t, pod, "2026-12-28T10:00:00Z", "metadata", "deletionTimestamp")
+			return append(o, pod)
+		}},
+		"hibernated": {"stopped on purpose", func(o []map[string]any) []map[string]any {
+			set(t, o[clusterIndex], "on", "metadata", "annotations", "cnpg.io/hibernation")
+			return o
+		}},
+		"operator paused": {"stopped on purpose", func(o []map[string]any) []map[string]any {
+			set(t, o[clusterIndex], "disabled", "metadata", "annotations", "cnpg.io/reconciliationLoop")
+			return o
+		}},
+		"operator does not offer the claim": {"does not offer", func(o []map[string]any) []map[string]any {
+			unstructured.RemoveNestedField(o[clusterIndex], "status", "danglingPVC")
+			return o
+		}},
+		"primary claim of another cluster": {"does not belong", func(o []map[string]any) []map[string]any {
+			unstructured.RemoveNestedField(o[claimIndex], "metadata", "ownerReferences")
+			return o
 		}},
 		"primary claim missing": {"primary's claim", func(o []map[string]any) []map[string]any {
 			return append(o[:claimIndex:claimIndex], o[volumeIndex:]...)
@@ -294,7 +321,7 @@ func TestReleaseRefusesAnyOtherState(t *testing.T) {
 			return append(o, third)
 		}},
 		"other member of another cluster": {"not a waiting member", func(o []map[string]any) []map[string]any {
-			set(t, o[clusterIndex], "recreated", "metadata", "uid")
+			unstructured.RemoveNestedField(o[waitingIndex], "metadata", "ownerReferences")
 			return o
 		}},
 		"other member being deleted": {"not a waiting member", func(o []map[string]any) []map[string]any {
@@ -329,7 +356,7 @@ func TestReleaseRefusesAnyOtherState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, api, _ := newReleaser(t, tc.change(fixture(t)))
 			err := r.operate(t.Context(), true)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err == nil || errors.Is(err, errAfterWrite) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 			if len(api.writes) != 0 {
@@ -367,6 +394,15 @@ func TestFailedReadIsNotAbsence(t *testing.T) {
 func TestChangeBetweenReadingsRefuses(t *testing.T) {
 	changes := map[string]func(*fakeAPI){
 		"primary returned": func(a *fakeAPI) { a.objects[primaryPath] = primaryPod("False") },
+		"primary claim replaced": func(a *fakeAPI) {
+			set(t, a.objects[pathOf(fixture(t)[claimIndex])], "new-uid", "metadata", "uid")
+			set(t, a.objects[pathOf(fixture(t)[volumeIndex])], "new-uid", "spec", "claimRef", "uid")
+		},
+		"copy restarted again": func(a *fakeAPI) {
+			if err := unstructured.SetNestedSlice(a.objects[waitingPath], []any{map[string]any{"name": copyContainer, "restartCount": int64(1)}}, "status", "initContainerStatuses"); err != nil {
+				t.Error(err)
+			}
+		},
 		"waiting pod replaced": func(a *fakeAPI) {
 			set(t, a.objects[waitingPath], "new-uid", "metadata", "uid")
 		},
@@ -393,7 +429,7 @@ func TestReleaseReportsAPrimaryThatDoesNotRecover(t *testing.T) {
 	r, api, _ := newReleaser(t, fixture(t))
 	api.intercept = recoverPrimary("False")
 	err := r.operate(t.Context(), true)
-	if err == nil || !strings.Contains(err.Error(), "did not become ready") || len(api.writes) != 1 {
+	if !errors.Is(err, errAfterWrite) || !strings.Contains(err.Error(), "not ready yet") || len(api.writes) != 1 {
 		t.Fatalf("err=%v writes=%q", err, api.writes)
 	}
 }
@@ -401,7 +437,7 @@ func TestReleaseReportsAPrimaryThatDoesNotRecover(t *testing.T) {
 func TestReleaseReportsAPrimaryOnAnotherVolume(t *testing.T) {
 	r, api, _ := newReleaser(t, fixture(t))
 	api.intercept = func(a *fakeAPI, method, _ string) int {
-		if method == http.MethodPatch {
+		if method == http.MethodDelete {
 			a.objects[primaryPath] = primaryPod("True")
 			set(t, a.objects[pathOf(fixture(t)[volumeIndex])], "other-volume", "metadata", "uid")
 		}
@@ -412,15 +448,15 @@ func TestReleaseReportsAPrimaryOnAnotherVolume(t *testing.T) {
 	}
 }
 
-func TestFailedMarkIsNotRetried(t *testing.T) {
+func TestConflictingRemovalIsNotRetried(t *testing.T) {
 	r, api, _ := newReleaser(t, fixture(t))
 	api.intercept = func(_ *fakeAPI, method, _ string) int {
-		if method == http.MethodPatch {
+		if method == http.MethodDelete {
 			return http.StatusConflict
 		}
 		return 0
 	}
-	if err := r.operate(t.Context(), true); err == nil || len(api.writes) != 1 {
+	if err := r.operate(t.Context(), true); !errors.Is(err, errAfterWrite) || len(api.writes) != 1 {
 		t.Fatalf("err=%v writes=%q", err, api.writes)
 	}
 }

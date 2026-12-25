@@ -35,4 +35,4 @@ jobs:
       operation: ${{ inputs.operation }}
       confirm: ${{ inputs.confirm }}
       program: scripts/release-stuck-database-member
-      timeout-minutes: 20
+      timeout-minutes: 25

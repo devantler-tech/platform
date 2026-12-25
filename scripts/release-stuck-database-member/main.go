@@ -3,21 +3,23 @@
 //
 // CloudNativePG recreates nothing while a member's pod is Pending. If the
 // primary's pod is lost in that moment, the Pending member waits for the primary
-// and the operator waits for the Pending member. Marking that member as
-// unrecoverable ends the wait: the operator removes it together with its
-// unfinished claim, then recreates the primary from the primary's own claim. The
-// operator never does this to its current or target primary.
+// and the operator waits for the Pending member. Removing that one pod
+// ends the wait: the operator recreates the primary from the primary's own claim
+// first, and the other member after it. No claim or volume is deleted.
+//
+// The operator's own alpha.cnpg.io/unrecoverable mark is not enough here: it is
+// ignored once the first copy has failed and restarted.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -45,13 +47,14 @@ const (
 
 	operatorNamespace = "cnpg-system"
 	operatorName      = "cloudnative-pg"
-	// The behaviour this program relies on was read and rehearsed in this
-	// version only. Rehearse again before accepting another one.
+	// The operator's order of work was checked in this version only. Check it again
+	// before accepting another one.
 	operatorImage = "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"
 
 	copyContainer = "bootstrap-instance"
-	// markPath is the annotation alpha.cnpg.io/unrecoverable as a JSON pointer.
-	markPath = "/metadata/annotations/alpha.cnpg.io~1unrecoverable"
+	// The waiting pod runs no database, so it needs none of the 30 minutes that
+	// CloudNativePG grants a member for its shutdown.
+	gracePeriod = int64(30)
 )
 
 var (
@@ -65,13 +68,6 @@ var (
 // waits are the pauses a test shortens.
 type waits struct{ confirm, poll, recover time.Duration }
 
-// patchOperation is one step of a JSON patch.
-type patchOperation struct {
-	Operation string `json:"op"`
-	Path      string `json:"path"`
-	Value     string `json:"value"`
-}
-
 type releaser struct {
 	client dynamic.Interface
 	out    io.Writer
@@ -81,18 +77,28 @@ type releaser struct {
 // stuck identifies the state that was checked. Two equal values mean that the
 // same objects are still stuck.
 type stuck struct {
-	primary                    string
-	cluster, claim, volume     types.UID
-	waitingMember              string
-	waitingUID                 types.UID
-	copyRestarts, placedOnNode bool
+	primary                string
+	cluster, claim, volume types.UID
+	waitingMember          string
+	waitingUID             types.UID
+	copyRestarts           int32
+	placedOnNode           bool
 }
 
+// errAfterWrite marks a failure after the pod's removal was requested. Its own
+// exit code tells it apart from a refusal, because the output is encrypted.
+var errAfterWrite = errors.New("production may have changed; observe before anything else")
+
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	err := run()
+	if err == nil {
+		return
 	}
+	fmt.Fprintln(os.Stderr, err)
+	if errors.Is(err, errAfterWrite) {
+		os.Exit(3)
+	}
+	os.Exit(1)
 }
 
 func run() error {
@@ -123,13 +129,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	r := releaser{client: client, out: os.Stdout, waits: waits{
-		confirm: time.Minute, poll: 5 * time.Second, recover: 10 * time.Minute,
+		confirm: time.Minute, poll: 5 * time.Second, recover: 15 * time.Minute,
 	}}
 	return r.operate(ctx, operation == releaseName)
 }
 
-// operate confirms the stuck state twice, and with release set marks the
-// waiting member once and waits for the primary.
+// operate confirms the stuck state twice, and with release set removes the
+// waiting pod once and waits for the primary.
 func (r releaser) operate(ctx context.Context, release bool) error {
 	first, err := r.diagnose(ctx)
 	if err != nil {
@@ -147,26 +153,25 @@ func (r releaser) operate(ctx context.Context, release bool) error {
 	if first != second {
 		return errors.New("the state changed while it was checked, nothing changed")
 	}
-	fmt.Fprintf(r.out, "Stuck: %s has no pod and %s has waited unchanged for %s (placed on a server: %t, copy restarted: %t).\n",
+	fmt.Fprintf(r.out, "Stuck: %s has no pod and %s has waited unchanged for %s (placed on a server: %t, copy restarts: %d)\n",
 		second.primary, second.waitingMember, r.waits.confirm, second.placedOnNode, second.copyRestarts)
 	if !release {
 		return nil
 	}
 
-	// The test on the UID makes the server refuse the mark if the pod was replaced.
-	body, err := json.Marshal([]patchOperation{
-		{Operation: "test", Path: "/metadata/uid", Value: string(second.waitingUID)},
-		{Operation: "add", Path: markPath, Value: "true"},
+	grace := gracePeriod
+	err = r.client.Resource(pods).Namespace(namespace).Delete(ctx, second.waitingMember, metav1.DeleteOptions{
+		GracePeriodSeconds: &grace,
+		Preconditions:      &metav1.Preconditions{UID: &second.waitingUID},
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: remove the waiting pod: %w", errAfterWrite, err)
 	}
-	_, err = r.client.Resource(pods).Namespace(namespace).Patch(ctx, second.waitingMember, types.JSONPatchType, body, metav1.PatchOptions{})
-	if err != nil {
-		return fmt.Errorf("mark the waiting member: %w", err)
+	fmt.Fprintf(r.out, "Removed the waiting pod %s. Its claim is kept.\n", second.waitingMember)
+	if err := r.awaitPrimary(ctx, second); err != nil {
+		return fmt.Errorf("%w: %w", errAfterWrite, err)
 	}
-	fmt.Fprintf(r.out, "Marked %s as unrecoverable. The operator now removes it and recreates the primary.\n", second.waitingMember)
-	return r.awaitPrimary(ctx, second)
+	return nil
 }
 
 // diagnose returns the stuck state, or an error that names the first condition
@@ -186,9 +191,21 @@ func (r releaser) diagnose(ctx context.Context) (stuck, error) {
 		cluster.GetUID() == "" || cluster.GetDeletionTimestamp() != nil {
 		return s, errors.New("the database is being deleted or changing its primary")
 	}
+	annotations := cluster.GetAnnotations()
+	if annotations["cnpg.io/hibernation"] == "on" || annotations["cnpg.io/reconciliationLoop"] == "disabled" {
+		return s, errors.New("the database is stopped on purpose")
+	}
+	// The operator lists a claim here when it will attach it to a new pod.
+	dangling, _, err := unstructured.NestedStringSlice(cluster.Object, "status", "danglingPVC")
+	if err != nil || !slices.Contains(dangling, current) {
+		return s, errors.New("the operator does not offer the primary's claim for a new pod")
+	}
 	s.primary, s.cluster = current, cluster.GetUID()
 
-	if _, err := r.client.Resource(pods).Namespace(namespace).Get(ctx, current, metav1.GetOptions{}); err == nil {
+	if pod, err := r.client.Resource(pods).Namespace(namespace).Get(ctx, current, metav1.GetOptions{}); err == nil {
+		if pod.GetDeletionTimestamp() != nil {
+			return s, errors.New("the primary's pod is still being removed; its server must return or be replaced first")
+		}
 		return s, errors.New("the primary still has a pod")
 	} else if !apierrors.IsNotFound(err) {
 		return s, fmt.Errorf("read the primary's pod: %w", err)
@@ -219,6 +236,10 @@ func (r releaser) checkPrimaryVolume(ctx context.Context, s *stuck) error {
 	claim, err := read[corev1.PersistentVolumeClaim](ctx, r.client.Resource(claims).Namespace(namespace), s.primary)
 	if err != nil {
 		return fmt.Errorf("read the primary's claim: %w", err)
+	}
+	owner := metav1.GetControllerOf(claim)
+	if owner == nil || owner.UID != s.cluster {
+		return errors.New("the primary's claim does not belong to this database")
 	}
 	if claim.DeletionTimestamp != nil || claim.Status.Phase != corev1.ClaimBound || claim.Spec.VolumeName == "" ||
 		claim.Labels["cnpg.io/cluster"] != database || claim.Labels["cnpg.io/instanceName"] != s.primary ||
@@ -260,7 +281,7 @@ func (r releaser) checkWaitingMember(ctx context.Context, s *stuck) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return errors.New("the other member is not waiting")
 	}
-	// The mark also removes this member's claim, so a finished copy must refuse.
+	// A finished copy may hold data and is never this deadlock.
 	claim, err := read[corev1.PersistentVolumeClaim](ctx, r.client.Resource(claims).Namespace(namespace), pod.Name)
 	if err != nil {
 		return fmt.Errorf("read the other member's claim: %w", err)
@@ -280,7 +301,7 @@ func (r releaser) checkWaitingMember(ctx context.Context, s *stuck) error {
 		if status.State.Terminated != nil && status.State.Terminated.ExitCode == 0 {
 			return errors.New("the other member has finished its first copy")
 		}
-		s.copyRestarts = status.RestartCount > 0
+		s.copyRestarts = status.RestartCount
 		return nil
 	}
 	return errors.New("the other member is not making its first copy")
@@ -293,18 +314,18 @@ func (r releaser) awaitPrimary(ctx context.Context, before stuck) error {
 	for {
 		pod, err := read[corev1.Pod](ctx, r.client.Resource(pods).Namespace(namespace), before.primary)
 		if err == nil && ready(pod) {
-			after := stuck{primary: before.primary}
+			after := stuck{primary: before.primary, cluster: before.cluster}
 			if err := r.checkPrimaryVolume(ctx, &after); err != nil {
 				return fmt.Errorf("the primary is ready but its volume could not be verified: %w", err)
 			}
 			if after.claim != before.claim || after.volume != before.volume {
 				return errors.New("the primary is ready on another volume")
 			}
-			fmt.Fprintf(r.out, "The primary %s is ready on its own volume. Now test a real sign-in.\n", before.primary)
+			fmt.Fprintf(r.out, "The primary %s is ready on its own volume. Now test a real sign-in, and make room for the second member before the next restart.\n", before.primary)
 			return nil
 		}
 		if err := pause(ctx, r.waits.poll); err != nil {
-			return errors.New("the waiting member was marked, but the primary did not become ready in time")
+			return errors.New("the waiting pod was removed, but the primary is not ready yet; recovery can still be running")
 		}
 	}
 }
