@@ -19,7 +19,8 @@ This document covers the remaining rotation designs.
   `umami`, `umami-blue` and `umami-green` on the `umami-postgres` connection.
 - **Two sourcing paths coexist (mid-migration):**
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
-    once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
+    once; `ExternalSecret`s sync to consumer namespaces (1h refresh, 5m for
+    Dex's shared client secret). Used by
     FleetDM database and cache, actual-budget OIDC, cloudflare token, R2.
   - **SOPS → Flux postBuild substitution** reads the cluster bootstrap Secret,
     which includes the Platform Dex client secret. The local sign-in proxy
@@ -98,10 +99,14 @@ database and cache rotation separately from server initialization.
   ready.
 - **`dex_client_secret`** (Dex's shared `public-client`) — replaced by hand. Set a new random value in
   `k8s/clusters/prod/bootstrap/secret.enc.yaml` with `sops set`, without printing it, and merge the change.
-  - Flux gives the new value to Dex, the sign-in proxy and KSail in that deploy. Reloader restarts KSail.
-  - OpenBao, the customer sign-in and the base Actual Budget client follow through OpenBao KV. The PushSecret and
-    each ExternalSecret refresh every 5 minutes, and the customer sign-in setup runs every 15 minutes. Until
-    then a new sign-in through one of these can fail. Existing sessions continue.
+  - Flux gives the new value to Dex first, then KSail, then the sign-in proxy, in that order of layers. Until the
+    deploy reaches the last one, new sign-ins to KSail and to everything behind the proxy fail. Pick a quiet time,
+    and fix a layer that fails in between first. Reloader restarts KSail.
+  - OpenBao and the customer sign-in follow through OpenBao KV. The PushSecret and each ExternalSecret refresh every
+    5 minutes, and the customer sign-in setup runs every 15 minutes. Until then a new sign-in through one of these
+    can fail. Existing sessions continue.
+  - Production Actual Budget has its own Dex client and is not affected. An environment that uses the base client
+    must restart Actual Budget, which reads the value at startup.
   - OpenBao's own sign-in method cannot read the secret back: its provider writes a new value only if it is
     running when the synced Secret changes. After the change, check that sign-in to OpenBao through Dex works
     (#7359).
