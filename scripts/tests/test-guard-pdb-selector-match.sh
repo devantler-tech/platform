@@ -1736,6 +1736,14 @@ release demo web history </dev/null
 run_guard "$TREE"
 assert_rc 'a budget only a revision-dependent chart could satisfy' 2
 assert_contains 'says the chart cannot be rendered offline' 'HelmRelease demo/web cannot be rendered (revision-dependent chart history@1.0.0 needs release history this guard cannot render)'
+printf '%s\n' '{{ if .Values.recordRevision }}' "$(cat "$scratch/charts/history/templates/revision.yaml")" '{{ end }}' \
+  >"$scratch/charts/history/templates/revision.yaml.new"
+mv "$scratch/charts/history/templates/revision.yaml.new" "$scratch/charts/history/templates/revision.yaml"
+"$HELM_SHIM_REAL" package "$scratch/charts/history" --destination "$scratch/packed" >/dev/null || exit 1
+HELM_SHIM_ARCHIVE="$scratch/packed/history-1.0.0.tgz" \
+  FLUX_RENDER_REVIEWED_CHARTS="$(sha256sum <"$scratch/packed/history-1.0.0.tgz" | cut -d ' ' -f 1)  history-1.0.0" \
+  run_guard "$TREE"
+assert_rc 'a reviewed chart whose revision read the values never reach is rendered' 0
 
 # A renderer that runs, but is not the audited build.
 cat >"$scratch/bin/other-helm" <<'EOF'
