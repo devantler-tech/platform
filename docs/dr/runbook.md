@@ -1059,23 +1059,29 @@ When a pull fails with 401 or 403:
      `RegistryAuthConfig` document is removed as expected.
    - **containerd's memory.** containerd reads registry logins only at start.
 
-   Repair the nodes in this order:
+   Repair the nodes with the `retire-registry-sign-in.yaml` workflow.
+   `scripts/retire-registry-sign-in/README.md` explains the exit codes. It covers the workers, not the control planes:
 
-   1. Dispatch `retire-registry-sign-in.yaml` with `check-registry-sign-in`. It
-      changes nothing and says for each node, as yes or no, whether its
-      configuration holds a login. Never print the configuration itself: it
-      contains secrets.
-   2. Allow no new pods on any affected node before you empty the first one.
-      Otherwise its pods can land on another node that cannot pull their image.
-   3. Take one node at a time. Remove its login with the same workflow, and run
-      the check again: the node must say no.
-   4. Reboot that node through the normal rolling procedure (Scenario 2). This is
-      always needed: Talos cannot restart containerd on its own, and until then
-      containerd still presents the login. The removal does not reboot anything.
-   5. Prove the node with the pull of a `ghcr.io` image it does not have yet.
-      Allow new pods on it only after that.
+   1. Run `check-registry-sign-in`. It changes nothing and says for each node, as
+      yes or no, whether its configuration holds a login. Never print the
+      configuration itself: it contains secrets.
+   2. Run `remove-registry-sign-in-worker-<n>` for each affected worker, and then the
+      check again: every one must say no. The removal does not reboot anything.
+   3. Run `restart-worker-<n>` for one worker. This is always needed: Talos cannot
+      restart containerd on its own, and until then containerd still presents the
+      login. The operation empties the worker, restarts it and opens it again as soon
+      as it is ready.
+   4. Check at once that the `cilium` and `cilium-envoy` pods on that worker are
+      ready, because the operation does not wait for them. If they are not after five
+      minutes, restart no other worker.
+   5. Prove the worker with the pull of a `ghcr.io` image it does not have yet. Only
+      then start the next one.
    6. Run the check once more after the next deploy. `ksail cluster update` keeps a
       login that a node still holds, but does not add one that is gone.
+
+   If a restart run was lost and the worker is ready but still closed, open it with
+   `open-worker-<n>`. While a worker is closed, pods can wait or land on another
+   worker that cannot pull their image yet.
 
 **Before you delete a registry token**, check that nothing presents it any more.
 Deleting it cannot be undone, and an affected node then fails on every image
