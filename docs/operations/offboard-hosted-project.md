@@ -13,10 +13,10 @@ The last promise keeps itself. A hosted project's database backups go to its own
 daily backups expire after 14 days. Nobody deletes a backup by hand (step 5 covers the
 namespace's Kopia repository, which does not expire by itself).
 
-Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
-judgement at each step. The thing that goes wrong silently is a prune opt-out that keeps the tenant
-running, which step 2 covers. [#7926](https://github.com/devantler-tech/platform/issues/7926) tracks
-this procedure.
+People decide and a tool deletes. The [offboarding workflow](../../.github/workflows/offboard-hosted-project.yaml)
+never starts by itself. It first shows a list of everything that goes, and it deletes only when it is
+given the project's name and the code of exactly that list.
+[#7926](https://github.com/devantler-tech/platform/issues/7926) tracks this procedure.
 
 **Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
 days`; only the backup copies expire later. Velero's backups of the namespace
@@ -111,7 +111,11 @@ deliberate deletion of what production protects from pruning.
    `kustomization.yaml`. Some belong to a shared helper (a calendar seed, an SMTP seed): remove
    one only when it names this tenant alone
    ([TENANTS.md, section 3](../TENANTS.md#3-secrets)).
-3. Search for every other reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
+   Remove the project's own names from the job as well: the policy it writes, and the policy in the
+   list of the `external-secrets` role.
+3. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
+   bucket and its rule in devantler-tech/cloudflare** (step 4). Then search for every other reference
+   and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
 4. Open the pull request as a draft, run the repository checks, and merge it through the normal
@@ -124,45 +128,44 @@ deliberate deletion of what production protects from pruning.
    CloudNativePG Clusters ([storage retention](../adr/storage-retention.md);
    [production lane](../production-lane.md), "Persistence retirement is always two-stage").
    After the pull request has merged and deployed, the tenant's workloads, namespace, database
-   Cluster and claims can still be running. Delete them by hand, in this order, naming the tenant's
-   namespace in every command:
-
-   ```sh
-   kubectl -n <tenant> get cluster.postgresql.cnpg.io,helmrelease,pvc,pods
-   kubectl -n <tenant> delete cluster.postgresql.cnpg.io <database>   # each database, by name
-   kubectl delete namespace <tenant>
-   ```
-
-   Never run a delete without `-n`, and never delete by label across namespaces. If the namespace
-   sticks in `Terminating`, find what it waits on (`kubectl get namespace <tenant> -o yaml`) and
-   resolve that; do not remove finalizers to force it.
-   For a kro tenant, confirm instead that the namespace is gone (`kubectl get namespace <tenant>`)
-   and delete any database Cluster or claim that outlived it, the same way.
+   Cluster and claims can still be running. Step 3 deletes them.
 6. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
    "prune-protected-orphan-check-$(date +%s)"`. This is a **partial check only**: the job skips
    objects with an owner reference or marked adopted, and objects whose Kustomization is not Ready,
-   so it will not see a leftover kro-generated namespace. Rely on the namespace and volume
-   readbacks in step 3 and the final check, not on this job.
+   so it will not see a leftover kro-generated namespace. Rely on the list in
+   step 3 and the final check, not on this job.
 
 ## 3. Remove what the namespace did not take with it
 
-Deleting a namespace does not remove everything. Check each item and delete what is left.
+Run the **Offboard a Hosted Project** workflow from `main`. Its output is encrypted; read it as
+[described here](../../scripts/read-prod-operation-output/README.md).
 
-- **Volumes.** Every deleted claim leaves a PersistentVolume. With reclaim policy `Delete` the
-  storage goes with it; with `Retain` the volume sits `Released` and the storage (a Hetzner volume
-  that is billed, or a Longhorn volume that holds replica space) stays. List them, and for each
-  one that names the tenant's namespace, follow **To discard the data** in
-  [Reclaiming a released volume](../adr/storage-retention.md#reclaiming-a-released-volume).
-  `kubectl get pv -o custom-columns=NAME:.metadata.name,CLAIM:.spec.claimRef.namespace,POLICY:.spec.persistentVolumeReclaimPolicy,PHASE:.status.phase`
-  and look for the tenant's namespace. The readback must show none.
+1. **list**, with the project's name. It changes nothing. It shows the databases, the namespace and
+   what is in it, the cluster role bindings, every volume with its storage, and the day the last
+   backup copy is gone. It ends with a code. It refuses a project that Git still names, and stops if
+   a backup would outlive the agreement.
+2. Read the list. Check that every line belongs to this project, and that step 1 is done.
+3. **delete**, with the project's name and, as details, the end date `E` and the code:
+   `2027-03-01 0123456789abcdef`. Before `E + 30 days`, add `on-request`, and only if the customer
+   asked for it. If anything on the list changed since, it refuses and changes nothing. Go back to 1.
+4. **check**, with the project's name and the deletion date. Add `no-database` if the project never
+   had one. It fails as long as anything is left.
+
+**If a run stops halfway**, it fails and says so. Nothing needs to be undone: run **list** again, read
+what is left, and delete that with the new code. Running it again after everything is gone changes
+nothing. If the namespace sticks in `Terminating`, find what it waits on
+(`kubectl get namespace <tenant> -o yaml`) and resolve that; do not remove finalizers to force it.
+
+The tool does not reach these. Check each one and delete what is left:
+
 - **Secrets in OpenBao.** Delete the tenant's `apps/<tenant>/` path (all versions) with an
   operator that has the right on the `secret/` mount, and confirm the path now lists empty. An
   `ExternalSecret` only projected it; the source stays until deleted.
 - **DNS.** List the tenant's hostnames in the DNS zone. Records `external-dns` created are removed
   when its `HTTPRoute` goes, unless the controller is set not to; delete any that remain, together
   with their ownership TXT records. Confirm each hostname no longer resolves to the platform.
-- **Certificates and other cluster-scoped objects.** Look for cluster-scoped objects the tenant's
-  directory created, such as a `ClusterRoleBinding` or a `ClusterPolicy` exception:
+- **Certificates and other cluster-scoped objects.** Look for other cluster-scoped objects the
+  tenant's directory created, such as a `ClusterRole` or a `ClusterPolicy` exception:
   `kubectl get clusterrolebinding,clusterrole -o name | grep <tenant>`.
 - **Container images and packages.** The tenant's signed artifacts in the registry are the
   tenant repository's data. Delete package versions that hold customer data (a baked-in dataset,
@@ -176,17 +179,12 @@ the database is deleted, so the bucket is empty 30 days later at the latest.
 
 1. The `destinationPath` recorded in step 0 must start with `s3://<project>-db-backups/`. If it does
    not, the backups may never expire: ask the maintainer on the ticket to delete exactly that folder,
-   and do not continue to step 7 before it is empty.
+   and do not continue to step 7 before it is empty. The tool in step 3 refuses such a
+   project while its database exists, because it cannot show that those backups expire.
 2. Nothing may write there any more. The database Cluster and its `ScheduledBackup` are gone (step 2);
    confirm that `kubectl get cluster.postgresql.cnpg.io -A` no longer shows the Cluster.
-3. The rule must be in effect:
-
-   ```sh
-   kubectl -n cloudflare get r2bucketlifecycle.cloudflare.m.crossplane.io <project>-db-backups \
-     -o custom-columns=SYNCED:'.status.conditions[?(@.type=="Synced")].status',RULES:.status.atProvider.ruleIds
-   ```
-
-   Expect `True` and the expiry rule among the rules.
+3. The rule must be in effect. **check** in step 3 fails when it is not, or when the bucket's manifest
+   is gone.
 4. Ask the maintainer to revoke the project's backup key in the Cloudflare dashboard. The expiry rule
    does not need it.
 5. **Keep the bucket and its rule until the bucket is empty.** Removing the rule first would keep the
@@ -231,9 +229,8 @@ an assumption.
 | Check | How | Expect |
 | --- | --- | --- |
 | The tenant is gone from Git | `grep -rn "<tenant>" k8s` | no tenant manifest remains |
-| No namespace | `kubectl get namespace <tenant>` | NotFound |
+| Nothing left in the cluster | **check** in step 3 | succeeds; it covers the namespace, databases, bindings, volumes and their storage |
 | No tenant objects in any namespace | `kubectl get all,pvc,cluster.postgresql.cnpg.io,externalsecret -A \| grep <tenant>` | none |
-| No volumes | the volume listing in step 3 | none for the tenant's namespace; no `Released` volume left; the Hetzner or Longhorn volume is deleted as well |
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
 | No DNS | each hostname, on public DNS | no record to the platform |
 | Database backups expire | step 4 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
