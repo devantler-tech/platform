@@ -4,15 +4,12 @@ kind: Kustomization
 resources:
   - ../../../../bases/infrastructure/testkube
 patches:
+  - path: patches/database-members.yaml
   - target:
       group: postgresql.cnpg.io
       kind: Cluster
       name: testkube-db
     patch: |
-      # A second member lets the first one move off its server (#8632).
-      - op: replace
-        path: /spec/instances
-        value: 2
       - op: add
         path: /spec/storage/storageClass
         value: longhorn-v2
