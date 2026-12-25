@@ -1219,7 +1219,14 @@ spec:
                           string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
                            string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("devantler-tech-provider-anthropic-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-cloudflare-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-healthchecks-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-stalwart-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-umami-") ||
+                           string(object.metadata.name).startsWith("loafoe-provider-zitadel-")) ? "64Mi" : "6Gi"
                       })
                     }
                   ]
@@ -1401,7 +1408,7 @@ assert_reviewed_generation_variant_rejected \
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
 # They keep one memory ceiling: only the Deployment policy lowers it, for
-# Crossplane and its three AWS providers (#7922).
+# Crossplane, its three AWS providers and six small ones (#7922).
 auto_vpa_catalog_ceiling_fixture="$(sed \
   -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \

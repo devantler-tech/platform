@@ -5,9 +5,11 @@
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
 # The one sizing change is a memory ceiling for the pods in crossplane-system that
 # run beside the API server on the control planes (#7922): 640Mi for the three AWS
-# providers and 1280Mi for Crossplane itself. The limit follows the request, so
+# providers, 1280Mi for Crossplane itself and 64Mi for the six small providers that may
+# move there when no worker has room. The limit follows the request, so
 # without a ceiling it could grow past what a control plane has free. With it the
-# limits stop at 1536Mi and 1920Mi, above the 7-day peaks of 1227Mi and 1342Mi.
+# limits stop at 1536Mi and 1920Mi, above the 7-day peaks of 1227Mi and 1342Mi, and at
+# 256Mi for the small ones.
 # The ceiling applies when a pod is created. The updater never lists a pod that has
 # no node, so one that is already unschedulable keeps its request until its
 # Deployment rolls out a new pod.
@@ -97,7 +99,14 @@ spec:
                           string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
                            string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("devantler-tech-provider-anthropic-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-cloudflare-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-healthchecks-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-stalwart-") ||
+                           string(object.metadata.name).startsWith("devantler-tech-provider-umami-") ||
+                           string(object.metadata.name).startsWith("loafoe-provider-zitadel-")) ? "64Mi" : "6Gi"
                       })
                     }
                   ]
