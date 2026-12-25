@@ -111,7 +111,7 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
     up to date. That restarts or replaces no server. In the settings diff it judges each changed line by itself, so a new URL
     under `cni:` or another key slot under `encryption:` passes. It compares the servers' Talos version, not the
-    extensions in their image.
+    extensions in their image, and it reads that version from Kubernetes: a server that has not joined is not seen.
 
   **To continue after a stop:** read the log. It names what was refused, and the lines to add if the change is planned
   and may be named. If it is not planned, find out why KSail plans it; do not run KSail directly to get past the check.

@@ -188,17 +188,18 @@ limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) inst
 starts with its last day, at most 14 days ahead:
 
 ```text
-2027-01-31  setting  cluster.autoscaler.node.pools[<pool>].max
-2027-01-31  setting  cluster.autoscaler.node.chartValues
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.pools[<pool>].max
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.chartValues
 ```
 
 **Before you raise `max` above `min`,** check that the pool's servers are protected. The autoscaler may
 remove any idle server above `min`, also an old one, unless its node has the annotation
 `cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"`. If a server that must stay lacks it, ask
-the maintainer first.
+the maintainer first. Look at every node with `autoscale` in its name; an older one may lack the label
+`ksail.io/autoscaled`.
 
 ```bash
-kubectl get nodes -l ksail.io/autoscaled -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.annotations.cluster-autoscaler\.kubernetes\.io/scale-down-disabled'
+kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.annotations.cluster-autoscaler\.kubernetes\.io/scale-down-disabled'
 ```
 
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be

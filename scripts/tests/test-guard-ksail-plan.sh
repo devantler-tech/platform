@@ -133,6 +133,7 @@ stops 'the sentence that nothing changed' "${none}" "${config}ℹ No changes det
 stops 'a new message right after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}  Would replace server worker-1\n"
 stops 'a sentence after the empty line that ends a diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text}- a server will be replaced\n"
 stops 'a sentence that only holds the header of a diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}a server will be replaced:  Machine config drift (secrets redacted):\n"
+stops 'a sentence after the header of a diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}  Machine config drift (secrets redacted): a server will be replaced\n"
 for mark in ⚠ ✗ ℹ; do
   stops "a ${mark} between the lines of a diff" "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}- ${mark} something\n"
 done
