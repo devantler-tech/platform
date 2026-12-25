@@ -9,8 +9,9 @@
 # footer, and it keeps HTML in those texts. So the design below lives in the
 # text. ZITADEL escapes the {{.Name}} values before it fills them in.
 #
-# - The emails are in English, like the sign-in pages: ZITADEL v4 refuses Danish
-#   message texts. The portal's own emails follow the customer's language.
+# - Each email is in Danish with English under it. ZITADEL v4 refuses Danish message
+#   texts, so both languages stand in the English one. The portal's own emails
+#   follow the customer's language.
 # - ZITADEL sends HTML only, without a plain-text part.
 # - ZITADEL does not wrap lines, and mail servers refuse lines over 998 bytes, so
 #   the program breaks the text after every closed element.
@@ -29,7 +30,7 @@ data:
     def fact($label; $value):
       "<p style='margin:0 0 12px;padding:10px 14px;background:#f0f7f2;border-left:3px solid #15803d;word-break:break-word'>"
       + "<span style='color:#53655a;font-size:13px'>" + $label + "</span><br><strong>" + $value + "</strong></p>";
-    def code: fact("Code, if the page asks for it"; "{{.Code}}");
+    def code: fact("Kode, hvis siden beder om den / Code, if the page asks for it"; "{{.Code}}");
     def steps:
       "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' border='0' style='margin:18px 0 6px'>"
       + (to_entries | map("<tr><td width='38' valign='top' style='padding:0 0 12px'>"
@@ -43,36 +44,47 @@ data:
       + "<div style='color:#ffffff;font-size:24px;line-height:1.25;font-weight:700'>" + $title + "</div></div>"
       + "<div style='padding:24px 26px 8px;background:#ffffff;border:1px solid #d5e3d9;border-top:0;border-radius:0 0 12px 12px'>"
       + $body + "</div></div>";
-    def message($path; $title; $button; $body):
+    # The English version under the Danish one.
+    def english($title):
+      "<div style='margin:22px 0 14px;padding:18px 0 0;border-top:1px solid #d5e3d9;font-size:18px;font-weight:700'>" + $title + "</div>";
+    def message($path; $title; $button; $facts; $danish; $english):
       {path: $path, texts: {
-        title: $title,
-        preHeader: $title,
-        subject: $title,
-        greeting: "Hi {{.FirstName}}",
-        text: (card($title; $body) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
-        buttonText: $button,
+        title: "\($title.da) / \($title.en)",
+        preHeader: "\($title.da) / \($title.en)",
+        subject: "\($title.da) / \($title.en)",
+        greeting: "Hej / Hi {{.FirstName}}",
+        text: (card($title.da; $facts + $danish + english($title.en) + $english) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
+        buttonText: "\($button.da) / \($button.en)",
         footerText: "Devantler Tech · CVR 46830385 · devantler.tech"}};
     def invitation($path; $facts):
-      message($path; "Welcome to your client portal"; "Get started";
+      message($path; {da: "Velkommen til din kundeportal", en: "Welcome to your client portal"}; {da: "Kom i gang", en: "Get started"}; $facts;
+        ("Du er inviteret til Devantler Techs kundeportal. Her samler vi dine projekter, tilbud og ordrer." | p)
+        + (["Tryk på knappen nedenfor, og vælg en adgangskode.",
+            "Slå totrinsbekræftelse til med en godkendelsesapp på din telefon.",
+            "Log ind på portal.devantler.tech, og se dit arbejdsområde."] | steps)
+        + ("Linket virker i en begrænset periode. Skriv til ned@devantler.tech, hvis det er udløbet, eller hvis du ikke ventede denne e-mail." | p);
         ("You are invited to the Devantler Tech client portal, where we keep your projects, proposals and orders." | p)
-        + $facts
         + (["Press the button below and choose a password.",
             "Set up two-step sign-in with an authenticator app on your phone.",
             "Sign in at portal.devantler.tech to see your workspace."] | steps)
         + ("The link works for a limited time. Write to ned@devantler.tech if it has expired or you did not expect this email." | p));
 
     [
-      invitation("init"; fact("Username"; "{{.PreferredLoginName}}") + code),
+      invitation("init"; fact("Brugernavn / Username"; "{{.PreferredLoginName}}") + code),
       invitation("invite_user"; ""),
-      message("passwordreset"; "Reset your password"; "Set a new password";
+      message("passwordreset"; {da: "Nulstil din adgangskode", en: "Reset your password"}; {da: "Vælg ny adgangskode", en: "Set a new password"}; code;
+        ("Vi har modtaget en anmodning om at nulstille din adgangskode. Tryk på knappen nedenfor for at vælge en ny." | p)
+        + ("Hvis du ikke har bedt om det, kan du se bort fra denne e-mail. Din adgangskode er ikke ændret." | p);
         ("We received a request to reset your password. Press the button below to choose a new one." | p)
-        + code
         + ("If you did not ask for this, you can ignore this email. Your password has not changed." | p)),
-      message("verifyemail"; "Confirm your email address"; "Confirm email";
+      message("verifyemail"; {da: "Bekræft din e-mailadresse", en: "Confirm your email address"}; {da: "Bekræft e-mail", en: "Confirm email"}; code;
+        ("Tryk på knappen nedenfor for at bekræfte, at denne e-mailadresse er din." | p)
+        + ("Hvis du ikke har tilføjet adressen, kan du se bort fra denne e-mail." | p);
         ("Press the button below to confirm that this email address is yours." | p)
-        + code
         + ("If you did not add this address, you can ignore this email." | p)),
-      message("password_change"; "Your password has changed"; "Open your account";
+      message("password_change"; {da: "Din adgangskode er ændret", en: "Your password has changed"}; {da: "Åbn din konto", en: "Open your account"}; "";
+        ("Adgangskoden til din konto hos Devantler Tech er lige blevet ændret." | p)
+        + ("Hvis det ikke var dig, så nulstil straks adgangskoden fra login-siden, og skriv til ned@devantler.tech." | p);
         ("The password for your Devantler Tech account has just been changed." | p)
         + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p))
     ]

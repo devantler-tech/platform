@@ -82,11 +82,11 @@ func TestCustomerEmailsAreComplete(t *testing.T) {
 	declared := declaredMailTexts(t)
 	args := map[string]string{"FirstName": `<img src=x onerror=alert(1)>`, "PreferredLoginName": "client@example.invalid", "Code": "ABC123"}
 	for path, wants := range map[string][]string{
-		"init":            {"Welcome to your client portal", "client@example.invalid", "ABC123", "Get started"},
-		"invite_user":     {"Welcome to your client portal"},
-		"passwordreset":   {"Reset your password", "ABC123"},
-		"verifyemail":     {"Confirm your email address", "ABC123"},
-		"password_change": {"Your password has changed"},
+		"init":            {"Velkommen til din kundeportal", "Welcome to your client portal", "client@example.invalid", "ABC123", "Kom i gang / Get started"},
+		"invite_user":     {"Velkommen til din kundeportal", "Welcome to your client portal"},
+		"passwordreset":   {"Nulstil din adgangskode", "Reset your password", "ABC123"},
+		"verifyemail":     {"Bekræft din e-mailadresse", "Confirm your email address", "ABC123"},
+		"password_change": {"Din adgangskode er ændret", "Your password has changed"},
 	} {
 		texts, ok := declared[path]
 		if !ok {
@@ -94,7 +94,7 @@ func TestCustomerEmailsAreComplete(t *testing.T) {
 			continue
 		}
 		page := renderLikeZITADEL(t, texts, args)
-		for _, want := range append(wants, "Hi &lt;img", "CVR 46830385", "<div style='") {
+		for _, want := range append(wants, "Hej / Hi &lt;img", "CVR 46830385", "<div style='") {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s: the email lacks %q", path, want)
 			}
