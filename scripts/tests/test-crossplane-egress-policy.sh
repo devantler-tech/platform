@@ -1905,12 +1905,16 @@ fi
 https_port_rule=$'port: "443"\n        protocol: TCP'
 https_udp_rule=$'port: "443"\n        protocol: UDP'
 widened_protocol_policy="${policy/"${https_port_rule}"/${https_udp_rule}}"
+[ "${widened_protocol_policy}" != "${policy}" ] ||
+  fail 'the changed HTTPS protocol fixture must differ from the policy'
 if (assert_direct_https_contract "${widened_protocol_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject a changed Crossplane egress protocol'
 fi
 
 l7_proxy_rule=$'port: "443"\n        protocol: TCP\n      rules:\n        http:\n        - method: GET'
 l7_proxy_policy="${policy/"${https_port_rule}"/${l7_proxy_rule}}"
+[ "${l7_proxy_policy}" != "${policy}" ] ||
+  fail 'the HTTPS L7 fixture must differ from the policy'
 if (assert_direct_https_contract "${l7_proxy_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject HTTPS L7 proxy rules'
 fi
