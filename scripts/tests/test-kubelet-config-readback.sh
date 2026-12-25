@@ -224,7 +224,7 @@ cp -R "$tmp_dir/talos-baseline/cluster" "$tmp_dir/talos-worker-eviction/"
 cp "$root_dir/talos/workers/evict-pods-with-huge-pages-reserved.yaml" "$tmp_dir/talos-worker-eviction/workers/"
 new_fixture "$tmp_dir/worker-eviction"
 for node in prod-worker-1 autoscale-cx43-example; do
-  jq '.kubeletconfig.evictionSoft["memory.available"] = "3584Mi" | .kubeletconfig.evictionSoftGracePeriod["memory.available"] = "30s"' \
+  jq '.kubeletconfig.evictionSoft["memory.available"] = "3584Mi" | .kubeletconfig.evictionSoftGracePeriod["memory.available"] = "0s"' \
     <<<"$healthy" >"$tmp_dir/worker-eviction/$node.json"
 done
 run "$tmp_dir/worker-eviction" TALOS_CONFIG_DIR="$tmp_dir/talos-worker-eviction"

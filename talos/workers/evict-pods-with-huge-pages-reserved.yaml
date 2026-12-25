@@ -11,8 +11,11 @@
 # free. The kernel share is an estimate; compare it with MemAvailable before
 # changing it. Control planes have no huge pages and keep the cluster-wide value.
 #
-# Only the soft threshold moves: a higher evictionHard would also be taken out of
-# the memory that pods can request. Lower this value together with the huge pages.
+# The grace period is 0s, so the kubelet evicts at its next check, about every 10s.
+# One program can fill a worker in under a minute, and 30s was too slow in a test.
+# Keep this a soft threshold: a higher evictionHard would also be taken out of the
+# memory that pods can request, and a restarted kubelet can then refuse pods that
+# are already running. Lower this value together with the huge pages.
 #
 # Reference: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
 machine:
@@ -21,4 +24,4 @@ machine:
       evictionSoft:
         memory.available: 3584Mi
       evictionSoftGracePeriod:
-        memory.available: 30s
+        memory.available: 0s
