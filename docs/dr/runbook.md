@@ -62,10 +62,13 @@ and a volume waits until its server returns or is removed.
 These steps are only for one failed permanent worker, which carries the label
 `platform.devantler.tech/baseline-worker=true`. Stop if it is any other server:
 
-- **A server that the autoscaler created:** do not delete it by hand. `cluster
-  update` does not create it again, and a storage server holds many volume
-  replicas.
-- **A control plane:** see
+- **A server that the autoscaler created:** do not delete it by hand.
+  `cluster update` does not create it again, and a storage server holds many
+  volume replicas.
+- **One control plane:** the other two keep the cluster running. Do not rebuild it
+  and do not delete the server. Restart it from the provider console, and ask a
+  maintainer if it does not return.
+- **Two or more control planes:** see
   [Scenario 3](#scenario-3--etcd-corruption--control-plane-loss).
 - **The whole cluster:** see
   [Scenario 4](#scenario-4--full-cluster-rebuild-from-zero).
@@ -163,6 +166,9 @@ before upgrading.
 ---
 
 ## Scenario 3 — etcd corruption / control-plane loss
+
+Losing one of the three control planes is not this scenario: see
+[Scenario 1](#scenario-1--single-node-loss).
 
 With Omni retired, there is no managed etcd snapshot. Recovery path is
 **full cluster rebuild** (Scenario 4) followed by Velero + CNPG restores.
