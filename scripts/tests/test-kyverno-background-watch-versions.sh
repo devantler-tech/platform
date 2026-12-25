@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
 # Kyverno 1.19 cannot look up a kind for apiVersions "*". It logs an error and
 # never watches the kind, so a background policy gets no reports for it, while
-# admission keeps working (#4929). Every such rule therefore needs a second rule
-# that names the version for the same groups and resources.
+# admission keeps working (#4929). The same goes for a "*" group or resource.
+# Every such rule of a validating policy therefore needs a second rule that names
+# the version for the same groups and resources.
 
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 
-# Prints "<policy> <group>/<resource>" for each kind selected only through "*".
+# Selects the policies that report on existing objects.
+readonly reporting='select((.kind | IN("ValidatingPolicy", "NamespacedValidatingPolicy",
+  "ImageValidatingPolicy", "NamespacedImageValidatingPolicy"))
+  and .spec.evaluation.background.enabled != false)'
+
+# Prints "<policy> <group>/<resource>" for each kind selected only through "*". A
+# rule without groups, versions or resources is an error, never an empty result.
 unnamed_versions() {
   jq -r '
-    select(.kind == "ValidatingPolicy" and .spec.evaluation.background.enabled != false)
+    '"${reporting}"'
     | .metadata.name as $policy
     | [.spec.matchConstraints.resourceRules[]?
        | .apiGroups[] as $group | .resources[] as $resource | .apiVersions[] as $version
        | {kind: "\($group)/\($resource)", $version}] as $rules
-    | ([$rules[] | select(.version == "*") | .kind]
-       - [$rules[] | select(.version != "*") | .kind])[]
+    | ([$rules[] | .kind]
+       - [$rules[] | select(.version != "*" and (.kind | contains("*") | not)) | .kind])[]
     | "\($policy) \(.)"
   '
 }
@@ -29,7 +36,7 @@ fail() {
 }
 
 policy() {
-  printf '{"kind":"ValidatingPolicy","metadata":{"name":"probe"},"spec":{"evaluation":{"background":{"enabled":%s}},"matchConstraints":{"resourceRules":[%s]}}}' "$1" "$2"
+  printf '{"kind":"'"${3:-ValidatingPolicy}"'","metadata":{"name":"probe"},"spec":{"evaluation":{"background":{"enabled":%s}},"matchConstraints":{"resourceRules":[%s]}}}' "$1" "$2"
 }
 star='{"apiGroups":["example.com"],"apiVersions":["*"],"resources":["widgets"]}'
 named='{"apiGroups":["example.com"],"apiVersions":["v1"],"resources":["widgets"]}'
@@ -38,15 +45,22 @@ other='{"apiGroups":["example.com"],"apiVersions":["v1"],"resources":["gadgets"]
 [[ "$(policy true "${star},${other}" | unnamed_versions)" == 'probe example.com/widgets' ]] || fail 'a named version of another resource must not count'
 [[ -z "$(policy true "${star},${named}" | unnamed_versions)" ]] || fail 'a named version of the same resource must count'
 [[ -z "$(policy false "${star}" | unnamed_versions)" ]] || fail 'a policy without background checks must be left alone'
+for kind in NamespacedValidatingPolicy ImageValidatingPolicy NamespacedImageValidatingPolicy; do
+  [[ "$(policy true "${star}" "${kind}" | unnamed_versions)" == 'probe example.com/widgets' ]] || fail "a ${kind} must be checked too"
+done
+[[ "$(policy true "${named/example.com/*}" | unnamed_versions)" == 'probe */widgets' ]] || fail 'a "*" group must be found'
+! policy true "${star},${other/\"apiVersions\":\[\"v1\"\],/}" | unnamed_versions >/dev/null 2>&1 ||
+  fail 'a rule that cannot be read must be an error'
 
 rendered="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" | yq -o=json -I=0 '.')"
-[[ "$(jq -r 'select(.kind == "ValidatingPolicy" and .spec.evaluation.background.enabled != false) | .metadata.name' <<<"${rendered}" | wc -l)" -ge 10 ]] ||
+[[ "$(jq -r "${reporting} | .metadata.name" <<<"${rendered}" | wc -l)" -ge 10 ]] ||
   fail 'the production policies must render'
 
 # The listener guard keeps "*" alone: the policy it replaces still makes Kyverno
 # watch ConfigMaps. #5464 settles this before that policy is removed.
-found="$(unnamed_versions <<<"${rendered}" | grep -vx 'restrict-arc-openbao-listener-settings /configmaps' || true)"
+found="$(unnamed_versions <<<"${rendered}")" || fail 'a policy could not be read'
+found="$(grep -vx 'restrict-arc-openbao-listener-settings /configmaps' <<<"${found}" || true)"
 [[ -z "${found}" ]] || fail "these background policies name no version, so they get no reports:
 ${found}"
 
-echo 'Every background ValidatingPolicy names a version for each kind it reports on.'
+echo 'Every background validating policy names a version for each kind it reports on.'
