@@ -82,7 +82,7 @@ iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identit
 
 iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|platform-workload-identity-readback a3688b77e6e2aa11d342427981e04e7b8eeaea5708f8dd4d1e11b86b4af2112f
 
-iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|world-at-ruin-witness-trial cb417fd9655e811077acdc7ae7cc5284edb0b0327dbf685c8679f556c87289a2
+iam.aws.m.upbound.io/v1beta1|OpenIDConnectProvider|aws|world-at-ruin-witness-trial fa6e1f07d452c40759f9b09fd47ce5d6f8abf95640c9557e7a5a4b5d305b8438
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|business-site-smtp-send c6378805eea1c2e7936abe200e28611e1f0ffbe351e3f210ee8bd2c9da740b8e
 
