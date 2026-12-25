@@ -33,6 +33,8 @@ spec:
     leaderElection: true
     topologySpreadConstraints:
       - maxSkew: 1
+        matchLabelKeys:
+          - pod-template-hash
         minDomains: 2
         topologyKey: kubernetes.io/hostname
         whenUnsatisfiable: DoNotSchedule
@@ -82,12 +84,14 @@ spec:
     podSecurityContextRBACManager:
       seccompProfile:
         type: RuntimeDefault
+    # auto-vpa keeps this ratio and caps the request at 1280Mi, so the limit stops
+    # at 1920Mi. The 7-day peak was 1342Mi.
     resourcesCrossplane:
       requests:
         cpu: 25m
-        memory: 256Mi
+        memory: 1Gi
       limits:
-        memory: 512Mi
+        memory: 1536Mi
     resourcesRBACManager:
       requests:
         cpu: 10m

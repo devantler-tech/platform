@@ -7,7 +7,7 @@
 # run beside the API server on the control planes (#7922): 640Mi for the three AWS
 # providers and 1280Mi for Crossplane itself. The limit follows the request, so
 # without a ceiling it could grow past what a control plane has free. With it the
-# limits stop at 1536Mi and 2560Mi, above the 7-day peaks of 1227Mi and 1342Mi.
+# limits stop at 1536Mi and 1920Mi, above the 7-day peaks of 1227Mi and 1342Mi.
 # The ceiling applies when a pod is created. The updater never lists a pod that has
 # no node, so one that is already unschedulable keeps its request until its
 # Deployment rolls out a new pod.

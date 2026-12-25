@@ -88,10 +88,12 @@ spec:
                 seccompProfile:
                   type: RuntimeDefault
                 seLinuxOptions: {}
-              # The limit protects the API server on the same control plane: all
-              # three providers and one Crossplane pod at their limits still fit in
-              # the memory a control plane has free. auto-vpa keeps this ratio and
-              # caps the request at 640Mi (auto-vpa-deployment.yaml).
+              # The limit protects the API server on the same control plane. All
+              # three providers and one Crossplane pod at their limits need 6528Mi;
+              # a control plane had at least 7294Mi free in the week from 18
+              # December 2026. The extra pods of a rollout are not counted.
+              # auto-vpa keeps this ratio and caps the request at 640Mi
+              # (auto-vpa-deployment.yaml).
               resources:
                 requests:
                   cpu: 10m
