@@ -167,7 +167,8 @@ func mailRelayDeployment(t *testing.T, root string) *appsv1.Deployment {
 		Value []struct {
 			Kustomize struct {
 				Patches []struct {
-					Patch string `json:"patch"`
+					Target struct{ Group, Version, Kind, Name string } `json:"target"`
+					Patch  string                                      `json:"patch"`
 				} `json:"patches"`
 			} `json:"kustomize"`
 		} `json:"value"`
@@ -182,6 +183,10 @@ func mailRelayDeployment(t *testing.T, root string) *appsv1.Deployment {
 	if len(operations) != 1 || operations[0].Path != "/spec/postRenderers" || len(operations[0].Value) != 1 ||
 		len(operations[0].Value[0].Kustomize.Patches) != 1 {
 		t.Fatal("the mail relay needs exactly one post-render patch")
+	}
+	target := operations[0].Value[0].Kustomize.Patches[0].Target
+	if target.Group != "apps" || target.Version != "v1" || target.Kind != "Deployment" || target.Name != "zitadel" {
+		t.Fatalf("the mail relay patch must target the ZITADEL Deployment, not %+v", target)
 	}
 	labels := map[string]string{"app.kubernetes.io/name": "zitadel"}
 	base, err := json.Marshal(&appsv1.Deployment{

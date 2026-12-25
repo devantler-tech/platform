@@ -63,7 +63,7 @@ func TestBusinessSiteSESBundleScope(t *testing.T) {
 		t.Fatal("the standalone bundle must render the isolated sender and its admission bindings")
 	}
 	for key, obj := range objects {
-		if !reflect.DeepEqual(production[key].Object["spec"], obj.Object["spec"]) || production[key].Object == nil {
+		if !reflect.DeepEqual(production[key].Object, obj.Object) {
 			t.Fatalf("the production apps layer does not run the reviewed sender object %s", key)
 		}
 	}
