@@ -10,6 +10,9 @@
 # `vulnerabilities` list of .trivyignore.yaml, through review. That change is scanned on its pull
 # request but publishes nothing: once it is merged, run the publish workflow by hand.
 #
+# An image stays unpublished after any refused or cancelled publish run, because a later push only
+# publishes images whose own files changed. Run the publish workflow by hand then too.
+#
 # Public logs carry counts only. Run the printed command to see which packages are affected.
 #
 # Usage: scan-image.sh <image> <build target>
@@ -41,6 +44,10 @@ trap 'rm -rf "${work}"' EXIT
 report="${work}/report.json"
 # An empty configuration keeps a trivy.yaml in the working directory from narrowing the scan.
 : >"${work}/trivy.yaml"
+# Trivy also reads TRIVY_* variables, and some of them hide findings. Keep only the cache folder.
+while read -r name; do
+  [[ "${name}" == TRIVY_CACHE_DIR ]] || unset "${name}"
+done < <(compgen -e TRIVY_ || true)
 
 # Trivy's own exit code stays out of the verdict, so a failed scan cannot look like a finding.
 trivy image --config "${work}/trivy.yaml" --quiet --scanners vuln --pkg-types os,library \

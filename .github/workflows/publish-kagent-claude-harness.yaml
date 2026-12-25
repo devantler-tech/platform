@@ -62,8 +62,9 @@ jobs:
         with:
           version: v0.74.0
 
-      # The same scan the publisher runs before it signs, so a pull request that
-      # adds a blocking vulnerability fails before it merges.
+      # The same scan the publisher runs before it signs, so a blocking
+      # vulnerability shows up on the pull request. This check is not required to
+      # merge; an image it refuses is still never signed.
       - name: Scan the image
         run: scripts/kagent-harness/scan-image.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
 
@@ -235,6 +236,9 @@ jobs:
     needs: plan-publication
     runs-on: ubuntu-latest
     strategy:
+      # One refused image must not cancel the others: a later push publishes only the
+      # images whose own files changed.
+      fail-fast: false
       matrix: ${{ fromJSON(needs.plan-publication.outputs.matrix) }}
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}

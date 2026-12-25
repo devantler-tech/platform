@@ -30,6 +30,7 @@ mkdir "${work}/bin"
 cat >"${work}/bin/trivy" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"${STUB_ARGS}"
+env | sed -n 's/^\(TRIVY_[A-Z_]*\)=.*/\1/p' >"${STUB_ARGS}.env"
 [[ "${STUB_RC:-0}" == 0 ]] || exit "${STUB_RC}"
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == --output ]]; then cp "${STUB_REPORT}" "$2"; fi
@@ -85,6 +86,10 @@ arguments="$(sed -E 's#--config [^ ]+/trivy\.yaml#--config EMPTY#; s#--output [^
 [[ "${arguments}" == "image --config EMPTY --quiet --scanners vuln --pkg-types os,library --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --list-all-pkgs --format json --exit-code 0 --ignorefile ${root}/.trivyignore.yaml --output REPORT example.test/image@sha256:1" ]] ||
   fail "the scan was called with: ${arguments}"
 
+# A TRIVY_* variable can narrow the scan as well, so only the cache folder reaches Trivy.
+TRIVY_CACHE_DIR=x TRIVY_SKIP_DIRS=x TRIVY_IGNORE_STATUS=x expect 'variables' 0 '' "$(report '')"
+[[ "$(cat "${STUB_ARGS}.env")" == TRIVY_CACHE_DIR ]] || fail "Trivy received: $(cat "${STUB_ARGS}.env")"
+
 # index <job> <step name>: the step's position, which must exist exactly once
 index() {
   local found
@@ -104,6 +109,10 @@ build="$(index publish 'Build and push image')"
 scanned="$(index publish 'Scan the pushed digest')"
 signed="$(index publish 'Sign and verify published digest')"
 ((build < scanned && scanned < signed)) || fail 'the pushed digest is not scanned before it is signed'
+tagged="$(index publish 'Point the main tag at the signed image')"
+((signed < tagged)) || fail 'the main tag moves before the image is signed'
+[[ "$(yq -o=json ".jobs.publish.steps[${tagged}] | keys" "${publisher}" | jq -c sort)" == '["env","name","run"]' ]] ||
+  fail 'the main tag can move to an unsigned image'
 (($(index build 'Scan the image') > $(index build 'Build image'))) || fail 'the pull request scan runs before the build'
 # shellcheck disable=SC2016 # Literal workflow text.
 {
@@ -125,6 +134,8 @@ signed="$(index publish 'Sign and verify published digest')"
   fail 'an image is signed outside the reviewed step'
 [[ "$(yq -o=json '.' "${publisher}" | jq '[.jobs[] | ., .steps[]? | select(has("continue-on-error"))] | length')" == 0 ]] ||
   fail 'the publisher ignores a failure'
+[[ "$(yq '.jobs.publish.strategy.fail-fast' "${publisher}")" == false ]] ||
+  fail 'one refused image cancels the others'
 # This test runs when only the publisher changes, and an accepted vulnerability is scanned.
 ci="${root}/.github/workflows/ci.yaml"
 yq -e '.jobs.changes.steps[] | select(.with.filters) | .with.filters | from_yaml | .k8s[] | select(. == ".github/workflows/publish-kagent-claude-harness.yaml")' "${ci}" >/dev/null 2>&1 ||
