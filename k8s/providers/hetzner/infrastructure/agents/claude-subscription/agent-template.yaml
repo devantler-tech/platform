@@ -15,3 +15,11 @@ spec:
     - source:
         oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:acf578b89834a46a311b6a2e1a9385d6e252aba6d59a0c26f62623ea8a648d8e
         path: opt/agent-plugins/agentic-engineering
+  # A trial of the memory every provider's schedules are to share (platform#8111).
+  # The harness names the same server in LANE_PORTFOLIO_MEMORY_URL: with only one
+  # of the two, the wrapper refuses every run.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: portfolio-schedule-memory

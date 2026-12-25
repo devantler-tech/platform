@@ -29,8 +29,9 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   account, so a limit stops a run.
 - **Network:** Substrate's gateway carries only what the Agent's egress policies name: Anthropic,
   GitHub, the sign-in store, the role's memory store, and the two services of kagent's controller a run
-  needs (`allow-kagent`). No address, no local network, no other cluster service. Commands go out
-  through the same gateway.
+  needs (`allow-kagent`). kagent adds the [shared memory](../portfolio-memory/), because the template
+  attaches it. No address, no local network, no other cluster service. Commands go out through the
+  same gateway.
 - **GitHub:** the gateway replaces the `Authorization` header of every request that has one with a
   token that can only read `devantler-tech/monorepo` and lives for an hour, so a run never holds it and
   cannot send a token it was handed.

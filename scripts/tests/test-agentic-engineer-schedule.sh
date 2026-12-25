@@ -124,6 +124,14 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
+# Only the lane whose template attaches the shared memory is asked to use it (#8111): the Engineer
+# writes and reads the proof note, and the Improver only reads it.
+jq -es '
+  def asks(tool): .prompt | contains("`migration-proof-8111`") and test(" " + tool + "\\s");
+  all(.[];
+    asks("recall") == (.agent | endswith("-claude-subscription")) and
+    asks("remember") == (.agent == "agentic-engineer-claude-subscription"))
+' <<<"${schedules_entries}" >/dev/null || fail 'the shared memory trial reaches another schedule, or misses its own'
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
 catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'

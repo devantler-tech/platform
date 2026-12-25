@@ -85,6 +85,12 @@ patches:
               {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
             ]
+      # The one MCP server the wrapper accepts. The template attaches it.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_PORTFOLIO_MEMORY_URL
+          value: https://portfolio-memory.internal-agents.${domain}/mcp
 replacements:
   # The wrapper verifies the shared plugin mount selected by the template.
   - source:

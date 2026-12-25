@@ -136,6 +136,18 @@ spec:
               repeated here. Your native memory is the folder named by LANE_MEMORY_DIR,
               in the legacy layout of the durable-memory guide: the harness restores it
               before the run and saves it when the run ends."
+                # The trial of the shared memory (platform#8111). The backend logs a
+                # proof line only for a key with this prefix.
+                case "$agent" in
+                  agentic-engineer-claude-subscription) prompt="$prompt
+              First, with the portfolio-schedule-memory tools, remember the summary
+              \`shared memory trial\` under the key \`migration-proof-8111\`, then recall
+              that key. If a call fails, say so in your report and go on with the run." ;;
+                  agent-improver-claude-subscription) prompt="$prompt
+              First, with the portfolio-schedule-memory tools, recall the key
+              \`migration-proof-8111\`. If the call fails, say so in your report and go
+              on with the run." ;;
+                esac
                 NAME="$entry" AGENT_NAME="$agent" \
                   SCHEDULE="$schedule" PAUSED="$paused" REQUEST_ID="$JOB_UID-$entry" \
                   PROMPT="$prompt" \
