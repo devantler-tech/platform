@@ -1,7 +1,9 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# authUsername and authSecret are left out: they are private.
+# The user name comes from the Secret the startup apply reads it from. The
+# password stays in that Secret too: the server reads it from a file its pod
+# mounts (../administration/patches/serve-after-initialization.yaml).
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -17,9 +19,19 @@ spec:
     value:
       '@type': Relay
       allowInvalidCerts: false
+      authSecret:
+        '@type': File
+        filePath: /etc/private-mail-relay/password
       host: email-smtp.eu-central-1.amazonaws.com
       implicitTls: false
       port: 587
       protocol: smtp
+    secretRefs:
+      - property: authUsername
+        name: private-mail-relay
+        key: username
+        # The default, written out because the production check compares this
+        # file with the live object.
+        format: Text
   managementPolicies:
     - Observe

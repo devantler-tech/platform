@@ -91,8 +91,20 @@ attempts at 32 per UTC day across all routes, eight per route and six per
 operation, and uncertainty at seven days. One of the 32 is held each day for
 every route that has not attempted a write yet, and repeats share the rest. So
 several flapping routes cannot stop a route that first fires later that day.
-What does not fit waits for the next UTC day in order, and the run keeps failing
-with exit 3 until then, so the heartbeat still shows the backlog.
+What does not fit the shared budget waits for the next UTC day in order, and the
+run keeps failing with exit 3 until then, so the heartbeat still shows the
+backlog.
+
+A route that used its own eight writes waits differently. A recovery never takes
+the eighth, not even when GitHub refused it and it is tried again, so the last
+write always reports a condition that needs attention.
+After that, only the newest state of the route waits for the next UTC day. The
+journal records the state of each route's last confirmed update. When that update
+shows a condition on an open issue, the run names the route and succeeds, so one
+noisy route no longer looks like a broken publisher. Otherwise the run still
+fails: GitHub refused the last write, someone closed the issue while the
+condition is still firing, or the journal has no confirmed state yet. An image
+built before the journal recorded that state refuses the newer journal.
 
 Confirmed operation receipts are
 retained for a rolling eight days, which touch nine UTC days of the write
@@ -125,7 +137,8 @@ actionable condition still needs tracking. The command never closes a remediatio
 issue.
 
 Exit 0 means processing completed, including an initial healthy or duplicate
-observation that required no publication. Exit 2 means invalid input, deployment
+observation that required no publication, and a route waiting only because it
+used its own daily share. Exit 2 means invalid input, deployment
 facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
 operator reconciliation. A refused observation still fails the run after the
 other routes are recorded and published. Only journaled object receipts prove

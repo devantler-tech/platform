@@ -24,7 +24,7 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
+curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 --retry 3 --retry-delay 5 \
   --fail --silent --show-error --connect-timeout 10 --max-time 180 \
   "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
   --output "${scratch}/envtest.tar.gz"

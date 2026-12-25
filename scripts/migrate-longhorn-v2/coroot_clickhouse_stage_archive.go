@@ -127,7 +127,7 @@ func archiveCorootClickHouseStage(ctx context.Context, c client, run, source str
 	if err != nil || rollback.Attempt != 1 || rollback.Conclusion != "success" {
 		return errCorootClickHouseStageArchive
 	}
-	if err := verifyPreservedCorootClickHouseStage(ctx, c, record); err != nil {
+	if err := verifyPreservedCorootClickHouseStage(ctx, c, source, record); err != nil {
 		return err
 	}
 	// Keep the old claim bound while testing whether the normal staging path
@@ -157,7 +157,7 @@ func archiveCorootClickHouseStage(ctx context.Context, c client, run, source str
 	if err := confirmCorootClickHouseStageArchive(ctx, c, input, record); err != nil {
 		return err
 	}
-	if err := verifyPreservedCorootClickHouseStage(ctx, c, record); err != nil {
+	if err := verifyPreservedCorootClickHouseStage(ctx, c, source, record); err != nil {
 		return err
 	}
 	// Cutover first. If interrupted, the original stage remains the active
@@ -174,7 +174,7 @@ func archiveCorootClickHouseStage(ctx context.Context, c client, run, source str
 	if err := confirmCorootClickHouseStageArchive(ctx, c, input, record); err != nil {
 		return err
 	}
-	return verifyPreservedCorootClickHouseStage(ctx, c, record)
+	return verifyPreservedCorootClickHouseStage(ctx, c, source, record)
 }
 
 func confirmCorootClickHouseStageArchive(ctx context.Context, c client, input corootClickHouseStageArchiveInput, record corootClickHouseCutoverRecord) error {
@@ -210,16 +210,18 @@ func releaseCorootClickHouseStageJournal(ctx context.Context, c client, source, 
 	})
 }
 
-func verifyPreservedCorootClickHouseStage(ctx context.Context, c client, r corootClickHouseCutoverRecord) error {
-	current, err := readCorootClickHouseSources(ctx, c)
-	before := r.Stage.Before
-	if err != nil || current.Controller != before.Controller || current.Revision != before.Revision || current.Generation != before.Generation {
+// A member may restart between the stage and its archive. Its storage may not
+// change, whether it still uses a provider disk or already serves from V2.
+func (s corootClickHouseSourceSet) preserves(before corootClickHouseSourceSet) bool {
+	return s.Controller == before.Controller && s.Revision == before.Revision && s.Generation == before.Generation &&
+		sameCorootClickHouseStorage(s.Members[0], before.Members[0]) &&
+		sameCorootClickHouseStorage(s.Members[1], before.Members[1])
+}
+
+func verifyPreservedCorootClickHouseStage(ctx context.Context, c client, source string, r corootClickHouseCutoverRecord) error {
+	current, _, err := readCorootClickHouseSourcesWithStorage(ctx, c, source)
+	if err != nil || !current.preserves(r.Stage.Before) {
 		return errCorootClickHouseStageArchive
-	}
-	for ordinal, member := range current.Members {
-		if providerRetentionDigest(member.Volume) != providerRetentionDigest(before.Members[ordinal].Volume) {
-			return errCorootClickHouseStageArchive
-		}
 	}
 	budget, err := readCorootClickHouseBudget(ctx, c, current)
 	if err != nil || budget != r.Stage.Budget {

@@ -5,7 +5,6 @@ metadata:
   name: tetragon
   namespace: kube-system
   labels:
-    helm.toolkit.fluxcd.io/crds: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   chart:
@@ -47,16 +46,17 @@ spec:
     # these annotations; without them nothing reads the agent's endpoint. Its
     # tetragon_events_total counter shows which workload and program the exported
     # events come from, which is what sizing the log volume needs (#6143). The
-    # agent uses host networking, and Coroot's network policy already lets its
-    # collector reach the nodes.
+    # agent uses host networking, so the collector also needs port 2112 open in
+    # the nodes' own firewall: talos/{control-planes,workers}/
+    # allow-internal-nodepod-ingress.yaml.
     podAnnotations:
       coroot.com/scrape-metrics: "true"
       coroot.com/metrics-port: "2112"
-    # CRDs (TracingPolicy, ...) are rendered by the chart and applied by Flux
-    # (the helm.toolkit.fluxcd.io/crds label above) at release install, instead
-    # of the chart default of the operator installing them at runtime. This
-    # makes the CRD deterministically present before the `infrastructure` Flux
-    # layer (dependsOn infrastructure-controllers, wait:true) applies the
+    # CRDs (TracingPolicy, ...) are ordinary templates of the chart, so Helm
+    # installs and updates them with the release, instead of the chart default of
+    # the operator installing them at runtime. This makes the CRD
+    # deterministically present before the `infrastructure` Flux layer
+    # (dependsOn infrastructure-controllers, wait:true) applies the
     # enforce-protect-system-files TracingPolicy -- avoiding a CRD-not-found
     # race on first reconcile.
     crds:
@@ -144,8 +144,19 @@ spec:
       # deployed for is unchanged. Redaction filters were the alternative; they
       # keep arguments but only for argument spellings someone has enumerated in
       # advance, which leaves the unbounded residual this is meant to remove.
+      #
+      # The other two filters only remove details that another event already
+      # holds; they drop no event (#6143). Every process writes one event when
+      # it starts and one when it exits, and each repeated the pod, container,
+      # namespaces, user IDs and capabilities of both the process and its
+      # parent. Now only the start event of the process itself carries them.
+      # `exec_id` links an exit, or a parent, to that start event. Exit events
+      # keep the pod's name, namespace and workload, so they stay searchable.
+      # This halves the size of a start and exit pair (about 14 KB to 6 KB).
       fieldFilters: |-
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
+        {"fields": "parent.pod,parent.cap,parent.ns,parent.process_credentials", "action": "EXCLUDE"}
+        {"event_set": ["PROCESS_EXIT"], "fields": "process.cap,process.ns,process.process_credentials,process.pod.container,process.pod.pod_labels", "action": "EXCLUDE"}
       prometheus:
         enabled: true
         # The default labels include the pod that ran the process, which adds a

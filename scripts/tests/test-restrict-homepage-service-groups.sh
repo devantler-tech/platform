@@ -81,7 +81,7 @@ fi
 # as separate sections, so a shared name paints one heading twice.
 while IFS= read -r b; do
   [ -n "$b" ] || continue
-  if printf '%s\n' "${policy_groups}" | grep -qxF -- "$b"; then
+  if grep -qxF -- "$b" <<<"${policy_groups}"; then
     echo "::error::policy allows bookmark group '${b}' as a service group"
     exit 1
   fi
@@ -111,7 +111,7 @@ EOF
 # The company site and its client projects share Business & Clients (the
 # company site first); personal sites stay in their own group.
 for group in "Business & Clients" Personal; do
-  if ! printf '%s\n' "${service_groups}" | grep -qxF -- "${group}"; then
+  if ! grep -qxF -- "${group}" <<<"${service_groups}"; then
     echo "::error::Homepage is missing the '${group}' service group"
     exit 1
   fi

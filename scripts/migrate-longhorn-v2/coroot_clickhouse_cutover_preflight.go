@@ -6,7 +6,8 @@ import (
 	"strconv"
 )
 
-func readCorootClickHouseCutoverPlan(ctx context.Context, c client, run, source string, ordinal int, confirmation string) (corootClickHouseCutoverRecord, error) {
+func readCorootClickHouseCutoverPlan(ctx context.Context, c client, run, source string, ordinal int, confirmation string,
+	disks ...cnpgRecoveryDiskBinding) (corootClickHouseCutoverRecord, error) {
 	var none corootClickHouseCutoverRecord
 	if c.context != "admin@prod" || !validBenchmarkOwner(run, source) || ordinal < 0 || ordinal > 1 ||
 		!retentionDigest.MatchString(confirmation) {
@@ -32,7 +33,7 @@ func readCorootClickHouseCutoverPlan(ctx context.Context, c client, run, source 
 	if err := verifyKeeperCopyHostname(ctx, c, member.Node); err != nil {
 		return none, err
 	}
-	staging := corootClickHouseStage{c: c, source: source, cm: cm, record: stage}
+	staging := corootClickHouseStage{c: c, source: source, cm: cm, record: stage, disks: disks}
 	if err := staging.finish(ctx, member.Node, corootClickHouseStagingClaim(stage.Run, stage.Source)); err != nil {
 		return none, err
 	}

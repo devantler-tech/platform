@@ -1,0 +1,28 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Account
+  name: account-administrator
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      name: ${private_mail_administrator}
+    object: Account
+    references:
+      - match:
+          name: devantler.tech
+        object: Domain
+        property: domainId
+    value:
+      '@type': User
+      permissions:
+        '@type': Inherit
+      roles:
+        '@type': Admin
+  managementPolicies:
+    - Observe

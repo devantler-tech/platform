@@ -33,7 +33,7 @@ if ! yq -o=json '.' "$instance" | jq -e '
   echo 'The shared Flux instance has an unexpected source or version.' >&2
   exit 1
 fi
-if [[ $(yq -r '.spec.ref.tag' "$operator") != 0.64.1 ]]; then
+if [[ $(yq -r '.spec.ref.tag' "$operator") != 0.65.0 ]]; then
   echo 'Update the Stage Flux Operator chart digest to match the Platform version.' >&2
   exit 1
 fi
@@ -49,7 +49,7 @@ if [[ $mode != verify ]]; then
 
   # Keep the root unsynced until the rehearsal supplies its own isolated source.
   helm upgrade --install flux-operator \
-    oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator@sha256:97f91d64c480950d44ce40ea2fd66e90a6c03a45f879a9569590c2a39c16dc84 \
+    oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator@sha256:dd38b33792591c23b44e12a1ec437b0ce964793d98533fb481fb83ff9cbc05be \
     --kubeconfig "$work/kubeconfig.yaml" --kube-context "admin@$cluster_name" \
     --create-namespace --namespace flux-system --wait --timeout 5m >"$work/operator.log" 2>&1
   apply_manifest "$instance"

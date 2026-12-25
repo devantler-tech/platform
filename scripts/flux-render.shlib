@@ -286,6 +286,10 @@ flux_render_release_inputs='def release_inputs($all):
 flux_render_chart_source='
   def creds: (.spec.secretRef != null) or (.spec.certSecretRef != null) or ((.spec.provider // "generic") != "generic");
   def fail($why): {error: $why};
+  # The stable-release filter with a range that names no pre-release: `helm pull` skips
+  # pre-releases and non-semver tags by itself, so it picks the release that Flux picks.
+  def stable_only: .semverFilter == "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    and ((.semver // "") | test("^[0-9.<>=~^ ,|]+$"));
   .release.spec as $s | .source as $src
   | if $src == null then fail("its chart source \(.sourceRef.kind // "?")/\(.sourceRef.namespace // "?")/\(.sourceRef.name // "?") is not rendered in this cluster")
     elif ($src | tostring | test("[$][{]")) then fail("its chart source \($src.kind)/\($src.metadata.name) still carries a ${...} substitution")
@@ -299,7 +303,7 @@ flux_render_chart_source='
       ($src.spec.url // "") as $url
       | if ($url | startswith("oci://") | not) then fail("OCIRepository \($src.metadata.name) has no oci:// URL")
         elif $src.spec.ref.digest != null then {ref: "\($url)@\($src.spec.ref.digest)", repo: "", version: ""}
-        elif $src.spec.ref.semverFilter != null then fail("OCIRepository \($src.metadata.name) filters semver tags, which helm pull cannot")
+        elif $src.spec.ref.semverFilter != null and ($src.spec.ref | stable_only | not) then fail("OCIRepository \($src.metadata.name) filters semver tags, which helm pull cannot")
         elif $src.spec.ref.semver != null then {ref: $url, repo: "", version: $src.spec.ref.semver}
         elif $src.spec.ref.tag != null then {ref: $url, repo: "", version: $src.spec.ref.tag}
         else fail("OCIRepository \($src.metadata.name) names no digest, semver or tag") end

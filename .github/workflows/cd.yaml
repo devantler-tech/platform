@@ -117,11 +117,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
         env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔬 Validate nested RGD workload templates
         run: |
@@ -185,7 +182,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.218.20"
+          KSAIL_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 

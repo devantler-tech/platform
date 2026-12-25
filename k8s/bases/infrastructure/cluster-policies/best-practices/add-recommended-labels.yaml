@@ -12,11 +12,14 @@
 # so Flux does not revert them.
 #
 # Scoped to the three workload kinds the drift-detection component manages
-# (Deployment/StatefulSet/DaemonSet). It does NOT activate the insert-pod-
-# antiaffinity / spread-pods policies (which key off app.kubernetes.io/name):
-# those evaluate their preconditions against the original admission object, not
-# this policy's mutation — verified with `kyverno apply` (no topologySpread /
-# affinity is injected when both run together).
+# (Deployment/StatefulSet/DaemonSet).
+#
+# Two other policies act on app.kubernetes.io/name. insert-pod-antiaffinity is a
+# ClusterPolicy like this one: Kyverno evaluates its preconditions against the
+# original admission object, so it does not see the label added here. spread-pods
+# is a MutatingPolicy, which runs in a webhook of its own and can see it. A new
+# workload without the label may then get its spread when it is created, and not
+# only at its first update.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:

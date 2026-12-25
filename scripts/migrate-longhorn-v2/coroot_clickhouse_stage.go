@@ -46,6 +46,7 @@ type corootClickHouseStage struct {
 	source string
 	cm     object
 	record corootClickHouseStageRecord
+	disks  []cnpgRecoveryDiskBinding
 }
 
 func stageResourceMatches(id benchmarkResource, name, namespace string) bool {
@@ -136,7 +137,7 @@ func runCorootClickHouseStage(ctx context.Context, c client, run, source string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	before, err := readCorootClickHouseSources(ctx, c)
+	before, _, err := readCorootClickHouseSourcesWithStorage(ctx, c, source)
 	if err != nil {
 		return none, err
 	}
@@ -200,6 +201,7 @@ func runCorootClickHouseStage(ctx context.Context, c client, run, source string,
 	if err != nil {
 		return none, err
 	}
+	stage.disks = capacity.Disks
 	if cm == nil {
 		raw, err := json.Marshal(stage.record)
 		if err != nil {
@@ -358,7 +360,7 @@ func (s *corootClickHouseStage) finish(ctx context.Context, node string, desired
 	}); err != nil {
 		return err
 	}
-	after, err := readCorootClickHouseSources(ctx, s.c)
+	after, err := readCorootClickHouseSources(ctx, s.c, s.disks...)
 	if err != nil || after != r.Before {
 		return errors.Join(err, errCorootClickHouseStage)
 	}

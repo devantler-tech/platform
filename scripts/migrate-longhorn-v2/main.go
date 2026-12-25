@@ -108,6 +108,12 @@ func main() {
 		_, _, authorization = authorizeCorootPrometheusStage(os.Getenv)
 	case observeCorootPrometheusReplayOperation:
 		authorization = authorizeCorootPrometheusReplayObservation(os.Getenv)
+	case observeActualBudgetOffsiteOperation:
+		authorization = authorizeActualBudgetOffsiteObservation(os.Getenv)
+	case actualBudgetOffsiteReplayOperation:
+		_, authorization = authorizeActualBudgetOffsiteReplay(os.Getenv)
+	case recoverActualBudgetOffsiteOperation:
+		_, authorization = authorizeActualBudgetOffsiteRecovery(os.Getenv)
 	case recoverCorootPrometheusReplayOperation:
 		_, authorization = authorizeCorootPrometheusReplayRecovery(os.Getenv)
 	case corootPrometheusReplayOperation:
@@ -200,6 +206,8 @@ func main() {
 		_, authorization = authorizeUmamiArchiveDataResume(os.Getenv)
 	case umamiStandbyObservationOperation:
 		_, _, authorization = authorizeUmamiStandbyObservation(os.Getenv)
+	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation:
+		_, authorization = authorizeCNPGStreamingCutover(os.Getenv, operation)
 	case providerCNPGStandbyObservation:
 		_, authorization = authorizeProviderCNPGStandby(os.Getenv)
 	case replaceProviderCNPGStandbyOperation, resumeProviderCNPGStandbyOperation, recoverProviderCNPGStandbyOperation, providerV2SwitchoverOperation:
@@ -728,16 +736,18 @@ func main() {
 		return
 	}
 	if operation == observeCorootClickHouseOperation {
-		c := client{run: execute, context: "admin@prod"}
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		receipt, err := observeCorootClickHouse(ctx, c, os.Getenv("GITHUB_SHA"))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Coroot ClickHouse observation held:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=2 tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
-			receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
+		fmt.Printf("COROOT_CLICKHOUSE_STORAGE=VERIFIED members=2 providerVolumes=%d tables=%d replicated=%d local=%d views=%d maxReplicaDelaySeconds=%d writes=0\n",
+			receipt.ProviderVolumes, receipt.Tables, receipt.Replicated, receipt.Local, receipt.Views, receipt.MaxReplicaDelaySeconds)
 		for ordinal, confirmation := range receipt.CopyConfirmation {
-			fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			if confirmation != "" {
+				fmt.Printf("COROOT_CLICKHOUSE_COPY_SCOPE ordinal=%d confirmation=%s\n", ordinal, confirmation)
+			}
 		}
 		return
 	}
@@ -773,6 +783,38 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("PROMETHEUS_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", corootPrometheusReplayOperation, digest)
+		return
+	}
+	if operation == observeActualBudgetOffsiteOperation {
+		c := client{run: actualBudgetOffsiteReadCommand, context: "admin@prod"}
+		_, digest, err := c.observeActualBudgetOffsiteReplay(ctx, os.Getenv("GITHUB_SHA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_SOURCE=VERIFIED confirmation=%s:%s writes=0\n", actualBudgetOffsiteReplayOperation, digest)
+		return
+	}
+	if operation == actualBudgetOffsiteReplayOperation {
+		confirmation, _ := authorizeActualBudgetOffsiteReplay(os.Getenv)
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		digest, err := runActualBudgetOffsiteReplay(ctx, c, os.Getenv("GITHUB_RUN_ID"), os.Getenv("GITHUB_SHA"),
+			os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"), confirmation)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_V2_OFFSITE_REPLAY=VERIFIED content=VERIFIED replicaDomains=3 scratch=RETIRED original=SERVING journalDigest=%s\n", digest)
+		return
+	}
+	if operation == recoverActualBudgetOffsiteOperation {
+		c := client{run: execute, context: "admin@prod"}
+		digest, err := recoverActualBudgetOffsite(ctx, c, os.Getenv("LONGHORN_ACTUAL_BUDGET_REPLAY_ARTIFACT"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("ACTUAL_BUDGET_OFFSITE_INTERRUPTION=RETIRED scratch=ABSENT original=SERVING journalDigest=%s\n", digest)
 		return
 	}
 	if operation == recoverCorootPrometheusReplayOperation {
@@ -1441,6 +1483,25 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("UMAMI_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
+		return
+	}
+	if operation == observeCNPGV1StandbyOperation || operation == replaceCNPGV1StandbyOperation || operation == resumeCNPGV1StandbyOperation ||
+		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation {
+		cutoverContext, stop := context.WithTimeout(ctx, 40*time.Minute)
+		defer stop()
+		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
+		if err := runCNPGStreamingCutover(cutoverContext, c, os.Getenv, operation); err != nil {
+			fmt.Fprintln(os.Stderr, "Database V1 storage operation held:", err)
+			os.Exit(1)
+		}
+		switch operation {
+		case observeCNPGV1StandbyOperation:
+			fmt.Println("CNPG_V1_STANDBY=VERIFIED recovery=VERIFIED originalStorage=RETAINED evictionAdmission=VERIFIED writes=0")
+		case switchCNPGPrimaryOperation:
+			fmt.Println("CNPG_V2_PRIMARY=VERIFIED originalStorage=RETAINED physicalHistory=VERIFIED writerRoute=VERIFIED")
+		default:
+			fmt.Println("CNPG_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
+		}
 		return
 	}
 	if operation == replaceWeddingStandbyOperation || operation == resumeWeddingStandbyOperation || operation == recoverWeddingStandbyOperation {

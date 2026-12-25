@@ -1,5 +1,5 @@
-# Lets the observability detector read the one watched Umami CronJob and the Jobs
-# it created. Read-only: get on that CronJob by name, list on Jobs in this
+# Lets the observability detector read the watched Umami CronJobs and the Jobs
+# they created. Read-only: get on those CronJobs by name, list on Jobs in this
 # namespace (Jobs cannot be filtered by owner server-side). No pods, no logs, no
 # secrets, no write verb.
 ---
@@ -16,6 +16,7 @@ rules:
     resourceNames:
       - umami-provision-tenants
       - umami-retention
+      - umami-usage-report
     verbs:
       - get
   - apiGroups:

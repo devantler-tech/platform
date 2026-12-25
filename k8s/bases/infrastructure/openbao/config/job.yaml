@@ -318,9 +318,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
@@ -586,9 +586,9 @@ spec:
               cpu: 10m
               memory: 64Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so the kubectl step
-              # never throttles.
-              cpu: 250m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting kubectl is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 256Mi
           command:
             - /bin/sh
@@ -647,9 +647,9 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # CPU limit for kubescape C-0270; generous so OpenBao init/config
-              # work never throttles.
-              cpu: 200m
+              # CPU limit for kubescape C-0270. One CPU, because
+              # starting `bao` is CPU-bound, and every deploy waits for this Job.
+              cpu: "1"
               memory: 64Mi
           command:
             - /bin/sh
@@ -1055,6 +1055,11 @@ spec:
               path "secret/data/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
+              # The model proxy's Anthropic IDs, pushed from the FederationRule's
+              # connection Secret (platform#7417). Exact key only.
+              path "secret/data/apps/kagent/anthropic-federation-ids" {
+                capabilities = ["create", "update", "read"]
+              }
               path "secret/metadata/infrastructure/backup/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1112,6 +1117,9 @@ spec:
               path "secret/metadata/infrastructure/email/ses-smtp" {
                 capabilities = ["create", "update", "read"]
               }
+              path "secret/metadata/apps/kagent/anthropic-federation-ids" {
+                capabilities = ["create", "update", "read"]
+              }
               POLICY
 
               # Retire the unused Dex mirror after removing the writer's
@@ -1152,6 +1160,12 @@ spec:
               # a sign-in method to providers/hetzner/apps/openbao/;
               # scripts/tests/vault-email-credentials keeps the lists equal.
               bao policy write openbao-crossplane - <<'POLICY'
+              path "sys/policy/app-actual-budget-oidc-v1-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/app-actual-budget-oidc-v1-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/app-actual-budget-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1174,6 +1188,12 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policies/acl/app-bookkeeper-dev-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policy/bookkeeper-sandbox-mail-seed" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/bookkeeper-sandbox-mail-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "sys/policy/app-bookkeeper-prod-readonly" {
@@ -1380,6 +1400,9 @@ spec:
               path "sys/policies/acl/vault-admin" {
                 capabilities = ["create", "read", "update"]
               }
+              path "auth/kubernetes/role/actual-budget-oidc-reader" {
+                capabilities = ["create", "read", "update"]
+              }
               path "auth/kubernetes/role/anthropic" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1393,6 +1416,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/bookkeeper-dev" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/bookkeeper-sandbox-mail-seed" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/bookkeeper-prod" {
@@ -1438,6 +1464,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-broker" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/dex-actual-budget-oidc-reader" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/github-upstream" {

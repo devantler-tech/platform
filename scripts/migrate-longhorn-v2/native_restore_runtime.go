@@ -124,7 +124,7 @@ func nativeVeleroRuntimeContainer(spec object) bool {
 		return false
 	}
 	container, ok := containers[0].(object)
-	return ok && text(container, "name") == "velero" && text(container, "image") == "velero/velero:v1.18.4"
+	return ok && text(container, "name") == "velero" && text(container, "image") == "velero/velero:v1.18.5"
 }
 
 func nativeVeleroRuntimeOwner(child, parent object, kind string) bool {

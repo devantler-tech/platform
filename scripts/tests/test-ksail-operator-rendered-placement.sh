@@ -4,6 +4,8 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/khoist-chart.shlib"
 # shellcheck source=scripts/flux-render.shlib
 source "${root_dir}/scripts/flux-render.shlib"
 # shellcheck source=scripts/tests/lib/operator-placement.shlib
@@ -74,7 +76,7 @@ assert_workload_headroom() {
     workload("Deployment";"data-product-controller";"data-product-controller-publisher-review") as $publisherReview |
     $kubescape.spec.values.kubevuln.nodeSelector["kubernetes.io/hostname"] as $scannerHost |
     $kubescape.spec.values.kubevuln.affinity as $scannerAffinity |
-    $exporter.spec.template.spec.nodeSelector["kubernetes.io/hostname"] as $exporterHost |
+    $exporter.spec.template.spec as $exporterPod |
     $reporter.spec.values.ui.affinity.nodeAffinity as $reporterAffinity |
     $hubble.affinity.nodeAffinity as $hubbleAffinity |
     $probe.spec.template.spec.affinity as $probeAffinity |
@@ -88,13 +90,15 @@ assert_workload_headroom() {
       $scannerAffinity == null
     end) and
     (if $enabled then
-      $exporterHost == "prod-worker-1" and $exporter.spec.strategy.type == "Recreate" and
+      $exporterPod.nodeSelector == null and $exporter.spec.strategy.type == "Recreate" and
+      $exporterPod.affinity == {nodeAffinity:{requiredDuringSchedulingIgnoredDuringExecution:{nodeSelectorTerms:
+        [{matchExpressions:[{key:"kubernetes.io/hostname",operator:"NotIn",values:["prod-worker-2","prod-worker-3"]}]}]}}} and
       $reporterAffinity == maintenance_affinity and
       $reporter.spec.values.ui.updateStrategy == rolling_strategy and
       $reporter.spec.values.ui.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
         [{labelSelector:{matchLabels:{"app.kubernetes.io/name":"policy-reporter-ui"}},topologyKey:"kubernetes.io/hostname"}]
     else
-      $exporterHost == null and $reporterAffinity == null
+      $exporterPod.nodeSelector == null and $exporterPod.affinity == null and $reporterAffinity == null
     end) and
     $hubble.replicas == 2 and $hubble.podDisruptionBudget.maxUnavailable == 1 and
     any($hubble.topologySpreadConstraints[]?;
@@ -158,7 +162,8 @@ assert_workload_headroom() {
 kube_version="$(yq -er '.spec.cluster.kubernetesVersion' "${root_dir}/ksail.prod.yaml")"
 component='../../../bases/components/longhorn-v1-workload-headroom'
 scanner_component='../../../../bases/components/longhorn-v1-runtime-headroom'
-probe_component='../../../bases/components/longhorn-v2-client-probe-headroom'
+probe_component='../../../../bases/components/longhorn-v2-client-probe-headroom'
+khoist_chart="$(khoist_pull_chart "$scratch")" || fail 'the KHoist chart must be available'
 for profile in prod local prod-enabled prod-disabled; do
   cluster="$profile"
   tree="${root_dir}/k8s"
@@ -169,10 +174,11 @@ for profile in prod local prod-enabled prod-disabled; do
     tree="$scratch/$profile/k8s"
     selection_file="$tree/providers/hetzner/infrastructure/kustomization.yaml"
     scanner_selection_file="$tree/providers/hetzner/infrastructure/controllers/kustomization.yaml"
+    probe_selection_file="$tree/providers/hetzner/infrastructure/khoist/kustomization.yaml"
     if [[ "$profile" == prod-disabled ]]; then
       COMPONENT="$component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$selection_file"
       COMPONENT="$scanner_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$scanner_selection_file"
-      COMPONENT="$probe_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$selection_file"
+      COMPONENT="$probe_component" yq -i '.components |= map(select(. != strenv(COMPONENT)))' "$probe_selection_file"
     else
       selected="$(COMPONENT="$component" yq -r '.components | contains([strenv(COMPONENT)])' "$selection_file")"
       case "$selected" in
@@ -186,10 +192,10 @@ for profile in prod local prod-enabled prod-disabled; do
         false) COMPONENT="$scanner_component" yq -i '.components += [strenv(COMPONENT)]' "$scanner_selection_file" ;;
         *) fail 'the explicit scanner opt-in is ambiguous' ;;
       esac
-      probe_selected="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$selection_file")"
+      probe_selected="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$probe_selection_file")"
       case "$probe_selected" in
         true) ;;
-        false) COMPONENT="$probe_component" yq -i '.components += [strenv(COMPONENT)]' "$selection_file" ;;
+        false) COMPONENT="$probe_component" yq -i '.components += [strenv(COMPONENT)]' "$probe_selection_file" ;;
         *) fail 'the explicit probe opt-in is ambiguous' ;;
       esac
     fi
@@ -209,9 +215,15 @@ for profile in prod local prod-enabled prod-disabled; do
   fi
   scanner_enabled="$(COMPONENT="$scanner_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/infrastructure/controllers/kustomization.yaml")"
   [[ "$scanner_enabled" == true || "$scanner_enabled" == false ]] || fail 'the production scanner selection is ambiguous'
-  probe_enabled="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/infrastructure/kustomization.yaml")"
+  probe_enabled="$(COMPONENT="$probe_component" yq -r '.components | contains([strenv(COMPONENT)])' "$tree/providers/hetzner/infrastructure/khoist/kustomization.yaml")"
   [[ "$probe_enabled" == "$enabled" ]] || fail 'the production probe and dashboard placement must be selected together'
-  assert_workload_headroom "$work/resolved.json" "$enabled" "$scanner_enabled" "$probe_enabled"
+  # The KHoist chart renders the probe and the publisher page.
+  mkdir -p "$work/khoist"
+  jq -e '[.[] | select(.kind == "HelmRelease" and .metadata.name == "data-product-controller")] |
+    if length == 1 then .[0] else error("missing or duplicated KHoist release") end' "$work/resolved.json" >"$work/khoist-release.json"
+  khoist_render_release "$work/khoist-release.json" "$khoist_chart" "$work/khoist" || fail 'the KHoist release must render'
+  yq ea -o=json '[.]' "$work/khoist/resources.yaml" | jq --slurpfile resolved "$work/resolved.json" '$resolved[0] + .' >"$work/workloads.json"
+  assert_workload_headroom "$work/workloads.json" "$enabled" "$scanner_enabled" "$probe_enabled"
   jq -e '[.[] | select(.kind == "HelmRelease" and .metadata.name == "ksail-operator" and .metadata.namespace == "ksail-operator")]
     | if length == 1 then .[0] else error("missing or duplicated operator release") end' "$work/resolved.json" >"$work/release.json"
   jq -e '.spec.valuesFrom == null and .spec.postRenderStrategy == "nohooks" and .spec.chartRef == {kind:"OCIRepository",name:"ksail-operator"}' "$work/release.json" >/dev/null ||

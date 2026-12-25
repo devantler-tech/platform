@@ -62,10 +62,8 @@ jobs:
           cache: false
       - name: 📌 Install reviewed YAML parser
         env:
-          GOBIN: ${{ runner.temp }}/webapp-compiler-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
       - name: 🔒 Validate confined WebApp source inputs
         run: |
           shellcheck scripts/validate-webapp-inputs.sh scripts/tests/test-webapp-inputs.sh
@@ -117,6 +115,57 @@ jobs:
           path: ${{ runner.temp }}/testkube-results/webapp-e2e/
           retention-days: 7
 
+  # Compiles the Go tests for the complete regression job in ci.yaml, which every production deploy
+  # waits for. It does not run them, so it stores no result that
+  # the full suite could use. It only saves time, so its failure does not fail main.
+  share-compiled-go-tests:
+    name: ♻️ Share Compiled Go Tests
+    continue-on-error: true
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout repository
+    env:
+      GOPROXY: "https://proxy.golang.org|direct"
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔍 Look for this version's compiled tests
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          lookup-only: true
+
+      - name: ⚙️ Setup Go
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 🏗️ Compile the tests without running them
+        if: steps.lookup.outputs.cache-hit != 'true'
+        # Two tests build these test programs, whose Kubernetes libraries take longest to compile.
+        run: |
+          set -euo pipefail
+          go test -run '^$' ./...
+          for program in benchmark-deletion retirement; do
+            go -C "scripts/testdata/longhorn-admission/$program" test -c -mod=readonly -o /dev/null .
+          done
+
+      - name: ♻️ Save the compiled packages
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
     runs-on: ubuntu-latest
@@ -158,7 +207,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.218.20"
+          KSAIL_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -286,11 +335,8 @@ jobs:
 
       - name: 📌 Install reviewed YAML parser for nested RGD templates
         env:
-          GOBIN: ${{ runner.temp }}/rgd-validation-tools
-        run: |
-          go install github.com/mikefarah/yq/v4@v4.54.1
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          PATH="$GOBIN:$PATH" yq --version
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
 
       - name: 🔬 Validate nested RGD workload templates
         run: |
@@ -353,7 +399,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.218.20"
+          KSAIL_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh

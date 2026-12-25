@@ -344,7 +344,7 @@ if grep -Eq '^[[:space:]]*bao policy write app-kagent-readonly([[:space:]]|$)' <
 fi
 expected_kagent_policy="$(
   cat <<'POLICY'
-path "secret/data/apps/kagent/anthropic-federation" {
+path "secret/data/apps/kagent/anthropic-federation-ids" {
   capabilities = ["read"]
 }
 path "secret/data/apps/kagent/claude-sign-in" {

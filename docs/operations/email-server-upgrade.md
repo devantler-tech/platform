@@ -172,17 +172,13 @@ Every backup expires 14 days after it was made:
 - `email-data-encrypted` and `private-mail-data`: in every night's backup up to the last one
   before this label was deployed, for 14 days from that one.
 
-On 8 December 2026 Velero's backups moved to a new location. Every backup made before then,
-all of the above included, is listed under the read-only `previous` location: Velero restores
-its objects, but its volume data restores only by hand
-([velero-cnpg.md](../dr/velero-cnpg.md)). Velero deletes nothing there, so those backups stay
-past their expiry until they are removed on purpose. Velero restores volume data only from a
-backup at `default`: a scheduled nightly one from 9 December 2026 on, or one made by hand, such
-as the backup the recovery proof below makes. Before relying on one, check its
-[whole receipt](#check-the-first-backup).
+On 8 December 2026 Velero's backups moved to a new location. The nightly backups made before
+24 December, all of the above included, have been removed
+([#7762](https://github.com/devantler-tech/platform/issues/7762),
+[#8304](https://github.com/devantler-tech/platform/issues/8304)). A restore uses a later nightly backup, or one
+made by hand, such as the backup the recovery proof below makes. Before relying on one, check its [whole receipt](#check-the-first-backup).
 
-Once those earlier backups are removed, the live claims, retained and protected from pruning,
-are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
+The live claims, retained and protected from pruning, are the only copies of the earlier stores. If a live claim or its volume is lost, so is that
 copy.
 
 ### After a rebuild
@@ -244,9 +240,7 @@ Each is a change of its own, and each removal of a claim takes two.
 2. Later the migration's state, which holds settings and credentials. It may only go when no
    copy back to 0.16 is wanted, and only after someone saw the served mark
    (`.private-mail-served`) on the claim: without it, this state is all by which the setup
-   accepts the store. Backups at `default` that hold it expire by themselves. Those at
-   `previous` hold every other workload too, so they are not removed for mail: they go only
-   with the whole location, in a change and on a decision of their own.
+   accepts the store. Backups that hold it expire by themselves.
 3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
    encrypted, and after them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the

@@ -157,4 +157,5 @@ func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 		}
 	}
 	verifyEmailStoragePolicy(t, baseURL, client)
+	verifyBookkeeperSandboxMailboxPolicies(t, baseURL, client)
 }

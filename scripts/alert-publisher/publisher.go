@@ -153,6 +153,15 @@ func decodeObservation(r io.Reader) (observation, error) {
 	return v, nil
 }
 
+// heldError reports routes that used their own share of the day's writes. Their
+// issue is confirmed to show a condition (see routeState.Shown) and their newest
+// state follows the next UTC day, so nothing an operator must act on is missing.
+type heldError struct{ routes []string }
+
+func (e *heldError) Error() string {
+	return "daily write share used; the newest state waits for the next UTC day: " + strings.Join(e.routes, ", ")
+}
+
 type routeState struct {
 	ObservedAt time.Time `json:"observedAt"`
 	State      string    `json:"state"`
@@ -160,7 +169,15 @@ type routeState struct {
 	Issue      int       `json:"issue"`
 	// Attempts counts this route's writes on the journal's AttemptDay.
 	Attempts int `json:"attempts"`
+	// Shown is the state of the last confirmed update, which is what an
+	// operator reads on the issue. It is empty until one is confirmed.
+	Shown string `json:"shown,omitempty"`
 }
+
+// showsCondition reports whether the last confirmed update tells an operator
+// that the route still needs attention. No evidence means no.
+func (r routeState) showsCondition() bool { return r.Shown != "" && r.Shown != "healthy" }
+
 type operation struct {
 	ID        string    `json:"id"`
 	Episode   string    `json:"episode"`
@@ -325,6 +342,14 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 		old.State = e.State
 		old.ObservedAt = e.ObservedAt
 		if changed && (e.State == "firing" || old.Episode != "") {
+			if i := heldOperation(&s, e.Route, now); i >= 0 {
+				// Only the newest waiting state is worth a write tomorrow.
+				s.Pending[i].State = e.State
+				s.Pending[i].CreatedAt = now
+				s.Routes[e.Route] = old
+				recorded = true
+				continue
+			}
 			if len(s.Pending) >= maxPending || pendingFor(s.Pending, e.Route) >= maxRoutePending {
 				refuse(errFull, e.Route)
 				continue
@@ -385,6 +410,32 @@ func budgetAllows(s *journal, name string) bool {
 	return s.AttemptCount+held < maxDailyAttempts
 }
 
+// shareUsed reports whether a route's own share leaves no write for a state
+// today. A recovery never takes the last one, so the last write of a used share
+// always reports a condition that still needs attention.
+func shareUsed(attempts int, state string) bool {
+	return attempts >= maxRouteAttempts || state == "healthy" && attempts == maxRouteAttempts-1
+}
+
+// heldOperation returns the index of the route's operation that waits only for
+// its share of the next UTC day, or -1. It was never sent, or GitHub refused it,
+// so nobody has seen the state it carries.
+func heldOperation(s *journal, route string, now time.Time) int {
+	if s.AttemptDay != now.Format("2006-01-02") {
+		return -1
+	}
+	for i, op := range slices.Backward(s.Pending) {
+		if op.Route != route {
+			continue
+		}
+		if !op.Sent && shareUsed(s.Routes[route].Attempts, op.State) {
+			return i
+		}
+		break
+	}
+	return -1
+}
+
 func pendingFor(pending []operation, route string) int {
 	n := 0
 	for _, op := range pending {
@@ -436,14 +487,16 @@ func worse(current, next error) error {
 		switch {
 		case err == nil:
 			return 0
-		case errors.Is(err, errStore) || errors.Is(err, errFull):
-			return 4
-		case errors.Is(err, errQuarantined):
-			return 3
-		case errors.Is(err, errAmbiguous):
-			return 2
-		default:
+		case errors.As(err, new(*heldError)):
 			return 1
+		case errors.Is(err, errStore) || errors.Is(err, errFull):
+			return 5
+		case errors.Is(err, errQuarantined):
+			return 4
+		case errors.Is(err, errAmbiguous):
+			return 3
+		default:
+			return 2
 		}
 	}
 	if rank(next) > rank(current) {
@@ -460,6 +513,7 @@ func worse(current, next error) error {
 // always proceeds. The next run continues whatever this one leaves.
 func (p *publisher) drain(ctx context.Context, session journalSession, s *journal) error {
 	var outcome error
+	var held heldError
 	blocked := map[string]bool{}
 	for {
 		i := nextOperation(s.Pending, blocked)
@@ -522,6 +576,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			s.Receipts = append(s.Receipts, deliveryReceipt{Operation: op.ID, Issue: r.Issue, Comment: r.Comment, VerifiedAt: now})
 			state := s.Routes[op.Route]
 			state.Issue = r.Issue
+			state.Shown = op.State
 			s.Routes[op.Route] = state
 			s.Pending = slices.Delete(s.Pending, i, i+1)
 			if err = session.Save(ctx, *s); err != nil {
@@ -577,7 +632,14 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			}
 		}
 		route := s.Routes[op.Route]
-		if !budgetAllows(s, op.Route) {
+		// A retry obeys the share too: a refused recovery must not take the last
+		// write. Without proof that the issue shows a condition, the run fails.
+		if op.Issue > 0 && shareUsed(route.Attempts, op.State) && route.showsCondition() {
+			held.routes = append(held.routes, op.Route)
+			skip(&held)
+			continue
+		}
+		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op.Route) {
 			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
 			continue
 		}
@@ -730,7 +792,7 @@ func decodeJournal(b []byte) (journal, error) {
 	// attempts; it stays readable.
 	routeAttempts := 0
 	for name, r := range s.Routes {
-		if _, ok := routes[name]; !ok || r.Issue < 0 || !validState(r.State) || r.ObservedAt.IsZero() || r.Attempts < 0 || r.Attempts > maxRouteAttempts {
+		if _, ok := routes[name]; !ok || r.Issue < 0 || !validState(r.State) || r.Shown != "" && !validState(r.Shown) || r.ObservedAt.IsZero() || r.Attempts < 0 || r.Attempts > maxRouteAttempts {
 			return journal{}, errStore
 		}
 		if r.Episode != "" && !validID(r.Episode) || r.Issue > 0 && r.Episode == "" || r.State == "firing" && r.Episode == "" {

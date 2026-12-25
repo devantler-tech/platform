@@ -4,6 +4,7 @@
   "dependencyDashboard": false,
   "assigneesFromCodeOwners": true,
   "minimumReleaseAge": "7 days",
+  "prConcurrentLimit": 20,
   "postUpdateOptions": ["gomodTidy"],
   "flux": {
     "managerFilePatterns": ["/^k8s/.+\\.ya?ml$/"]
@@ -18,6 +19,17 @@
     "enabled": false
   },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
+      "managerFilePatterns": ["/^scripts/tests/lib/khoist-chart\\.shlib$/"],
+      "matchStrings": [
+        "readonly khoist_chart_version='(?<currentValue>[0-9.]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/devantler-tech/charts/khoist",
+      "versioningTemplate": "semver"
+    },
     {
       "customType": "regex",
       "description": "Track the exact Flux base separately from the adjacent-minor Helm controller override. Changing either requires native composition and recovery proof.",
@@ -82,8 +94,8 @@
       "managerFilePatterns": [
         "/^\\.github/workflows/dr-rebuild\\.yaml$/",
         "/^scripts/openbao-backup-recovery/host\\.go$/",
+        "/^scripts/prove-backup-unpacks/restore\\.go$/",
         "/^scripts/refresh-email-recovery-backup\\.sh$/",
-        "/^scripts/remove-previous-velero-location\\.sh$/",
         "/^scripts/verify-wedding-backup-bootstrap/main\\.go$/",
         "/^scripts/verify-wedding-backup-denial\\.sh$/"
       ],
@@ -162,6 +174,16 @@
     },
     {
       "customType": "regex",
+      "description": "Move the kagent harness, plugin and memory images to the newest published one (#6254). The manifests pin a digest without a tag, so this manager supplies the tag: the publish workflow points main at an image only after its signature is verified. It also reads the plugin's oci: references, which the kubernetes manager does not see.",
+      "managerFilePatterns": ["/^k8s/.+/agents/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "(?<depName>ghcr\\.io/devantler-tech/platform-kagent-[a-z-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Track the Kubernetes version pinned for the prod cluster in ksail.prod.yaml (kubernetesVersion), resolved from the authoritative kubernetes/kubernetes GitHub releases. This pin is the version's ONLY home in the repo, so Renovate edits ksail.prod.yaml to bump it. KSail/Talos own this pin and the docker system-test runs off ksail.yaml (which has no kubernetesVersion), so the built-in kubernetes/flux managers — scoped to k8s/** — never see it; a custom manager is the only way to track it. The v regex literal sits outside the capture group and extractVersionTemplate strips the leading v from the vX.Y.Z release tags, so the resolved version matches the captured X.Y.Z while the file keeps its v prefix. Renovate opens the PR automatically — the same flow as every other dependency, with no Dependency Dashboard approval gate. It is NOT automerged (see the matching packageRule): CI never validates this prod pin, and a Kubernetes minor/major can exceed the pinned Talos version's supported Kubernetes ceiling, so each bump is reviewed and promoted in lockstep with Talos.",
       "managerFilePatterns": ["/^ksail\\.prod\\.ya?ml$/"],
       "matchStrings": ["kubernetesVersion:\\s*v(?<currentValue>[0-9.]+)"],
@@ -224,6 +246,16 @@
       "allowedVersions": "<0.37.0"
     },
     {
+      "description": "Hold the Kubernetes client libraries below 0.38 in the test modules that build on controller-runtime. Its newest release, v0.25.3, does not compile with v0.38, and neither does KRO v0.10.0 in the web-app compiler module. Every other module moves to v0.38. Drop a module from this rule once its dependencies have a release built on v0.38.",
+      "matchFileNames": [
+        "scripts/tests/kyverno-auth-reviews/api/go.mod",
+        "scripts/tests/openbao-strategy-transition/go.mod",
+        "scripts/tests/webapp-compiler/go.mod"
+      ],
+      "matchPackageNames": ["k8s.io/**"],
+      "allowedVersions": "<0.38.0"
+    },
+    {
       "description": "Hold customer-identity-db, the CloudNativePG cluster ZITADEL and Dex share, on PostgreSQL 18. ZITADEL documents support for PostgreSQL 14 to 18 only (read at v4.21.0 on 2026-12-08), so a PostgreSQL 19 update for this cluster waits until it lists 19 (#7402). Every other CloudNativePG cluster still gets PostgreSQL 19 proposals (#6523), and 18.x minor updates here are unaffected. Remove this rule when #7402 closes.",
       "matchFileNames": ["k8s/bases/apps/customer-identity/cluster.yaml"],
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
@@ -254,13 +286,30 @@
       "enabled": false
     },
     {
-      "description": "Group the ksail-release dependencies that Renovate manages — the CLI (KSAIL_VERSION custom manager, datasource github-releases, in .github/actions/deploy-prod/action.yml and dr-rebuild.yaml) and the ksail-operator OCI Helm chart (dedicated github-releases custom manager, oci-repository.yaml) — into one PR (groupName 'ksail'), so a single ksail release stops opening a separate PR for each. The devantler-tech/ksail GitHub Action is intentionally NOT included: github-actions is owned exclusively by Dependabot (.github/dependabot.yaml), so that bump stays a Dependabot PR (inside its devantler-tech group). Both grouped deps now resolve via the same devantler-tech/ksail github-releases datasource, so they always move to the same real ksail release in lockstep (no more split CLI=7.74.0 / chart=7.74.1 bumps), while retaining the repository-wide minimumReleaseAge cooldown for privileged deployment tooling. KSail releases about daily and each bump runs a full production deploy, so the group opens on a weekly schedule (platform#6267); vulnerability updates ignore the schedule.",
+      "description": "Move digest-only updates of Docker Hub images in one daily PR. A digest update rebuilds the same tag, and each separate PR takes its own merge-queue turn and usually a full production deploy. The curl-jq image and images from other registries stay separate, because a later rule turns automerge off for curl-jq and several of the others, and one of those would hold the whole group. Vulnerability updates ignore the schedule.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "docker.io/**",
+        "caddy",
+        "!docker.io/badouralix/curl-jq"
+      ],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "image digests",
+      "schedule": ["before 6am"]
+    },
+    {
+      "description": "Group the ksail-release dependencies that Renovate manages — the CLI (KSAIL_VERSION custom manager, datasource github-releases, in .github/actions/deploy-prod/action.yml and dr-rebuild.yaml) and the ksail-operator OCI Helm chart (dedicated github-releases custom manager, oci-repository.yaml) — into one PR (groupName 'ksail'), so a single ksail release stops opening a separate PR for each. The devantler-tech/ksail GitHub Action is intentionally NOT included: github-actions is owned exclusively by Dependabot (.github/dependabot.yaml), so that bump stays a Dependabot PR (inside its devantler-tech group). Both grouped deps now resolve via the same devantler-tech/ksail github-releases datasource, so they always move to the same real ksail release in lockstep (no more split CLI=7.74.0 / chart=7.74.1 bumps), while retaining the repository-wide minimumReleaseAge cooldown for privileged deployment tooling. The ksail image has its own rule below, because its updates never automerge and one such update would stop the whole group from automerging. KSail releases about daily and each bump runs a full production deploy, so the group opens on a weekly schedule (platform#6267); vulnerability updates ignore the schedule.",
       "matchPackageNames": [
         "devantler-tech/ksail",
         "ghcr.io/devantler-tech/charts/ksail-operator",
         "ksail-operator"
       ],
       "groupName": "ksail",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "The ksail image that the kagent harness copies its CLI from (scripts/kagent-harness/Dockerfile) moves weekly, like the ksail group above. Without a schedule it took a merge-queue turn for every KSail release. It stays out of that group because a later rule turns its automerge off. Vulnerability updates ignore the schedule.",
+      "matchPackageNames": ["ghcr.io/devantler-tech/ksail"],
       "schedule": ["before 6am on monday"]
     },
     {
@@ -344,6 +393,14 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
+      "description": "Playwright moves as one pull request: the npm package the Coroot dashboard check runs and the browser image it runs in, which must be the same version. Microsoft's registry gives Renovate no release date, so the repository-wide wait held the image back forever while the package arrived alone and turned main red (#8398). minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update. Automerge is off: the dashboard check is not a required check, so an automatic merge would not wait for it. Placed after the broad automerge rules so none of them can turn automerge back on.",
+      "matchPackageNames": ["mcr.microsoft.com/playwright", "playwright"],
+      "groupName": "playwright",
+      "minimumGroupSize": 2,
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
       "description": "KRO moves as one pull request: the controller chart (dedicated regex manager above) and the github.com/kubernetes-sigs/kro Go module the web-app compiler check builds against, which must match it (#5204). The chart registry gives Renovate no release date, so the repository-wide wait would hold the chart back forever while the module arrived alone and failed; minimumReleaseAge is 0 days for both so they arrive together, and minimumGroupSize 2 holds the PR until both have an update, so one never arrives alone. Automerge is off: a controller bump is reviewed against KRO's release notes. Placed after the broad automerge rules so none of them can turn automerge back on.",
       "matchPackageNames": [
         "registry.k8s.io/kro/charts/kro",
@@ -391,6 +448,12 @@
       "automerge": false
     },
     {
+      "description": "The Velero server image (k8s/bases/infrastructure/controllers/velero/helm-release.yaml). Patch releases get their own pull request, so a minor that waits for its chart does not hide them: 1.18.5 went unproposed behind the parked 1.19.0 (#8285). NOT automerged: the Longhorn migration tools (scripts/migrate-longhorn-v2, #5582) accept one exact server version, and CI does not compare it with this pin. Placed last so it overrides the minor/patch automerge defaults above.",
+      "matchPackageNames": ["velero/velero"],
+      "separateMinorPatch": true,
+      "automerge": false
+    },
+    {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
       "matchPackageNames": [
         "alex1989hu/kubelet-serving-cert-approver",
@@ -407,10 +470,42 @@
       "automerge": false
     },
     {
+      "description": "The kagent images are tracked by the custom manager above. The kubernetes manager also finds the image: lines, but without a tag it has nothing to look up.",
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": ["k8s/**/agents/**"],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
+        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
+        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
+        "ghcr.io/devantler-tech/platform-kagent-native-harness",
+        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "One publication can rebuild several kagent images, so they move in one pull request. minimumReleaseAge is 0 days because a digest of a moving tag has no release date and would wait forever. Not automerged: the rollout replaces the agents' running environment, so each one is read first.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
+        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
+        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
+        "ghcr.io/devantler-tech/platform-kagent-native-harness",
+        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
+      ],
+      "groupName": "kagent images",
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
       "description": "Keep Fleet's chart/server and database-preparation image together. Independent publication timing can still produce a one-sided group; the native Fleet Deployment image check must pass before merge.",
       "matchPackageNames": ["fleet", "fleetdm/fleet"],
       "groupName": "fleet",
       "automerge": false
+    },
+    {
+      "description": "Keep the live Fleet database on MySQL 8.4. A new major version converts the data files and cannot be undone, and CI has no existing data to convert, so it cannot prove that the upgrade works. Updates within 8.4 are unaffected. Moving to a newer line is a planned change with a tested backup.",
+      "matchPackageNames": ["docker.io/library/mysql", "mysql"],
+      "allowedVersions": "/^8\\.4(\\.|$)/"
     },
     {
       "description": "Review the Kyverno chart and CI policy engine together. Grouping can produce a one-sided update because their releases are independent; require the chart appVersion to match the shared CLI pin before merging. automerge:false follows the broad controller and major-update rules so they cannot bypass this comparison.",

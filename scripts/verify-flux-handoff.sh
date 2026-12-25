@@ -25,20 +25,27 @@ live_metadata() {
 }
 
 read_object_metadata() {
-  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource
-  local -a args
+  local version="$1" kind="$2" namespace="$3" name="$4" allow_missing="${5:-false}" resource metadata_read
+  local -a args=("${name}")
   resource="$(printf '%s' "${kind}" | tr '[:upper:]' '[:lower:]')" || return 1
-  if [[ "${version}" == */* ]]; then
-    resource+=".${version%/*}"
-  fi
-  args=(get "${resource}" "${name}")
   if [[ "${namespace}" != "-" ]]; then
     args+=(--namespace "${namespace}")
   fi
   if [[ "${allow_missing}" == true ]]; then
     args+=(--ignore-not-found)
   fi
-  live_metadata "${args[@]}"
+  if [[ "${version}" == */* ]]; then
+    # Given only a dotted group, kubectl takes its first part for a version,
+    # fails to find it, and downloads the whole API discovery again. Name the
+    # version first. A change can introduce a version the cluster does not serve
+    # yet, so a failed read is repeated with the group alone, which decides.
+    if metadata_read="$(live_metadata get "${resource}.${version#*/}.${version%/*}" "${args[@]}" 2>/dev/null)"; then
+      printf '%s' "${metadata_read}"
+      return 0
+    fi
+    resource+=".${version%/*}"
+  fi
+  live_metadata get "${resource}" "${args[@]}"
 }
 
 wait_for_metadata_reads() {
@@ -59,10 +66,11 @@ may_be_new_object() {
     { [[ "${cohort}" == agents ]] && ! is_copied_sign_in "$@"; }
 }
 
-read_metadata_pair() {
-  local index="$1" row version kind namespace name allow_missing
+# read_metadata reads COUNT objects at once, starting at INDEX.
+read_metadata() {
+  local index="$1" count="$2" row version kind namespace name allow_missing
   local -a workers=()
-  for row in "${objects[@]:index:2}"; do
+  for row in "${objects[@]:index:count}"; do
     IFS=$'\t' read -r version kind namespace name _ <<<"${row}"
     allow_missing=false
     if may_be_new_object "${version}" "${kind}" "${namespace}" "${name}"; then
@@ -491,15 +499,16 @@ for cohort in "${cohorts[@]}"; do
     objects+=("${row}")
   done <"${work}/objects"
   if [[ "${phase}" == after-reconcile ]]; then
-    for ((index = 0; index < ${#objects[@]}; index += 2)); do
-      read_metadata_pair "${index}"
+    # These reads all finish before the first check, so they can overlap more.
+    for ((index = 0; index < ${#objects[@]}; index += 8)); do
+      read_metadata "${index}" 8
     done
   fi
   for index in "${!objects[@]}"; do
     if [[ "${phase}" == before-publish ]] && ((index % 2 == 0)); then
       # Finish checking this pair before reading the next. Any inventory
       # checks and live re-reads follow the first read of the same object.
-      read_metadata_pair "${index}"
+      read_metadata "${index}" 2
     fi
     IFS=$'\t' read -r version kind namespace name desired_protection <<<"${objects[index]}"
     case "${cohort}" in
