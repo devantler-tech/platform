@@ -15,7 +15,8 @@ for tool in kubectl yq; do
 done
 
 # Inspect the delivered custom resource, not just the overlay's patch. The
-# operator copies these annotations to its server StatefulSet's Pod template.
+# operator copies these annotations to the Pod templates of its server and
+# ClickHouse StatefulSets.
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" >"${scratch}/infrastructure.yaml"
 yq -e '
   select(.kind == "Coroot" and .metadata.name == "coroot") |
@@ -24,19 +25,28 @@ yq -e '
   .spec.replicas == 2 and
   .spec.resources.requests.memory == "1Gi" and
   .spec.resources.limits.memory == "6Gi" and
-  (.spec.clickhouse.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not) and
+  .spec.clickhouse.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-25-clickhouse-reservation-refresh" and
+  .spec.clickhouse.replicas == 2 and
+  .spec.clickhouse.resources.requests.memory == "512Mi" and
+  .spec.clickhouse.resources.limits.memory == "2Gi" and
+  (.spec.clickhouse.keeper.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not) and
   (.spec.prometheus.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not)
 ' "${scratch}/infrastructure.yaml" >/dev/null || {
-  printf 'FAIL: refresh only the two Coroot servers without changing authored sizing or credential reloads\n' >&2
+  printf 'FAIL: refresh only the Coroot servers and ClickHouse without changing authored sizing or credential reloads\n' >&2
   exit 1
 }
 
-yq -e '
-  select(.kind == "PodDisruptionBudget" and .metadata.name == "coroot-coroot") |
-  .spec.maxUnavailable == 1 and (.spec | has("minAvailable") | not)
-' "${scratch}/infrastructure.yaml" >/dev/null
+for budget in coroot-coroot coroot-clickhouse; do
+  budget="${budget}" yq -e '
+    select(.kind == "PodDisruptionBudget" and .metadata.name == strenv(budget)) |
+    .spec.maxUnavailable == 1 and (.spec | has("minAvailable") | not)
+  ' "${scratch}/infrastructure.yaml" >/dev/null || {
+    printf 'FAIL: %s must allow only one replica down at a time\n' "${budget}" >&2
+    exit 1
+  }
+done
 # The StatefulSet VPA is admission-time only (Initial), so the refresh annotation
-# above, not an eviction, is what applies a new recommendation to the servers.
+# above, not an eviction, is what applies a new recommendation.
 yq -e '.spec.generate[0].expression' \
   "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-statefulset.yaml" |
   grep -F '"updatePolicy": dyn({"updateMode": "Initial"})' >/dev/null || {
@@ -44,4 +54,4 @@ yq -e '.spec.generate[0].expression' \
   exit 1
 }
 
-printf 'PASS: Coroot receives a server-only, HA-preserving refresh of its admission-time reservation\n'
+printf 'PASS: the Coroot servers and ClickHouse receive an HA-preserving refresh of their admission-time reservations\n'
