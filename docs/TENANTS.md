@@ -234,15 +234,25 @@ old revision reads waits for a later release.
   change `ociRepository`'s `semver` in a pull request:
 
   ```yaml
-  semver: '${schema.spec.name == "business-site" ? "3.12.0" : ">=0.0.0"}'
+  semver: '${schema.spec.name == "business-site" ? "3.133.1" : ">=0.0.0"}'
   ```
 
-  The exact `X.Y.Z` must be an existing signed release. Production and preview of that tenant move
-  to it, and every other tenant keeps following its releases. The pull request also updates the
-  graph's line in `scripts/validate-eks-ci-role-policy/approved-surface.txt` and its records in
-  `scripts/rgd-template-static-scan-baseline.tsv`; both checks print what they expect. Revert the
-  pull request to follow stable releases again. CI rehearses the pin and its removal on the
-  deployed KRO version.
+  Use an existing release, as an exact `X.Y.Z`, that the tenant's own release workflow signed.
+  Business Site releases before 3.16.0 were signed by the shared publisher, so Flux refuses them.
+  Every other tenant keeps following its releases. The pull request also updates three records of
+  the graph; the checks print the new values:
+
+  - the `tenant.kro.run` hash in `scripts/validate-eks-ci-role-policy/main.go`
+  - the graph's line in `scripts/validate-eks-ci-role-policy/approved-surface.txt`
+  - the graph's records in `scripts/rgd-template-static-scan-baseline.tsv`
+
+  After the merge, check that the pin took hold: the command under **What runs** must show the
+  pinned version and Ready for both objects. CI can't see a misspelled tenant name, a version that
+  doesn't exist or a refused signature. In all three cases the bad release keeps running.
+
+  Revert the pull request to follow stable releases again. CI compiles the graph with a pin and
+  without one on the deployed KRO version, and checks that only the named tenant is held and that
+  the Tenant API stays the same. It does not run the downgrade in Flux.
 - **API compatibility:** a pin lives in the graph, not in a Tenant field, because KRO refuses to
   remove a field again and that would block recovery. The API retains
   `spec.source.digest` and `spec.source.publisherRevision` for schema compatibility.

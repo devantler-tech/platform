@@ -81,6 +81,11 @@ pin-to-a-prerelease	(.spec.resources[] | select(.id == "ociRepository").template
 pin-moves-other-tenants	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \"3.12.0\"}"
 pin-to-an-invalid-name	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"Business.Site\" ? \"3.12.0\" : \">=0.0.0\"}"
 pin-for-every-tenant	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${true ? \"3.12.0\" : \">=0.0.0\"}"
+pin-with-build-metadata	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0+1\" : \">=0.0.0\"}"
+pin-for-two-tenants	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" || schema.spec.name == \"other\" ? \"3.12.0\" : \">=0.0.0\"}"
+pin-after-other-text	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "x${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}"
+pin-before-other-text	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"} || 1.0.0"
+pin-with-a-trailing-newline	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semver) = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}\n"
 pin-with-a-tag	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref) |= (.semver = "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}" | .tag = "3.12.0")
 pin-without-stable-filter	(.spec.resources[] | select(.id == "ociRepository").template.spec.ref) = {"semver": "${schema.spec.name == \"business-site\" ? \"3.12.0\" : \">=0.0.0\"}"}
 no-stable-filter	del(.spec.resources[] | select(.id == "ociRepository").template.spec.ref.semverFilter)
