@@ -331,8 +331,13 @@ func TestEachRestartHasOneServer(t *testing.T) {
 			t.Errorf("%s restarts %s", name, worker)
 		}
 	}
-	if len(restartable) != 3 {
-		t.Errorf("got %v", restartable)
+	for name, worker := range openable {
+		if restartable[restartPrefix+strings.TrimPrefix(name, openPrefix)] != worker {
+			t.Errorf("%s opens %s", name, worker)
+		}
+	}
+	if len(restartable) != 3 || len(openable) != 3 {
+		t.Errorf("got %v and %v", restartable, openable)
 	}
 }
 
@@ -396,5 +401,37 @@ func TestImmovablePodFollowsTheBudgets(t *testing.T) {
 		if err != nil || (got != "") != tc.stuck {
 			t.Errorf("%s: got %q, %v", name, got, err)
 		}
+	}
+}
+
+func TestReopenOnlyOpens(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fake)
+		code   int
+		opens  bool
+		says   string
+	}{
+		"closed and healthy":  {func(*fake) {}, 0, true, "everything is healthy"},
+		"closed, not healthy": {func(f *fake) { f.now.databases[0].ready = 2 }, 0, true, "database a/db is not healthy"},
+		"already open":        {func(f *fake) { f.nodes[2].closed = false }, 0, false, "is open"},
+		"not ready":           {func(f *fake) { f.nodes[2].ready = false }, 1, false, "nothing changed"},
+		"control plane":       {func(f *fake) { f.nodes[2].controlPlane = true }, 1, false, "nothing changed"},
+		"missing":             {func(f *fake) { f.nodes = f.nodes[:2] }, 1, false, "nothing changed"},
+		"refused":             {func(f *fake) { f.openError = errLeaky }, 3, true, "still closed"},
+		"closed again":        {func(f *fake) { f.closedAgain = true }, 3, true, "still closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRestartFake(t)
+			f.nodes[2].closed = true
+			tc.change(f)
+			var want []string
+			if tc.opens {
+				want = []string{"open " + target}
+			}
+			code, out := operate(t, f, func(o operation) error { return o.reopen(context.Background(), target) })
+			if code != tc.code || !slices.Equal(f.calls, want) || !strings.Contains(out, tc.says) {
+				t.Fatalf("exit %d, calls %v, output:\n%s", code, f.calls, out)
+			}
+		})
 	}
 }

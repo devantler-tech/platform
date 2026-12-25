@@ -12,6 +12,7 @@ name: Retire Registry Sign-In
 # A restart exits 0 when the worker is back and everything is healthy, and 1 when it
 # was not restarted and is open. After any other exit code, look at the worker and
 # restart no other one.
+# If a restart run was lost and the worker is ready but closed, open-worker opens it.
 "on":
   # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
   workflow_dispatch:
@@ -28,6 +29,9 @@ name: Retire Registry Sign-In
           - restart-worker-3
           - restart-worker-2
           - restart-worker-1
+          - open-worker-3
+          - open-worker-2
+          - open-worker-1
       confirm:
         description: Type the selected operation exactly
         required: true

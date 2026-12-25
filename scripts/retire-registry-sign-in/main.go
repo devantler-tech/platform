@@ -114,9 +114,10 @@ func run() error {
 	name := os.Getenv("PROD_OPERATION")
 	target, known := removable[name]
 	worker, restart := restartable[name]
+	closed, reopen := openable[name]
 	if len(os.Args) != 1 || os.Getenv("GITHUB_WORKFLOW_REF") != workflow ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
-		!known && !restart && name != checkOperation || os.Getenv("PROD_OPERATION_CONFIRM") != name {
+		!known && !restart && !reopen && name != checkOperation || os.Getenv("PROD_OPERATION_CONFIRM") != name {
 		return errors.New("retiring a registry sign-in requires its protected first-attempt dispatch")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -132,6 +133,9 @@ func run() error {
 	}
 	if restart {
 		return o.restart(ctx, worker)
+	}
+	if reopen {
+		return o.reopen(ctx, closed)
 	}
 	return o.remove(ctx, target)
 }

@@ -63,7 +63,22 @@ moves.
 | 1 | Not restarted, and open. Pods may have moved |
 | Any other, or a cancelled run | Look at the worker first, and restart no other one |
 
-Then prove the repair with the download of an image that the worker does not have yet.
+## After a lost restart run
+
+A cancelled run opens the worker itself if the restart was not sent. A run that dies
+without that chance, for example because its runner was lost, can leave the worker
+closed:
+
+1. Wait until GitHub shows the run as ended, because it holds the deploy lock.
+2. If the worker is ready, run `open-worker-<n>`. It opens the worker, restarts
+   nothing and names the first thing that is not healthy yet. Exit 0 means open.
+3. If it was not restarted, run `restart-worker-<n>` again once all is healthy.
+
+A worker that is not ready stays closed: `open-worker-<n>` refuses it.
+
+## Prove the repair
+
+Prove the repair with the download of an image that the worker does not have yet.
 
 ```sh
 go test ./scripts/retire-registry-sign-in

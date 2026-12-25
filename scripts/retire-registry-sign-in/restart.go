@@ -7,13 +7,23 @@ import (
 	"time"
 )
 
-const restartPrefix = "restart-"
+const (
+	restartPrefix = "restart-"
+	openPrefix    = "open-"
+)
 
 // restartable maps each reviewed restart to its one server.
 var restartable = map[string]string{
 	restartPrefix + "worker-1": "prod-worker-1",
 	restartPrefix + "worker-2": "prod-worker-2",
 	restartPrefix + "worker-3": "prod-worker-3",
+}
+
+// openable maps each reviewed opening to its one server.
+var openable = map[string]string{
+	openPrefix + "worker-1": "prod-worker-1",
+	openPrefix + "worker-2": "prod-worker-2",
+	openPrefix + "worker-3": "prod-worker-3",
 }
 
 // These errors share exit code 3 with errAfterWrite: someone has to look.
@@ -211,6 +221,27 @@ func (o operation) restart(ctx context.Context, name string) error {
 		return fmt.Errorf("%s: %w", problem, errNotHealthy)
 	}
 	o.print("%s old-block=no; everything is healthy", name)
+	return nil
+}
+
+// reopen opens a worker that a lost restart run left closed. It works the same
+// whether the restart was already sent or not, and never restarts anything.
+func (o operation) reopen(ctx context.Context, name string) error {
+	target, err := o.find(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !target.ready || target.controlPlane {
+		return errors.New("the server is not a ready worker; nothing changed")
+	}
+	if target.closed && !o.opened(ctx, name) {
+		return errStaysClosed
+	}
+	problem := o.notReady(ctx, "", health.complete)
+	if problem == "" {
+		problem = "everything is healthy"
+	}
+	o.print("%s is open; %s", name, problem)
 	return nil
 }
 
