@@ -69,3 +69,5 @@ If the upgrade Job fails, revert the image **and** `serverName` in one change.
 The operator deletes the Job and starts the old major on its untouched data. Once
 the new major has started there is no way back in place: recover the old archive
 into a new database, which loses everything written since.
+The last writes before the upgrade can be missing from the old archive too: the
+rehearsal, writing one row a second, lost three.
