@@ -56,6 +56,12 @@ neither a runner nor a runner group was assigned. The read uses no production lo
 conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
 
+The heal also stops, without touching production, when the change that is first in the queue has already
+deployed but not merged yet. That change replaced the failed artifact, and its own run restores `main`
+if it leaves the queue. The heal stops as well when GitHub gives no complete answer about the queue.
+The job then fails with **Heal not needed** or **Heal stopped**. After **Heal stopped**, the hourly
+`restore-stranded-prod.yaml` restores `main` once the queue is empty, or dispatch `CD` on `main`.
+
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale
 merge-group runs cannot reach the step that refuses them, a rejected deploy starts a heal that waits

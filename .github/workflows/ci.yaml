@@ -4986,7 +4986,81 @@ jobs:
       id-token: write # mint OIDC token for cosign keyless signing (Fulcio + Rekor)
       attestations: write # write SBOM + SLSA provenance attestations (see deploy-prod action)
       actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
+      pull-requests: read # see whether a newer change is deployed but still queued
     steps:
+      - name: 🚦 Keep a newer change that is deployed but not merged yet
+        # The heal waits for the lock behind any deploy that was already waiting. That
+        # change can have deployed without having merged, so main does not hold it yet and
+        # restoring main would silently remove it (#8678). Only the first entry in the
+        # queue can deploy, and nothing else deploys while this job holds the lock, so one
+        # answer here holds for the whole job. Such a change needs no heal: it already
+        # replaced the failed artifact, and its own run restores main if it leaves the
+        # queue. Stop instead of waiting for it, which would keep the lock. An answer that
+        # cannot be read stops the heal too, after a few tries.
+        # This runs before the checkout, because main can predate a script it would need.
+        id: newer-deploy
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read_api() {
+            local attempt body
+            for attempt in 1 2 3; do
+              # Print only a complete answer, never the start of one that failed.
+              if body="$(timeout 30s gh api "$@")"; then
+                printf '%s\n' "${body}"
+                return 0
+              fi
+              if [[ "${attempt}" != 3 ]]; then sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"; fi
+            done
+            return 1
+          }
+          unknown() {
+            printf '::error title=Heal stopped::%s, so restoring main could remove a newer change. Production was not touched.\n' "$1"
+            exit 1
+          }
+          # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
+          query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"main"){entries(first:100){totalCount nodes{position headCommit{oid} pullRequest{number}}}}}}'
+          queue="$(read_api graphql -f query="${query}" -f owner="${GITHUB_REPOSITORY%%/*}" -f name="${GITHUB_REPOSITORY#*/}")" ||
+            unknown 'The merge queue could not be read'
+          # The first entry has no commit until its merge group is built, and cannot have deployed.
+          first="$(jq --slurp --exit-status --raw-output '
+            select(length == 1) | .[0].data.repository.mergeQueue.entries
+            | select((.nodes | type) == "array" and (.nodes | length) == .totalCount)
+            | if .totalCount == 0 then "none none" else
+                [.nodes[] | select(.position == 1)] | select(length == 1) | .[0]
+                | select((.pullRequest.number | type) == "number" and has("headCommit"))
+                | "\(.pullRequest.number) \(if .headCommit == null then "none" else .headCommit.oid end)"
+              end' <<<"${queue}")" || unknown 'The merge queue answer was incomplete'
+          read -r number commit <<<"${first}"
+          if [[ "${commit}" == none ]]; then
+            echo 'No change that is still in the queue has deployed. Restoring main.'
+            exit 0
+          fi
+          [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || unknown 'The merge queue answer was incomplete'
+          runs="$(read_api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?event=merge_group&head_sha=${commit}&per_page=100")" ||
+            unknown "The runs of #${number} could not be read"
+          run_ids="$(jq --slurp --exit-status --raw-output --arg sha "${commit}" '
+            select(length == 1) | .[0]
+            | select((.workflow_runs | type) == "array" and (.workflow_runs | length) == .total_count)
+            | select(all(.workflow_runs[]; .head_sha == $sha and (.id | type) == "number"))
+            | [.workflow_runs[].id] | join(" ")' <<<"${runs}")" || unknown "The runs of #${number} were incomplete"
+          for run_id in ${run_ids}; do
+            jobs="$(read_api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
+              unknown "The jobs of #${number} could not be read"
+            deployed="$(jq --slurp --exit-status --raw-output '
+              select(length > 0 and all(.[]; (.jobs | type) == "array"))
+              | select(([.[].jobs[]] | length) == .[0].total_count)
+              | [.[].jobs[] | select(.name == "🚀 Deploy to Prod" and .conclusion == "success")]
+              | length > 0 | tostring' <<<"${jobs}")" || unknown "The jobs of #${number} were incomplete"
+            if [[ "${deployed}" == true ]]; then
+              printf '::error title=Heal not needed::#%s is deployed and still in the merge queue, so it already replaced the failed change. Its own run restores main if it leaves the queue. Production was not touched.\n' "${number}"
+              exit 1
+            fi
+          done
+          printf '#%s is first in the queue and has not deployed. Restoring main.\n' "${number}"
+
       - name: 📑 Checkout main
         # Deploy the CURRENT tip of `main` (the last state that actually landed in
         # Git), not the merge group's base_sha. The deploy action rechecks this

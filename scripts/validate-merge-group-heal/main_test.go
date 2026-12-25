@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
 
   deploy-prod:
+    name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     runs-on: ubuntu-latest
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
@@ -72,7 +73,16 @@ jobs:
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
     steps:
+      - id: newer-deploy
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
       - uses: actions/checkout@example
         with:
           ref: main
@@ -519,8 +529,8 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "heal job suppresses failure",
-			old:         "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@example\n",
-			replacement: "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - uses: actions/checkout@example\n",
+			old:         "    permissions:\n      actions: read\n      pull-requests: read\n    steps:\n",
+			replacement: "    permissions:\n      actions: read\n      pull-requests: read\n    continue-on-error: true\n    steps:\n",
 			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 	}
