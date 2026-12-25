@@ -44,7 +44,6 @@ readonly reader_role='k8s/bases/infrastructure/cluster-roles/cluster-reader.yaml
 readonly kro_tenant='k8s/bases/infrastructure/resource-graph-definitions/tenant/cluster-role.yaml'
 readonly kro_webapp='k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
 readonly kro_release='k8s/bases/infrastructure/controllers/kro/helm-release.yaml'
-readonly kyverno_role='k8s/bases/infrastructure/controllers/kyverno/role.yaml'
 readonly vault_config_role='k8s/bases/infrastructure/openbao/config/role.yaml'
 
 status=0
@@ -57,7 +56,6 @@ readonly pairs=(
   "KSV-0046:$reader_role"
   "KSV-0048:$tenant_role"
   "KSV-0049:$tenant_role"
-  "KSV-0048:$kyverno_role"
   "KSV-0048:$kro_webapp"
   "KSV-0113:$vault_config_role"
 )
@@ -97,10 +95,9 @@ readonly reviewed_pairs=(
   "KSV-0046:$reader_role"
   "KSV-0048:$tenant_role"
   "KSV-0049:$tenant_role"
-  "KSV-0048:$kyverno_role"
   "KSV-0048:$kro_webapp"
   "KSV-0113:$vault_config_role"
-  # Premises asserted in section 6 below.
+  # Premises asserted in section 5 below.
   "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
   "KSV-0113:k8s/bases/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml"
@@ -110,7 +107,7 @@ readonly reviewed_pairs=(
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
   "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
-  # Premises asserted in section 7 below.
+  # Premises asserted in section 6 below.
   "KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml"
   "KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml"
   "KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml"
@@ -217,56 +214,7 @@ for role in "$kro_tenant" "$kro_webapp"; do
   fi
 done
 
-# 4. The Kyverno background-controller grant stays a namespaced, resourceNames-pinned Role.
-#    The KSV-0048 disposition on it rests on three separable facts, so assert each: it is a Role
-#    (not a ClusterRole), it lives in the umami namespace, and every rule is pinned to the one
-#    generated Deployment with a verb set that cannot create or destroy a workload. Widening any
-#    one of them — a missing resourceNames, an added `create`, a promotion to ClusterRole — turns
-#    this into write access over arbitrary workload pod templates, which is exactly what the
-#    role's own header warns about.
-kyverno_kind="$(yq -N '.kind // ""' "$repo_root/$kyverno_role" 2>/dev/null || printf '')"
-if [ "$kyverno_kind" != "Role" ]; then
-  printf 'PREMISE BROKEN: %s is a %s, not a namespaced Role; the KSV-0048 disposition assumes it cannot leave the umami namespace\n' "$kyverno_role" "${kyverno_kind:-unset}" >&2
-  status=1
-fi
-kyverno_ns="$(yq -N '.metadata.namespace // ""' "$repo_root/$kyverno_role" 2>/dev/null || printf '')"
-if [ "$kyverno_ns" != "umami" ]; then
-  printf 'PREMISE BROKEN: %s is namespaced to %s, not umami\n' "$kyverno_role" "${kyverno_ns:-unset}" >&2
-  status=1
-fi
-# The grant is ONE rule over apps/deployments and nothing else. Without this, a rule pinned to the
-# same resourceNames but naming statefulsets — or a second rule entirely — satisfies every check
-# below while reaching a different workload kind.
-kyverno_rules="$(yq -N '.rules | length' "$repo_root/$kyverno_role" 2>/dev/null || printf '0')"
-if [ "${kyverno_rules:-0}" -ne 1 ]; then
-  printf 'PREMISE BROKEN: %s declares %s rules; the KSV-0048 disposition assumes exactly one\n' "$kyverno_role" "${kyverno_rules:-unset}" >&2
-  status=1
-fi
-while IFS= read -r shape; do
-  if [ "$shape" != "apps/deployments" ]; then
-    printf 'PREMISE BROKEN: a rule in %s targets [%s], not apps/deployments; the KSV-0048 disposition assumes the one generated Deployment\n' "$kyverno_role" "${shape:-<empty>}" >&2
-    status=1
-  fi
-done < <(yq -N '.rules[] | ((.apiGroups // []) | join(",")) + "/" + ((.resources // []) | join(","))' "$repo_root/$kyverno_role")
-# Every rule must name the one Deployment. An empty resourceNames yields the literal below.
-while IFS= read -r names; do
-  if [ "$names" != "umami-umami-primary" ]; then
-    printf 'PREMISE BROKEN: a rule in %s is pinned to [%s], not to umami-umami-primary alone; the KSV-0048 disposition assumes it can reach exactly one Deployment\n' "$kyverno_role" "${names:-<unpinned>}" >&2
-    status=1
-  fi
-done < <(yq -N '.rules[] | ((.resourceNames // []) | join(","))' "$repo_root/$kyverno_role")
-while IFS= read -r verb; do
-  [ -n "$verb" ] || continue
-  case "$verb" in
-    get | update | patch) ;;
-    *)
-      printf 'PREMISE BROKEN: %s grants verb %s; the KSV-0048 disposition assumes get/update/patch only, so the grant can neither create nor delete a workload\n' "$kyverno_role" "$verb" >&2
-      status=1
-      ;;
-  esac
-done < <(yq -N '.rules[].verbs[]' "$repo_root/$kyverno_role")
-
-# 5. The vault-config grant stays a namespaced Role that cannot enumerate or read the namespace's
+# 4. The vault-config grant stays a namespaced Role that cannot enumerate or read the namespace's
 #    other Secrets. The KSV-0113 disposition concedes one unscoped verb — `create`, which RBAC
 #    cannot restrict by resourceNames — and its safety rests on everything else being scoped. So
 #    assert the shape rather than the prose: a rule may grant only create/get/update/patch, and
@@ -336,7 +284,7 @@ while IFS= read -r rule; do
   set +f
 done < <(yq -N '.rules[] | ((.resourceNames // []) | join(",")) + "|" + ((.verbs // []) | join(","))' "$repo_root/$vault_config_role")
 
-# 6. The single-rule namespaced Roles dispositioned after #2990 (Longhorn retrofit, orphan alert,
+# 5. The single-rule namespaced Roles dispositioned after #2990 (Longhorn retrofit, orphan alert,
 #    World at Ruin trial). Each disposition rests on the same three facts as the umami Kyverno role
 #    above: a namespaced Role, exactly one rule over the reviewed group/resources, pinned to the
 #    reviewed resourceNames, with verbs drawn only from the reviewed set. A whitelist under
@@ -395,7 +343,7 @@ assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/github-credentials/cr
 readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
 assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
 
-# 7. KHoist's deploy account holds exactly its two reviewed roles: one in its own namespace without a
+# 6. KHoist's deploy account holds exactly its two reviewed roles: one in its own namespace without a
 #    wildcard or an exec-family subresource, and a cluster-wide one that reaches none of the
 #    dispositioned kinds. test-isolated-chart-namespace-rules.sh covers what the chart itself renders.
 if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure/khoist" | yq ea -o=json '[.]' | jq -c .)" ||
@@ -441,4 +389,4 @@ if [ "$war_subjects" != 'User:oidc:${admin_email}' ]; then
 fi
 
 [ "$status" -eq 0 ] || exit 1
-printf 'first-party RBAC dispositions hold: tenant role never cluster-bound, cluster-reader read-only, KRO aggregation-scoped, kyverno grant pinned to one Deployment, vault-config unscoped only for create\n'
+printf 'first-party RBAC dispositions hold: tenant role never cluster-bound, cluster-reader read-only, KRO aggregation-scoped, vault-config unscoped only for create\n'

@@ -14,11 +14,9 @@
 # Scoped to the three workload kinds the drift-detection component manages
 # (Deployment/StatefulSet/DaemonSet).
 #
-# Two other policies act on app.kubernetes.io/name, insert-pod-antiaffinity and
-# spread-pods. Kyverno runs its MutatingPolicies one after the other in no fixed
-# order, each on the result of the one before. A new workload without the label
-# therefore gets its spread and anti-affinity either when it is created or at its
-# first update. A chart that sets the label itself always gets them at creation.
+# insert-pod-antiaffinity and spread-pods act on app.kubernetes.io/name, so this
+# policy has to run first. It does: Kyverno gives each of these policies its own
+# webhook, and the webhooks run in the order of the policy names.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:

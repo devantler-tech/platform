@@ -238,7 +238,7 @@ misconfigurations:
       there. The role cannot write any resource.
 
   # ---------------------------------------------------------------------------
-  # RBAC BREADTH on four first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
+  # RBAC BREADTH on three first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
   # KSV-0113 read a role's `rules` in isolation and cannot see how the role is BOUND,
   # so a namespace-confined grant is reported exactly like a cluster-wide one.
   # Every premise below is asserted by
@@ -266,20 +266,9 @@ misconfigurations:
       tenant's own namespace.
   - id: KSV-0048
     paths:
-      - k8s/bases/infrastructure/controllers/kyverno/role.yaml
-    statement: >-
-      This is a namespaced Role in the umami namespace, not a ClusterRole, and its single rule is
-      pinned by resourceNames to exactly one object — the generated Deployment umami-umami-primary
-      — with verbs get, update and patch. It grants no create and no delete, so it cannot bring up
-      or remove any workload, and it cannot reach any Deployment other than that one. Bound to the
-      kyverno/kyverno-background-controller ServiceAccount. The pinning, the verb set and the
-      binding subject are additionally asserted against the rendered output by
-      scripts/tests/test-kyverno-umami-mutation-rbac.sh.
-  - id: KSV-0048
-    paths:
       - k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml
     statement: >-
-      Unlike the three entries above this grant IS cluster-wide, and deliberately so: the KRO
+      Unlike the two entries above this grant IS cluster-wide, and deliberately so: the KRO
       controller runs with rbac.mode aggregation and holds NO standing access of its own,
       aggregating only ClusterRoles labelled rbac.kro.run/aggregate-to-controller. The role carries
       two grants. The first is the instance kind itself — get/list/watch/update/patch on kro.run
