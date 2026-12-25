@@ -324,6 +324,8 @@ jobs:
               - 'scripts/tests/test-setup-ksail.sh'
               - '.github/scripts/setup-talosctl.sh'
               - 'scripts/tests/test-setup-talosctl.sh'
+              - '.github/scripts/setup-kyverno-cli.sh'
+              - 'scripts/tests/test-setup-kyverno-cli.sh'
               - '.github/scripts/setup-yq.sh'
               - 'scripts/tests/test-setup-yq.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
@@ -1826,9 +1828,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for package admission checks
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Verify proposed first-party Crossplane packages
         # The package image becomes the provider controller's Pod image. Check
@@ -1951,9 +1954,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for chart admission
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces
         # Render the immutable chart explicitly so its actual children satisfy
@@ -2015,9 +2019,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: ⚖️ Validate cluster policies (fixtures)
         if: matrix.suite == 'fixtures'
@@ -2263,6 +2268,12 @@ jobs:
         run: |
           shellcheck -x .github/scripts/setup-talosctl.sh scripts/tests/test-setup-talosctl.sh
           bash scripts/tests/test-setup-talosctl.sh
+
+      - name: 🔐 Validate Kyverno CLI installer integrity guard
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x .github/scripts/setup-kyverno-cli.sh scripts/tests/test-setup-kyverno-cli.sh
+          bash scripts/tests/test-setup-kyverno-cli.sh
 
       - name: 🔐 Validate YAML parser installer integrity guard
         if: needs.changes.outputs.k8s == 'true'
@@ -2546,9 +2557,10 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Both admission checks and policy fixtures consume the shared CLI pin.
         # Review it with the Kyverno chart's appVersion when updating the group.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🛑 Validate owned ARC retirement admission
         if: needs.changes.outputs.k8s == 'true'
@@ -3791,9 +3803,10 @@ jobs:
         id: kyverno-version
         run: bash .github/scripts/kyverno-version.sh
       - name: ⚖️ Install Kyverno CLI
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
       - name: ⚙️ Setup KSail
         shell: bash
         env:
@@ -4145,9 +4158,10 @@ jobs:
         run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Install Kyverno CLI for WebApp admission
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.webapp-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.webapp-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: ⚖️ Validate the exact merge-group WebApp security template
         run: |
@@ -4927,6 +4941,7 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
+        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
         with:
           release: ${{ steps.chart-kyverno-version.outputs.release }}

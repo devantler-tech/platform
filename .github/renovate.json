@@ -511,7 +511,10 @@
       "description": "Review the Kyverno chart and CI policy engine together. Grouping can produce a one-sided update because their releases are independent; require the chart appVersion to match the shared CLI pin before merging. automerge:false follows the broad controller and major-update rules so they cannot bypass this comparison.",
       "matchPackageNames": ["kyverno", "kyverno/kyverno"],
       "groupName": "kyverno",
-      "automerge": false
+      "automerge": false,
+      "prBodyNotes": [
+        "A new CLI version also needs both SHA-256 pins and their asset names in `.github/scripts/setup-kyverno-cli.sh`. Copy them from the `checksums.txt` of the new release. CI stays red until they match."
+      ]
     },
     {
       "description": "Hold the Kyverno chart below 3.10.0, the chart line for Kyverno 1.20. Kyverno 1.20 removes the kyverno.io ClusterPolicy and Policy APIs that almost every admission, mutation and generation rule here still uses, so taking it before the migration would drop them in one deploy (#4994, epic #4984). Each Kyverno minor ships as its own chart minor (3.0 carries 1.10 through 3.9 carrying 1.19). Remove this rule, the CLI rule below and scripts/check-kyverno-1-20-cap.sh once no kyverno.io resource (ClusterPolicy, Policy or the legacy PolicyException) is left under k8s/; that check fails until then if the cap is removed or widened, and fails after then until it is removed.",
