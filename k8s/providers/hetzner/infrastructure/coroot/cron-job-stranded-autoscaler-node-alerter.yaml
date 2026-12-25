@@ -358,10 +358,10 @@ spec:
                         | select(.state.waiting.reason as $r
                           | any("ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
                                 "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)) ] as $stuck
-                    | { ns: .metadata.namespace, pod: .metadata.name, waiting: ($stuck | length > 0),
+                    | { ns: .metadata.namespace, pod: .metadata.name, created: .metadata.creationTimestamp,
+                        waiting: ($stuck | length > 0),
                         # A container that ran before has waited only since it stopped.
-                        since: ([ .metadata.creationTimestamp,
-                          ($stuck | map(.lastState.terminated.finishedAt // "") | min // "") ] | max),
+                        stopped: ($stuck | map(.lastState.terminated.finishedAt // "") | min // ""),
                         revision: $revision,
                         workload: (if $owner == null then .metadata.name
                           elif $revision then ($owner.name | rtrimstr("-" + $hash))
@@ -391,15 +391,15 @@ spec:
                         def generated: "[bcdfghjklmnpqrstvwxz2456789]";
                         def of($w; $revision): startswith($w + "-") and (.[($w | length) + 1:]
                           | test(if $revision then "^\(generated){7,10}-\(generated){5}$" else "^(\(generated){5}|[0-9]+)$" end));
-                        ($pods | map({key: "\(.ns)/\(.pod)", value: {waiting, since}}) | from_entries) as $known
+                        ($pods | map({key: "\(.ns)/\(.pod)", value: .stopped}) | from_entries) as $known
                         | [ $pods | map(select(.waiting)) | group_by([.ns, .workload])[]
                           | .[0].ns as $ns | .[0].workload as $w | .[0].revision as $rev | map(.pod) as $names
                           | ([ $pulls[] | select(.ns == $ns) | .pod as $p
                                | select(any($names[]; . == $p) or (($known["\($ns)/\($p)"] == null) and ($p | of($w; $rev))))
                                | select($now - (.last | ts) <= $recent)
-                               | [(.first | ts), ($known["\($ns)/\($p)"].since // empty | ts)] | max ]
+                               | [.first, $known["\($ns)/\($p)"] // ""] | max | ts ]
                              | if length > 0 then min else null end) as $first
-                          | ($first // (map(.since | ts) | min)) as $since
+                          | ($first // (map([.created, .stopped] | max | ts) | min)) as $since
                           | select($now - $since >= $wait)
                           | { labels: { alertname: "ImagePullFailing", severity: "warning", namespace: $ns, workload: $w },
                               annotations: {

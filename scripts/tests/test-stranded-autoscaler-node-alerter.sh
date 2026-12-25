@@ -393,6 +393,14 @@ list EventList "$(pull apps db-0 86400 20)" >"${case_dir}/events.json"
 run_case
 expect_images 'a second fault that lasts alerts' apps/db
 
+# A StatefulSet pod keeps its name when it is replaced. The fault goes on, so the
+# clock must not restart with the new pod.
+new_case image-replaced-same-name "${baseline[@]}"
+list PodList "$(pod apps/db db-0 StatefulSet 120 ImagePullBackOff)" >"${case_dir}/pods.json"
+list EventList "$(pull apps db-0 1320 130)" "$(pull apps db-0 110 20)" >"${case_dir}/events.json"
+run_case
+expect_images 'a replaced pod with the same name must not restart the clock' apps/db
+
 # Without events, the pod that has waited longest decides.
 new_case image-longest-wait "${baseline[@]}"
 list PodList "$(pod apps/agent agent-x2k4p DaemonSet 1000 ImagePullBackOff)" \
