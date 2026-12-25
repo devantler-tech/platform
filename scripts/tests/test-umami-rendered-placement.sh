@@ -33,7 +33,7 @@ fi
 
 # In-cluster callers use the Service Flagger owns. Helm rewrites umami-umami on every
 # upgrade, and it then refuses connections until Flagger puts it back (#8521).
-if grep -rnE '//(umami-umami\.umami|homepage\.homepage)\.svc' "${root_dir}/k8s" >&2; then
+if grep -rnE '//(umami-umami\.umami|homepage\.homepage)([./:"]|$)' "${root_dir}/k8s" >&2; then
   fail 'in-cluster callers must use the -primary Service of a canary that Helm installs'
 fi
 

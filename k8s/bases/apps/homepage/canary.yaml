@@ -4,7 +4,8 @@
 # does blue/green instead: it builds homepage-primary, runs the analysis against
 # the homepage-canary Service, and promotes by repointing the apex Service to the
 # new version. The public path (http-route.yaml -> oauth2-proxy -> auth-proxy ->
-# homepage apex Service) is untouched and always resolves to the primary.
+# homepage-primary) skips the apex Service, because Helm rewrites that one on every
+# upgrade and it then refuses connections until Flagger puts it back (#8521).
 #
 # ⚠️ High blast radius (platform front page) — watch the first rollout.
 # Replicas are owned by the KEDA ScaledObject referenced below (autoscalerRef):
