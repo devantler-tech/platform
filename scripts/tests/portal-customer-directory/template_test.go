@@ -151,13 +151,18 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 		"PORTAL_ZITADEL_URL=https://accounts.devantler.tech\n",
 		"PORTAL_ZITADEL_ORG_ID=123456789\n",
 		"PORTAL_ZITADEL_TOKEN_PROJECTION_FILE=/run/webapp-inputs/portal-zitadel-token\n",
-		"PORTAL_SMTP_USERNAME_FILE=/run/webapp-inputs/smtp-username\n",
-		"PORTAL_SMTP_PASSWORD_FILE=/run/webapp-inputs/smtp-password\n",
+		"\nPORTAL_SES_REGION=eu-central-1\n",
+		"\nPORTAL_SES_ROLE_ARN=arn:aws:iam::939001610192:role/business-site-ses\n",
+		"\nPORTAL_SES_TOKEN_FILE=/run/ses-identity/token\n",
 		"PORTAL_CLIENT_PREVIEW_DATABASE_CA=" + base64.StdEncoding.EncodeToString([]byte(previewFixtureCA)) + "\n",
 	} {
 		if !strings.Contains(settings, expected) {
 			t.Errorf("production settings omitted %q", expected)
 		}
+	}
+	// The site refuses to start when both mail transports are configured.
+	if strings.Contains(settings, "\nPORTAL_SMTP_") {
+		t.Error("production settings still configure the SMTP transport")
 	}
 	_, previewSettings, found := strings.Cut(settings, "\nPORTAL_CLIENT_PREVIEW_DATABASE_URL=")
 	rawURL, _, _ := strings.Cut(previewSettings, "\n")
