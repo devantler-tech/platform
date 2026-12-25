@@ -22,6 +22,11 @@ exit "${FAKE_KSAIL_EXIT:-0}"
 EOF
 cat >"${tmp_dir}/kubectl" <<'EOF'
 #!/usr/bin/env bash
+# The plan check reads the servers' versions; it has its own test.
+if [[ "$*" == *'get nodes -o json' ]]; then
+  printf '{"items":[{"status":{"nodeInfo":{"osImage":"Talos (%s)"}}}]}' "$(yq -r .spec.cluster.talos.version ksail.prod.yaml)"
+  exit 0
+fi
 printf '%s\n' "$*" >>"${FAKE_CALLS}"
 case "$*" in
   *"get secret coroot-api-key"*"{{.data.${EXPECTED_FIELD} | base64decode}}"*)

@@ -23,8 +23,8 @@ name: Resize Prod Control Planes
 # terminal (devantler-tech/ksail#8868), so deploys stop until 3 control planes
 # run again. Restore them before anything else.
 #
-# The run plans first and stops unless the only change that needs consent is the
-# control planes' server type. It ends by checking every control plane is Ready
+# The run plans first and stops unless the only change is the control planes' server
+# type, so deploy main first when anything else is waiting. It ends by checking every control plane is Ready
 # on the requested type, also when the plan found nothing to change.
 "on":
   # checkov:skip=CKV_GHA_7:The server type is the operation itself. The plan check
@@ -102,6 +102,12 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
+
+      # The same check as before a deploy. Only this one replacement passes.
+      - name: 🛡️ Stop when the plan holds anything else
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: KSAIL_PLANNED_RESIZE="${SERVER_TYPE}" ./scripts/guard-ksail-plan.sh
 
       - name: 📋 Plan, and allow only the control-plane server type
         id: plan

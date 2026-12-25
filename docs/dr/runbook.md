@@ -100,7 +100,8 @@ These steps are only for one failed permanent worker, which carries the label
    ```
 
    The update first shows its plan and stops if it would replace, remove or
-   re-image a server, or if more than one worker is missing. Do not work around a
+   re-image a server, if more than one worker is missing, or if a server runs
+   another Talos version than `main` pins. Do not work around a
    stop; ask a maintainer. Run the manual command from an up-to-date checkout of
    `main`, with the KSail version pinned there.
 
@@ -116,11 +117,28 @@ rebuild workflow for a single worker.
 
 ## Scenario 2 — Planned rolling Talos / Kubernetes upgrade
 
+> **Talos versions and boot images wait.** The deploy and the command below stop at
+> such a change until production runs a KSail release with the fix of
+> devantler-tech/ksail#9151, because KSail replaces the pool servers for it. Until
+> then:
+>
+> - **If it can wait,** keep the version in `ksail.prod.yaml` and the pull request
+>   out of the merge queue. Machine settings and Kubernetes upgrades still work.
+> - **If it cannot wait,** the maintainer decides first. The only way is a reviewed
+>   pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly
+>   that change. No agent decides that alone.
+> - **If the servers already run a newer version than `main` pins,** every deploy
+>   stops, step 5 of scenario 1 included. If all servers run the same version, merge
+>   a pull request that pins it. If they differ, ask the maintainer.
+>
+> The rest of this scenario applies to Kubernetes upgrades now, and to Talos
+> upgrades once they are possible again.
+
 Talos OS and Kubernetes upgrades are driven by the **version pins**, not by the
 ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
 `ksail.prod.yaml`; KSail derives the matching `machine.install.image` installer
 from it plus `spec.cluster.talos.extensions`) and/or
-`spec.cluster.kubernetesVersion`, and name the upgrade in
+`spec.cluster.kubernetesVersion`. Name a Kubernetes upgrade in
 `scripts/planned-server-changes.txt` in the same pull request; the deploy stops
 without that line. Then re-run `cluster update` as shown below.
 KSail performs an **in-place rolling upgrade of static nodes** — one node at a
@@ -745,8 +763,9 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 
 Common causes:
 - Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, name
-  `setting cluster.autoscaler.node.pools[<pool>].max` in `scripts/planned-server-changes.txt`, then run
-  `./scripts/run-ksail-prod.sh cluster update`
+  `setting cluster.autoscaler.node.pools[<pool>].max` and `setting cluster.autoscaler.node.chartValues` in
+  `scripts/planned-server-changes.txt`, then run `./scripts/run-ksail-prod.sh cluster update`. Lowering a
+  limit cannot be named
 - `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete

@@ -24,9 +24,17 @@ if [[ "$*" == '--config ksail.prod.yaml cluster update --dry-run --output json' 
 fi
 printf '%s\n' "$*" >>"${FAKE_UPDATES}"
 FAKE
-chmod +x "${tmp_dir}/bin/ksail"
+# The servers' Talos versions, one word each. "away" is an API that does not answer.
+cat >"${tmp_dir}/bin/kubectl" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == '--context test-context --request-timeout=30s get nodes -o json' ]] || exit 91
+[[ "${FAKE_SERVERS-v0.1.0 v0.1.0}" != away ]] || exit 1
+jq -n --arg versions "${FAKE_SERVERS-v0.1.0 v0.1.0}" \
+  '{items: [$versions | splits(" +") | select(. != "") | {status: {nodeInfo: {osImage: "Talos (\(.))"}}}]}'
+FAKE
+chmod +x "${tmp_dir}/bin/ksail" "${tmp_dir}/bin/kubectl"
 export PATH="${tmp_dir}/bin:${PATH}" FAKE_UPDATES="${tmp_dir}/updates"
-unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH
+unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE
 
 # Two commits: main pinned KSail 7.0.0 and then 7.1.0.
 git_test() { git -C "${tmp_dir}/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
@@ -39,7 +47,7 @@ for version in 7.0.0 7.1.0; do
 done
 # queue_event <base> [<head>]
 queue_event() { printf '{"merge_group":{"base_sha":"%s","head_sha":"%s"}}' "$1" "${2-$(git_test rev-parse HEAD)}" >"${tmp_dir}/event"; }
-pin() { printf 'spec:\n  cluster:\n    kubernetesVersion: %s\n    talos:\n      version: %s\n' "$1" "$2" >"${tmp_dir}/repo/ksail.prod.yaml"; }
+pin() { printf 'spec:\n  cluster:\n    connection:\n      context: test-context\n    kubernetesVersion: %s\n    talos:\n      version: %s\n' "$1" "$2" >"${tmp_dir}/repo/ksail.prod.yaml"; }
 pin v1.36.4 v0.1.0
 
 fail() {
@@ -89,7 +97,7 @@ goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inP
 lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","oldValue":"1","newValue":"2","category":"in-place","reason":"Talos supports adding/removing worker nodes via provider"}],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
 goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
-goes 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 retry='  Machine config fetch attempt 1/3 failed on 192.0.2.1 (retrying in 5s): failed to fetch: rpc error: code = Unavailable'
 goes 'a read that worked on a second attempt' "${none}" "${config}${retry}\n"
 goes 'a retried image check of a named server' "${none}" "${config}${retry/Machine config fetch attempt 1\/3 failed on 192.0.2.1/schematic check attempt 1/3 failed on worker-1}\n"
@@ -107,8 +115,25 @@ stops 'only the line that announces an upgrade path' "${none}" "${config}ℹ dis
 stops 'a search for newer versions' "${none}" "${config}► discovering available distribution versions from ghcr.io/siderolabs/installer\n"
 stops 'the sentence that nothing changed' "${none}" "${config}ℹ No changes detected\n"
 
-goes 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
-stops 'an upgrade after a diff that was cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n${image}"
+stops 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
+grep -Fq 'Split the change' "${tmp_dir}/output" || fail 'the cut-off diff was not explained'
+
+# Changed settings that restart or replace servers show only in the diff.
+settings_diff="  Machine config drift (secrets redacted):\n--- a\n+++ b\n@@ -1,4 +1,4 @@\n cluster:\n     network:\n"
+for change in '         cni:\n-            name: none\n+            name: flannel' '-        cni:\n-            name: none' \
+  '-        diskQuotaSupport: true\n+        diskQuotaSupport: false' '+kind: K8sFlannelCNIConfig' \
+  '+    systemDiskEncryption:' '-encryption:\n-    provider: luks2'; do
+  stops "a restart that only the diff shows: ${change}" "$(plan inPlaceChanges machine.config aa bb)" "${config}${settings_diff}${change}\n"
+  grep -Fq 'a setting that restarts or replaces servers' "${tmp_dir}/output" || fail "the restart was not explained: ${change}"
+done
+goes 'the same settings beside another change' "$(plan inPlaceChanges machine.config aa bb)" "${config}${settings_diff}         cni:\n             name: none\n+        dnsDomain: example.org\n"
+
+# KSail replaces a pool server on another Talos version, and does not say so.
+for servers in 'v0.1.0 v0.0.9' 'v0.1.0 v0.2.0' 'v0.1.01' 'v0a1.0' '' away; do
+  FAKE_SERVERS="${servers}" stops "servers that run: ${servers}" "${none}"
+done
+FAKE_SERVERS='v0.1.0 v0.0.9' stops 'one server on another version' "${none}"
+grep -Fq 'Talos (v0.0.9) on 1 server(s)' "${tmp_dir}/output" || fail 'the other version was not shown'
 stops 'a Talos upgrade' "${none}" "${config}${talos}"
 stops 'a Kubernetes upgrade' "${none}" "${config}${kubernetes}"
 stops 'a new boot image' "${none}" "${config}${image}"
@@ -144,10 +169,10 @@ KSAIL_PLAN_SECONDS=never stops 'a time limit that is no number' "${none}"
 
 # A stop prints the lines that would name the changes, and nothing for a removal.
 stops 'new chart values and two upgrades' "$(plan inPlaceChanges cluster.csi.chartValues aa bb rollingRecreate cluster.cni a b)" "${config}${talos}${image}"
-for line in 'setting cluster.csi.chartValues' 'talos v0.2.0' 'image v0.1.0'; do
-  [[ "$(grep -Fxc "$(day 7)  ${line}" "${tmp_dir}/output")" == 1 ]] || fail "the stop did not print the line once: ${line}"
-done
-if grep -Fq 'setting cluster.cni' "${tmp_dir}/output"; then fail 'the stop offered to name a replacement'; fi
+[[ "$(grep -E '^[0-9]{4}-' "${tmp_dir}/output")" == "$(day 7)  setting cluster.csi.chartValues" ]] || fail 'the stop did not print exactly the one line that may be named'
+grep -Fq 'devantler-tech/ksail#9151' "${tmp_dir}/output" || fail 'the stop did not say why a Talos change waits'
+stops 'two Kubernetes messages' "${none}" "${config}${kubernetes}"
+[[ "$(grep -Fxc "$(day 7)  kubernetes v1.37.0" "${tmp_dir}/output")" == 1 ]] || fail 'the stop did not print the Kubernetes line once'
 stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 2 3)"
 if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail 'the stop offered to name a control plane'; fi
 
@@ -161,40 +186,61 @@ pin v1.36.4 v0.1.0
 
 # The printed lines work as they are, whatever KSail calls the setting.
 pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v2].max' 1 2 \
-  inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.csi.chartValues aa bb)"
-stops 'changed autoscaler pools' "${pools}" "${config}${talos}${kubernetes}${image}"
+  inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.autoscaler.node.maxNodesTotal 6 7 \
+  inPlaceChanges cluster.autoscaler.node.chartValues aa bb inPlaceChanges cluster.csi.chartValues aa bb)"
+stops 'more pool servers' "${pools}" "${config}${kubernetes}"
 grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' "${tmp_dir}/output" >"${planned}"
 [[ "$(wc -l <"${planned}")" -eq 6 ]] || fail 'the stop did not print one line for each change'
-goes 'the changes that a stop printed' "${pools}" "${config}${talos}${kubernetes}${image}"
+goes 'the changes that a stop printed' "${pools}" "${config}${kubernetes}"
 stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v1].max' 1 2)"
 
-# Named changes. Each name permits its own change at its own version only.
-printf '%s talos v0.2.0\n' "$(day 0)" >"${planned}"
-goes 'a named Talos upgrade' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
-stops 'a named Talos upgrade that recreates the cluster' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}ℹ This distribution upgrade deletes and recreates the cluster.\n${talos}"
-stops 'a Talos upgrade to another version' "${none}" "${config}${talos//v0.2.0/v0.3.0}"
-stops 'a Kubernetes upgrade when Talos is named' "${none}" "${config}${talos}${kubernetes}"
-stops 'a replacement when an upgrade is named' "$(plan rollingRecreate cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
-printf '%s kubernetes v1.37.0\n%s image v0.1.0' "$(day 14)" "$(day 1)" >"${planned}"
-goes 'a named Kubernetes upgrade' "$(plan inPlaceChanges cluster.kubernetesVersion 1.36.4 1.37.0)" "${config}${kubernetes}"
-goes 'a named boot image, on a last line without an end' "${none}" "${config}${image}"
+# A pool change that does more than add capacity stops, even when it is named.
+# <setting>|<old>|<new>
+for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'pools[p-1].max||2' 'pools[p-1].serverType|cx33|cx43' \
+  'pools[p-1].location|fsn1|nbg1' 'pools[p-1].labels|a=b|a=c' 'pools[p-1].taints||a=b' 'maxNodesTotal|7|6' 'maxNodesTotal|0|6' \
+  'enabled|true|false' 'scaleDownUnneededTime|10m|1m' 'skipNodesWithLocalStorage|true|false' 'chartValues|aa|bb'; do
+  IFS='|' read -r setting old new <<<"${change}"
+  setting="cluster.autoscaler.node.${setting}"
+  printf '%s setting %s\n%s setting cluster.autoscaler.node.chartValues\n' "$(day 1)" "${setting}" "$(day 1)" >"${planned}"
+  stops "a named pool change: ${change}" "$(plan inPlaceChanges "${setting}" "${old}" "${new}")"
+  grep -Fq 'Not allowed:' "${tmp_dir}/output" || fail "the pool change was not the reason: ${change}"
+  if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
+done
 
-printf '%s setting cluster.autoscaler.node.chartValues\n%s setting controlPlanes\n' "$(day 1)" "$(day 1)" >"${planned}"
-goes 'a named setting' "$(plan inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
-stops 'a setting that is not named' "$(plan inPlaceChanges cluster.csi.chartValues aa bb)"
-stops 'a named setting that needs a replacement' "$(plan rollingRecreate cluster.autoscaler.node.chartValues aa bb)"
+# Named changes. Each name permits its own change at its own version only.
+for line in 'talos v0.2.0' 'image v0.1.0'; do
+  printf '%s %s\n' "$(day 1)" "${line}" >"${planned}"
+  stops "a line that names: ${line}" "${none}"
+done
+printf '%s setting cluster.talos.version\n' "$(day 0)" >"${planned}"
+stops 'a Talos upgrade named as a setting' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
+stops 'the same without a message' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)"
+stops 'a lower Talos version named as a setting' "$(plan inPlaceChanges cluster.talos.version v0.2.0 v0.1.0)" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+stops 'the same without the message' "$(plan inPlaceChanges cluster.talos.version v0.2.0 v0.1.0)"
+stops 'an upgrade that recreates the cluster' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}ℹ This distribution upgrade deletes and recreates the cluster.\n${talos}"
+printf '%s kubernetes v1.37.0' "$(day 14)" >"${planned}"
+goes 'a named Kubernetes upgrade, on a last line without an end' "$(plan inPlaceChanges cluster.kubernetesVersion 1.36.4 1.37.0)" "${config}${kubernetes}"
+stops 'a Kubernetes upgrade to another version' "${none}" "${config}${kubernetes//v1.37.0/v1.38.0}"
+stops 'a Talos upgrade when Kubernetes is named' "${none}" "${config}${talos}${kubernetes}"
+stops 'a replacement when an upgrade is named' "$(plan rollingRecreate cluster.kubernetesVersion 1.36.4 1.37.0)" "${config}${kubernetes}"
+stops 'a lower Kubernetes version, even when named' "$(plan inPlaceChanges cluster.kubernetesVersion 1.38.0 1.37.0)"
+
+printf '%s setting cluster.csi.chartValues\n%s setting controlPlanes\n' "$(day 1)" "$(day 1)" >"${planned}"
+goes 'a named setting' "$(plan inPlaceChanges cluster.csi.chartValues aa bb)"
+stops 'a setting that is not named' "$(plan inPlaceChanges cluster.cni.cilium.chartValues aa bb)"
+stops 'a named setting that needs a replacement' "$(plan rollingRecreate cluster.csi.chartValues aa bb)"
 printf '%s setting workers\n' "$(day 1)" >"${planned}"
 goes 'a named increase by two workers' "$(plan inPlaceChanges workers 3 5)"
 stops 'fewer workers, even when named' "$(plan inPlaceChanges workers 3 2)"
 printf '%s setting controlPlanes\n' "$(day 1)" >"${planned}"
 stops 'a control-plane count, even when named' "$(plan inPlaceChanges controlPlanes 3 2)"
 
-printf '%s talos v0.2.0\n' "$(day -1)" >"${planned}"
-stops 'a name that has ended' "${none}" "${config}${talos}"
+printf '%s kubernetes v1.37.0\n' "$(day -1)" >"${planned}"
+stops 'a name that has ended' "${none}" "${config}${kubernetes}"
 goes 'an empty plan beside a name that has ended' "${none}"
-printf '%s talos v0.2.0\n' "$(day 16)" >"${planned}"
-stops 'a name that ends too far ahead' "${none}" "${config}${talos}"
-printf '%s talos everything\n' "$(day 1)" >"${planned}"
+printf '%s kubernetes v1.37.0\n' "$(day 16)" >"${planned}"
+stops 'a name that ends too far ahead' "${none}" "${config}${kubernetes}"
+printf '%s kubernetes everything\n' "$(day 1)" >"${planned}"
 stops 'a line that cannot be read' "${none}"
 rm "${planned}"
 stops 'a missing list' "${none}"
@@ -221,11 +267,37 @@ goes 'settings with the same KSail version' "${settings}" "${config}${diff_text}
 # The heal runs in the same event, but has checked out main.
 queue_event "$(git_test rev-parse HEAD^)" 1111111111111111111111111111111111111111
 goes 'settings in the heal after main moved to another KSail version' "${settings}" "${config}${diff_text}"
-goes 'a skipped downgrade in the heal' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+stops 'a skipped downgrade in the heal' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 queue_event "$(git_test rev-parse HEAD)"
 FAKE_VERSION='' stops 'settings when the KSail version cannot be read' "${settings}"
 unset GITHUB_EVENT_PATH
 FAKE_VERSION=7.0.0 stops 'settings from an older KSail on a workstation' "${settings}"
+
+# The workflow that resizes the control planes: its one replacement, and nothing else.
+type=provider.hetzner.controlPlaneServerType
+guard() {
+  code=0
+  (cd "${tmp_dir}/repo" && KSAIL_PLANNED_RESIZE=cx43 FAKE_PLAN="$1" FAKE_MESSAGES="${2-${config}}" ./scripts/guard-ksail-plan.sh) >"${tmp_dir}/output" 2>&1 || code=$?
+}
+guard "$(plan rollingRecreate "${type}" cx33 cx43)"
+[[ "${code}" == 0 ]] || fail 'the planned resize was stopped'
+guard "${none}"
+[[ "${code}" == 0 ]] || fail 'a finished resize was stopped'
+printf '%s setting machine.config\n' "$(day 1)" >"${planned}"
+for other in "rollingRecreate ${type} cx33 cx53" "rollingRecreate provider.hetzner.workerServerType cx33 cx43" "recreateRequired ${type} cx33 cx43" \
+  'inPlaceChanges workers 3 2' 'inPlaceChanges workers 2 3' 'inPlaceChanges machine.config aa bb'; do
+  # shellcheck disable=SC2086 # four words
+  guard "$(plan rollingRecreate "${type}" cx33 cx43 ${other})"
+  [[ "${code}" != 0 ]] || fail "the resize went on with: ${other}"
+done
+guard "$(plan rollingRecreate "${type}" cx33 cx43)" "${config}${talos}"
+[[ "${code}" != 0 ]] || fail 'the resize went on with a waiting Talos upgrade'
+stops 'the same resize in a deploy' "$(plan rollingRecreate "${type}" cx33 cx43)"
+resize_workflow="${repo_root}/.github/workflows/resize-control-planes.yaml"
+yq -e '[.jobs.resize.steps[].run // ""] as $runs
+  | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
+  | ($runs | to_entries | map(select(.value | contains("cluster update --yes"))) | .[0].key) as $update
+  | $guard < $update' "${resize_workflow}" >/dev/null || fail 'the resize does not read the plan first'
 
 # The list in the repository can be read as it is.
 cp "${repo_root}/scripts/planned-server-changes.txt" "${planned}"
