@@ -109,7 +109,7 @@ jobs:
         run: |
           shellcheck scripts/tests/test-webapp-runtime-hosted.sh
       - name: Set up the Testkube CLI
-        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1.0.13
+        uses: kubeshop/setup-testkube@6768f1c9ff4ad7b2350f5d42091d865595ce0d44 # v1.0.14
         with:
           version: "2.16.0"
           namespace: testkube
@@ -725,6 +725,8 @@ jobs:
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
+              - 'scripts/tests/test-kagent-image-scan.sh'
+              - '.github/workflows/publish-kagent-claude-harness.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -863,6 +865,7 @@ jobs:
               - 'scripts/validate-eks-ci-role-policy/**'
               - 'scripts/tests/isolated-chart-namespace-rules.yaml'
               - 'scripts/tests/test-isolated-chart-namespace-rules.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/production-authorization-rules.yaml'
               - 'scripts/tests/test-production-authorization-rules.sh'
               - 'tests/**'
@@ -1098,6 +1101,13 @@ jobs:
         run: |
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
+
+      # Reads both authorization tests, so it runs whichever paths a pull request touches.
+      - name: 📐 Validate schema download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/ksail-validate.shlib scripts/tests/test-ksail-validate-lib.sh
+          bash scripts/tests/test-ksail-validate-lib.sh
 
       # Scans every test, so it runs whichever paths a pull request touches.
       - name: 📥 Validate test download retries
@@ -1983,7 +1993,8 @@ jobs:
       - name: 📥 Restore kubeconform schema cache
         # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
         # fail here and drop a good change from the merge queue (#5012). This job still asks for a
-        # type without a schema, such as CustomResourceDefinition, in every run.
+        # type without a schema, such as CustomResourceDefinition, in every run, and tries again
+        # when that request is refused.
         # Merge queue only: such a run can read main's caches but never those of a pull request
         # run. A schema that is missing from the copy is still downloaded.
         if: github.event_name == 'merge_group'
@@ -2013,6 +2024,7 @@ jobs:
 
       - name: 🔐 Validate the production authorization rule suite
         # The rendered-workloads job applies the rules to the complete overlays.
+        timeout-minutes: 10
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
@@ -2987,6 +2999,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
+
+      - name: 🔎 Validate the kagent image scan gate
+        if: needs.changes.outputs.k8s == 'true'
+        # Every image is scanned by digest before it is signed; a failed or empty scan
+        # is never clean.
+        run: |
+          shellcheck scripts/tests/test-kagent-image-scan.sh scripts/kagent-harness/scan-image.sh scripts/kagent-harness/smoke-preflight.sh
+          bash scripts/tests/test-kagent-image-scan.sh
 
       - name: 🧩 Validate Flux strict substitution
         if: needs.changes.outputs.k8s == 'true'
@@ -4105,7 +4125,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+        uses: devantler-tech/.github/actions/validate-naming@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
 
       - name: Confirm naming validation completed
         env:
@@ -5245,7 +5265,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
         with:
           check-workflow-startup: "true"
           job-results: >-
