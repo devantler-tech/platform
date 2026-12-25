@@ -5,7 +5,8 @@
 #
 # The JSON is the answer of GET /v1/server_types. A type qualifies when it is x86, has at least the
 # cores, memory and disk the control planes need, can be ordered now in a configured location, and
-# costs less there than the current type costs in the location the control planes run in.
+# costs less there than the current type costs in the location the control planes run in. The current
+# type itself and types Hetzner is phasing out are left out.
 #
 # Prints one line per type and location, cheapest first: "<type> <location> <price> <current price>".
 # Prints nothing when there is none. Exit 2 means the input could not be read, never "none".
@@ -33,7 +34,9 @@ locations=$(yq -er -o=json -I=0 \
 jq -er --arg current "$current" --arg home "$home" --argjson wanted "$locations" \
   --argjson cores "$min_cores" --argjson memory "$min_memory" --argjson disk "$min_disk" '
   def price($type; $location):
-    [$type.prices[] | select(.location == $location) | .price_monthly.net | tonumber] | first;
+    [$type.prices[] | select(.location == $location) | .price_monthly.net | tonumber]
+    | first
+    | if . != null and . <= 0 then error("a price is not above zero") else . end;
 
   if (.server_types | type) != "array" or (.meta.pagination | has("next_page") | not)
     or .meta.pagination.next_page != null
@@ -46,13 +49,16 @@ jq -er --arg current "$current" --arg home "$home" --argjson wanted "$locations"
      // error("the current server type is not listed")) as $now
   | (price($now; $home)
      // error("the current server type has no price")) as $paid
+  | if any($now.locations[]; .name == $home) then .
+    else error("the current server type is not listed where the control planes run") end
   | [ $all[]
+      | select(.name != $current)
       | select(.architecture == "x86" and .cores >= $cores and .memory >= $memory and .disk >= $disk)
       | . as $type
       | .locations[]
       | select(.name as $name | $wanted | index($name))
       | if (.available | type) != "boolean" then error("availability is missing") else . end
-      | select(.available)
+      | select(.available and .deprecation == null)
       | {type: $type.name, location: .name, price: price($type; .name)}
       | if .price == null then error("a price is missing") else . end
       | select(.price < $paid)

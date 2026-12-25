@@ -62,6 +62,20 @@ expect 'leaves out ARM and types that are too small' 0 ''
 list "$current" "$(type ccx33 x86 8 32 240 118.00 true)"
 expect 'leaves out a type that costs more' 0 ''
 
+list "$(jq -nc --argjson home "$current" --argjson away "$(type cpx42 x86 8 16 320 50.00 true hel1)" \
+  '$home | .prices += $away.prices | .locations += $away.locations')"
+expect 'leaves out the current type in a cheaper location' 0 ''
+
+list "$current" "$(type cx43 x86 8 16 160 16.00 true |
+  jq -c '.locations[0].deprecation = {unavailable_after: "2027-03-01T00:00:00Z"}')"
+expect 'leaves out a type that is being phased out' 0 ''
+
+list "$(jq -c '.locations = []' <<<"$current")" "$(type cx43 x86 8 16 160 16.00 true | jq -c '.locations = []')"
+expect 'refuses a list without locations' 2 ''
+
+list "$current" "$(type cx43 x86 8 16 160 0 true)"
+expect 'refuses a price of zero' 2 ''
+
 list "$(type cpx42 x86 8 16 320 50.00 true hel1)"
 expect 'refuses a current type without a price where the control planes run' 2 ''
 
