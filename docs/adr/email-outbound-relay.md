@@ -99,10 +99,10 @@ sign-in, recovery or public submission work, and it cannot reach any mailbox.
   business site reads that record through its dedicated role,
   which otherwise reads only its public disclosure and its portal billing
   keys (platform#6337).
-- **Use.** The site's mail client connects to
-  `email-smtp.eu-central-1.amazonaws.com` on port 587 with STARTTLS and SMTP
-  authentication, sending from `no-reply@devantler.tech`. The tenant owns its
-  own egress to that endpoint.
+- **Use.** Since #8072 the site sends through the SES API with a
+  [short-lived identity of its own](../../k8s/providers/hetzner/apps/business-site-ses/README.md),
+  still from `no-reply@devantler.tech`. The send-only credential and the egress to
+  `email-smtp.eu-central-1.amazonaws.com` on port 587 stay for switching back.
 - **Sender verification.** Run **Seed Website Mail Credential** on `main`
   with confirmation `verify-business-site-smtp` to check the stored pair
   through the SES success simulator. The workflow sends one synthetic message
