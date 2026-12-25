@@ -48,11 +48,12 @@ release_asset_download() {
   local rad_repo="${1:?owner/repo required}" rad_tag="${2:?tag required}"
   local rad_asset="${3:?asset name required}" rad_output="${4:?output path required}"
   local rad_status rad_metadata rad_id
-  # Transient failures (timeouts, 408, 429 and 5xx) are retried a few times on each
-  # path (#4549), capped so a long server-requested wait cannot hold the job.
+  # Failures are retried a few times on each path (#4549), capped so a long
+  # server-requested wait cannot hold the job. Plain --retry skips a lost lookup,
+  # connection or TLS handshake, so --retry-all-errors is needed for those (#6065).
   local -a rad_curl=(curl --fail --silent --show-error --location
     --proto '=https' --proto-redir '=https'
-    --retry 5 --retry-delay 3 --retry-max-time 60)
+    --connect-timeout 20 --retry 5 --retry-all-errors --retry-delay 3 --retry-max-time 60)
 
   if [[ -n "${GITHUB_TOKEN:-}" ]]; then
     local -a rad_auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}" -H "X-GitHub-Api-Version: 2022-11-28")
