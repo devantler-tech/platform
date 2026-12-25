@@ -49,9 +49,9 @@ a while:
 2. After it deploys, sign in with the server password. This works only if one was
    set before OpenID. If the page does not offer a password, none is stored, and
    OpenID itself must be repaired.
-3. Repair OpenID. Sign out on every device where you used the password, because
-   those sessions never expire and the server keeps accepting them. Then revert
-   the pull request.
+3. Repair OpenID. While online, sign out on every device where you used the
+   password: those sessions never expire, the server keeps accepting them, and
+   signing out offline does not end them. Then revert the pull request.
 
 ## Bank sync (Enable Banking)
 
