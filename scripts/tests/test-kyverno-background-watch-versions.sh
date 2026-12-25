@@ -55,7 +55,10 @@ done
 # A readable policy follows each unreadable one, as in the real render.
 for unreadable in "${other/\"apiVersions\":\[\"v1\"\],/}" "${other/\"v1\"/}" "${other/\"example.com\"/}"; do
   [[ "${unreadable}" != "${other}" ]] || fail 'the unreadable rule must differ'
-  ! { policy true "${star},${unreadable}"; policy true "${named}"; } | unnamed_versions >/dev/null 2>&1 ||
+  ! {
+    policy true "${star},${unreadable}"
+    policy true "${named}"
+  } | unnamed_versions >/dev/null 2>&1 ||
     fail "a rule that cannot be read must be an error: ${unreadable}"
 done
 
