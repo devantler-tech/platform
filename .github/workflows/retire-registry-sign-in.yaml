@@ -1,0 +1,43 @@
+---
+name: Retire Registry Sign-In
+
+# Removes a retired registry sign-in from the saved Talos configuration. KSail
+# carries that block over on every update, so no deploy removes it. The check
+# changes nothing. A failed check (exit 1) means that at least one server could
+# not be read. For a removal, exit 1 means that nothing changed; exit 3 or a
+# cancelled run may have changed the server: run the check again.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Check every server, or remove the sign-in from one
+        required: true
+        type: choice
+        default: check-registry-sign-in
+        options:
+          - check-registry-sign-in
+          - remove-registry-sign-in-worker-1
+          - remove-registry-sign-in-worker-2
+          - remove-registry-sign-in-worker-3
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  retire:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/retire-registry-sign-in
+      timeout-minutes: 15

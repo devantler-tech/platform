@@ -117,9 +117,10 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 	wantSecrets := map[string]any{
 		"KUBE_CONFIG":  map[string]any{"required": true},
 		"HCLOUD_TOKEN": map[string]any{"required": true},
+		"TALOS_CONFIG": map[string]any{"required": false},
 	}
 	if !reflect.DeepEqual(secrets, wantSecrets) {
-		t.Fatal("the reusable workflow must require only the two endpoint credentials")
+		t.Fatal("the reusable workflow must require the two endpoint credentials and allow only an optional Talos one")
 	}
 	if j.Environment != "prod" || len(j.Permissions) != 1 || j.Permissions["contents"] != "read" {
 		t.Fatal("operation job must bind the prod environment with contents: read only")
@@ -157,10 +158,10 @@ func TestReusableWorkflowBoundary(t *testing.T) {
 	}
 	last := steps[len(steps)-1]
 	if last.Env["KUBE_CONFIG"] != "${{ secrets.KUBE_CONFIG }}" || last.Env["HCLOUD_TOKEN"] != "${{ secrets.HCLOUD_TOKEN }}" ||
-		len(last.Env) != 3 {
+		last.Env["TALOS_CONFIG"] != "${{ secrets.TALOS_CONFIG }}" || len(last.Env) != 4 {
 		t.Fatal("final step environment changed")
 	}
-	for _, fragment := range []string{"set +x", "umask 077", "mktemp -d /dev/shm/", "trap '", "unset KUBE_CONFIG", "unset HCLOUD_TOKEN"} {
+	for _, fragment := range []string{"set +x", "umask 077", "mktemp -d /dev/shm/", "trap '", "unset KUBE_CONFIG", "unset HCLOUD_TOKEN", "unset TALOS_CONFIG"} {
 		if !strings.Contains(last.Run, fragment) {
 			t.Fatalf("missing credential boundary: %s", fragment)
 		}
@@ -306,7 +307,7 @@ printf '%s\n' 'helper stdout must stay private'
 exit "$OP_TEST_HELPER_EXIT"
 `,
 		"tools/mktemp":         fmt.Sprintf("#!/bin/bash\nexec %q -d \"$OP_TEST_TMPDIR/prod-operation.XXXXXX\"\n", mktemp),
-		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\n[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
+		"tools/prod-operation": "#!/bin/bash\n[[ -z ${KUBE_CONFIG+x} && -z ${TALOS_CONFIG+x} && -z ${KEEP_HCLOUD_TOKEN+x} && -s $KUBECONFIG ]] || exit 99\n[[ -z ${GITHUB_STEP_SUMMARY+x} && -z ${GITHUB_OUTPUT+x} && -z ${GITHUB_ENV+x} && -z ${GITHUB_PATH+x} && -z ${GITHUB_STATE+x} ]] || exit 98\n[[ -z ${EMAIL_DRIFT_WRITER_API_KEY+x} ]] || exit 95\n[[ -z ${OP_TEST_PROGRAM_BYTES:-} ]] || { head -c \"$OP_TEST_PROGRAM_BYTES\" /dev/zero | tr '\\0' x; printf 'done\\n' || exit 97; exit 0; }\nprintf 'token=%s\\n' \"${HCLOUD_TOKEN:-unset}\"\nprintf 'argc=%s' \"$#\"; [[ $# -eq 0 ]] || printf ' %s' \"$@\"; printf '\\n'\nprintf '%s\\n' 'program stderr detail' >&2\nexit \"$OP_TEST_PROGRAM_EXIT\"\n",
 	}
 	if cancelSignal != 0 {
 		fixtures["tools/prod-operation"] = `#!/bin/bash
@@ -675,6 +676,9 @@ func TestPinnedDownloadsPassOnlyOneURLToCurl(t *testing.T) {
 var operationName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 
+// talosCallers are the only workflows that may pass the Talos credential on.
+var talosCallers = map[string]bool{"retire-registry-sign-in.yaml": true}
+
 // Every caller is a thin dispatch wrapper: it passes only the named production
 // secrets, grants only contents: read, and names a reviewed program that exists.
 func TestCallersAreThinDispatchWrappers(t *testing.T) {
@@ -716,6 +720,9 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 			wantSecrets := map[string]any{
 				"KUBE_CONFIG":  "${{ secrets.KUBE_CONFIG }}",
 				"HCLOUD_TOKEN": "${{ secrets.HCLOUD_TOKEN }}",
+			}
+			if talosCallers[name] {
+				wantSecrets["TALOS_CONFIG"] = "${{ secrets.TALOS_CONFIG }}"
 			}
 			wantProviderToken, hasProviderTokenInput := j.With["hcloud-token"]
 			if hasProviderTokenInput {
@@ -779,5 +786,30 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 	}
 	if callers < 3 {
 		t.Fatalf("expected at least 3 callers, found %d", callers)
+	}
+}
+
+// The Talos credential reaches a program only as a private file, and only when
+// its caller passed one.
+func TestCredentialStepPassesTheTalosCredentialAsAFile(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, []byte("#!/bin/bash\ncat >/dev/null\nprintf 'talosconfig='\nif [[ -n ${TALOSCONFIG+x} ]]; then stat -c %a \"$TALOSCONFIG\" 2>/dev/null || stat -f %Lp \"$TALOSCONFIG\"; cat \"$TALOSCONFIG\"; else echo unset; fi\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, credential, want string
+	}{
+		{"passed", "synthetic-talos", "talosconfig=600\nsynthetic-talos"},
+		{"not passed", "", "talosconfig=unset\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// age runs in the step's own environment, so the probe sees what the
+			// program would.
+			out, _, err := runCredentialStep(t, 0, 0, "false", "", probe, "age1recipient",
+				"TALOS_CONFIG="+tc.credential, "TALOSCONFIG=/inherited")
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("output %q, error %v", out, err)
+			}
+		})
 	}
 }
