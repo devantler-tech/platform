@@ -82,6 +82,16 @@ jobs:
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
+            # kagent starts Claude Code with these options, and a release that does not
+            # know one refuses every run. The unknown option proves the check can fail.
+            code=/usr/local/libexec/claude-code/claude
+            export HOME="$(mktemp -d)"
+            known=$(echo hi | timeout 60 "${code}" -p --system-prompt-snapshot off --setting-sources "" 2>&1) || true
+            unknown=$(echo hi | timeout 60 "${code}" -p --not-an-option off --setting-sources "" 2>&1) || true
+            printf "known option: %s\nunknown option: %s\n" "${known}" "${unknown}"
+            test -n "${known}"
+            case "${known}" in *"unknown option"*) exit 1 ;; esac
+            case "${unknown}" in *"unknown option"*) ;; *) exit 1 ;; esac
             for tool in gh jq yq curl git go kubectl node npm perl ksail flux lane-state; do command -v "${tool}"; done
             ksail --version
             flux --version
