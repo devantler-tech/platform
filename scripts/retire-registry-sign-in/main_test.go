@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
@@ -61,7 +63,7 @@ func (f *fake) apply(_ context.Context, s server, raw []byte, dryRun bool) error
 	}
 	f.calls = append(f.calls, "apply "+s.name)
 	if !f.ignoreApply {
-		f.settings[s.name] = settings{raw, raw}
+		f.settings[s.name] = settings{raw, raw, f.settings[s.name].boot}
 	}
 	if f.afterApply != nil {
 		f.afterApply(f)
@@ -77,12 +79,12 @@ func newFake(t *testing.T) *fake {
 	clean := workerConfig(t, "", otherDocument)
 	return &fake{
 		nodes: []server{
-			{name: "prod-control-plane-1", address: "10.0.0.1", hardware: "a", boot: "1", ready: true, controlPlane: true},
-			{name: "prod-worker-1", address: "10.0.0.2", hardware: "b", boot: "1", ready: true},
-			{name: target, address: "10.0.0.3", hardware: "c", boot: "1", ready: true},
+			{name: "prod-control-plane-1", address: "10.0.0.1", hardware: "a", ready: true, controlPlane: true},
+			{name: "prod-worker-1", address: "10.0.0.2", hardware: "b", ready: true},
+			{name: target, address: "10.0.0.3", hardware: "c", ready: true},
 		},
 		settings: map[string]settings{
-			"prod-control-plane-1": {clean, clean}, "prod-worker-1": {both, both}, target: {old, old},
+			"prod-control-plane-1": {clean, clean, "1"}, "prod-worker-1": {both, both, "1"}, target: {old, old, "1"},
 		},
 	}
 }
@@ -90,13 +92,11 @@ func newFake(t *testing.T) *fake {
 // allowed lists every line the program may print. A value, a hash or a length
 // of the credential matches none of them.
 var allowed = regexp.MustCompile(`^(` + strings.Join([]string{
-	`prod-(control-plane|worker)-[1-3] old-block=(yes|no|unknown) document=(yes|no|unknown)`,
-	`servers=[0-9]`,
 	`prod-worker-3 old-block=no; nothing to remove`,
 	`prod-worker-3 removes only: machine\.registries`,
 	`prod-worker-3 accepts the change without a restart`,
 	`prod-worker-3 old-block=no document=(yes|no) restarted=no`,
-	`[a-zA-Z' ;-]+`,
+	`[a-zA-Z' ,;-]+`,
 }, "|") + `)$`)
 
 // operate runs f the way main does and returns everything it prints.
@@ -114,48 +114,7 @@ func operate(t *testing.T, f *fake, action func(operation) error) (int, string) 
 	return code, out.String()
 }
 
-func check(o operation) error  { return o.check(context.Background()) }
 func remove(o operation) error { return o.remove(context.Background(), target) }
-
-func TestCheckReportsEveryServerAndFailsOnUnknown(t *testing.T) {
-	f := newFake(t)
-	code, out := operate(t, f, check)
-	want := "prod-control-plane-1 old-block=no document=no\nprod-worker-1 old-block=yes document=yes\n" +
-		target + " old-block=yes document=no\nservers=3\n"
-	if code != 0 || out != want || len(f.calls) != 0 {
-		t.Fatalf("exit %d, calls %v, output:\n%s", code, f.calls, out)
-	}
-
-	// The saved copy counts as well: a server starts from it.
-	f = newFake(t)
-	f.settings[target] = settings{running: f.settings["prod-control-plane-1"].running, saved: f.settings[target].saved}
-	if _, out = operate(t, f, check); !strings.Contains(out, target+" old-block=yes document=no\n") {
-		t.Fatalf("a sign-in only in the saved copy was missed:\n%s", out)
-	}
-
-	for name, breakIt := range map[string]func(*fake){
-		"unreadable server": func(f *fake) { delete(f.settings, "prod-worker-1") },
-		"broken settings":   func(f *fake) { f.settings["prod-worker-1"] = settings{[]byte("x: [" + syntheticSecret), nil} },
-	} {
-		f = newFake(t)
-		breakIt(f)
-		code, out = operate(t, f, check)
-		if code != 1 || !strings.Contains(out, "prod-worker-1 old-block=unknown document=unknown\n") ||
-			!strings.Contains(out, target+" old-block=yes document=no\n") {
-			t.Fatalf("%s: exit %d, output:\n%s", name, code, out)
-		}
-	}
-	for name, breakIt := range map[string]func(*fake){
-		"list fails": func(f *fake) { f.listError = errLeaky },
-		"no servers": func(f *fake) { f.nodes = nil },
-	} {
-		f = newFake(t)
-		breakIt(f)
-		if code, out = operate(t, f, check); code != 1 || strings.Contains(out, "old-block") {
-			t.Fatalf("%s: exit %d, output:\n%s", name, code, out)
-		}
-	}
-}
 
 func TestRemoveChangesOneServerOnce(t *testing.T) {
 	f := newFake(t)
@@ -174,6 +133,13 @@ func TestRemoveChangesOneServerOnce(t *testing.T) {
 	}
 }
 
+// restart gives the target a new start ID, as only Talos would show it.
+func restart(f *fake) {
+	current := f.settings[target]
+	current.boot = "2"
+	f.settings[target] = current
+}
+
 func TestRemoveStopsBeforeTheChange(t *testing.T) {
 	node := func(change func(*server)) func(*fake) {
 		return func(f *fake) { change(&f.nodes[2]) }
@@ -185,11 +151,11 @@ func TestRemoveStopsBeforeTheChange(t *testing.T) {
 		"control plane":  node(func(s *server) { s.controlPlane = true }),
 		"unreadable":     func(f *fake) { delete(f.settings, target) },
 		"pending change": func(f *fake) {
-			f.settings[target] = settings{f.settings[target].running, f.settings["prod-worker-1"].saved}
+			f.settings[target] = settings{f.settings[target].running, f.settings["prod-worker-1"].saved, "1"}
 		},
 		"needs a restart":    func(f *fake) { f.dryRunError = errLeaky },
 		"settings move":      func(f *fake) { f.afterDryRun = func(f *fake) { f.settings[target] = f.settings["prod-worker-1"] } },
-		"server restarts":    func(f *fake) { f.afterDryRun = func(f *fake) { f.nodes[2].boot = "2" } },
+		"server restarts":    func(f *fake) { f.afterDryRun = restart },
 		"unreadable after":   func(f *fake) { f.afterDryRun = func(f *fake) { delete(f.settings, target) } },
 		"hardware exchanged": func(f *fake) { f.afterDryRun = func(f *fake) { f.nodes[2].hardware = "d" } },
 	} {
@@ -210,9 +176,9 @@ func TestRemoveReportsAnUncertainChange(t *testing.T) {
 		"change not visible": func(f *fake) { f.ignoreApply = true },
 		"only running changed": func(f *fake) {
 			before := f.settings[target].saved
-			f.afterApply = func(f *fake) { f.settings[target] = settings{f.settings[target].running, before} }
+			f.afterApply = func(f *fake) { f.settings[target] = settings{f.settings[target].running, before, "1"} }
 		},
-		"server restarted": func(f *fake) { f.afterApply = func(f *fake) { f.nodes[2].boot = "2" } },
+		"server restarted": func(f *fake) { f.afterApply = restart },
 		"server unready":   func(f *fake) { f.afterApply = func(f *fake) { f.nodes[2].ready = false } },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -228,7 +194,7 @@ func TestRemoveReportsAnUncertainChange(t *testing.T) {
 func TestPanicPrintsNoValue(t *testing.T) {
 	f := newFake(t)
 	f.panicOnRead = true
-	if code, out := operate(t, f, check); code != 3 || out != errAfterWrite.Error()+"\n" {
+	if code, out := operate(t, f, remove); code != 3 || out != errAfterWrite.Error()+"\n" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
 }
@@ -236,7 +202,7 @@ func TestPanicPrintsNoValue(t *testing.T) {
 func TestRunRequiresItsDispatch(t *testing.T) {
 	good := map[string]string{
 		"GITHUB_WORKFLOW_REF": workflow, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
-		"PROD_OPERATION": checkName, "PROD_OPERATION_CONFIRM": checkName, "KUBECONFIG": "", "TALOSCONFIG": "",
+		"PROD_OPERATION": removePrefix + "worker-3", "PROD_OPERATION_CONFIRM": removePrefix + "worker-3", "KUBECONFIG": "", "TALOSCONFIG": "",
 	}
 	for key, value := range map[string]string{
 		"GITHUB_WORKFLOW_REF": "other", "GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ATTEMPT": "2",
@@ -263,10 +229,10 @@ func TestRunRequiresItsDispatch(t *testing.T) {
 func TestFromNode(t *testing.T) {
 	node := corev1.Node{}
 	node.Name, node.Labels = "n", map[string]string{"node-role.kubernetes.io/control-plane": ""}
-	node.Status.NodeInfo = corev1.NodeSystemInfo{SystemUUID: "u", BootID: "b"}
+	node.Status.NodeInfo = corev1.NodeSystemInfo{SystemUUID: "u"}
 	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 	node.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: "192.0.2.1"}, {Type: corev1.NodeInternalIP, Address: "10.0.0.9"}}
-	if got := fromNode(node); got != (server{name: "n", address: "10.0.0.9", hardware: "u", boot: "b", ready: true, controlPlane: true}) {
+	if got := fromNode(node); got != (server{name: "n", address: "10.0.0.9", hardware: "u", ready: true, controlPlane: true}) {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -313,6 +279,7 @@ type fakeMachine struct {
 	request  *machine.ApplyConfigurationRequest
 	response *machine.ApplyConfigurationResponse
 	err      error
+	chunks   []string
 }
 
 func (f *fakeMachine) ApplyConfiguration(_ context.Context, request *machine.ApplyConfigurationRequest, _ ...grpc.CallOption) (*machine.ApplyConfigurationResponse, error) {
@@ -356,4 +323,42 @@ func setArgs(args []string) []string {
 	old := os.Args
 	os.Args = args
 	return old
+}
+
+type fakeStream struct {
+	grpc.ClientStream
+	chunks []string
+}
+
+func (f *fakeStream) CloseSend() error { return nil }
+
+func (f *fakeStream) Recv() (*common.Data, error) {
+	if len(f.chunks) == 0 {
+		return nil, io.EOF
+	}
+	chunk := f.chunks[0]
+	f.chunks = f.chunks[1:]
+	return &common.Data{Bytes: []byte(chunk)}, nil
+}
+
+func (f *fakeMachine) Read(context.Context, *machine.ReadRequest, ...grpc.CallOption) (machine.MachineService_ReadClient, error) {
+	return &fakeStream{chunks: f.chunks}, f.err
+}
+
+func TestReadBootNeedsACompleteID(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000001"
+	for name, tc := range map[string]struct {
+		api  *fakeMachine
+		want string
+	}{
+		"complete":  {&fakeMachine{chunks: []string{id + "\n"}}, id},
+		"empty":     {&fakeMachine{}, ""},
+		"cut short": {&fakeMachine{chunks: []string{id[:20]}}, ""},
+		"refused":   {&fakeMachine{err: errLeaky}, ""},
+	} {
+		got, err := readBoot(context.Background(), &talos.Client{MachineClient: tc.api})
+		if got != tc.want || (err == nil) != (tc.want != "") || err != nil && err != errServer {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
 }

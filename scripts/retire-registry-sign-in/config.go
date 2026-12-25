@@ -25,12 +25,8 @@ var (
 	errScope  = errors.New("the sign-in cannot be removed without changing something else")
 )
 
-// findings answers the two questions the check asks, and nothing more.
+// findings says which forms of a sign-in a configuration holds.
 type findings struct{ oldBlock, document bool }
-
-func (f findings) or(other findings) findings {
-	return findings{f.oldBlock || other.oldBlock, f.document || other.document}
-}
 
 func inspect(raw []byte) (findings, error) {
 	provider, err := configloader.NewFromBytes(raw)
@@ -106,7 +102,7 @@ func withoutSignIn(raw []byte) ([]byte, string, error) {
 	}
 	first, last := cut.Line, lastLine(node)
 	lines := bytes.SplitAfter(raw, []byte("\n"))
-	if first < 1 || last < first || last > len(lines) {
+	if first < 1 || last < first || last > len(lines) || !oneLineEach(node, lines) {
 		return nil, "", errScope
 	}
 	out := bytes.Join(append(append([][]byte{}, lines[:first-1]...), lines[last:]...), nil)
@@ -174,6 +170,25 @@ func lookup(mapping *yaml.Node, name string) (key, value *yaml.Node, found bool)
 		}
 	}
 	return nil, nil, false
+}
+
+// oneLineEach requires every field of the sign-in to be complete on its own
+// line. A value that continues could otherwise leave a part behind that reads as
+// a comment, which the comparison of the parsed results cannot see.
+func oneLineEach(signIn *yaml.Node, lines [][]byte) bool {
+	if signIn.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(signIn.Content); i += 2 {
+		key, value := signIn.Content[i], signIn.Content[i+1]
+		var alone map[string]yaml.Node
+		if value.Kind != yaml.ScalarNode || value.Line != key.Line || value.Line > len(lines) ||
+			value.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 ||
+			yaml.Unmarshal(lines[value.Line-1], &alone) != nil || alone[key.Value].Value != value.Value {
+			return false
+		}
+	}
+	return true
 }
 
 func lastLine(node *yaml.Node) int {

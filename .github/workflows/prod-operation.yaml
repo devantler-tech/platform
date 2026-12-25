@@ -46,16 +46,12 @@ name: Production Operation
         required: false
         type: number
         default: 15
-    # Each caller passes the first two credentials to resolve the production API
-    # endpoint. TALOS_CONFIG is only for a program that needs the Talos API; the
-    # caller test names every workflow that may pass it.
+    # Each caller passes both credentials to resolve the production API endpoint.
     secrets:
       KUBE_CONFIG:
         required: true
       HCLOUD_TOKEN:
         required: true
-      TALOS_CONFIG:
-        required: false
 
 permissions: {}
 
@@ -183,7 +179,6 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
           KEEP_HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
         run: |
           set +x
@@ -214,12 +209,6 @@ jobs:
           export KUBECONFIG="${credential_dir}/kubeconfig"
           printf '%s' "${KUBE_CONFIG}" > "${KUBECONFIG}"
           unset KUBE_CONFIG
-          unset TALOSCONFIG
-          if [[ -n "${TALOS_CONFIG:-}" ]]; then
-            export TALOSCONFIG="${credential_dir}/talosconfig"
-            printf '%s' "${TALOS_CONFIG}" > "${TALOSCONFIG}"
-          fi
-          unset TALOS_CONFIG
           if ! ./scripts/use-prod-stable-api-endpoint.sh >/dev/null; then
             printf '%s\n' 'PROD_OPERATION=UNVERIFIED'
             exit 2

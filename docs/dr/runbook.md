@@ -1057,9 +1057,9 @@ When a pull fails with 401 or 403:
    still written in the older `machine.registries.config` block. KSail carries
    that block over from the running configuration on every update and does not
    show it, so the node reads the retired credential again when it starts.
-   Dispatch `retire-registry-sign-in.yaml`: `check-registry-sign-in` reports
-   yes or no for every node, and the removal takes it out of one node without
-   a restart. Then test a pull, and reboot the node if it is still refused.
+   Dispatch `observe-registry-logins.yaml` to see which nodes hold one, then
+   `retire-registry-sign-in.yaml` to take it out of one worker without a
+   restart. Then test a pull, and reboot the node if it is still refused.
 
 ## Related documents
 

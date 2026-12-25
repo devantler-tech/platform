@@ -1,11 +1,10 @@
-// Command retire-registry-sign-in finds and removes a retired registry sign-in
-// that KSail carries over from a server's running Talos configuration on every
-// update, so no deploy can remove it.
+// Command retire-registry-sign-in removes a retired registry sign-in from one
+// worker. KSail carries it over from the running Talos configuration on every
+// update, so no deploy can remove it. observe-registry-logins finds it.
 //
-// The check changes nothing. For each server it prints only yes or no. The
-// removal changes one worker, and only when Talos accepts the change without a
-// restart. Neither prints a value, a length or a library's error text, because
-// those can quote the configuration.
+// It changes the worker only when Talos accepts the change without a restart. It
+// never prints a value, a length or a library's error text, because those can
+// quote the configuration.
 package main
 
 import (
@@ -22,7 +21,6 @@ import (
 
 const (
 	workflow     = "devantler-tech/platform/.github/workflows/retire-registry-sign-in.yaml@refs/heads/main"
-	checkName    = "check-registry-sign-in"
 	removePrefix = "remove-registry-sign-in-"
 )
 
@@ -34,25 +32,20 @@ var removable = map[string]string{
 }
 
 // errAfterWrite has its own exit code, because the output is encrypted and the
-// public log shows only the code. A cancelled run ends with the runner's code:
-// treat that like this one.
-var errAfterWrite = errors.New("the server may have changed; run the check before anything else")
+// public log shows only the code. Exit 1 means that nothing changed. Treat every
+// other failure, also a cancelled run, like this one.
+var errAfterWrite = errors.New("the server may have changed; run observe-registry-logins before anything else")
 
 type server struct {
-	name, address, hardware, boot string
-	ready, controlPlane           bool
+	name, address, hardware string
+	ready, controlPlane     bool
 }
 
-// settings are a server's running configuration and the copy it starts from.
-type settings struct{ running, saved []byte }
-
-func (s settings) inspect() (findings, error) {
-	running, err := inspect(s.running)
-	if err != nil {
-		return findings{}, err
-	}
-	saved, err := inspect(s.saved)
-	return running.or(saved), err
+// settings are a server's running configuration, the copy it starts from, and the
+// ID of its current start.
+type settings struct {
+	running, saved []byte
+	boot           string
 }
 
 // cluster is the production API surface, replaced in tests.
@@ -100,10 +93,10 @@ func exitCode(err error, stderr io.Writer) int {
 
 func run() error {
 	name := os.Getenv("PROD_OPERATION")
-	target, remove := removable[name]
+	target, known := removable[name]
 	if len(os.Args) != 1 || os.Getenv("GITHUB_WORKFLOW_REF") != workflow ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
-		(name != checkName && !remove) || os.Getenv("PROD_OPERATION_CONFIRM") != name {
+		!known || os.Getenv("PROD_OPERATION_CONFIRM") != name {
 		return errors.New("retiring a registry sign-in requires its protected first-attempt dispatch")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -114,38 +107,7 @@ func run() error {
 	}
 	defer production.close()
 	o := operation{cluster: production, out: os.Stdout, poll: 5 * time.Second}
-	if remove {
-		return o.remove(ctx, target)
-	}
-	return o.check(ctx)
-}
-
-// check reports every server. One that cannot be read is unknown, and the run
-// fails after the others were reported.
-func (o operation) check(ctx context.Context) error {
-	servers, err := o.cluster.servers(ctx)
-	if err != nil || len(servers) == 0 {
-		return errors.New("the servers could not be listed")
-	}
-	unknown := false
-	for _, s := range servers {
-		current, err := o.cluster.read(ctx, s)
-		var found findings
-		if err == nil {
-			found, err = current.inspect()
-		}
-		if err != nil {
-			unknown = true
-			o.print("%s old-block=unknown document=unknown", s.name)
-			continue
-		}
-		o.print("%s old-block=%s document=%s", s.name, yesNo(found.oldBlock), yesNo(found.document))
-	}
-	o.print("servers=%d", len(servers))
-	if unknown {
-		return errors.New("at least one server could not be read")
-	}
-	return nil
+	return o.remove(ctx, target)
 }
 
 func (o operation) remove(ctx context.Context, name string) error {
@@ -160,7 +122,7 @@ func (o operation) remove(ctx context.Context, name string) error {
 	if err != nil {
 		return errors.New("the server could not be read; nothing changed")
 	}
-	found, err := before.inspect()
+	found, err := inspect(before.running)
 	if err != nil {
 		return errors.New("the server's settings could not be read; nothing changed")
 	}
@@ -177,13 +139,14 @@ func (o operation) remove(ctx context.Context, name string) error {
 	}
 	o.print("%s removes only: %s", name, path)
 	if o.cluster.apply(ctx, target, after, true) != nil {
-		return errors.New("the server refuses this change without a restart; nothing changed")
+		return errors.New("the server did not accept the change without a restart, or did not answer; nothing changed")
 	}
 	o.print("%s accepts the change without a restart", name)
 
 	// The settings and the server must still be the ones the change was made for.
 	again, err := o.cluster.read(ctx, target)
-	if err != nil || string(again.running) != string(before.running) || string(again.saved) != string(before.saved) {
+	if err != nil || string(again.running) != string(before.running) || string(again.saved) != string(before.saved) ||
+		again.boot != before.boot {
 		return errors.New("the server's settings changed meanwhile; nothing changed")
 	}
 	if current, err := o.find(ctx, name); err != nil || current != target {
@@ -193,18 +156,18 @@ func (o operation) remove(ctx context.Context, name string) error {
 	if o.cluster.apply(ctx, target, after, false) != nil {
 		return errAfterWrite
 	}
-	return o.verify(ctx, target, after)
+	return o.verify(ctx, target, after, before.boot)
 }
 
 // verify waits until the running and the saved settings equal what was sent,
 // and requires that the server did not restart.
-func (o operation) verify(ctx context.Context, target server, want []byte) error {
+func (o operation) verify(ctx context.Context, target server, want []byte, boot string) error {
 	for range 12 {
 		current, err := o.cluster.read(ctx, target)
 		if err == nil && sameSettings(current.running, want) && sameSettings(current.saved, want) {
-			found, err := current.inspect()
+			found, err := inspect(current.running)
 			now, findErr := o.find(ctx, target.name)
-			if err != nil || found.oldBlock || findErr != nil || now != target {
+			if err != nil || found.oldBlock || current.boot != boot || findErr != nil || now != target {
 				return errAfterWrite
 			}
 			o.print("%s old-block=no document=%s restarted=no", target.name, yesNo(found.document))

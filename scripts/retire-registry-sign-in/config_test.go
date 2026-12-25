@@ -140,6 +140,8 @@ func TestRemovalRefusesWhatItCannotProve(t *testing.T) {
 		"one-line form":     "  registries: {config: {ghcr.io: {auth: {username: a, password: b}}}}\n",
 		"one-line sign-in":  "  registries:\n    config:\n      ghcr.io: {auth: {username: a, password: b}}\n",
 		"value over lines":  "  registries:\n    config:\n      ghcr.io:\n        auth:\n          password: |-\n            one\n            two\n",
+		"comment-like rest": "  registries:\n    config:\n      ghcr.io:\n        auth:\n          password: |-\n            # looks like a comment\n",
+		"quoted over lines": "  registries:\n    config:\n      ghcr.io:\n        auth:\n          password: \"one\n            # two\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if out, path, err := withoutSignIn(workerConfig(t, block)); err != errScope || out != nil || path != "" {

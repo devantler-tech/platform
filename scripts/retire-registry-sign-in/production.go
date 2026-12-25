@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -93,7 +94,7 @@ func (p *production) servers(ctx context.Context) ([]server, error) {
 }
 
 func fromNode(node corev1.Node) server {
-	s := server{name: node.Name, hardware: node.Status.NodeInfo.SystemUUID, boot: node.Status.NodeInfo.BootID}
+	s := server{name: node.Name, hardware: node.Status.NodeInfo.SystemUUID}
 	_, s.controlPlane = node.Labels["node-role.kubernetes.io/control-plane"]
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {
@@ -117,7 +118,26 @@ func (p *production) read(ctx context.Context, s server) (settings, error) {
 	}
 	ctx, cancel := context.WithTimeout(talos.WithNode(ctx, s.address), requestTimeout)
 	defer cancel()
-	return readSettings(ctx, p.talos.COSI, s.hardware)
+	current, err := readSettings(ctx, p.talos.COSI, s.hardware)
+	if err != nil {
+		return settings{}, err
+	}
+	// Kubernetes learns of a new start only later, so ask the server itself.
+	current.boot, err = readBoot(ctx, p.talos)
+	return current, err
+}
+
+func readBoot(ctx context.Context, client *talos.Client) (string, error) {
+	reader, err := client.Read(ctx, "/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", errServer
+	}
+	defer reader.Close() //nolint:errcheck // Nothing is written.
+	raw, err := io.ReadAll(io.LimitReader(reader, 64))
+	if boot := strings.TrimSpace(string(raw)); err == nil && len(boot) == 36 {
+		return boot, nil
+	}
+	return "", errServer
 }
 
 func readSettings(ctx context.Context, resources state.State, identity string) (settings, error) {
@@ -134,7 +154,8 @@ func readSettings(ctx context.Context, resources state.State, identity string) (
 		return settings{}, errServer
 	}
 	// Talos lists the saved copy only after a change since the last start.
-	// Without one, the server still runs exactly what it saved.
+	// Without one, the server still runs exactly what it saved. A short trial
+	// change (talosctl --mode=try) is the one exception, and nothing here uses it.
 	saved, err := safe.StateGetByID[*config.MachineConfig](ctx, resources, config.PersistentID)
 	if state.IsNotFoundError(err) {
 		return settings{running: raw, saved: raw}, nil
