@@ -727,6 +727,7 @@ jobs:
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
+              - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'

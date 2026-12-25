@@ -4,7 +4,8 @@
 # A stub Trivy supplies reports, so this needs no network: a critical vulnerability with a fix
 # blocks, anything else is counted, and a failed, malformed or empty scan is UNKNOWN. The workflow
 # half checks that every published digest is scanned before it is signed, that a pull request runs
-# the same scan, and that the pre-flight scripts run in every harness.
+# the same scan, that the pre-flight scripts run in every harness, and that the controller is
+# scanned before the image it signs is archived.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -65,7 +66,7 @@ expect 'no vulnerability' 0 '1 system and 1 binary packages, 0 vulnerabilities' 
 expect 'critical with a fix' 1 BLOCKED "$(report "${high},${critical}")"
 expect 'critical without a fix' 0 '1 critical without one' "$(report "${critical_unfixed}")"
 expect 'high with a fix' 0 '1 high with a fix' "$(report "${high}")"
-for target in claude codex native; do
+for target in claude codex native controller; do
   expect "${target} without system packages" 2 'no operating system package' "$(results "${binary}")" "${target}"
   expect "${target} without binaries" 2 'no binary' "$(results "${os}")" "${target}"
 done
@@ -142,6 +143,30 @@ yq -e '.jobs.changes.steps[] | select(.with.filters) | .with.filters | from_yaml
   fail 'a change to the publisher alone does not run this test'
 yq -e '.on.pull_request.paths[] | select(. == ".trivyignore.yaml")' "${publisher}" >/dev/null 2>&1 ||
   fail 'an accepted vulnerability is not scanned on its pull request'
+
+# The controller is built and scanned in one job. The next job signs the image that job archived.
+publisher="${root}/.github/workflows/publish-kagent-controller.yaml"
+built="$(index verify 'Build and smoke-test the image')"
+scanned="$(index verify 'Scan the image')"
+archived="$(index verify 'Archive the verified image')"
+((built < scanned && scanned < archived)) || fail 'the controller is not scanned between its build and its archive'
+# shellcheck disable=SC2016 # Literal workflow text.
+exact verify 'Scan the image' '{
+  "run": "scripts/kagent-harness/scan-image.sh \"${IMAGE}:${IMAGE_TAG}\" controller"}'
+yq -o=json '.' "${publisher}" | jq -e --argjson after "${scanned}" '
+  .jobs.publish.needs == "verify"
+  and .jobs.publish.if == "github.ref == '\''refs/heads/main'\'' && github.event_name != '\''pull_request'\''"
+  and ([.jobs[] | ., .steps[] | select(has("continue-on-error"))] | length) == 0
+  and ([.jobs.verify.steps[$after:][] | select((.run // "") | test("docker +(build|tag|pull|load|import|commit)"))] | length) == 0
+  and ([.jobs | to_entries[] | .key as $job | .value.steps[] | select((.run // "") | test("cosign +sign")) | $job]) == ["publish"]
+  and ([.jobs.publish.steps[] | select((.run // "") | contains("= \"${IMAGE_ID}\""))] | length) == 1' >/dev/null ||
+  fail 'the controller can be signed without the scan, or as another image'
+for path in .trivyignore.yaml scripts/kagent-harness/scan-image.sh; do
+  WANT="${path}" yq -e '.on.pull_request.paths[] | select(. == strenv(WANT))' "${publisher}" >/dev/null 2>&1 ||
+    fail "a change to ${path} does not scan the controller on its pull request"
+done
+yq -e '.jobs.changes.steps[] | select(.with.filters) | .with.filters | from_yaml | .k8s[] | select(. == ".github/workflows/publish-kagent-controller.yaml")' "${ci}" >/dev/null 2>&1 ||
+  fail 'a change to the controller publisher alone does not run this test'
 
 completed=1
 printf 'PASS: kagent image scan\n'
