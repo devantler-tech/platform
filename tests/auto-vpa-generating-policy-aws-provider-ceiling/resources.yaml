@@ -93,3 +93,136 @@ spec:
       containers:
         - name: web
           image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-anthropic-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000007
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-cloudflare-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000008
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-healthchecks-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000009
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-stalwart-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000010
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-umami-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000011
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loafoe-provider-zitadel-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000012
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devantler-tech-provider-other-0123456789ab
+  namespace: crossplane-system
+  uid: 00000000-0000-4000-8000-000000000013
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: registry.k8s.io/pause:3.10
