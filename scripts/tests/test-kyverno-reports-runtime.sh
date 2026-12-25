@@ -62,7 +62,7 @@ grep -Fxq 'ENV GOTOOLCHAIN=local' "$dockerfile" || fail 'implicit compiler switc
 grep -Fq 'go build -mod=readonly -buildvcs=true -trimpath' "$dockerfile" || fail 'truthful VCS metadata required'
 grep -Fq "\$3 == \"v1.19.2+dirty\"" "$dockerfile" || fail 'actual main-module release proof missing'
 grep -Fq "\$2 == \"vcs.revision=e63308f1e16c05cd009ac4864be6ec25c66b49be\"" "$dockerfile" || fail 'actual main-module revision proof missing'
-grep -Fxq 'RUN timeout 900s go test -mod=readonly -race ./pkg/controllers/report/resource ./pkg/controllers/report/aggregate ./pkg/webhooks/resource/validation' "$dockerfile" || fail 'controller race regressions changed'
+grep -Fxq "RUN timeout 900s go test -mod=readonly -race ./pkg/controllers/report/resource ./pkg/controllers/report/aggregate ./pkg/webhooks/resource/validation \\" "$dockerfile" || fail 'controller race regressions changed'
 grep -Fxq "RUN GOWORK=/tmp/reports-lint.work go work init . ./third_party/docker-credential-acr-env \\" "$dockerfile" || fail 'replacement module lint workspace missing'
 grep -Fxq "    && GOBIN=/usr/local/bin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 \\" "$dockerfile" || fail 'reviewed lint tool missing'
 grep -Fxq "    && GOWORK=/tmp/reports-lint.work timeout 900s golangci-lint run --timeout=14m --new-from-patch=reports-watch-plan.patch \\" "$dockerfile" || fail 'reviewed patch lint gate missing'

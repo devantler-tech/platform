@@ -5,9 +5,9 @@ COPY go.mod go.sum ./
 COPY third_party/docker-credential-acr-env/ ./third_party/docker-credential-acr-env/
 RUN go mod download && go mod verify
 COPY . .
-RUN timeout 900s go test -mod=readonly -race ./pkg/controllers/report/resource ./pkg/controllers/report/aggregate ./pkg/webhooks/resource/validation
-RUN timeout 300s go test -mod=readonly -race ./cmd/internal/... ./pkg/image/... ./pkg/tracing/... ./pkg/metrics/... \
-    github.com/chrismellard/docker-credential-acr-env/pkg/...
+RUN timeout 900s go test -mod=readonly -race ./pkg/controllers/report/resource ./pkg/controllers/report/aggregate ./pkg/webhooks/resource/validation \
+    && timeout 300s go test -mod=readonly -race ./cmd/internal/... ./pkg/image/... ./pkg/tracing/... ./pkg/metrics/... \
+        github.com/chrismellard/docker-credential-acr-env/pkg/...
 # Upstream code is not ours to restyle: only lines the hotfix patch changes can fail this gate.
 # Include every Go package changed by the runtime patch, including its local replacement module.
 RUN GOWORK=/tmp/reports-lint.work go work init . ./third_party/docker-credential-acr-env \
