@@ -942,10 +942,11 @@ func TestTheRecordKnowsTheBackupsWhenTheStoreIsGone(t *testing.T) {
 	delete(f.objects, fmt.Sprintf(objectStore, leaving))
 	f.backups("")
 	f.refused("the record says there are none", "list", leaving)
-	f.backups("    backups:\n      - s3://platform-backups/cnpg/harbour-db\n")
-	f.refused("no active rule deletes s3://platform-backups/cnpg/harbour-db", "list", leaving)
 	f.backups("    backups:\n      - s3://harbour-db-backups/harbour-db\n      - s3://elsewhere/harbour\n")
 	f.refused("no active rule deletes s3://elsewhere/harbour", "list", leaving)
+	delete(f.objects, rule+leaving+"-db-backups")
+	f.backups("    backups:\n      - s3://platform-backups/cnpg/harbour-db\n")
+	f.refused("no active rule deletes s3://platform-backups/cnpg/harbour-db", "list", leaving)
 }
 
 // A shared bucket is fine when a rule covers the project's own folder there.
@@ -953,6 +954,7 @@ func TestARuleForOneFolderCoversOnlyThatFolder(t *testing.T) {
 	for prefix, covered := range map[string]bool{"cnpg/harbour-db/": true, "cnpg/": true, "cnpg/orchard-db/": false, "cnpg/harbour-db/base/": false} {
 		f := setup(t)
 		delete(f.objects, fmt.Sprintf(objectStore, leaving))
+		delete(f.objects, rule+leaving+"-db-backups")
 		f.backups("    backups:\n      - s3://orchard-db-backups/cnpg/harbour-db\n")
 		f.objects[rule+staying+"-db-backups"]["spec"].(map[string]any)["forProvider"].(map[string]any)["rules"].([]any)[0].(map[string]any)["conditions"] = map[string]any{"prefix": prefix}
 		if _, err := f.run("list", leaving); (err == nil) != covered {
