@@ -15,6 +15,7 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 	active := strings.Replace(candidate, "EMAIL_PROVIDER_INACTIVE", "EMAIL_PROVIDER_ACTIVE", 1)
 	wrongAuth := strings.Replace(candidate, `"none":{}`, `"plain":{}`, 1)
 	wrongHost := strings.Replace(candidate, "127.0.0.1", "198.51.100.1", 1)
+	const shared = `{"id":"101","description":"Shared fixture","smtp":{"host":"legacy.example.invalid:587"}}`
 	type scenario struct {
 		name        string
 		mode        string
@@ -30,7 +31,7 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 	}
 	for _, test := range []scenario{
 		{name: "default keeps existing sender", mode: "off", legacyReady: true},
-		{name: "stage registers inactive provider", mode: "stage", legacyReady: true, writes: "POST /admin/v1/email/smtp\n"},
+		{name: "stage registers inactive provider", mode: "stage", candidates: shared, reported: 1, legacyReady: true, writes: "POST /admin/v1/email/smtp\n"},
 		{name: "repeat staging is idempotent", mode: "stage", candidates: candidate, reported: 1, legacyReady: true},
 		{name: "stage rolls back to original sender", mode: "stage", candidates: active, reported: 1, writes: "POST /admin/v1/smtp/101/_activate\n"},
 		{name: "stage updates the inactive original sender before rollback", mode: "stage", candidates: active, reported: 1, rotated: true,
@@ -45,7 +46,8 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 		{name: "test the active relay on every run", mode: "active", candidates: active, reported: 1, current: "202", writes: "POST /admin/v1/smtp/202/_test\n"},
 		{name: "fail when the active relay stops delivering", mode: "active", candidates: active, reported: 1, current: "202", testError: true,
 			writes: "POST /admin/v1/smtp/202/_test\n", failure: "relay test refused"},
-		{name: "register and activate the relay on a rebuilt instance", mode: "active", current: "202",
+		{name: "refuse to register from an empty provider list", mode: "active", failure: "complete mail provider list"},
+		{name: "register and activate the relay on a rebuilt instance", mode: "active", candidates: shared, reported: 1, current: "202",
 			writes: "POST /admin/v1/email/smtp\nPOST /admin/v1/smtp/202/_test\nPOST /admin/v1/email/202/_activate\n"},
 		{name: "refuse unexpected credentials", mode: "active", candidates: wrongAuth, reported: 1, failure: "configuration has drifted"},
 		{name: "refuse a different destination", mode: "active", candidates: wrongHost, reported: 1, failure: "configuration has drifted"},
@@ -84,6 +86,14 @@ func TestCustomerMailProviderRollout(t *testing.T) {
 				t.Fatalf("provider mutations = %q, want %q", writes, test.writes)
 			}
 		})
+	}
+}
+
+// A mail problem ends the run, so nothing that sign-in needs may come after it.
+func TestCustomerMailRunsLast(t *testing.T) {
+	_, rest, found := strings.Cut(producerScript(t), "\nreconcile_mail_provider\n")
+	if !found || !strings.HasPrefix(strings.TrimSpace(rest), "summary=") || strings.Contains(rest, "\nreconcile_mail_provider\n") {
+		t.Fatal("the setup job must reconcile mail once, directly before its summary")
 	}
 }
 

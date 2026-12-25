@@ -10,7 +10,8 @@
 #   when it is missing, the placeholder or refused (for example after a
 #   database restore), it issues a new one into secret-dex-zitadel-client.yaml;
 # - notification mail: the shared SES SMTP provider is maintained by default.
-#   Stage the workload-identity relay before selecting it as the active sender;
+#   `stage` registers the workload-identity relay without using it. `active` also
+#   makes it the sender, and tests its delivery on every run;
 # - the administrator's one-time password: until the maintainer's first
 #   sign-in replaces it, it stays equal to zitadel-first-admin, so the
 #   commissioning step works even after that Secret is regenerated. Once he has
@@ -665,11 +666,14 @@ spec:
                     local relay_host=127.0.0.1:2525 relay_name="Customer identity mail relay"
                     local candidates candidate candidate_id current state=EMAIL_PROVIDER_INACTIVE
                     candidates=$(api POST /admin/v1/email/_search '{"query":{"limit":100}}' |
-                      jq -ce --arg host "$relay_host" --arg name "$relay_name" '
+                      jq -ce --arg host "$relay_host" --arg name "$relay_name" --arg shared "$smtp_host" '
                         (.result // []) as $providers |
                         select((.details | type) == "object" and ($providers | type) == "array" and
                           (.details.totalResult // "0" | tonumber) == ($providers | length)) |
-                        [$providers[] | select(.description == $name or .smtp.host == $host)]') ||
+                        [$providers[] | select(.description == $name or .smtp.host == $host)] |
+                        # ZITADEL can briefly list nothing after a restore. Without the shared sender in
+                        # the list, a missing relay is no reason to register another one.
+                        select(length > 0 or any($providers[]; .smtp.host == $shared))') ||
                       fail "could not read the complete mail provider list"
                     case "$(jq length <<<"$candidates")" in
                       0)
