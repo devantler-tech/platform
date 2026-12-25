@@ -32,7 +32,7 @@
 # priority 0 while the baseline workers are restarted one at a time. Each asks for
 # about 2 GiB, so on two remaining workers they would push out some thirty small Pods,
 # sign-in among them. At priority 0 they wait until their worker is back. Remove the
-# exclude block after the last restart, or a full baseline can keep them Pending again.
+# marked condition after the last restart, or a full baseline can keep them Pending again.
 #
 # FAILURE POLICY: Ignore. If Kyverno is down, Pods are created at priority 0 as
 # before rather than refused.
@@ -66,20 +66,6 @@ spec:
                 - Pod
               operations:
                 - CREATE
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - observability
-              selector:
-                matchLabels:
-                  app.kubernetes.io/part-of: coroot
-                matchExpressions:
-                  - key: app.kubernetes.io/component
-                    operator: In
-                    values:
-                      - coroot
-                      - clickhouse
       preconditions:
         all:
           - key: "{{ request.object.spec.priorityClassName || '' }}"
@@ -88,6 +74,13 @@ spec:
           - key: "{{ length(request.object.spec.volumes[?persistentVolumeClaim] || `[]`) }}"
             operator: GreaterThan
             value: 0
+          # TEMPORARY (platform#8632), see above.
+          - key: >-
+              {{ request.object.metadata.labels."app.kubernetes.io/part-of" || '' }}/{{ request.object.metadata.labels."app.kubernetes.io/component" || '' }}
+            operator: AnyNotIn
+            value:
+              - coroot/coroot
+              - coroot/clickhouse
       mutate:
         foreach:
           - list: request.object.spec.volumes[?persistentVolumeClaim]
