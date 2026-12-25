@@ -544,7 +544,7 @@ cp "${work}/settings.json" "${mon}/.claude/settings.json"
   fail "a prompt run with kagent 1.1's arguments failed"
 [[ "$(args adddir)" == "-p|--system-prompt-snapshot|off|--setting-sources|project|--settings|s|--plugin-dir|${plugin}|" ]] ||
   fail "a prompt run got other arguments from kagent 1.1's: $(args adddir)"
-for given in '--add-dir /data' '--add-dir /data/workspace/other' --add-dir; do
+for given in '--add-dir /data' --add-dir=/data --add-dir=/data/workspace '--add-dir /data/workspace/other' --add-dir; do
   # shellcheck disable=SC2086 # the words are the arguments
   [[ "$(run otherdir '' -p ${given})" != 0 && ! -e "${work}/otherdir/args" ]] || fail "a prompt run started with ${given}"
 done

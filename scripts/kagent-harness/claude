@@ -149,6 +149,10 @@ if [ "${lane_prompt}" = 1 ]; then
           lane_value=add-dir
           continue
           ;;
+        --add-dir=*)
+          lane_value=add-dir
+          break
+          ;;
         --setting-sources) lane_value=1 ;;
         --setting-sources=*) lane_arg="--setting-sources=$(lane_with_project "${lane_arg#--setting-sources=}")" ;;
       esac
