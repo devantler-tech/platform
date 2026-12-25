@@ -32,7 +32,7 @@ status=0
     --name "$cluster_name" --provider Hetzner --kubeconfig "$KUBECONFIG") >"$work/provision.log" 2>&1 || status=$?
 if ((status != 0)); then
   echo 'Stage Talos provisioning did not complete.' >&2
-  bash "$scripts/describe-stage-provisioning-failure.sh" "$work/provision.log" "$status" >&2
+  bash "$scripts/describe-stage-rehearsal-failure.sh" "$work/provision.log" "$status" >&2
   exit 1
 fi
 

@@ -116,6 +116,14 @@ expect_public() {
   fi
 }
 
+refuse_public() {
+  if grep -qF -- "$1" "$scratch/public"; then
+    echo "The public log must not say: $1" >&2
+    cat "$scratch/public" >&2
+    exit 1
+  fi
+}
+
 provisioning_failure 1 <<'LOG'
 Creating 3 control-plane node(s)...
   ✓ control-plane node made-up-server-1 created (IP: 198.51.100.7)
@@ -140,8 +148,63 @@ Waiting for Talos API on 4 nodes...
   Waiting for Talos API on made-up-server-1 (198.51.100.7:50000)...
 LOG
 expect_public 'Last step KSail reached: waiting for Talos to answer on the new servers.'
-expect_public 'Kind of failure: not on the list of known failures.'
+refuse_public 'Kind of failure:'
 expect_public 'KSail did not fail by itself: the 30-minute limit of this script stopped it.'
+
+# The likely failure of the 24 December run: a server that never joins (ksail#9105).
+provisioning_failure 1 <<'LOG'
+Waiting for cluster to be ready...
+    etcd to be healthy: OK
+    all nodes to finish boot sequence: OK
+    all k8s nodes to report: can't find expected node with IPs ["198.51.100.8"]: connection refused
+Error: cluster readiness check failed: cluster readiness checks failed: context deadline exceeded
+LOG
+expect_public 'Last step KSail reached: waiting for every server to join Kubernetes.'
+expect_public 'Kind of failure: the cluster did not become ready.'
+
+# A warning and a recovered try are not the reason, and neither is a failure from an earlier step.
+provisioning_failure 1 <<'LOG'
+Creating 3 control-plane node(s)...
+  ⚠ Hetzner reports made-up-type as unavailable (server type not found); continuing, because server creation tries every configured location
+  ⚠ Attempt 1/5 failed for made-up-server-1 in fsn1: slow down (rate_limit_exceeded). Retrying in 5s...
+  connection refused
+Successfully created Talos cluster made-up-name
+Error: made-up component refused to start
+LOG
+expect_public 'Last step KSail reached: installing components on the running cluster.'
+expect_public 'Kind of failure: not on the list of known failures.'
+
+# Hetzner's own code says more than the error around it.
+provisioning_failure 1 <<'LOG'
+Creating 3 control-plane node(s)...
+Error: server creation failed in all locations: made-up-server-1 (last error: permanent error creating server made-up-server-1: limit (resource_limit_exceeded))
+LOG
+expect_public 'Kind of failure: a Hetzner project limit was reached.'
+
+# KSail leaves the code out when every try has failed.
+provisioning_failure 1 <<'LOG'
+Creating 3 control-plane node(s)...
+  ⚠ Attempt 1/5 failed for made-up-server-1 in fsn1: error during placement (resource_unavailable). Retrying in 5s...
+Error: server creation failed in all locations: made-up-server-1 (last error: all retry attempts failed in location fsn1)
+LOG
+expect_public 'Kind of failure: Hetzner had no free servers of this type.'
+
+provisioning_failure 1 <<'LOG'
+Fetching and saving kubeconfig...
+Error: dial tcp 198.51.100.7:6443: i/o timeout
+LOG
+expect_public 'Kind of failure: a network timeout.'
+
+provisioning_failure 137 <<'LOG'
+Bootstrapping etcd cluster...
+LOG
+expect_public 'Last step KSail reached: starting etcd.'
+expect_public 'KSail was killed: it ignored the 30-minute limit, or the runner ended it.'
+
+provisioning_failure 127 <<'LOG'
+timeout: failed to run command 'made-up-ksail'
+LOG
+expect_public 'KSail did not run: the command could not be started.'
 
 provisioning_failure 1 </dev/null
 expect_public 'Last step KSail reached: none that this check recognises.'
