@@ -19,7 +19,7 @@ metadata:
     reloader.stakater.com/auto: "true"
     # No latency objective: Coroot sees about one model call an hour here, so a single
     # call of 3 s reads as 14-100% too slow and opens a critical incident
-    # (platform#7944). Failed calls still open one through the availability objective.
+    # (platform#7944). Repeated 5xx answers still open one through the availability objective.
     coroot.com/slo-latency-objective: 0%
 spec:
   replicas: 1
