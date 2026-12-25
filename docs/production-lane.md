@@ -51,9 +51,9 @@ verify that deployment before treating the production lane as clean.
 **Leaving the queue does not stop a deploy that is already changing production.** A run whose pull
 request leaves the queue earlier ends by itself: at the next read of its turn wait, or at the check
 it makes right after it takes the lock. After that check it finishes its deploy and keeps the lock,
-so the next change waits for it. The heal restores `main` afterwards. The longest step is the wait for Flux, which `ksail.prod.yaml`
-limits with `connection.timeout`. When a deploy looks stuck, read which step of `deploy-prod` is
-running before you call it a stale turn.
+so the next change waits for it. The heal restores `main` afterwards. The longest step is the wait for
+Flux, which `ksail.prod.yaml` limits with `connection.timeout`. When a deploy looks stuck, read which
+step of `deploy-prod` is running before you call it a stale turn.
 
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
