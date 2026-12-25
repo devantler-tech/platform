@@ -1,28 +1,24 @@
 {
-  "description": "Agent is a runnable definition with an explicit template and harness.",
+  "additionalProperties": false,
   "properties": {
     "apiVersion": {
-      "description": "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
       "type": "string"
     },
     "kind": {
-      "description": "Kind is a string value representing the REST resource this object represents.\nServers may infer this from the endpoint the client submits requests to.\nCannot be updated.\nIn CamelCase.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
       "type": "string"
     },
     "metadata": {
       "type": "object"
     },
     "spec": {
-      "description": "AgentSpec pairs portable behavior with a platform-managed runtime. References\nare local to the Agent's namespace, including references nested in inline\ntemplate specs.",
+      "additionalProperties": false,
       "properties": {
         "egressPolicyRefs": {
-          "description": "EgressPolicyRefs grants additional access to the whole runtime, including\nshared subagents. Policies resolve in this Agent's namespace. Integration\naccess inferred from models and tools is always included. Changes update\nexisting Sessions without a new invocation or runtime restart.",
           "items": {
-            "description": "LocalObjectReference contains enough information to let you locate the\nreferenced object inside the same namespace.",
+            "additionalProperties": false,
             "properties": {
               "name": {
                 "default": "",
-                "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
                 "type": "string"
               }
             },
@@ -43,11 +39,10 @@
           ]
         },
         "harnessRef": {
-          "description": "HarnessRef selects the platform-managed runtime configuration that executes\nthe behavior.",
+          "additionalProperties": false,
           "properties": {
             "name": {
               "default": "",
-              "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
               "type": "string"
             }
           },
@@ -61,16 +56,16 @@
           ]
         },
         "template": {
-          "description": "Template selects the portable behavior this Agent exposes.",
+          "additionalProperties": false,
           "properties": {
             "inline": {
-              "description": "Inline defines the Agent's portable behavior directly. It cannot be set\ntogether with Ref.",
+              "additionalProperties": false,
               "properties": {
                 "description": {
                   "type": "string"
                 },
                 "modelConfig": {
-                  "description": "ModelConfig is required by managed harnesses and optional for BYO harnesses.",
+                  "additionalProperties": false,
                   "properties": {
                     "name": {
                       "maxLength": 253,
@@ -96,12 +91,11 @@
                   ]
                 },
                 "outputSchema": {
-                  "description": "OutputSchema constrains successful terminal output when this template is\ncompiled as the root agent.",
                   "type": "object",
                   "x-kubernetes-preserve-unknown-fields": true
                 },
                 "outputSchemaFrom": {
-                  "description": "OutputSchemaFrom references a JSON Schema stored as JSON in a\nsame-namespace ConfigMap key.",
+                  "additionalProperties": false,
                   "properties": {
                     "key": {
                       "minLength": 1,
@@ -119,15 +113,13 @@
                   "type": "object"
                 },
                 "outputSchemaStrict": {
-                  "description": "OutputSchemaStrict tells OpenAI, Azure OpenAI, and Foundry (openai format)\nto limit generation to the output schema. kagent then checks the schema\nagainst OpenAI's strict mode rules on every provider.",
                   "type": "boolean"
                 },
                 "plugins": {
                   "items": {
-                    "description": "PluginBundle selects Agent Skills from one immutable Agent Plugins package.",
+                    "additionalProperties": false,
                     "properties": {
                       "skills": {
-                        "description": "An empty selection enables nothing.",
                         "items": {
                           "minLength": 1,
                           "type": "string"
@@ -137,20 +129,19 @@
                         "x-kubernetes-list-type": "set"
                       },
                       "source": {
-                        "description": "ArtifactSource selects exactly one immutable artifact.",
+                        "additionalProperties": false,
                         "properties": {
                           "bucket": {
-                            "description": "BucketArtifact selects the supported object-store provider.",
+                            "additionalProperties": false,
                             "properties": {
                               "s3": {
-                                "description": "S3Object identifies one immutable S3 object version.",
+                                "additionalProperties": false,
                                 "properties": {
                                   "bucket": {
                                     "minLength": 1,
                                     "type": "string"
                                   },
                                   "endpoint": {
-                                    "description": "Endpoint is the HTTP(S) endpoint of an AWS or S3-compatible service.",
                                     "pattern": "^https?://[^[:space:]]+$",
                                     "type": "string"
                                   },
@@ -159,7 +150,6 @@
                                     "type": "string"
                                   },
                                   "region": {
-                                    "description": "Region is used for request signing when required by the service.",
                                     "type": "string"
                                   },
                                   "versionId": {
@@ -182,7 +172,7 @@
                             "type": "object"
                           },
                           "git": {
-                            "description": "GitArtifact identifies immutable content at a full Git commit ID.",
+                            "additionalProperties": false,
                             "properties": {
                               "commit": {
                                 "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
@@ -201,12 +191,10 @@
                             "type": "object"
                           },
                           "oci": {
-                            "description": "OCI is a digest-pinned image reference.",
                             "pattern": "^[^[:space:]@]+@sha256:[0-9a-f]{64}$",
                             "type": "string"
                           },
                           "path": {
-                            "description": "Path selects a directory within the immutable artifact.",
                             "maxLength": 1024,
                             "type": "string"
                           }
@@ -233,15 +221,13 @@
                   "type": "array"
                 },
                 "promptTemplate": {
-                  "description": "AgentTemplatePromptTemplateSpec enables Go template rendering and ConfigMap includes.",
+                  "additionalProperties": false,
                   "properties": {
                     "dataSources": {
-                      "description": "DataSources are same-namespace ConfigMaps available to include(\"source/key\").",
                       "items": {
-                        "description": "AgentTemplatePromptSource makes a same-namespace ConfigMap available to a prompt template.",
+                        "additionalProperties": false,
                         "properties": {
                           "alias": {
-                            "description": "Alias is the name used by include. The ConfigMap name is used when omitted.",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -267,27 +253,26 @@
                 },
                 "skills": {
                   "items": {
-                    "description": "AgentTemplateSkill identifies one standalone skill and its immutable source.",
+                    "additionalProperties": false,
                     "properties": {
                       "name": {
                         "minLength": 1,
                         "type": "string"
                       },
                       "source": {
-                        "description": "ArtifactSource selects exactly one immutable artifact.",
+                        "additionalProperties": false,
                         "properties": {
                           "bucket": {
-                            "description": "BucketArtifact selects the supported object-store provider.",
+                            "additionalProperties": false,
                             "properties": {
                               "s3": {
-                                "description": "S3Object identifies one immutable S3 object version.",
+                                "additionalProperties": false,
                                 "properties": {
                                   "bucket": {
                                     "minLength": 1,
                                     "type": "string"
                                   },
                                   "endpoint": {
-                                    "description": "Endpoint is the HTTP(S) endpoint of an AWS or S3-compatible service.",
                                     "pattern": "^https?://[^[:space:]]+$",
                                     "type": "string"
                                   },
@@ -296,7 +281,6 @@
                                     "type": "string"
                                   },
                                   "region": {
-                                    "description": "Region is used for request signing when required by the service.",
                                     "type": "string"
                                   },
                                   "versionId": {
@@ -319,7 +303,7 @@
                             "type": "object"
                           },
                           "git": {
-                            "description": "GitArtifact identifies immutable content at a full Git commit ID.",
+                            "additionalProperties": false,
                             "properties": {
                               "commit": {
                                 "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
@@ -338,12 +322,10 @@
                             "type": "object"
                           },
                           "oci": {
-                            "description": "OCI is a digest-pinned image reference.",
                             "pattern": "^[^[:space:]@]+@sha256:[0-9a-f]{64}$",
                             "type": "string"
                           },
                           "path": {
-                            "description": "Path selects a directory within the immutable artifact.",
                             "maxLength": 1024,
                             "type": "string"
                           }
@@ -378,7 +360,7 @@
                   "type": "string"
                 },
                 "systemPromptFrom": {
-                  "description": "SystemPromptFrom references prompt text in a same-namespace ConfigMap.",
+                  "additionalProperties": false,
                   "properties": {
                     "key": {
                       "minLength": 1,
@@ -397,32 +379,27 @@
                 },
                 "tools": {
                   "items": {
-                    "description": "ToolBinding selects exactly one MCP or subagent tool source.",
+                    "additionalProperties": false,
                     "properties": {
                       "mcp": {
-                        "description": "MCPToolBinding binds tools from an authorized MCP server.",
+                        "additionalProperties": false,
                         "properties": {
                           "requireApproval": {
-                            "description": "RequireApproval pauses before each invocation of a tool exposed by this\nbinding. It applies to the selected tools, or to every server tool when\nTools is omitted or empty.",
                             "type": "boolean"
                           },
                           "server": {
-                            "description": "TypedObjectReference contains enough information to let you locate the typed referenced object",
+                            "additionalProperties": false,
                             "properties": {
                               "apiGroup": {
-                                "description": "APIGroup is the group for the resource being referenced.\nIf APIGroup is not specified, the specified Kind must be in the core API group.\nFor any other third-party types, APIGroup is required.",
                                 "type": "string"
                               },
                               "kind": {
-                                "description": "Kind is the type of resource being referenced",
                                 "type": "string"
                               },
                               "name": {
-                                "description": "Name is the name of resource being referenced",
                                 "type": "string"
                               },
                               "namespace": {
-                                "description": "Namespace is the namespace of resource being referenced\nNote that when a namespace is specified, a gateway.networking.k8s.io/ReferenceGrant object is required in the referent namespace to allow that namespace's owner to accept the reference. See the ReferenceGrant documentation for details.\n(Alpha) This field requires the CrossNamespaceVolumeDataSource feature gate to be enabled.",
                                 "type": "string"
                               }
                             },
@@ -453,7 +430,6 @@
                             ]
                           },
                           "tools": {
-                            "description": "Tools optionally limits which server tools are exposed. An omitted or empty\nlist exposes every tool. Harnesses that cannot enforce a partial selection\nmay expose the whole server and report a warning.",
                             "items": {
                               "minLength": 1,
                               "type": "string"
@@ -469,10 +445,9 @@
                         "type": "object"
                       },
                       "subAgent": {
-                        "description": "SubAgentToolBinding exposes a same-namespace AgentTemplate as a logical tool.",
+                        "additionalProperties": false,
                         "properties": {
                           "description": {
-                            "description": "Description tells the parent when to route work to this binding.",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -481,11 +456,10 @@
                             "type": "string"
                           },
                           "templateRef": {
-                            "description": "TemplateRef selects a Shared subagent compiled into the parent's runtime using its Harness.",
+                            "additionalProperties": false,
                             "properties": {
                               "name": {
                                 "default": "",
-                                "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
                                 "type": "string"
                               }
                             },
@@ -536,11 +510,10 @@
               ]
             },
             "ref": {
-              "description": "Ref names an AgentTemplate in the Agent's namespace. It cannot be set\ntogether with Inline.",
+              "additionalProperties": false,
               "properties": {
                 "name": {
                   "default": "",
-                  "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
                   "type": "string"
                 }
               },
@@ -570,38 +543,32 @@
       "type": "object"
     },
     "status": {
-      "description": "AgentStatus reports compilation and preparation of an Agent.",
+      "additionalProperties": false,
       "properties": {
         "conditions": {
-          "description": "Conditions report runtime readiness and independent egress grant admission.\nEgressPoliciesApplied is False for EgressPolicyNotFound, InvalidEgressPolicy,\nor EgressGrantConflict; Applied means all grants are admitted. Grant issues\ndo not affect Ready.",
           "items": {
-            "description": "Condition contains details for one aspect of the current state of this API Resource.",
+            "additionalProperties": false,
             "properties": {
               "lastTransitionTime": {
-                "description": "lastTransitionTime is the last time the condition transitioned from one status to another.\nThis should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
                 "format": "date-time",
                 "type": "string"
               },
               "message": {
-                "description": "message is a human readable message indicating details about the transition.\nThis may be an empty string.",
                 "maxLength": 32768,
                 "type": "string"
               },
               "observedGeneration": {
-                "description": "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.",
                 "format": "int64",
                 "minimum": 0,
                 "type": "integer"
               },
               "reason": {
-                "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.",
                 "maxLength": 1024,
                 "minLength": 1,
                 "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
                 "type": "string"
               },
               "status": {
-                "description": "status of the condition, one of True, False, Unknown.",
                 "enum": [
                   "True",
                   "False",
@@ -610,7 +577,6 @@
                 "type": "string"
               },
               "type": {
-                "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
                 "maxLength": 316,
                 "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
                 "type": "string"
@@ -645,7 +611,6 @@
           "type": "integer"
         },
         "warnings": {
-          "description": "Warnings reports non-blocking compatibility decisions made while compiling\nthis Agent.",
           "items": {
             "type": "string"
           },
@@ -654,7 +619,6 @@
           "x-kubernetes-list-type": "set"
         },
         "workloadImage": {
-          "description": "WorkloadImage is the digest-pinned image selected for the desired revision.\nExisting Sessions may still use an older revision and image.",
           "pattern": "^[^[:space:]@]+@sha256:[a-f0-9]{64}$",
           "type": "string"
         }

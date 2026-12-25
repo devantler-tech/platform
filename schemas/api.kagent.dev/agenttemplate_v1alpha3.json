@@ -1,0 +1,469 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "modelConfig": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "maxLength": 253,
+              "minLength": 1,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+              "type": "string"
+            },
+            "namespace": {
+              "maxLength": 63,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "name must not be empty",
+              "rule": "has(self.name) && self.name != ''"
+            }
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "x-kubernetes-preserve-unknown-fields": true
+        },
+        "outputSchemaFrom": {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "name"
+          ],
+          "type": "object"
+        },
+        "outputSchemaStrict": {
+          "type": "boolean"
+        },
+        "plugins": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "skills": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "source": {
+                "additionalProperties": false,
+                "properties": {
+                  "bucket": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "s3": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bucket": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "endpoint": {
+                            "pattern": "^https?://[^[:space:]]+$",
+                            "type": "string"
+                          },
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "region": {
+                            "type": "string"
+                          },
+                          "versionId": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bucket",
+                          "endpoint",
+                          "key",
+                          "versionId"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "s3"
+                    ],
+                    "type": "object"
+                  },
+                  "git": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commit": {
+                        "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
+                        "type": "string"
+                      },
+                      "url": {
+                        "minLength": 1,
+                        "pattern": "^https?://[^[:space:]]+$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "commit",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  "oci": {
+                    "pattern": "^[^[:space:]@]+@sha256:[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "path": {
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                },
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "path must be relative and must not contain '..' segments",
+                    "rule": "!has(self.path) || (!self.path.startsWith('/') && !self.path.split('/').exists(p, p == '..'))"
+                  },
+                  {
+                    "message": "exactly one of the fields in [oci git bucket] must be set",
+                    "rule": "(has(self.oci)?1:0)+(has(self.git)?1:0)+(has(self.bucket)?1:0) == 1"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "promptTemplate": {
+          "additionalProperties": false,
+          "properties": {
+            "dataSources": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "alias": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "maxItems": 20,
+              "type": "array",
+              "x-kubernetes-list-map-keys": [
+                "name"
+              ],
+              "x-kubernetes-list-type": "map"
+            }
+          },
+          "type": "object"
+        },
+        "skills": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "additionalProperties": false,
+                "properties": {
+                  "bucket": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "s3": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bucket": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "endpoint": {
+                            "pattern": "^https?://[^[:space:]]+$",
+                            "type": "string"
+                          },
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "region": {
+                            "type": "string"
+                          },
+                          "versionId": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bucket",
+                          "endpoint",
+                          "key",
+                          "versionId"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "s3"
+                    ],
+                    "type": "object"
+                  },
+                  "git": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commit": {
+                        "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
+                        "type": "string"
+                      },
+                      "url": {
+                        "minLength": 1,
+                        "pattern": "^https?://[^[:space:]]+$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "commit",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  "oci": {
+                    "pattern": "^[^[:space:]@]+@sha256:[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "path": {
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                },
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "path must be relative and must not contain '..' segments",
+                    "rule": "!has(self.path) || (!self.path.startsWith('/') && !self.path.split('/').exists(p, p == '..'))"
+                  },
+                  {
+                    "message": "exactly one of the fields in [oci git bucket] must be set",
+                    "rule": "(has(self.oci)?1:0)+(has(self.git)?1:0)+(has(self.bucket)?1:0) == 1"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "source"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "systemPrompt": {
+          "type": "string"
+        },
+        "systemPromptFrom": {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "name"
+          ],
+          "type": "object"
+        },
+        "tools": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mcp": {
+                "additionalProperties": false,
+                "properties": {
+                  "requireApproval": {
+                    "type": "boolean"
+                  },
+                  "server": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "apiGroup": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "namespace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ],
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "kind must be RemoteMCPServer",
+                        "rule": "self.kind == 'RemoteMCPServer'"
+                      },
+                      {
+                        "message": "apiGroup must be omitted",
+                        "rule": "!has(self.apiGroup)"
+                      },
+                      {
+                        "fieldPath": ".name",
+                        "message": "name must contain between 1 and 253 characters",
+                        "rule": "size(self.name) > 0 && size(self.name) <= 253"
+                      },
+                      {
+                        "fieldPath": ".namespace",
+                        "message": "namespace must contain at most 63 characters",
+                        "rule": "!has(self.namespace) || size(self.namespace) <= 63"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "required": [
+                  "server"
+                ],
+                "type": "object"
+              },
+              "subAgent": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "templateRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "default": "",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object",
+                    "x-kubernetes-map-type": "atomic",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "templateRef.name must not be empty",
+                        "rule": "has(self.name) && self.name != ''"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "description",
+                  "name",
+                  "templateRef"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "exactly one of the fields in [mcp subAgent] must be set",
+                "rule": "(has(self.mcp)?1:0)+(has(self.subAgent)?1:0) == 1"
+              }
+            ]
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "outputSchemaStrict requires outputSchema or outputSchemaFrom",
+          "rule": "!has(self.outputSchemaStrict) || !self.outputSchemaStrict || has(self.outputSchema) || has(self.outputSchemaFrom)"
+        },
+        {
+          "message": "at most one of the fields in [systemPrompt systemPromptFrom] may be set",
+          "rule": "(has(self.systemPrompt)?1:0)+(has(self.systemPromptFrom)?1:0) <= 1"
+        },
+        {
+          "message": "at most one of the fields in [outputSchema outputSchemaFrom] may be set",
+          "rule": "(has(self.outputSchema)?1:0)+(has(self.outputSchemaFrom)?1:0) <= 1"
+        }
+      ]
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}

@@ -435,8 +435,8 @@ spec:
       #     predates KRO 0.9.2 and rejects its required `spec.schema.scope`.
       #     scripts/tests/test-rgd-template-static-scan.sh instead pins each
       #     complete RGD spec, requires Namespaced scope, and scans every child.
-      #   - Tenant (kro.run/v1alpha1): the CRD is generated at runtime by the
-      #     KRO controller from the tenant ResourceGraphDefinition (#1932), so
+      #   - Tenant and WebApp (kro.run/v1alpha1): the KRO controller generates both
+      #     CRDs at runtime from their ResourceGraphDefinitions (#1932), so
       #     no static schema exists in any catalog (same class as the Flagger
       #     runtime CRDs). Prod renders no Tenant CR yet (the pilot is local
       #     opt-in), but `ksail workload validate` schema-checks unreferenced
@@ -450,7 +450,8 @@ spec:
         - Canary
         - ResourceGraphDefinition
         - Tenant
+        - WebApp
       # Consulted before the default CRD catalogue.
       schemaLocations:
-        # Generated one-field correction from the pinned Kubescape Rules CRD.
+        # See schemas/README.md.
         - schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
