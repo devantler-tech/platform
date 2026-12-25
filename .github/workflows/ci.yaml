@@ -863,6 +863,7 @@ jobs:
               - 'scripts/validate-eks-ci-role-policy/**'
               - 'scripts/tests/isolated-chart-namespace-rules.yaml'
               - 'scripts/tests/test-isolated-chart-namespace-rules.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/production-authorization-rules.yaml'
               - 'scripts/tests/test-production-authorization-rules.sh'
               - 'tests/**'
@@ -1098,6 +1099,13 @@ jobs:
         run: |
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
+
+      # Reads both authorization tests, so it runs whichever paths a pull request touches.
+      - name: 📐 Validate schema download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/ksail-validate.shlib scripts/tests/test-ksail-validate-lib.sh
+          bash scripts/tests/test-ksail-validate-lib.sh
 
       # Scans every test, so it runs whichever paths a pull request touches.
       - name: 📥 Validate test download retries
@@ -1983,7 +1991,8 @@ jobs:
       - name: 📥 Restore kubeconform schema cache
         # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
         # fail here and drop a good change from the merge queue (#5012). This job still asks for a
-        # type without a schema, such as CustomResourceDefinition, in every run.
+        # type without a schema, such as CustomResourceDefinition, in every run, and tries again
+        # when that request is refused.
         # Merge queue only: such a run can read main's caches but never those of a pull request
         # run. A schema that is missing from the copy is still downloaded.
         if: github.event_name == 'merge_group'
