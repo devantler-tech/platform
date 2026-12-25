@@ -18,6 +18,14 @@ machine:
     extraArgs:
       node-labels: "node.longhorn.io/create-default-disk=config"
   nodeAnnotations:
+    # Temporary, first of two steps (#7816). The retired registry pull bridge left
+    # these three annotations in the saved Talos configuration of older workers, so
+    # Talos restores them whenever they are deleted. Declaring them makes KSail
+    # record them as its own. The next change removes these lines, and KSail then
+    # drops the annotations from every worker. Nothing reads them.
+    platform.devantler.tech/ghcr-pull-verified-image-v2: retired
+    platform.devantler.tech/ghcr-pull-verified-node-uid-v2: retired
+    platform.devantler.tech/ghcr-pull-verified-revision-v2: retired
     # Talos unlocks this encrypted raw partition under a stable mapper name.
     # Existing V1 disks are unchanged: Longhorn reads these defaults only for a
     # node with this label and no disks. KSail removes the label from autoscaler
