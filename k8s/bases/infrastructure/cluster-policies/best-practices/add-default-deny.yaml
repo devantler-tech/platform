@@ -34,13 +34,16 @@ metadata:
 spec:
   # These must keep their values while any object from this policy exists (#4999).
   # This policy must also keep its name: Kyverno only takes over an existing object
-  # whose policy label holds the same name, and skips it silently otherwise.
+  # whose policy label holds the same name and whose trigger label holds the
+  # namespace's current UID, and skips it silently otherwise.
   # - orphanDownstreamOnPolicyDelete: deleting this policy must never delete what
   #   it generated.
   # - The two labels on each generated object are the ones the earlier ClusterPolicy
   #   wrote. The recovery scripts recognise the objects by them.
   # - useServerSideApply: takes over an object in place and keeps its other fields,
-  #   labels and annotations.
+  #   labels and annotations. Once taken over, the whole object is held as it is: a
+  #   label or annotation that a manifest adds later is put back until the policy
+  #   applies again.
   evaluation:
     generateExisting:
       enabled: true
