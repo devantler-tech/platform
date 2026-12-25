@@ -61,6 +61,7 @@ func TestActualNewerDeployStep(t *testing.T) {
 	step := parsed.Jobs["heal-prod-on-failure"].Steps[0]
 
 	const newer = "1b04044130c056da1ef0de12e6f56516210ddec8"
+	const failed = "0f04044130c056da1ef0de12e6f56516210ddec8"
 	entry := func(position, number int, commit string) string {
 		head := "null"
 		if commit != "" {
@@ -80,6 +81,11 @@ func TestActualNewerDeployStep(t *testing.T) {
 	job := func(name, conclusion string) string {
 		return fmt.Sprintf(`{"name":%q,"conclusion":%s}`, name, conclusion)
 	}
+	// What GitHub lists for a deploy that waits for the lock, and for one that has a runner.
+	waiting := func(status string) string {
+		return fmt.Sprintf(`{"name":"🚀 Deploy to Prod","status":%q,"conclusion":null,"runner_id":0,"steps":[]}`, status)
+	}
+	const running = `{"name":"🚀 Deploy to Prod","status":"in_progress","conclusion":null,"runner_id":7,"steps":[{"name":"Set up job"}]}`
 	const deploy, nothing, success = "🚀 Deploy to Prod", "🚀 Nothing to deploy to Prod", `"success"`
 	first := queueOf(2, entry(2, 9, ""), entry(1, 8, newer))
 	run := runsOf(1, `{"id":5,"head_sha":"`+newer+`"}`)
@@ -88,6 +94,8 @@ func TestActualNewerDeployStep(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
 		queue, runs, jobs string
+		// laterJobs answers every read of the jobs after the first, when it is set.
+		laterJobs string
 		// failures is how many reads GitHub fails before it answers.
 		failures int
 		reads    int
@@ -96,6 +104,8 @@ func TestActualNewerDeployStep(t *testing.T) {
 	}{
 		// The order this step exists for: deployed, still queued, not merged.
 		{name: "newer change deployed and not merged", queue: first, runs: run, jobs: jobsOf(2, other, job(deploy, success)), reads: 3, says: "Heal not needed"},
+		{name: "deploy has just ended but is still listed as running", queue: first, runs: run, jobs: jobsOf(1, running), laterJobs: jobsOf(1, job(deploy, success)), reads: 4, says: "Heal not needed"},
+		{name: "deploy stays listed as running", queue: first, runs: run, jobs: jobsOf(1, running), reads: 5, says: "as running"},
 		{name: "deployed in an earlier attempt of its run", queue: first, runs: run, jobs: jobsOf(2, job(deploy, success), job(deploy, `"cancelled"`)), reads: 3, says: "Heal not needed"},
 		{name: "job list spans two pages", queue: first, runs: run, jobs: jobsOf(2, other) + "\n" + jobsOf(2, job(deploy, success)), reads: 3, says: "Heal not needed"},
 
@@ -104,7 +114,11 @@ func TestActualNewerDeployStep(t *testing.T) {
 		{name: "next change has no merge group yet", queue: queueOf(1, entry(1, 8, "")), reads: 1, restores: true},
 		{name: "next change has no run yet", queue: first, runs: runsOf(0), reads: 2, restores: true},
 		{name: "next change is still being checked", queue: first, runs: run, jobs: jobsOf(1, other), reads: 3, restores: true},
-		{name: "next change waits behind this heal", queue: first, runs: run, jobs: jobsOf(1, job(deploy, "null")), reads: 3, restores: true},
+		{name: "next change waits behind this heal", queue: first, runs: run, jobs: jobsOf(1, waiting("pending")), reads: 3, restores: true},
+		{name: "next change is queued behind this heal", queue: first, runs: run, jobs: jobsOf(1, waiting("queued")), reads: 3, restores: true},
+		{name: "next change is listed as running without a runner", queue: first, runs: run, jobs: jobsOf(1, waiting("in_progress")), reads: 3, restores: true},
+		{name: "the failed change itself is still first", queue: queueOf(1, entry(1, 7, failed)), reads: 1, restores: true},
+		{name: "deploy has just failed but is still listed as running", queue: first, runs: run, jobs: jobsOf(1, running), laterJobs: jobsOf(1, job(deploy, `"failure"`)), reads: 4, restores: true},
 		{name: "next change's deploy failed too", queue: first, runs: run, jobs: jobsOf(1, job(deploy, `"failure"`)), reads: 3, restores: true},
 		{name: "next change's deploy was cancelled", queue: first, runs: run, jobs: jobsOf(1, job(deploy, `"cancelled"`)), reads: 3, restores: true},
 		{name: "next change deploys nothing", queue: first, runs: run, jobs: jobsOf(1, job(nothing, success)), reads: 3, restores: true},
@@ -134,6 +148,9 @@ func TestActualNewerDeployStep(t *testing.T) {
 			write("queue", tt.queue, 0o600)
 			write("runs", tt.runs, 0o600)
 			write("jobs", tt.jobs, 0o600)
+			if tt.laterJobs != "" {
+				write("later", tt.laterJobs, 0o600)
+			}
 			write("reads", "", 0o600)
 			// A failed read also prints the start of an answer, which must not be used.
 			write("gh", `#!/bin/bash
@@ -147,15 +164,17 @@ case "$*" in
 esac
 echo "$answer" >>"$FIXTURE/reads"
 if (( $(wc -l <"$FIXTURE/reads") <= FAILURES )); then echo '{"data":'; exit 1; fi
+if [[ "$answer" == jobs && -e "$FIXTURE/later" ]] && (( $(grep -c jobs "$FIXTURE/reads") > 1 )); then answer=later; fi
 cat "$FIXTURE/$answer"
 `, 0o700)
-			write("timeout", "#!/bin/bash\n[[ \"$1\" == 30s ]]\nshift\nexec \"$@\"\n", 0o700)
+			write("timeout", "#!/bin/bash\n[[ \"$1\" == 15s ]]\nshift\nexec \"$@\"\n", 0o700)
 			cmd := exec.Command("bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.Run)
 			cmd.Env = append(os.Environ(),
 				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"FIXTURE="+dir,
 				fmt.Sprintf("FAILURES=%d", tt.failures),
 				"GITHUB_REPOSITORY=devantler-tech/platform",
+				"GITHUB_SHA="+failed,
 				"NEWER_DEPLOY_RETRY_SECONDS=0",
 			)
 			log, err := cmd.CombinedOutput()

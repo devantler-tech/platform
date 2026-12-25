@@ -5008,7 +5008,7 @@ jobs:
             local attempt body
             for attempt in 1 2 3; do
               # Print only a complete answer, never the start of one that failed.
-              if body="$(timeout 30s gh api "$@")"; then
+              if body="$(timeout 15s gh api "$@")"; then
                 printf '%s\n' "${body}"
                 return 0
               fi
@@ -5033,9 +5033,10 @@ jobs:
                 | select((.pullRequest.number | type) == "number" and has("headCommit"))
                 | "\(.pullRequest.number) \(if .headCommit == null then "none" else .headCommit.oid end)"
               end' <<<"${queue}")" || unknown 'The merge queue answer was incomplete'
+          # The failed change itself is no newer change, whatever an earlier attempt did.
           read -r number commit <<<"${first}"
-          if [[ "${commit}" == none ]]; then
-            echo 'No change that is still in the queue has deployed. Restoring main.'
+          if [[ "${commit}" == none || "${commit}" == "${GITHUB_SHA}" ]]; then
+            echo 'No newer change that is still in the queue has deployed. Restoring main.'
             exit 0
           fi
           [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || unknown 'The merge queue answer was incomplete'
@@ -5046,15 +5047,25 @@ jobs:
             | select((.workflow_runs | type) == "array" and (.workflow_runs | length) == .total_count)
             | select(all(.workflow_runs[]; .head_sha == $sha and (.id | type) == "number"))
             | [.workflow_runs[].id] | join(" ")' <<<"${runs}")" || unknown "The runs of #${number} were incomplete"
+          # This job holds the production lock, so no other deploy can be running. One that
+          # GitHub still lists as running, with a runner, has just ended: read again. A deploy
+          # that waits for the lock has no runner and no steps yet.
           for run_id in ${run_ids}; do
-            jobs="$(read_api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
-              unknown "The jobs of #${number} could not be read"
-            deployed="$(jq --slurp --exit-status --raw-output '
-              select(length > 0 and all(.[]; (.jobs | type) == "array"))
-              | select(([.[].jobs[]] | length) == .[0].total_count)
-              | [.[].jobs[] | select(.name == "🚀 Deploy to Prod" and .conclusion == "success")]
-              | length > 0 | tostring' <<<"${jobs}")" || unknown "The jobs of #${number} were incomplete"
-            if [[ "${deployed}" == true ]]; then
+            for attempt in 1 2 3; do
+              jobs="$(read_api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
+                unknown "The jobs of #${number} could not be read"
+              deployed="$(jq --slurp --exit-status --raw-output '
+                select(length > 0 and all(.[]; (.jobs | type) == "array"))
+                | select(([.[].jobs[]] | length) == .[0].total_count)
+                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
+                | if any(.[]; .conclusion == "success") then "yes"
+                  elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
+                  else "no" end' <<<"${jobs}")" || unknown "The jobs of #${number} were incomplete"
+              [[ "${deployed}" == running && "${attempt}" != 3 ]] || break
+              sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"
+            done
+            [[ "${deployed}" != running ]] || unknown "GitHub still lists the deploy of #${number} as running"
+            if [[ "${deployed}" == yes ]]; then
               printf '::error title=Heal not needed::#%s is deployed and still in the merge queue, so it already replaced the failed change. Its own run restores main if it leaves the queue. Production was not touched.\n' "${number}"
               exit 1
             fi
