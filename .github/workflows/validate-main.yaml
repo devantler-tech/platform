@@ -310,7 +310,9 @@ jobs:
   # command steps can be subverted by one of them.
   validate-talos-kubernetes-compatibility:
     name: 🧪 Validate Kubernetes/Talos Pin Compatibility
-    runs-on: ubuntu-latest
+    # Arm64 like the same check in ci.yaml, so that merge groups can reuse the Go modules cache
+    # that main saves here.
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
@@ -333,7 +335,9 @@ jobs:
   # still reach the manual CD path, so main must exercise the identical behavioral contract.
   validate-rgd-templates:
     name: 🔬 Validate Nested RGD Workload Templates
-    runs-on: ubuntu-latest
+    # Arm64 like the same check in ci.yaml, so that merge groups can reuse the Trivy cache
+    # that main saves here.
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read # checkout repository
     steps:
