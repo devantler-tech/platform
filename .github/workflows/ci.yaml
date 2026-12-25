@@ -210,6 +210,7 @@ jobs:
       pull-requests: read # detect changed files
     outputs:
       k8s: ${{ steps.filter.outputs.k8s }}
+      portal_agent: ${{ steps.filter.outputs.portal_agent }}
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
@@ -273,11 +274,22 @@ jobs:
         id: filter
         with:
           filters: |
+            portal_agent:
+              - '.github/workflows/ci.yaml'
+              - 'k8s/bases/infrastructure/openbao/config/**'
+              - 'k8s/bases/infrastructure/openbao/seed/**'
+              - 'k8s/bases/apps/customer-identity/**'
+              - 'k8s/providers/hetzner/apps/customer-identity/**'
+              - 'k8s/providers/hetzner/apps/openbao/**'
+              - 'scripts/tests/customer-agent/**'
             k8s:
               - 'k8s/**'
               # The k8s-gated database monitoring gate, so a change to the
               # test alone still runs it.
               - 'scripts/tests/test-coroot-postgres-scrape-policy.sh'
+              - 'scripts/guard-postgres-major-archive.sh'
+              - 'scripts/tests/test-guard-postgres-major-archive.sh'
+              - 'scripts/rehearse-postgres-major-upgrade.sh'
               - 'scripts/tests/test-longhorn-elastic-eviction-guard.sh'
               - 'tests/longhorn-elastic-eviction-guard/**'
               - 'scripts/tests/private-mail-preparation/**'
@@ -324,6 +336,8 @@ jobs:
               - 'scripts/tests/test-setup-ksail.sh'
               - '.github/scripts/setup-talosctl.sh'
               - 'scripts/tests/test-setup-talosctl.sh'
+              - '.github/scripts/setup-kyverno-cli.sh'
+              - 'scripts/tests/test-setup-kyverno-cli.sh'
               - '.github/scripts/setup-yq.sh'
               - 'scripts/tests/test-setup-yq.sh'
               - '.github/scripts/setup-supply-chain-tools.sh'
@@ -396,6 +410,7 @@ jobs:
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
+              - 'scripts/tests/lib/pinned-download.shlib'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
@@ -1083,6 +1098,13 @@ jobs:
         run: |
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
+
+      # Scans every test, so it runs whichever paths a pull request touches.
+      - name: 📥 Validate test download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/test-pinned-download-lib.sh
+          bash scripts/tests/test-pinned-download-lib.sh
 
       - name: 💾 Validate storage audit regressions
         run: |
@@ -1827,9 +1849,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for package admission checks
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Verify proposed first-party Crossplane packages
         # The package image becomes the provider controller's Pod image. Check
@@ -1952,9 +1975,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for chart admission
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces
         # Render the immutable chart explicitly so its actual children satisfy
@@ -2016,9 +2040,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: ⚖️ Validate cluster policies (fixtures)
         if: matrix.suite == 'fixtures'
@@ -2266,6 +2291,12 @@ jobs:
         run: |
           shellcheck -x .github/scripts/setup-talosctl.sh scripts/tests/test-setup-talosctl.sh
           bash scripts/tests/test-setup-talosctl.sh
+
+      - name: 🔐 Validate Kyverno CLI installer integrity guard
+        if: needs.changes.outputs.k8s == 'true'
+        run: |
+          shellcheck -x .github/scripts/setup-kyverno-cli.sh scripts/tests/test-setup-kyverno-cli.sh
+          bash scripts/tests/test-setup-kyverno-cli.sh
 
       - name: 🔐 Validate YAML parser installer integrity guard
         if: needs.changes.outputs.k8s == 'true'
@@ -2549,9 +2580,10 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Both admission checks and policy fixtures consume the shared CLI pin.
         # Review it with the Kyverno chart's appVersion when updating the group.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🛑 Validate owned ARC retirement admission
         if: needs.changes.outputs.k8s == 'true'
@@ -2668,6 +2700,15 @@ jobs:
           shellcheck scripts/guard-cilium-clusterwide-default-deny.sh scripts/tests/test-guard-cilium-clusterwide-default-deny.sh
           bash scripts/guard-cilium-clusterwide-default-deny.sh .
           bash scripts/tests/test-guard-cilium-clusterwide-default-deny.sh
+
+      - name: 🐘 Refuse a PostgreSQL major upgrade without its own archive
+        if: needs.changes.outputs.k8s == 'true'
+        # CloudNativePG accepts an image-only major change and writes the new
+        # major's WAL among the old major's backups (platform#6525).
+        run: |
+          shellcheck -x scripts/guard-postgres-major-archive.sh scripts/tests/test-guard-postgres-major-archive.sh scripts/rehearse-postgres-major-upgrade.sh
+          bash scripts/guard-postgres-major-archive.sh
+          bash scripts/tests/test-guard-postgres-major-archive.sh
 
       - name: 🐘 Validate Coroot Postgres scrape policy
         if: needs.changes.outputs.k8s == 'true'
@@ -3663,6 +3704,57 @@ jobs:
           shellcheck scripts/summarize-sarif-findings.sh
           bash scripts/summarize-sarif-findings.sh "${RUNNER_TEMP}/kubescape.raw.sarif"
 
+  validate-portal-agent:
+    name: 🔐 Prove native portal machine token boundaries
+    needs: [changes]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.outputs.portal_agent == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # Read the pinned Dex distribution from this repository's registry.
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 📌 Install the reviewed YAML parser
+        env:
+          GOBIN: ${{ runner.temp }}/portal-agent-tools
+        run: |
+          go install github.com/mikefarah/yq/v4@v4.54.1
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: 📦 Pull the declared Dex image
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image=$(yq -er '.spec.values.image | .repository + ":" + .tag' \
+            k8s/bases/apps/customer-identity/helm-release-dex.yaml)
+          [[ "$image" =~ ^ghcr\.io/devantler-tech/platform-dex:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+          docker_config=$(mktemp -d "$RUNNER_TEMP/portal-agent-registry.XXXXXXXX")
+          trap 'rm -rf -- "$docker_config"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" |
+            docker --config "$docker_config" login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker --config "$docker_config" pull --platform=linux/amd64 "$image"
+
+      - name: 🧪 Check synthetic token and credential boundaries
+        timeout-minutes: 5
+        env:
+          CUSTOMER_AGENT_NATIVE_TEST: "1"
+        run: go test -count=1 -timeout=4m -v ./scripts/tests/customer-agent
+
   validate-agent-lane-runtime:
     name: 🧪 Validate Agent Lane Runtime
     needs: [changes]
@@ -3794,9 +3886,10 @@ jobs:
         id: kyverno-version
         run: bash .github/scripts/kyverno-version.sh
       - name: ⚖️ Install Kyverno CLI
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
       - name: ⚙️ Setup KSail
         shell: bash
         env:
@@ -4148,9 +4241,10 @@ jobs:
         run: bash .github/scripts/setup-yq.sh
 
       - name: ⚖️ Install Kyverno CLI for WebApp admission
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.webapp-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.webapp-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: ⚖️ Validate the exact merge-group WebApp security template
         run: |
@@ -4190,7 +4284,7 @@ jobs:
         env:
           # This job needs Flux coverage checks introduced in KSail 7.218.0.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.218.0"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -4930,6 +5024,7 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
+        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
         uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
         with:
           release: ${{ steps.chart-kyverno-version.outputs.release }}
@@ -5024,6 +5119,7 @@ jobs:
         test-publish-release-recovery-disabled,
         validate-agent-lane-runtime,
         validate-manifest-regressions,
+        validate-portal-agent,
         validate-go-regressions,
         validate-webapp-compiler,
         validate-publication-contract,
@@ -5138,6 +5234,7 @@ jobs:
             ${{ needs.test-publish-release-recovery-disabled.result }}
             ${{ needs.validate-agent-lane-runtime.result }}
             ${{ needs.validate-manifest-regressions.result }}
+            ${{ needs.validate-portal-agent.result }}
             ${{ needs.validate-go-regressions.result }}
             ${{ needs.validate-webapp-compiler.result }}
             ${{ needs.validate-publication-contract.result }}
@@ -5207,6 +5304,27 @@ jobs:
             exit 1
             ;;
           esac
+
+      - name: 🔐 Require the selected portal machine proof
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          SELECTED: ${{ needs.changes.outputs.portal_agent }}
+          PROOF_RESULT: ${{ needs.validate-portal-agent.result }}
+        run: |
+          case "$EVENT_NAME:$SELECTED" in
+            pull_request:true | pull_request:false | merge_group:true | merge_group:false) ;;
+            *) echo '::error::Cannot determine portal machine proof selection'; exit 1 ;;
+          esac
+          expected=skipped
+          if [[ "$EVENT_NAME" == pull_request && "$SELECTED" == true && "$HEAD_REPOSITORY" == "$REPOSITORY" ]]; then
+            expected=success
+          fi
+          if [[ "$PROOF_RESULT" != "$expected" ]]; then
+            printf 'Portal machine proof was %s; expected %s\n' "$PROOF_RESULT" "$expected" >&2
+            exit 1
+          fi
 
       - name: 🧪 Require complete Go regressions
         env:
