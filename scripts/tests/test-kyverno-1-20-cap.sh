@@ -127,6 +127,14 @@ expect_fail 'cap shared with another package' 'must name only kyverno in matchPa
 sed 's/^KYVERNO_VERSION=.*/KYVERNO_VERSION="1.20.0"/' "${root_dir}/.github/scripts/kyverno-version.sh" >"${work}/kyverno-version.sh"
 expect_fail 'CLI pinned at 1.20' 'outside its cap' "KYVERNO_CLI_PIN_FILE=${work}/kyverno-version.sh"
 
+# 8b. A base image is bumped to 1.20 by hand, loses its version, or is not found at all.
+mkdir -p "${work}/images/bumped" "${work}/images/unversioned" "${work}/images/none"
+printf 'FROM reg.kyverno.io/kyverno/kyverno:v1.20.0@sha256:0 AS base\n' >"${work}/images/bumped/Dockerfile"
+printf 'FROM reg.kyverno.io/kyverno/kyverno@sha256:0\n' >"${work}/images/unversioned/Dockerfile"
+expect_fail 'base image at 1.20' 'is outside its cap' "IMAGE_ROOT=${work}/images/bumped"
+expect_fail 'base image without a version' 'names no exact version' "IMAGE_ROOT=${work}/images/unversioned"
+expect_fail 'no base image found' 'found no Kyverno base image' "IMAGE_ROOT=${work}/images/none"
+
 # 9. Every chart version Flux would deploy is judged, in the base or set by an overlay.
 # Each case renders an edited copy of the manifest tree; the resource scan reads the real one.
 tree_copy() {

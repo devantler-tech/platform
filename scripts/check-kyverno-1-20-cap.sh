@@ -25,6 +25,7 @@ readonly k8s_root="${K8S_ROOT:-${root_dir}/k8s}"
 # The tree whose Flux roots are rendered. Separate from K8S_ROOT only so the test's
 # resource-scan fixtures need no cluster overlays.
 readonly render_root="${RENDER_K8S_ROOT:-${k8s_root}}"
+readonly image_root="${IMAGE_ROOT:-${root_dir}/k8s}"
 readonly cli_pin_file="${KYVERNO_CLI_PIN_FILE:-${root_dir}/.github/scripts/kyverno-version.sh}"
 
 # The first releases on the Kyverno 1.20 line. The chart's minor tracks Kyverno's
@@ -168,6 +169,17 @@ cli_pin="$(sed -n 's/^KYVERNO_VERSION="\([^"]*\)"$/\1/p' "${cli_pin_file}")" ||
   fail "cannot read exactly one KYVERNO_VERSION from ${cli_pin_file}, got '${cli_pin}'"
 version_lt "${cli_pin}" "${cli_cap}" ||
   fail "the Kyverno CLI is pinned at ${cli_pin}, outside its cap <${cli_cap}"
+
+# Every Kyverno image a Dockerfile in this repository starts from.
+image_lines="$(grep -rhoE --include='*Dockerfile*' '^FROM +reg\.kyverno\.io/[^ ]+' "${image_root}")" ||
+  fail "found no Kyverno base image under ${image_root}, so none was examined"
+while IFS= read -r image_line; do
+  image="${image_line##* }"
+  [[ "${image}" =~ :v?([0-9]+\.[0-9]+\.[0-9]+)(@|$) ]] ||
+    fail "the base image ${image} names no exact version, so it cannot be held below the cap"
+  version_lt "${BASH_REMATCH[1]}" "${image_cap}" ||
+    fail "the base image ${image} is outside its cap <${image_cap}"
+done <<<"${image_lines}"
 
 # Every Kyverno chart version Flux would deploy, in the base or set by any overlay. The
 # roots are the spec.path of every Flux Kustomization each cluster overlay renders, read
