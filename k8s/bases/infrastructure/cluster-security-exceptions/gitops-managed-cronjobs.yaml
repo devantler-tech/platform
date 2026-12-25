@@ -12,7 +12,7 @@
 # why each is legitimate:
 #   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
 #                                                   publisher keeps succeeding (platform)
-#   * healthchecks/cluster-heartbeat              — external-uptime heartbeat ping (platform)
+#   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)
 #   * kubescape/kubevuln-scheduler                — Kubescape image-vuln-scan scheduler (Kubescape chart)

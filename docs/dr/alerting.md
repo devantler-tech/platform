@@ -355,22 +355,42 @@ The node-agent fans each alert out to **both destinations** (wired in
 ## Dead-man's-switch (off-cluster heartbeat)
 
 In-cluster alerting cannot tell you the cluster is down — it's down too. A tiny
-`cluster-heartbeat` CronJob (`healthchecks` namespace, every 5 minutes) covers
-that: it pings an **external** [Healthchecks](https://healthchecks.io) check
-unconditionally. A successful ping proves the cluster as a whole is alive — a
-node, the scheduler, kubelet, the CNI, DNS and egress all worked. If the
-cluster dies, the pings stop and Healthchecks opens an issue in
-`devantler-tech/platform` through its GitHub integration, out-of-band.
+`cluster-heartbeat` CronJob (`healthchecks` namespace, every minute) covers
+that. It lists the nodes and reports to an **external**
+[Healthchecks](https://healthchecks.io) check, which opens an issue in
+`devantler-tech/platform` through its GitHub integration, out-of-band:
 
-The ping is deliberately not gated on any component: component health (Coroot,
-Prometheus, …) is alerted on in-cluster through the platform alert publisher
-and checked by connecting to the cluster. This switch signals exactly one
-thing — "the cluster as a whole stopped".
+| What the job sees | What it does | When the issue opens |
+| --- | --- | --- |
+| Every server is ready | Pings. That also proves a node, the scheduler, kubelet, the CNI, DNS, egress and the API server work | — |
+| A server has not been ready for a minute, or a permanent server is gone | Reports a failure | At once |
+| The nodes cannot be read, or the job cannot run | Nothing | When the check's timeout and grace have passed |
+
+The issue's text is fixed and never names a server. While the check is down,
+further failure reports open no new issue.
+
+**Planned restarts.** Cordon the server first. A cordoned server, or one the
+autoscaler is removing, may be not ready for 30 minutes before it is reported,
+so a planned restart opens no issue. Nothing has to be switched back on. A
+server younger than 10 minutes is still joining and is left out. The number of
+permanent servers follows `ksail.prod.yaml`, and a test keeps the two equal.
+
+Replacing or resizing a permanent server removes it from the node list, and so
+does raising the number of permanent servers until the new one has joined. Each
+reports a failure at once, so expect one issue per server and close them afterwards.
+
+GitHub sends a phone notification for a mention, not for an issue in a watched
+repository. The `mention-on-outside-alert.yaml` workflow therefore comments on
+each issue Healthchecks opens and mentions the maintainer. It runs on GitHub's
+own runners, so it works when the cluster does not.
+
+Component health (Coroot, Prometheus, …) is deliberately not read here: it is
+alerted on in-cluster through the platform alert publisher.
 
 The check is declared in Git, not in the Healthchecks UI. The
 [`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
-tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
-the GitHub integration as its channel), and the platform applies that release
+tenant publishes it as a Crossplane `Check` with the GitHub integration as its
+channel, and the platform applies that release
 into the `healthchecks` namespace (`k8s/bases/infrastructure/tenants/healthchecks/`).
 The provider creates the check and writes its ping URL to the Check's
 connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The

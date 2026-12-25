@@ -158,6 +158,8 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||ascoachingogvaner-external-dns f29012a32779d48988af254b9cb0e54b0c2cf765ab56163dd7cdd4adb095ae3c
 
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||cluster-heartbeat 3ac60f2ed1787175e67a0e865d8c313db2fb9e6c55cd07997920a21e52651464
+
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-backup-alert 362584e6f021a46fa513093a64e79dcaba8eea3847340455097ac1d6467eb8bd
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-degraded-alert 1f9607fb4516ce0f2baae19fcccecfbc3f2883496b52cbb421a04955f59053f2
@@ -203,6 +205,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||cert-manager-tenant-edit a8c843da74bca
 rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-approver f67625382c513c71d0bb2a0136ed5c54aca75739da3b4477b2dc144ed8f7f230
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
+
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-heartbeat 0680f9d20b87770f2e017455812590809b16c00883d63e77ec332cc5c4a5f49c
 
 rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6f3a67acf7a006b9d7009542edfab2c74bd1ceb63526f4c05704051eab917b21
 

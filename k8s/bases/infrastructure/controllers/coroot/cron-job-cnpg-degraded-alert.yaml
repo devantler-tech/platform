@@ -95,8 +95,7 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: cnpg-degraded-alert
-          # This check DOES call the Kubernetes API, so unlike cluster-heartbeat
-          # it needs its token. C-0034 is already excepted for the observability
+          # This check calls the Kubernetes API, so it needs its token. C-0034 is already excepted for the observability
           # namespace (cluster-security-exceptions/service-account-tokens.yaml).
           automountServiceAccountToken: true
           securityContext:
