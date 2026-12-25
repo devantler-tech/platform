@@ -15,14 +15,27 @@ cp "$root/$policy" "$policy"
 real_ksail=$(command -v ksail)
 export PLATFORM_TEST_KSAIL_BINARY="$real_ksail"
 export PLATFORM_TEST_KSAIL_ARGUMENTS="$scratch/ksail-args.log"
+export PLATFORM_TEST_KSAIL_FAILURES="$scratch/ksail-failures.txt"
+export PLATFORM_TEST_SLEEPS="$scratch/sleeps.log"
 mkdir bin
 cat >bin/ksail <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$@" >>"$PLATFORM_TEST_KSAIL_ARGUMENTS"
+# Each line left in this file makes one run fail with that message.
+if [[ -s $PLATFORM_TEST_KSAIL_FAILURES ]]; then
+  head -n 1 "$PLATFORM_TEST_KSAIL_FAILURES" >&2
+  sed '1d' "$PLATFORM_TEST_KSAIL_FAILURES" >"$PLATFORM_TEST_KSAIL_FAILURES.next"
+  mv "$PLATFORM_TEST_KSAIL_FAILURES.next" "$PLATFORM_TEST_KSAIL_FAILURES"
+  exit 1
+fi
 exec "$PLATFORM_TEST_KSAIL_BINARY" "$@"
 BASH
-chmod 700 bin/ksail
+cat >bin/sleep <<'BASH'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >>"$PLATFORM_TEST_SLEEPS"
+BASH
+chmod 700 bin/ksail bin/sleep
 export PATH="$scratch/bin:$PATH"
 
 cat >ksail.yaml <<'YAML'
@@ -100,6 +113,41 @@ if compgen -G 'k8s/ci-image-policy.*' >/dev/null; then
   echo 'Temporary policy was retained after successful validation.' >&2
   exit 1
 fi
+
+# A schema download that failed after KSail's own attempts says nothing about the manifests, so
+# the run is repeated. Any other failure, and one that lasts, must still fail with its own message.
+schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/example.io/widget_v1.json
+refused="validation failed: Widget/web: failed downloading schema at $schema: Get \"$schema\": GET $schema giving up after 3 attempt(s)"
+expect_runs() {
+  local name=$1 want_status=$2 want_runs=$3 want_sleeps=$4 status=0
+  : >"$PLATFORM_TEST_KSAIL_ARGUMENTS"
+  : >"$PLATFORM_TEST_SLEEPS"
+  bash scripts/validate-workload-overlays.sh >"$name.log" 2>&1 || status=$?
+  local runs sleeps
+  runs=$(grep -cFx -- '--require-flux-workloads' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true)
+  sleeps=$(paste -sd ' ' - <"$PLATFORM_TEST_SLEEPS")
+  if [[ $status != "$want_status" || $runs != "$want_runs" || $sleeps != "$want_sleeps" ]]; then
+    printf '%s: exit %s, %s runs, waits "%s"; want exit %s, %s runs, waits "%s".\n' \
+      "$name" "$status" "$runs" "$sleeps" "$want_status" "$want_runs" "$want_sleeps" >&2
+    cat "$name.log" >&2
+    exit 1
+  fi
+  if compgen -G 'k8s/ci-image-policy.*' >/dev/null; then
+    echo "$name: temporary policy was retained." >&2
+    exit 1
+  fi
+}
+printf '%s\n' "$refused" >"$PLATFORM_TEST_KSAIL_FAILURES"
+expect_runs one-refused-download 0 3 '15'
+printf '%s\n' "$refused" "$refused" "$refused" >"$PLATFORM_TEST_KSAIL_FAILURES"
+expect_runs lasting-refused-download 1 3 '15 30'
+grep -qF "$refused" lasting-refused-download.log
+for permanent in 'validation failed: Widget/web: spec.size is required' \
+  "validation failed: Widget/web: failed downloading schema at $schema: HTTP 403"; do
+  printf '%s\n' "$permanent" >"$PLATFORM_TEST_KSAIL_FAILURES"
+  expect_runs permanent-failure 1 1 ''
+  grep -qF "$permanent" permanent-failure.log
+done
 
 mkdir k8s/clusters/new
 touch k8s/clusters/new/Kustomization
