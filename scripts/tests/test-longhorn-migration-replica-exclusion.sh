@@ -38,14 +38,29 @@ jq -s -e '
 # Existing Nodes are fenced by the same policy: Kyverno lists them by this match
 # and evaluates each one on its own. A condition or patch that read the request
 # could judge a Node by another Node, or by an older copy without its protection.
-[[ "$(yq -o=json -I=0 '.spec.evaluation.mutateExisting' "$policy")" == '{"enabled":true}' ]]
-[[ "$(yq '.spec.targetMatchConstraints' "$policy")" == null ]]
+settings='[.spec.failurePolicy // "Fail", .spec.evaluation.mutateExisting, .spec.targetMatchConstraints, .spec.variables, .spec.matchConstraints]'
+[[ "$(yq -o=json '.' "$policy" | jq -c "$settings")" == '["Fail",{"enabled":true},null,null,{"resourceRules":[{"apiGroups":["longhorn.io"],"apiVersions":["v1beta2"],"operations":["CREATE","UPDATE"],"resources":["nodes"]}]}]' ]] || {
+  echo 'the policy must fence new, updated and existing Nodes, fail closed, and use no variables' >&2
+  exit 1
+}
 expressions="$(yq '[.spec.matchConditions[].expression, .spec.mutations[].jsonPatch.expression] | join("\n")' "$policy")"
 [[ "$expressions" == *'object.metadata.'* ]]
-if [[ "$expressions" =~ (request|oldObject|namespaceObject)\. ]]; then
+if [[ "$expressions" =~ (request|oldObject|namespaceObject)([^A-Za-z]|$) ]]; then
   echo 'the policy must judge a Node only by the Node itself' >&2
   exit 1
 fi
+
+# A Node without a usable spec is fenced too.
+printf 'apiVersion: longhorn.io/v1beta2\nkind: Node\nmetadata:\n  name: autoscale-%s\n  namespace: longhorn-system\nspec: %s\n---\n' \
+  null null empty '{}' >"$work/odd.yaml"
+kyverno apply "$policy" --resource "$work/odd.yaml" --output "$work/odd" --remove-color >"$work/odd.log" 2>&1 || {
+  cat "$work/odd.log"
+  exit 1
+}
+[[ "$(for file in "$work/odd"/*.yaml; do yq -o=json -I=0 ea 'select(.kind == "Node") | .spec' "$file"; done | jq -cS . | sort | uniq -c | tr -s ' ')" == ' 2 {"allowScheduling":false,"evictionRequested":true}' ]] || {
+  echo 'a Node without a usable spec must be fenced' >&2
+  exit 1
+}
 
 # A fenced Node must come out the same when it is evaluated again.
 mkdir "$work/again"

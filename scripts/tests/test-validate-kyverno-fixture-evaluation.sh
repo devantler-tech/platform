@@ -286,11 +286,65 @@ fi
 
 # An autogen rule Kyverno never generates (the policy sets autogen-controllers: none) reads
 # as Excluded, so a skip row naming one passes kyverno and the Excluded check alike.
-root="$(copy autogen-disabled prioritise-hcloud-volume-pods)"
-yq -i '.results += [{"policy": "prioritise-hcloud-volume-pods", "rule": "autogen-prioritise-hcloud-claims", "kind": "Pod", "resources": ["observability/no-volumes"], "result": "skip"}]' \
-  "${root}/tests/prioritise-hcloud-volume-pods/kyverno-test.yaml"
-if kyverno_passes "autogen rule the policy never generates" "${root}"; then
-  expect_fail "autogen rule the policy never generates" "${root}" 1 "prioritise-hcloud-volume-pods generates no such rule"
+root="${work}/autogen-disabled"
+fixture="${root}/fixture/autogen-disabled"
+mkdir -p "${fixture}"
+cat >"${fixture}/policy.yaml" <<'EOF'
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: autogen-disabled
+  annotations:
+    pod-policies.kyverno.io/autogen-controllers: none
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: require-team
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: every Pod names its team
+        pattern:
+          metadata:
+            labels:
+              team: "?*"
+EOF
+cat >"${fixture}/labelled.yaml" <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: labelled
+  namespace: apps
+  labels:
+    team: platform
+spec:
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+EOF
+cat >"${fixture}/kyverno-test.yaml" <<'EOF'
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: autogen-disabled
+policies: [policy.yaml]
+resources: [labelled.yaml]
+results:
+  - policy: autogen-disabled
+    rule: require-team
+    resources: [apps/labelled]
+    kind: Pod
+    result: pass
+  - policy: autogen-disabled
+    rule: autogen-require-team
+    resources: [apps/labelled]
+    kind: Pod
+    result: skip
+EOF
+if kyverno_passes "autogen rule the policy never generates" "${root}" fixture; then
+  expect_fail "autogen rule the policy never generates" "${root}" 1 "autogen-disabled generates no such rule" fixture
 fi
 
 # Kyverno generates no autogen rule for any rule of a policy where one rule filters by

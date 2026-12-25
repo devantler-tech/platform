@@ -74,6 +74,13 @@ expect "own target match" null "$(yq '.spec.targetMatchConstraints' "${policy}")
 expect "matched resources" '["CREATE","UPDATE","nodes"]' \
   "$(yq -o=json -I=0 '.spec.matchConstraints.resourceRules[0] | .operations + .resources' "${policy}")"
 
+# The preference for these workers goes onto new Pods only. Affinity is immutable
+# on a running Pod, and every Pod passes admission, so no template needs it.
+prefer="${policies}/prefer-baseline-nodes.yaml"
+expect "preference applies to" '["CREATE","pods"]' \
+  "$(yq -o=json -I=0 '.spec.matchConstraints.resourceRules[] | .operations + .resources' "${prefer}")"
+expect "preference on templates" '{"podControllers":{"controllers":[]}}' "$(yq -o=json -I=0 '.spec.autogen' "${prefer}")"
+
 if [ "${fail}" -ne 0 ]; then
   exit 1
 fi

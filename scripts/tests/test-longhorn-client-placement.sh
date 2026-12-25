@@ -131,11 +131,12 @@ done
 
 # The separate, fail-closed compute-node replica policy remains deployed.
 policy="${root}/k8s/providers/hetzner/infrastructure/cluster-policies/restrict-storage-to-baseline-workers.yaml"
-yq -o=json '.' "${policy}" | jq -e '(.spec.failurePolicy // "Fail") == "Fail" and
-  .spec.admission != false and
-  [.spec.rules[] | select(.name == "disable-replica-scheduling-on-autoscale-nodes") |
-    .mutate.patchStrategicMerge.spec.allowScheduling == false and
-    .mutate.patchStrategicMerge.spec.evictionRequested == true] == [true]' >/dev/null ||
+# test-longhorn-migration-replica-exclusion.sh proves which nodes it fences.
+yq -o=json '.' "${policy}" | jq -e '.kind == "MutatingPolicy" and (.spec.failurePolicy // "Fail") == "Fail" and
+  .spec.evaluation.admission.enabled != false and .spec.evaluation.mutateExisting.enabled == true and
+  (.spec.mutations | length) == 1 and
+  (.spec.mutations[0].jsonPatch.expression | contains("path: \"/spec/allowScheduling\", value: false") and
+    contains("path: \"/spec/evictionRequested\", value: true"))' >/dev/null ||
   fail 'compute workers must remain excluded from replica storage'
 grep -Fq 'cluster-policies/restrict-storage-to-baseline-workers.yaml' \
   "${root}/k8s/providers/hetzner/infrastructure/kustomization.yaml" || fail 'replica exclusion must remain deployed'
