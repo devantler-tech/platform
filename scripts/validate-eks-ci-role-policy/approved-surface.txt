@@ -218,7 +218,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cd
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
-rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 113759081e90ec434363cbbe109e2b47bc2f7c845f7e3624943d4533519d9f32
+rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 3d0e93cf14e95c79cfd55e2fa375d28cec82c09b91b14eb6fa4747906968a3f6
 
 rbac.authorization.k8s.io/v1|ClusterRole||data-product-controller-deploy 7a2ed28f4ed51e2e56bcb740e87ee1d7e789ba8881765e8ba4819b628c414ac2
 
