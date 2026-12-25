@@ -1,0 +1,40 @@
+---
+name: Prove Harbour Recovery
+
+# One controlled failure of the public Harbour sample (platform#4890). observe
+# reads only. prove removes one of its two copies, and refuses before
+# 2 January 2027, outside Monday to Friday 08:00-14:00 UTC, and whenever losing
+# one copy is not safe. Remove this workflow and its program once it has passed.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Observe Harbour, or remove one of its two copies once
+        required: true
+        type: choice
+        default: observe-harbour-recovery
+        options:
+          - observe-harbour-recovery
+          - prove-harbour-recovery
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-harbour-recovery
+      args: ${{ inputs.operation == 'prove-harbour-recovery' && 'prove' || 'observe' }}
+      timeout-minutes: 25
