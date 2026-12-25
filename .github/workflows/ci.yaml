@@ -725,6 +725,7 @@ jobs:
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
+              - 'scripts/tests/test-kagent-image-scan.sh'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -2987,6 +2988,14 @@ jobs:
         run: |
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
+
+      - name: 🔎 Validate the kagent image scan gate
+        if: needs.changes.outputs.k8s == 'true'
+        # Every image is scanned by digest before it is signed; a failed or empty scan
+        # is never clean.
+        run: |
+          shellcheck scripts/tests/test-kagent-image-scan.sh scripts/kagent-harness/scan-image.sh scripts/kagent-harness/smoke-preflight.sh
+          bash scripts/tests/test-kagent-image-scan.sh
 
       - name: 🧩 Validate Flux strict substitution
         if: needs.changes.outputs.k8s == 'true'

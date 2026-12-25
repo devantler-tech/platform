@@ -55,6 +55,18 @@ jobs:
           docker buildx build --platform linux/amd64 --load --target "${BUILD_TARGET}"
           --tag "kagent-${BUILD_TARGET}:pr" "${CONTEXT}"
 
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.74.0
+
+      # The same scan the publisher runs before it signs, so a pull request that
+      # adds a blocking vulnerability fails before it merges.
+      - name: Scan the image
+        env:
+          CONTENT_ONLY: ${{ matrix.target == 'agent-plugin' && '--content-only' || '' }}
+        run: scripts/kagent-harness/scan-image.sh "kagent-${BUILD_TARGET}:pr" ${CONTENT_ONLY:+"${CONTENT_ONLY}"}
+
       - name: Verify the shared plugin package
         if: matrix.target == 'agent-plugin'
         run: |
@@ -147,6 +159,10 @@ jobs:
             check "only the plugin alias is present" test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
             check "image has no OpenAI API key" test -z "${OPENAI_API_KEY:-}"
             check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
+
+      - name: Run the pre-flight scripts in the harness
+        if: matrix.target == 'claude' || matrix.target == 'codex'
+        run: scripts/kagent-harness/smoke-preflight.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
 
       - name: Smoke-test the native kagent harness
         if: matrix.target == 'native'
@@ -265,6 +281,22 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.74.0
+
+      # An image this refuses stays unsigned, and the main tag keeps pointing at
+      # the last signed image.
+      - name: Scan the pushed digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          CONTENT_ONLY: ${{ matrix.target == 'agent-plugin' && '--content-only' || '' }}
+        run: |
+          set -euo pipefail
+          test -n "${DIGEST}"
+          scripts/kagent-harness/scan-image.sh "${IMAGE}@${DIGEST}" ${CONTENT_ONLY:+"${CONTENT_ONLY}"}
 
       - name: Set up Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
