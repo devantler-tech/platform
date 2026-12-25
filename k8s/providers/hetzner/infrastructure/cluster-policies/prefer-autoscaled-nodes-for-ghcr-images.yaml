@@ -1,7 +1,7 @@
-# TEMPORARY, remove when #8632 is fixed: three baseline workers cannot download new versions of our
-# own images, and prefer-baseline-nodes sends new pods to exactly those workers. Until then, pods
-# that use one of our images prefer the autoscaled nodes. It is a preference, so a pod still starts
-# on a baseline worker when the autoscaled nodes have no room.
+# TEMPORARY, remove when #8632 is fixed: three baseline workers cannot download any new image from
+# ghcr.io, public ones included, and prefer-baseline-nodes sends new pods to exactly those workers.
+# Until then, pods with an image from ghcr.io prefer the autoscaled nodes. It is a preference, so a
+# pod still starts on a baseline worker when the autoscaled nodes have no room.
 #
 # prefer-baseline-nodes also writes its preference into the pod template of each workload that is
 # created, so most pods arrive with it. This rule replaces that one preference. It leaves alone pods
@@ -11,20 +11,20 @@
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
-  name: prefer-autoscaled-nodes-for-own-images
+  name: prefer-autoscaled-nodes-for-ghcr-images
   annotations:
     pod-policies.kyverno.io/autogen-controllers: none
-    policies.kyverno.io/title: Prefer Autoscaled Nodes for Our Own Images
+    policies.kyverno.io/title: Prefer Autoscaled Nodes for Images from ghcr.io
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
-      Temporary. Makes pods with an image from ghcr.io/devantler-tech prefer the
-      autoscaled nodes, because three baseline workers cannot download new ones.
+      Temporary. Makes pods with an image from ghcr.io prefer the autoscaled
+      nodes, because three baseline workers cannot download new ones.
 spec:
   # A fault in this rule must never stop a pod.
   failurePolicy: Ignore
   rules:
-    - name: prefer-autoscaled-nodes-for-own-images
+    - name: prefer-autoscaled-nodes-for-ghcr-images
       match:
         any:
           - resources:
@@ -44,7 +44,7 @@ spec:
         all:
           - key: "{{ request.object.spec.[containers, initContainers][][].image || `[]` }}"
             operator: AnyIn
-            value: ghcr.io/devantler-tech/*
+            value: ghcr.io/*
           - key: "{{ length(request.object.spec.volumes[?persistentVolumeClaim || ephemeral] || `[]`) }}"
             operator: Equals
             value: 0

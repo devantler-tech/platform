@@ -2,26 +2,27 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: prefer-autoscaled-nodes-for-own-images
+  name: prefer-autoscaled-nodes-for-ghcr-images
 policies:
-  - ../../k8s/providers/hetzner/infrastructure/cluster-policies/prefer-autoscaled-nodes-for-own-images.yaml
+  - ../../k8s/providers/hetzner/infrastructure/cluster-policies/prefer-autoscaled-nodes-for-ghcr-images.yaml
 resources:
   - resources.yaml
 variables: values.yaml
 results:
   # Most pods arrive with the opposite preference from their workload's template.
-  - policy: prefer-autoscaled-nodes-for-own-images
-    rule: prefer-autoscaled-nodes-for-own-images
+  - policy: prefer-autoscaled-nodes-for-ghcr-images
+    rule: prefer-autoscaled-nodes-for-ghcr-images
     resources:
       - apps/own-image
       - apps/own-image-from-template
       - apps/own-image-with-requirement
       - apps/own-init-image
+      - apps/public-ghcr-image
     kind: Pod
     result: pass
     patchedResources: patched-resources.yaml
-  - policy: prefer-autoscaled-nodes-for-own-images
-    rule: prefer-autoscaled-nodes-for-own-images
+  - policy: prefer-autoscaled-nodes-for-ghcr-images
+    rule: prefer-autoscaled-nodes-for-ghcr-images
     resources:
       - apps/own-image-with-claim
       - apps/own-image-with-other-preference
