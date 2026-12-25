@@ -765,19 +765,26 @@ jobs:
         timeout-minutes: 90
         run: bash scripts/dr-restore-umami.sh restore
 
-      - name: 💾 Restore the files of applications before they start
-        # After Umami, because the applications stage waits for its database.
-        # Before the mail server, whose stage waits for these applications.
-        id: restore_volumes
+      - name: 💾 Restore the files that the mail server's stage waits for
+        # Each stage waits until the applications of the stage before it run,
+        # and those wait for their files.
+        id: restore_volumes_before_mail
         if: ${{ inputs.restore }}
-        timeout-minutes: 240
-        run: bash scripts/dr-restore-volumes.sh restore
+        timeout-minutes: 90
+        run: bash scripts/dr-restore-volumes.sh before-mail
 
       - name: 💾 Restore Stalwart to the encrypted serving claim
         id: restore_stalwart
         if: ${{ inputs.restore }}
         timeout-minutes: 125
         run: bash scripts/dr-restore-stalwart.sh restore
+
+      - name: 💾 Restore the files of the applications stage
+        # That stage waits for the mail server.
+        id: restore_volumes_after_mail
+        if: ${{ inputs.restore }}
+        timeout-minutes: 45
+        run: bash scripts/dr-restore-volumes.sh after-mail
 
       - name: 🔁 Reconcile all Flux workloads
         id: reconcile

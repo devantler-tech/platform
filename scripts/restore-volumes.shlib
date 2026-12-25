@@ -56,7 +56,7 @@ restart_releases() {
   fi
 }
 
-# copy_volume <run> <number> <namespace/claim> <file with the backup's PodVolumeBackups>
+# copy_volume <run> <unique suffix> <namespace/claim> <file with the backup's PodVolumeBackups>
 copy_volume() {
   local name="restore-files-$1-$2" namespace="${3%%/*}" claim="${3#*/}" volumes=$4
   local held="restore-files-$1" snapshot node uid copy phase deadline

@@ -39,11 +39,14 @@ jq -r --slurpfile downloads "$work/downloads.json" --slurpfile claims "$work/cla
   -f "$root/scripts/unrestored-volumes.jq" "$work/volumes.json" >"$work/result" ||
   dr_fail 'The volumes in the backup could not be compared with the restored ones.'
 
-missing=0
+missing=0 notes=0
 while IFS=$'\t' read -r state claim why; do
   case "$state" in
     left-out) printf 'Left out: %s. %s\n' "$claim" "$why" ;;
-    note) printf 'Note: %s. %s\n' "$claim" "$why" ;;
+    note)
+      printf 'Note: %s. %s\n' "$claim" "$why"
+      notes=$((notes + 1))
+      ;;
     *)
       printf '::error title=Files not restored::%s: %s.\n' "$claim" "$why"
       missing=$((missing + 1))
@@ -52,4 +55,4 @@ while IFS=$'\t' read -r state claim why; do
 done <"$work/result"
 total="$(jq '.items | length' "$work/volumes.json")"
 ((missing == 0)) || dr_fail "$missing volumes do not have their files back. The backup lists $total."
-printf 'Every one of the %s volumes in the backup has its files back or is left out for a reason, and no claim is missing from the backup.\n' "$total"
+printf 'Every one of the %s volumes in the backup has its files back or is left out for a reason, and no claim is missing from the backup. Notes above: %s.\n' "$total" "$notes"
