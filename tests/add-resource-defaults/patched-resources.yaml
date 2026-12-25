@@ -1,0 +1,229 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bare
+  namespace: shop
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+      resources:
+        requests:
+          cpu: 15m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: web
+  template:
+    metadata:
+      labels:
+        unit: web
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: prepare
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      containers:
+        - name: nothing-set
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        - name: requests-only
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 1m
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        - name: limits-only
+          image: registry.k8s.io/pause:3.10
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 15m
+              memory: 128Mi
+        - name: both-partly-set
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 1m
+            limits:
+              memory: 64Mi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: queue
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: queue
+  serviceName: queue
+  template:
+    metadata:
+      labels:
+        unit: queue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: agent
+  template:
+    metadata:
+      labels:
+        unit: agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: copy
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: copy
+  template:
+    metadata:
+      labels:
+        unit: copy
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: once
+  namespace: shop
+spec:
+  template:
+    metadata:
+      labels:
+        unit: once
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: legacy
+  namespace: shop
+spec:
+  selector:
+    unit: legacy
+  template:
+    metadata:
+      labels:
+        unit: legacy
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 15m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+  namespace: shop
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: app
+              image: registry.k8s.io/pause:3.10
+              resources:
+                requests:
+                  cpu: 15m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
