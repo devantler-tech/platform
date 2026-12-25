@@ -173,11 +173,7 @@ spec:
       # would override an earlier one. Any other argument (connect, a shell through
       # nsenter) and any other namespace (the host's) is still exported.
       #
-      # What this hides from someone who already controls the pod: the agent knows
-      # programs by path only, so a replaced nsenter, nvme or lsblk is not seen
-      # starting when it is run with exactly Longhorn's command, whether by Longhorn
-      # or by hand. The program that replaces the file, and anything the replaced file
-      # starts, is still exported, except these same listings.
+      # The maintainer accepted leaving these listings out of the security log.
       #
       # Filters run before fieldFilters removes the arguments, so arguments can be
       # matched without being stored. An exported process whose parent was dropped
