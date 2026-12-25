@@ -10,8 +10,8 @@ The ownership change is backported from reviewed kyverno-policies revision
 8a36995dcf62df42448f494e024681533ebbe48a. The Platform keeps its existing
 name formula, namespace exclusions, update modes and resource bounds, except for
 a 2Gi memory ceiling instead of 6Gi, lower ones on Crossplane and its AWS providers
-(#7922), and four workloads whose written limit is far above their request: the Coroot
-server, its ClickHouse database (request up to 1920Mi), FleetDM and Velero (#8675).
+(#7922), and three workloads whose written limit is far above their request: the Coroot
+server, its ClickHouse database (request up to 1920Mi) and FleetDM (#8675).
 There the autoscaler sets only the request, and the limit stays as written. Both consumer discovery
 guards allow only the complete reviewed generators, without CEL variables, arbitrary
 resource reads or additional generated objects.

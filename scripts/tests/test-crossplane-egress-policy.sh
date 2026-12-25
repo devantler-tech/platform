@@ -1210,7 +1210,7 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn((string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet") || (string(object.metadata.namespace) == "velero" && string(object.metadata.name) == "velero") ? "RequestsOnly" : "RequestsAndLimits"),
+                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
@@ -1402,8 +1402,8 @@ assert_reviewed_generation_variant_rejected \
 # pass: only whitespace may differ from the catalog.
 # They keep one memory ceiling, except that the Deployment policy lowers it for
 # Crossplane and its three AWS providers (#7922) and leaves the limit alone for FleetDM
-# and Velero (#8675), and the StatefulSet policy caps the
-# request and leaves the limit alone for the Coroot server and its database.
+# (#8675), and the StatefulSet policy caps the request and leaves the limit alone for the
+# Coroot server and its database.
 auto_vpa_catalog_ceiling_fixture="$(sed \
   -e '/"memory": string/,/"2Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "2Gi"/' \

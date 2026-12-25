@@ -214,7 +214,7 @@ rules:
   # written ratio. Up to 4 times the request, that limit stops at 8Gi. Where a container
   # has no requests or no memory limit, the rule uses the 128Mi and 512Mi that
   # add-resource-defaults and the default LimitRange add. Neither covers kube-system and
-  # longhorn-system; kubescape gets only the limit. The first two names below keep their
+  # longhorn-system; kubescape gets only the limit. The first name below keeps its
   # written limit (RequestsOnly in auto-vpa-deployment.yaml).
   # The others had a higher ratio before this rule and get the same treatment in #8675.
   - name: keep-autoscaled-memory-limits-below-a-server
