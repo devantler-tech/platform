@@ -274,19 +274,21 @@ func validateReachesDeploy(workflow, jobKey, label string) error {
 
 // validateProductionLock keeps two production jobs from running at once. Each must take the
 // shared lock, never cancel the job that holds it, and queue rather than replace a waiting job.
+// It reads the whole workflow, because a job may take its lock from a YAML anchor in another job.
 func validateProductionLock(workflow, jobKey, label string) error {
-	job, _ := extractJob(workflow, jobKey)
 	var parsed struct {
-		Concurrency struct {
-			Group  string `yaml:"group"`
-			Cancel *bool  `yaml:"cancel-in-progress"`
-			Queue  string `yaml:"queue"`
-		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			Concurrency struct {
+				Group  string `yaml:"group"`
+				Cancel *bool  `yaml:"cancel-in-progress"`
+				Queue  string `yaml:"queue"`
+			} `yaml:"concurrency"`
+		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal([]byte(job), &parsed); err != nil {
-		return fmt.Errorf("%s job has invalid YAML: %w", label, err)
+	if err := yaml.Unmarshal([]byte(workflow), &parsed); err != nil {
+		return fmt.Errorf("parse workflow: %w", err)
 	}
-	lock := parsed.Concurrency
+	lock := parsed.Jobs[jobKey].Concurrency
 	switch {
 	case lock.Group != "prod-deploy":
 		return fmt.Errorf("%s job is missing shared production lock", label)

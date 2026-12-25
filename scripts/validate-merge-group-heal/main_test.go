@@ -568,6 +568,23 @@ func TestProductionLocks(t *testing.T) {
 	}
 }
 
+// TestSharedProductionLockAnchor accepts a deploy that takes its lock from an anchor in another job.
+func TestSharedProductionLockAnchor(t *testing.T) {
+	const lock = "    concurrency:\n      group: prod-deploy\n      cancel-in-progress: false\n      queue: max\n"
+	anchor := strings.Replace(lock, "concurrency:", "concurrency: &prod_lock", 1)
+	shared := strings.Replace(validWorkflow, "  changes:\n    runs-on: ubuntu-latest\n", "  changes:\n    runs-on: ubuntu-latest\n"+anchor, 1)
+	shared = strings.Replace(shared, "  deploy-prod:\n    runs-on: ubuntu-latest\n"+lock, "  deploy-prod:\n    runs-on: ubuntu-latest\n    concurrency: *prod_lock\n", 1)
+	if strings.Count(shared, "prod_lock") != 2 {
+		t.Fatal("fixture does not share the lock")
+	}
+	if err := validateWorkflowContract(shared); err != nil {
+		t.Fatalf("shared lock refused: %v", err)
+	}
+	if err := validateWorkflowContract(strings.Replace(shared, "group: prod-deploy", "group: other-deploy", 1)); err == nil || err.Error() != "deploy job is missing shared production lock" {
+		t.Fatalf("wrong shared lock reported: %v", err)
+	}
+}
+
 // TestRunReportsValidationResult checks success and failure diagnostics at the command boundary.
 func TestRunReportsValidationResult(t *testing.T) {
 	t.Parallel()
