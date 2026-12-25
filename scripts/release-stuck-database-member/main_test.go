@@ -519,3 +519,34 @@ func TestRunRequiresItsWorkflow(t *testing.T) {
 		})
 	}
 }
+
+// failingWriter accepts a number of writes and then fails.
+type failingWriter struct{ accept int }
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if w.accept--; w.accept < 0 {
+		return 0, errors.New("output closed")
+	}
+	return len(p), nil
+}
+
+func TestLostOutputFailsTheRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		accept, wantWrites int
+		wantAfterWrite     bool
+	}{
+		"before the removal": {accept: 0, wantWrites: 0},
+		"after the removal":  {accept: 1, wantWrites: 1, wantAfterWrite: true},
+		"after the recovery": {accept: 2, wantWrites: 1, wantAfterWrite: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, api, _ := newReleaser(t, fixture(t))
+			api.intercept = recoverPrimary("True")
+			r.out = &failingWriter{accept: tc.accept}
+			err := r.operate(t.Context(), true)
+			if err == nil || errors.Is(err, errAfterWrite) != tc.wantAfterWrite || len(api.writes) != tc.wantWrites {
+				t.Fatalf("err=%v writes=%q", err, api.writes)
+			}
+		})
+	}
+}

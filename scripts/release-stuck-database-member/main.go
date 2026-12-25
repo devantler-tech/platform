@@ -156,8 +156,10 @@ func (r releaser) operate(ctx context.Context, release bool) error {
 	if first != second {
 		return errors.New("the state changed while it was checked, nothing changed")
 	}
-	fmt.Fprintf(r.out, "Stuck: %s has no pod and %s has waited unchanged for %s (placed on a server: %t, copy restarts: %d)\n",
-		second.primary, second.waitingMember, r.waits.confirm, second.placedOnNode, second.copyRestarts)
+	if _, err := fmt.Fprintf(r.out, "Stuck: %s has no pod and %s has waited unchanged for %s (placed on a server: %t, copy restarts: %d)\n",
+		second.primary, second.waitingMember, r.waits.confirm, second.placedOnNode, second.copyRestarts); err != nil {
+		return fmt.Errorf("report the state, nothing changed: %w", err)
+	}
 	if !release {
 		return nil
 	}
@@ -170,8 +172,9 @@ func (r releaser) operate(ctx context.Context, release bool) error {
 	if err != nil {
 		return fmt.Errorf("%w: remove the waiting pod: %w", errAfterWrite, err)
 	}
-	fmt.Fprintf(r.out, "Removed the waiting pod %s. Its claim is kept.\n", second.waitingMember)
-	if err := r.awaitPrimary(ctx, second); err != nil {
+	// A lost line must not stop the wait for the primary, only fail the run.
+	_, reportErr := fmt.Fprintf(r.out, "Removed the waiting pod %s. Its claim is kept.\n", second.waitingMember)
+	if err := errors.Join(r.awaitPrimary(ctx, second), reportErr); err != nil {
 		return fmt.Errorf("%w: %w", errAfterWrite, err)
 	}
 	return nil
@@ -335,8 +338,8 @@ func (r releaser) awaitPrimary(ctx context.Context, before stuck) error {
 			if after.claim != before.claim || after.volume != before.volume {
 				return errors.New("the primary is ready on another volume")
 			}
-			fmt.Fprintf(r.out, "The primary %s is ready on its own volume. Now test a real sign-in, and make room for the second member before the next restart.\n", before.primary)
-			return nil
+			_, err := fmt.Fprintf(r.out, "The primary %s is ready on its own volume. Now test a real sign-in, and make room for the second member before the next restart.\n", before.primary)
+			return err
 		}
 		if err := pause(ctx, r.waits.poll); err != nil {
 			return errors.New("the waiting pod was removed, but the primary is not ready yet; recovery can still be running")
