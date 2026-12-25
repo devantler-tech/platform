@@ -17,7 +17,7 @@ type runtimeSchema struct {
 func schemaFor(version string) (runtimeSchema, error) {
 	switch version {
 	case "", "0.16.27":
-		return runtimeSchema{"0.16.27", "1.0.13", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
+		return runtimeSchema{"0.16.27", "1.0.14", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
 	case "1.2.1":
 		return runtimeSchema{version, "2.0.1", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
 	default:
