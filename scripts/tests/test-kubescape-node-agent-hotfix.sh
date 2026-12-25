@@ -38,7 +38,7 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow image destination drifted'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.1-nsfd.2-${{ github.sha }}' ]] ||
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.2-nsfd.2-${{ github.sha }}' ]] ||
   fail 'the workflow image tag must identify the reviewed alert-classification and namespace-descriptor revision'
 
 grep -qF 'repository: kubescape/node-agent' "${workflow}" ||
@@ -69,6 +69,21 @@ grep -qF 'TestShouldLogSBOMSaveError' "${patch_file}" ||
   fail 'the compatibility patch lacks the conflict-classification regression test'
 grep -qF 'TestShouldLogSBOMGenerationError' "${patch_file}" ||
   fail 'the compatibility patch lacks the vanished-filesystem regression test'
+# An image reserved by a node whose container ended first was skipped by every other
+# node, and containers that ended early used up its retries. The node must release
+# the image; a timeout would pass on an image that kills the agent (#5553).
+grep -qF '+				s.releaseReservation(sbomName, wipSbom)' "${patch_file}" ||
+  fail 'a node must release the image when its container ended first'
+grep -qF 'TestOnlyReleasedReservationIsTakenOver' "${patch_file}" ||
+  fail 'the compatibility patch lacks the released-reservation regression test'
+grep -qF 'TestInheritedReservationIsKept' "${patch_file}" ||
+  fail 'the compatibility patch lacks the killed-agent reservation regression test'
+grep -qF 'TestMissingFilesOfRunningContainerCountAsFailure' "${patch_file}" ||
+  fail 'the compatibility patch lacks the running-container regression test'
+grep -qF 'TestOwnReservationIsReleasedLater' "${patch_file}" ||
+  fail 'the compatibility patch lacks the late-release regression test'
+grep -qF 'TestVanishedFilesystemReleasesTheImage' "${patch_file}" ||
+  fail 'the compatibility patch lacks the vanished-container retry regression test'
 grep -qF 'Warning("timeout while adding container to the container profile manager"' "${patch_file}" ||
   fail 'bounded container-profile setup timeouts must remain visible without paging'
 grep -qF 'Warning("timeout while adding container to the container-profile cache"' "${patch_file}" ||

@@ -240,6 +240,12 @@
       "allowedVersions": "<=1.5.1"
     },
     {
+      "description": "Offer only the modern v0.x family of k8s.io/client-go (#5813). client-go also carries legacy v1.x to v12.x tags from before Kubernetes moved its libraries to v0.x; Go reports the higher ones as v11.0.0+incompatible (or v12.0.0 when read from the source tags), which outranks every v0.x release, so Renovate proposed it as a major update that cannot build (#5812). Upstream keeps the major version at zero for Kubernetes v1 releases. Patch and minor updates within v0.x, and the grouped Kubernetes update, stay unchanged. scripts/tests/renovate-client-go checks this rule.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/client-go"],
+      "allowedVersions": "/^v?0\\./"
+    },
+    {
       "description": "Hold the Kubernetes client libraries below 0.37 in the tenant web-app admission test module, which builds Kyverno v1.19.2. Kyverno v1.20.0 is the first release built on k8s.io v0.37, and it still replaces github.com/kyverno/api with a fork in a personal account; against the newest published kyverno/api (v0.0.1-alpha.5) the module does not compile on v0.37 (#5191). Every other module moves to v0.37. Remove this rule once a Kyverno release builds on v0.37 from a published kyverno/api.",
       "matchFileNames": ["scripts/tests/tenant-webapp-admission/go.mod"],
       "matchPackageNames": ["k8s.io/**"],
@@ -477,6 +483,15 @@
       "automerge": false
     },
     {
+      "description": "The base of the patched Longhorn retirement image. The binary inside is built from the v1.13.0 source, so the base moves only together with that source, its patch and the publish workflow. #8260 moved the base alone and broke publication. Nothing runs this image today; #6073 tracks its removal, and this rule goes with it.",
+      "matchPackageNames": ["docker.io/longhornio/longhorn-instance-manager"],
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": [
+        "k8s/providers/hetzner/infrastructure/controllers/longhorn/InstanceManagerRetirement.Dockerfile"
+      ],
+      "enabled": false
+    },
+    {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
       "matchPackageNames": [
         "alex1989hu/kubelet-serving-cert-approver",
@@ -609,12 +624,6 @@
       "matchPackageNames": ["helm.sh/helm/v4"],
       "allowedVersions": "/^v?4\\.3\\.1$/",
       "automerge": false
-    },
-    {
-      "description": "Offer only the modern v0.x family of k8s.io/client-go (#5813). client-go also carries legacy v1.x to v12.x tags from before Kubernetes moved its libraries to v0.x; Go reports the higher ones as v11.0.0+incompatible (or v12.0.0 when read from the source tags), which outranks every v0.x release, so Renovate proposed it as a major update that cannot build (#5812). Upstream keeps the major version at zero for Kubernetes v1 releases. Patch and minor updates within v0.x, and the grouped Kubernetes update, stay unchanged. scripts/tests/renovate-client-go checks this rule.",
-      "matchManagers": ["gomod"],
-      "matchPackageNames": ["k8s.io/client-go"],
-      "allowedVersions": "/^v?0\\./"
     },
     {
       "description": "CEL Go v0.32.0 moved to cel.dev/cel-go. Offer the root go.mod legacy requirement only versions that still declare github.com/google/cel-go. Remove this rule when the legacy requirement is gone (#6761).",
