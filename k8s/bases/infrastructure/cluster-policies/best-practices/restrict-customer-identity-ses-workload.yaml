@@ -41,10 +41,30 @@ spec:
       expression: request.userInfo.username
     - name: owners
       expression: object.metadata.?ownerReferences.orValue([])
-    - name: metadataUpdate
+    # A restart by Reloader passes through Kyverno first, which may add placement
+    # fields to the pod template. Only what runs and what it can reach must match.
+    - name: sameWorkload
       expression: >-
-        request.operation == 'UPDATE' && variables.podSpec == variables.oldPodSpec &&
-        variables.owners == oldObject.metadata.?ownerReferences.orValue([])
+        request.operation == 'UPDATE' &&
+        variables.owners == oldObject.metadata.?ownerReferences.orValue([]) &&
+        variables.podSpec.containers == variables.oldPodSpec.containers &&
+        variables.podSpec.?initContainers == variables.oldPodSpec.?initContainers &&
+        variables.podSpec.?ephemeralContainers == variables.oldPodSpec.?ephemeralContainers &&
+        variables.podSpec.?volumes == variables.oldPodSpec.?volumes &&
+        variables.podSpec.?serviceAccountName == variables.oldPodSpec.?serviceAccountName &&
+        variables.podSpec.?serviceAccount == variables.oldPodSpec.?serviceAccount &&
+        variables.podSpec.?automountServiceAccountToken == variables.oldPodSpec.?automountServiceAccountToken &&
+        variables.podSpec.?securityContext == variables.oldPodSpec.?securityContext &&
+        variables.podSpec.?hostNetwork == variables.oldPodSpec.?hostNetwork &&
+        variables.podSpec.?hostPID == variables.oldPodSpec.?hostPID &&
+        variables.podSpec.?hostIPC == variables.oldPodSpec.?hostIPC &&
+        variables.podSpec.?shareProcessNamespace == variables.oldPodSpec.?shareProcessNamespace &&
+        variables.podSpec.?hostUsers == variables.oldPodSpec.?hostUsers &&
+        variables.podSpec.?hostAliases == variables.oldPodSpec.?hostAliases &&
+        variables.podSpec.?dnsPolicy == variables.oldPodSpec.?dnsPolicy &&
+        variables.podSpec.?dnsConfig == variables.oldPodSpec.?dnsConfig &&
+        variables.podSpec.?runtimeClassName == variables.oldPodSpec.?runtimeClassName &&
+        variables.podSpec.?nodeName == variables.oldPodSpec.?nodeName
     - name: identityVolume
       expression: "'ses-identity'"
     - name: volumes
@@ -53,7 +73,7 @@ spec:
       expression: variables.podSpec.?initContainers.orValue([])
   validations:
     - expression: >-
-        !(variables.usesMailIdentity || variables.usedMailIdentity) || variables.metadataUpdate ||
+        !(variables.usesMailIdentity || variables.usedMailIdentity) || variables.sameWorkload ||
         (request.resource.resource == 'deployments' && object.metadata.name == 'zitadel' &&
           variables.actor == 'system:serviceaccount:flux-system:helm-controller' &&
           object.metadata.?labels[?'helm.toolkit.fluxcd.io/name'].orValue('') == 'zitadel' &&

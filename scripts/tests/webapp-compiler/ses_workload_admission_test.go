@@ -177,8 +177,34 @@ func TestBusinessSiteSESWorkloadAdmission(t *testing.T) {
 	}
 	repeat.Spec.Template.Annotations = map[string]string{"fixture/reload": "v1"}
 	reloader := as("system:serviceaccount:reloader:reloader")
-	if _, err := reloader.AppsV1().Deployments(namespace).Update(ctx, repeat, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("the admission policy refused a template annotation update: %v", err)
+
+	// Kyverno may add placement fields to the same request before the guard sees it.
+	repeat.Spec.Template.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{
+		MaxSkew: 1, TopologyKey: "kubernetes.io/hostname", WhenUnsatisfiable: corev1.ScheduleAnyway,
+		LabelSelector: repeat.Spec.Selector,
+	}}
+	restarted, err := reloader.AppsV1().Deployments(namespace).Update(ctx, repeat, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatalf("the admission policy refused a restart: %v", err)
+	}
+	for name, change := range map[string]func(*corev1.PodSpec){
+		"image": func(spec *corev1.PodSpec) { spec.Containers[0].Image = "example.invalid/other:v1" },
+		"environment": func(spec *corev1.PodSpec) {
+			spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: "ADDED"})
+		},
+		"volumes":      func(spec *corev1.PodSpec) { spec.Volumes = append(spec.Volumes, corev1.Volume{Name: "added"}) },
+		"account":      func(spec *corev1.PodSpec) { spec.ServiceAccountName = "default" },
+		"host network": func(spec *corev1.PodSpec) { spec.HostNetwork = true },
+		"host aliases": func(spec *corev1.PodSpec) {
+			spec.HostAliases = []corev1.HostAlias{{IP: "192.0.2.1", Hostnames: []string{"example.invalid"}}}
+		},
+		"assigned node": func(spec *corev1.PodSpec) { spec.NodeName = "fixture-node" },
+	} {
+		changed := restarted.DeepCopy()
+		change(&changed.Spec.Template.Spec)
+		if _, err := reloader.AppsV1().Deployments(namespace).Update(ctx, changed, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), guard.Name) {
+			t.Fatalf("a restart could also change the %s: %v", name, err)
+		}
 	}
 	for _, item := range []struct {
 		name string

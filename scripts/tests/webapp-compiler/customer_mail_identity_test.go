@@ -127,6 +127,42 @@ func TestCustomerMailIdentityAdmission(t *testing.T) {
 			}
 		})
 	}
+
+	// Kyverno may add placement fields to the same request before the guard sees it.
+	running, err := deployer.Create(ctx, candidate, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	running.Spec.Template.Annotations = map[string]string{"fixture/reload": "v1"}
+	running.Spec.Template.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{
+		MaxSkew: 1, TopologyKey: "kubernetes.io/hostname", WhenUnsatisfiable: corev1.ScheduleAnyway,
+		LabelSelector: running.Spec.Selector,
+	}}
+	reloader := as("system:serviceaccount:reloader:reloader").AppsV1().Deployments(namespace)
+	restarted, err := reloader.Update(ctx, running, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatalf("the admission policy refused a restart: %v", err)
+	}
+	for name, change := range map[string]func(*corev1.PodSpec){
+		"image": func(spec *corev1.PodSpec) { spec.Containers[0].Image = "example.invalid/other:v1" },
+		"environment": func(spec *corev1.PodSpec) {
+			spec.Containers[0].Env = append(spec.Containers[0].Env, corev1.EnvVar{Name: "ADDED"})
+		},
+		"volumes":      func(spec *corev1.PodSpec) { spec.Volumes = append(spec.Volumes, corev1.Volume{Name: "added"}) },
+		"account":      func(spec *corev1.PodSpec) { spec.ServiceAccountName = "default" },
+		"host network": func(spec *corev1.PodSpec) { spec.HostNetwork = true },
+		"host aliases": func(spec *corev1.PodSpec) {
+			spec.HostAliases = []corev1.HostAlias{{IP: "192.0.2.1", Hostnames: []string{"example.invalid"}}}
+		},
+		"assigned node": func(spec *corev1.PodSpec) { spec.NodeName = "fixture-node" },
+	} {
+		changed := restarted.DeepCopy()
+		change(&changed.Spec.Template.Spec)
+		if _, err := reloader.Update(ctx, changed, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), ownershipDenial) {
+			t.Fatalf("a restart could also change the %s: %v", name, err)
+		}
+	}
+
 	controller := true
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "zitadel-fixture", OwnerReferences: []metav1.OwnerReference{{

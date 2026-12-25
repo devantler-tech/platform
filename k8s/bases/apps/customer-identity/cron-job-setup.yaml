@@ -696,7 +696,7 @@ spec:
                     [[ $mail_relay_mode == active ]] || return 0
                     if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
                       # Send one message through the relay to Amazon's mailbox simulator first.
-                      # When that fails, the run stops and the previous sender stays active.
+                      # When that fails, the run fails and the previous sender stays active.
                       api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
                       api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
                       changes+=("activated mail relay")
@@ -722,7 +722,6 @@ spec:
                       active) reconcile_mail_relay ;;
                     esac
                   }
-                  reconcile_mail_provider
 
                   # --- The administrator's one-time password -------------------------------------
                   # ZITADEL set it once, when it created the instance, from zitadel-first-admin.
@@ -2117,6 +2116,9 @@ spec:
                     unset CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
                     changes+=("issued the $crossplane_account token ($crossplane_reissue)")
                   fi
+
+                  # Last, so that a mail problem fails the run without skipping sign-in recovery.
+                  reconcile_mail_provider
 
                   summary="project=$project_id client=$client_id application=$app_id smtp=$smtp_id administrator=$admin_state idp=$admin_idp_id customers=$customers_org_id customer_github=$customer_github"
                   if ((${#changes[@]})); then
