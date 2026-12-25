@@ -7,6 +7,8 @@ trap 'printf "FAIL: candidate proof stopped at line %s\n" "$LINENO" >&2' ERR
 umask 077
 image=$1
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 scratch="$(mktemp -d)"
 name="mail-candidate-$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
 oidc_scratch="$scratch-oidc"
@@ -684,6 +686,7 @@ echo 'PASS: the migration refuses a marked store, a used volume and a store of 1
 # A store of the deployed version: its pinned server, CLI, interface and rules, and this
 # revision's setup.
 old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter-rules\.json\.gz) .*/\1/p' "$dockerfile")"
+old_rules_sha="$(sed -nE 's/^ADD --checksum=sha256:([0-9a-f]{64}) https:.*spam-filter-rules\.json\.gz .*/\1/p' "$dockerfile")"
 old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
 mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
 docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
@@ -696,7 +699,7 @@ chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
-curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
+pinned_download "$old_rules" "$old_rules_sha" "$scratch/old/rules.json.gz"
 docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {
