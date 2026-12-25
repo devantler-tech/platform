@@ -49,6 +49,9 @@ func TestOnlyInterruptedHealthChecksAreExcluded(t *testing.T) {
 		"health check failed after 30.1s: timeout waiting for: [Deployment/example/app status: 'InProgress']":                         false,
 		"health check failed after 5.2s: failed early due to stalled resources: [HelmRelease/example/app status: 'Failed']":           false,
 		"health check failed after 5.2s: failed early due to stalled resources: [Job/example/app status: 'Failed: context canceled']": false,
+		"retry: health check failed after 5.2s: context canceled":                                                                     false,
+		"health check failed after 5.2s: context canceled, Deployment/example/app not found":                                          false,
+		"health check failed after 5.2s: Deployment/example/app: context canceled":                                                    false,
 		"kustomize build failed: context canceled":                                                                                    false,
 		"Deployment/example/app dry-run failed: Forbidden":                                                                            false,
 	} {
