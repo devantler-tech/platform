@@ -203,6 +203,7 @@ install() {
   chart="$(yq e '.spec.chart.spec.chart' "$helm_release")"
   version="$(yq e '.spec.chart.spec.version' "$helm_release")"
   yq e '.spec.values // {}' "$helm_release" | sed -E 's/\$\{[A-Za-z0-9_]+:=([^}]*)\}/\1/g' >"$work/$release-values.yaml"
+  mkdir -p "$work/charts-$release"
   helm_pull "$chart" --repo "$(yq e '.spec.url' "$repository")" --version "$version" --destination "$work/charts-$release"
   helm upgrade --install "$release" "$work/charts-$release/"*.tgz --kube-context "$KUBE_CONTEXT" \
     --namespace "$target" --create-namespace "$@" --wait --timeout 4m >/dev/null
