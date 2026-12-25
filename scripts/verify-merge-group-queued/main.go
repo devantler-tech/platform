@@ -24,6 +24,7 @@ var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var queueRefPattern = regexp.MustCompile(`^refs/heads/gh-readonly-queue/main/pr-([1-9][0-9]*)-[0-9a-f]{40}$`)
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,200}$`)
 var errQueueTransport = errors.New("bounded queue or checkout read failed")
+var errNotQueued = errors.New("merge group is absent, replaced or inconsistent with the active queue")
 
 type event struct {
 	Action     string
@@ -124,6 +125,16 @@ func evaluate(data []byte, e event, number int) (witness, error) {
 	}
 	repo := r.Data.Repository
 	pr, entry := repo.PullRequest, repo.PullRequest.Entry
+	if repo.NameWithOwner != repository || pr.Number != number || pr.State != "OPEN" ||
+		pr.BaseRefName != "main" || !pr.IsInMergeQueue ||
+		!idPattern.MatchString(entry.ID) || !idPattern.MatchString(repo.MergeQueue.ID) ||
+		entry.MergeQueue.ID != repo.MergeQueue.ID || entry.PullRequest.Number != number ||
+		!shaPattern.MatchString(pr.HeadRefOID) || entry.PullRequest.HeadRefOID != pr.HeadRefOID ||
+		entry.HeadCommit.OID != e.Group.HeadSHA || entry.BaseCommit.OID != e.Group.BaseSHA ||
+		repo.Ref.Target.OID != e.Group.HeadSHA {
+		return witness{}, errNotQueued
+	}
+	// An entry that left the queue has no timestamp, so the times come last (#6465).
 	enqueued, err := utc(entry.EnqueuedAt)
 	if err != nil {
 		return witness{}, err
@@ -132,14 +143,8 @@ func evaluate(data []byte, e event, number int) (witness, error) {
 	if err != nil {
 		return witness{}, err
 	}
-	if repo.NameWithOwner != repository || pr.Number != number || pr.State != "OPEN" ||
-		pr.BaseRefName != "main" || !pr.IsInMergeQueue ||
-		!idPattern.MatchString(entry.ID) || !idPattern.MatchString(repo.MergeQueue.ID) ||
-		entry.MergeQueue.ID != repo.MergeQueue.ID || entry.PullRequest.Number != number ||
-		!shaPattern.MatchString(pr.HeadRefOID) || entry.PullRequest.HeadRefOID != pr.HeadRefOID ||
-		entry.HeadCommit.OID != e.Group.HeadSHA || entry.BaseCommit.OID != e.Group.BaseSHA ||
-		repo.Ref.Target.OID != e.Group.HeadSHA || enqueued.After(created) {
-		return witness{}, errors.New("merge group is absent, replaced or inconsistent with the active queue")
+	if enqueued.After(created) {
+		return witness{}, errNotQueued
 	}
 	return witness{
 		receipt:  receipt{repository, e.Group.HeadRef, e.Group.HeadSHA, e.Group.BaseSHA, entry.ID, pr.HeadRefOID, number},
