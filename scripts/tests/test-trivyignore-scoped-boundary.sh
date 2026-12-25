@@ -29,7 +29,6 @@ readonly first_party_pairs=(
   'KSV-0046:k8s/bases/infrastructure/cluster-roles/cluster-reader.yaml'
   'KSV-0048:k8s/bases/infrastructure/cluster-roles/tenant-base-edit.yaml'
   'KSV-0049:k8s/bases/infrastructure/cluster-roles/tenant-base-edit.yaml'
-  'KSV-0048:k8s/bases/infrastructure/controllers/kyverno/role.yaml'
   'KSV-0048:k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
   'KSV-0113:k8s/bases/infrastructure/openbao/config/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'

@@ -11,45 +11,46 @@
 # Workloads that genuinely need API access already create their own
 # ServiceAccount via their Helm chart — those are unaffected.
 #
-# Uses generateExisting so the mutation also applies to namespaces that
-# already exist when the policy is installed. Excludes kube-system/public/
-# node-lease where kubelet and other system components rely on default.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# mutateExisting also covers namespaces that are older than this policy: Kyverno
+# runs it when the policy is created and again on every background scan. The
+# grant for that write is in controllers/kyverno/helm-release.yaml. Excludes
+# kube-system/public/node-lease where kubelet and other system components rely
+# on default.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: disable-default-sa-automount
   annotations:
     policies.kyverno.io/title: Disable Default SA Automount
     policies.kyverno.io/category: Pod Security, Best Practices
     policies.kyverno.io/subject: ServiceAccount
-    policies.kyverno.io/minversion: 1.6.0
     policies.kyverno.io/description: >-
       Forces every namespace's `default` ServiceAccount to disable
       automountServiceAccountToken so pods that don't bind a dedicated
       ServiceAccount don't get an API token mounted.
 spec:
-  rules:
-    - name: mutate-default-sa-automount
-      match:
-        any:
-          - resources:
-              kinds:
-                - ServiceAccount
-              names:
-                - default
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      mutate:
-        mutateExistingOnPolicyUpdate: true
-        targets:
-          - apiVersion: v1
-            kind: ServiceAccount
-            name: default
-            namespace: "{{ request.object.metadata.namespace || request.namespace }}"
-        patchStrategicMerge:
-          automountServiceAccountToken: false
+  evaluation:
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["serviceaccounts"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the accounts this policy still has to change.
+  matchConditions:
+    - name: the-default-account
+      expression: object.metadata.?name.orValue('') == 'default'
+    - name: outside-system-namespaces
+      expression: "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease'])"
+    - name: token-still-mounted
+      expression: object.?automountServiceAccountToken.orValue(true) != false
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/automountServiceAccountToken", value: false}]
