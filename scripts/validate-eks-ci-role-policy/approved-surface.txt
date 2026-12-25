@@ -130,6 +130,12 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|infrastructure-tenants 
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|khoist 93a0a15ce4a7efb6d2f5c7999129f39f9a3bc6a9b15dbd45c44e6594b1bbc983
 
+policies.kyverno.io/v1|GeneratingPolicy||add-default-deny f929b829f5dac615ed9fa31a9302aea38d1932b84b7f26861c4ab6154ec835a1
+
+policies.kyverno.io/v1|GeneratingPolicy||add-default-limitrange dfc6b4dc38b7eee64462b80f2f7bfa98bb83498f4b7019799e1b03fa21326c0c
+
+policies.kyverno.io/v1|GeneratingPolicy||add-ns-quota c8e4a34ff988ef4c6e569ad2df462e3729dc253e5d96f38f6c2b9b7075894b14
+
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 476eb5a94506213e542dbe78dd09339bc6a5da6a3d7242a53e26e7db2bfc3534
