@@ -16,5 +16,7 @@ missing, or when SMTP settings are present as well.
 
 Revert the change that selected this sender, which also restores its test. Order,
 receipt and invoice mail waits and is retried, but invitations and hosting
-notices stop after three attempts, so look for those afterwards. The SMTP credential stays in the site's Secret for this. Verify
-delivery through the portal and an STS renewal before retiring it.
+notices stop after three attempts, so look for those afterwards.
+
+The SMTP credential stays in the site's Secret for this. Verify delivery through
+the portal and an STS renewal before retiring it.
