@@ -184,7 +184,13 @@ spec:
 Add a new entry to the `pools` list in `ksail.prod.yaml` and name both changes in
 `scripts/planned-server-changes.txt`: `setting cluster.autoscaler.node.pools[<pool>]` and
 `setting cluster.autoscaler.node.chartValues`. The deploy then updates the Helm release. To raise a
-limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) instead of the pool.
+limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) instead of the pool. Each line
+starts with its last day, at most 14 days ahead:
+
+```text
+2027-01-31  setting  cluster.autoscaler.node.pools[<pool>].max
+2027-01-31  setting  cluster.autoscaler.node.chartValues
+```
 
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
 named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.

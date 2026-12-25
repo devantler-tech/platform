@@ -140,7 +140,10 @@ ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
 from it plus `spec.cluster.talos.extensions`) and/or
 `spec.cluster.kubernetesVersion`. Name a Kubernetes upgrade in
 `scripts/planned-server-changes.txt` in the same pull request; the deploy stops
-without that line. Then re-run `cluster update` as shown below.
+without that line. Merge the pull request; the deployment does the upgrade. Use the
+command below only from an up-to-date checkout of `main`, to continue an interrupted
+upgrade. Run from unmerged changes, it leaves the servers newer than `main`, and every
+deploy stops.
 KSail performs an **in-place rolling upgrade of static nodes** — one node at a
 time, workers first, rebooting each node into the new installer image
 (Kubernetes upgrades roll the static control-plane pods and kubelets). Existing
@@ -166,7 +169,7 @@ kubectl get pdb -A
 # Pre-flight: confirm RollingUpdate strategy uses maxUnavailable: 0
 kubectl get deploy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}\t{.spec.strategy.rollingUpdate.maxUnavailable}{"\n"}{end}'
 
-# Apply the upgrade (rolling static nodes; recycle autoscaler nodes on a version change)
+# Only to continue an interrupted upgrade, from an up-to-date main
 ./scripts/run-ksail-prod.sh cluster update
 ```
 
@@ -770,8 +773,9 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 Common causes:
 - Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, name
   `setting cluster.autoscaler.node.pools[<pool>].max` and `setting cluster.autoscaler.node.chartValues` in
-  `scripts/planned-server-changes.txt`, then run `./scripts/run-ksail-prod.sh cluster update`. Lowering a
-  limit cannot be named
+  `scripts/planned-server-changes.txt` in the same pull request (the file shows the format; each line starts
+  with its last day), and merge it. The deployment makes the change. Do not run `cluster update` from unmerged
+  changes: the next deployment would try to lower the limit again, and stop
 - `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete
