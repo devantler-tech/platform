@@ -117,14 +117,16 @@ OIDC and holds no certificate.
 
 1. Retrieve the admin Talos configuration into a new private directory (`0700`),
    as under [Break-glass administration](#break-glass-administration).
-2. Make both new files, against one control-plane node:
+2. Make both new files, against one control-plane node. Leave out
+   `--context`: a renewed file can name its context differently, and the current one
+   is right in both cases:
 
    ```bash
    umask 077
-   talosctl --talosconfig /private/path/admin.yaml --context prod \
+   talosctl --talosconfig /private/path/admin.yaml \
      --nodes <control-plane-address> \
      config new /private/path/new-talosconfig.yaml --roles=os:admin --crt-ttl=8760h
-   talosctl --talosconfig /private/path/admin.yaml --context prod \
+   talosctl --talosconfig /private/path/admin.yaml \
      --nodes <control-plane-address> \
      kubeconfig /private/path/new-kubeconfig.yaml --merge=false
    ```
