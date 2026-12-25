@@ -296,8 +296,8 @@ write_own_files() {
 list_volume() {
   sudo bash -euc '
     cd "$1"
-    find . -mindepth 1 -path ./.velero -prune -o -printf "$2\t%P\t%y %m %U:%G %l\n"
-    find . -path ./.velero -prune -o -type f -printf "%P\0" | xargs -0 -r sha256sum | sed "s/^/$2\tsha256 /"' _ "$1" "$2"
+    find . -mindepth 1 -path ./.velero -prune -o -printf "$2/%P\t%y %m %U:%G %l\n"
+    find . -path ./.velero -prune -o -type f -printf "%P\0" | xargs -0 -r sha256sum | sed -E "s|^([0-9a-f]{64})  (.*)|$2/\2 (content)\t\1|"' _ "$1" "$2"
 }
 
 list_files() {
@@ -433,7 +433,7 @@ restore_over_existing() {
   kubectl -n velero rollout restart deployment/velero
   kubectl -n velero rollout status deployment/velero --timeout=5m
   start_watch "$1"
-  run_restore "$1" 60
+  run_restore "$1" 20
   stop_watch
   list_objects >"$work/objects-after"
   compare "$work/objects-before" "$work/objects-after"
