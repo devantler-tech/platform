@@ -85,7 +85,7 @@ func (o operation) check(ctx context.Context) error {
 			err      error
 		}{{"active", active, activeErr}, {"persistent", saved, savedErr}} {
 			result := "unknown " + grpcstatus.Code(copied.err).String()
-			if copied.err == nil && copied.provider != nil {
+			if readable(copied.provider) && copied.err == nil {
 				found := inspect(copied.provider)
 				result = fmt.Sprintf("machine=%s document=%s mirror=%s other=%s",
 					yesNo(found.machine), yesNo(found.document), yesNo(found.mirror), yesNo(found.other))
@@ -99,4 +99,13 @@ func (o operation) check(ctx context.Context) error {
 		return errUnknown
 	}
 	return nil
+}
+
+// readable refuses settings without the section that can hold the old block.
+func readable(provider config.Provider) bool {
+	if provider == nil {
+		return false
+	}
+	v1 := provider.RawV1Alpha1()
+	return v1 != nil && v1.MachineConfig != nil
 }

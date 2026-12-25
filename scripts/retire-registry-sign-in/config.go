@@ -27,7 +27,7 @@ func inspectText(raw []byte) (finding, error) {
 	if err != nil {
 		return finding{}, errConfig
 	}
-	if v1 := provider.RawV1Alpha1(); v1 == nil || v1.MachineConfig == nil {
+	if !readable(provider) {
 		return finding{}, errConfig
 	}
 	return inspect(provider), nil

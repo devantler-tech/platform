@@ -33,8 +33,9 @@ cover a control plane.
 | 1 | Nothing changed |
 | Any other, or a cancelled run | The worker may have changed: check again before anything else |
 
-The worker keeps using the sign-in until it is restarted. Restart it afterwards and
-prove it with the download of an image that it does not have yet.
+The worker keeps using the sign-in until it is restarted. Restart it normally
+afterwards, not with a hard power reset: Talos may still be writing the change to
+disk. Then prove it with the download of an image that it does not have yet.
 
 ```sh
 go test ./scripts/retire-registry-sign-in
