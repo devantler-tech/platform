@@ -1,12 +1,16 @@
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
+# platform#4257. The default LimitRange has its own policy, add-default-limitrange:
+# Kyverno runs every rule of a policy for a trigger that matches any of them, so
+# two rules with different exclusions raised PolicyError events on every reconcile.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: add-ns-quota
   annotations:
     policies.kyverno.io/title: Add Quota
     policies.kyverno.io/category: Multi-Tenancy, EKS Best Practices
     policies.kyverno.io/subject: ResourceQuota, LimitRange
-    policies.kyverno.io/minversion: 1.6.0
+    policies.kyverno.io/minversion: 1.19.0
     policies.kyverno.io/description: >-
       To better control the number of resources that can be created in a given
       Namespace and provide default resource consumption limits for Pods,
@@ -14,45 +18,113 @@ metadata:
       This policy will generate ResourceQuota and LimitRange resources when
       a new Namespace is created.
 spec:
-  rules:
-  - name: generate-resourcequota
-    match:
-      any:
-      - resources:
-          kinds:
-          - Namespace
-    generate:
-      apiVersion: v1
-      kind: ResourceQuota
-      name: default-resourcequota
-      synchronize: true
-      namespace: "{{request.object.metadata.name}}"
-      data:
-        spec:
-          hard:
-            requests.cpu: '4'
-            requests.memory: '16Gi'
-            limits.cpu: '4'
-            limits.memory: '16Gi'
-  - name: generate-limitrange
-    match:
-      any:
-      - resources:
-          kinds:
-          - Namespace
-    generate:
-      apiVersion: v1
-      kind: LimitRange
-      name: default-limitrange
-      synchronize: true
-      namespace: "{{request.object.metadata.name}}"
-      data:
-        spec:
-          limits:
-          - default:
-              cpu: 500m
-              memory: 1Gi
-            defaultRequest:
-              cpu: 200m
-              memory: 256Mi
-            type: Container
+  # These must keep their values while any object from this policy exists (#4999).
+  # This policy must also keep its name: Kyverno only takes over an existing object
+  # whose policy label holds the same name, and skips it silently otherwise.
+  # - orphanDownstreamOnPolicyDelete: deleting this policy must never delete what
+  #   it generated.
+  # - The two labels on each generated object are the ones the earlier ClusterPolicy
+  #   wrote. The recovery scripts recognise the objects by them.
+  # - useServerSideApply: takes over an object in place and keeps its other fields,
+  #   labels and annotations.
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  useServerSideApply: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    # Platform observability stack. coroot runs the eBPF
+    # node-agent DaemonSet, which must schedule a pod on EVERY
+    # node -- including autoscaler-provisioned ones -- and carries
+    # a VPA-governed footprint that legitimately exceeds the
+    # generic tenant quota. A hard requests.memory ResourceQuota
+    # here rejects those DaemonSet pods on any new node, which
+    # stalls the coroot-operator and the infrastructure-controllers
+    # Flux Kustomization cluster-wide. Exempt it like the other
+    # platform-owned namespaces; its sizing is VPA-owned, not
+    # quota-bounded. It still gets the default LimitRange from the
+    # add-default-limitrange policy.
+    #
+    # Longhorn storage data plane. longhorn-manager creates the
+    # instance-manager pods WITHOUT a memory limit by design: during
+    # a volume rebuild they burst well past the generic LimitRange
+    # default (memory 512Mi), get OOMKilled, and longhorn-manager
+    # then deletes+recreates the IM pod -- which faults EVERY replica
+    # engine on that node (DetachedUnexpectedly), cascading into
+    # CNPG primary failover and Postgres timeline divergence
+    # cluster-wide (observed 2026-06-20). It is excluded from BOTH
+    # the ResourceQuota (here) and the LimitRange
+    # (add-default-limitrange drops the OOM-inducing limit by
+    # excluding it too); this rule must drop it as well -- otherwise
+    # pods that no longer receive LimitRange-supplied requests get
+    # rejected by the requests.memory quota. Longhorn sizing is
+    # operator-/VPA-owned (manager, csi, ui carry VPAs), not
+    # quota-bounded.
+    #
+    # Velero backup data plane. Velero runs a kopia
+    # repository-maintenance Job per backup repo (one per backed-up
+    # namespace, ~15), keeps the last few, and recreates them every
+    # maintenance cycle -- a constant churn of short-lived pods. The
+    # Kubernetes ResourceQuota controller LEAKS requests.memory usage
+    # under that churn (kubernetes#118946): completed pods are dropped
+    # from accounting unreliably, so status.used.requests.memory drifts
+    # upward unbounded -- observed 16300Mi "used" against this 16Gi cap
+    # while only ~430Mi of pods were actually non-terminal. Once the
+    # phantom usage reaches the cap the quota admission webhook rejects
+    # every new maintenance/backup pod ("exceeded quota:
+    # default-resourcequota, requested: requests.memory=128Mi"), which
+    # silently halts repository maintenance and kopia/restic backups --
+    # a data-protection outage with no failing Deployment to alert on.
+    # Velero's real footprint is the node-agent DaemonSet (one per
+    # node) plus these ephemeral Jobs, not steady-state tenant
+    # workloads, so a static per-namespace memory quota is the wrong
+    # tool and actively harmful here. Exempt it like the other
+    # platform-owned namespaces; it still gets the default LimitRange
+    # from add-default-limitrange, so backup pods keep sane defaults.
+    - name: exclude-system-namespaces
+      expression: >-
+        !(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease",
+        "flux-system", "observability", "longhorn-system", "velero"])
+    # A terminating namespace rejects a new ResourceQuota, which Kyverno reports as a
+    # PolicyError event.
+    - name: exclude-terminating-namespaces
+      expression: '!has(object.metadata.deletionTimestamp)'
+  generate:
+    # Quota only the REQUESTS dimension. The auto-vpa-* policies run VPA with
+    # controlledValues: RequestsAndLimits, so VPA raises container LIMITS
+    # dynamically (ratio-preserving). A static limits.cpu/limits.memory
+    # quota would then reject the very rollouts VPA triggers once limits
+    # rise -- an unrecoverable evict-then-can't-recreate loop -- and
+    # monitoring already sat at 96% of limits.cpu=16. requests.* still
+    # govern aggregate reserved capacity (each pod's request is bounded by
+    # VPA maxAllowed), which is the dimension that actually reserves node
+    # resources; limits are burst ceilings VPA now owns per pod.
+    - expression: >-
+        generator.Apply(
+          string(object.metadata.name),
+          [
+            {
+              "apiVersion": dyn("v1"),
+              "kind": dyn("ResourceQuota"),
+              "metadata": dyn({
+                "name": dyn("default-resourcequota"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-resourcequota"
+                })
+              }),
+              "spec": dyn({
+                "hard": {"requests.cpu": "8", "requests.memory": "16Gi"}
+              })
+            }
+          ]
+        )

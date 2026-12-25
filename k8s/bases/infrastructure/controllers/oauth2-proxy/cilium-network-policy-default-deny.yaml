@@ -9,7 +9,7 @@ spec:
   # the namespace into deny-by-default: the empty rule names no peer and no
   # port, so it allows nothing. Empty lists (`ingress: []`) are not enough —
   # the Cilium agent rejects the whole policy unless a direction holds a rule.
-  # Keep this identical to the spec the add-default-deny ClusterPolicy
+  # Keep this identical to the spec the add-default-deny GeneratingPolicy
   # generates under the same name, or Flux and Kyverno fight over the object.
   # Other CNPs in the namespace add specific allow rules per workload (see
   # cilium-network-policy.yaml, ../auth-proxy/cilium-network-policy.yaml).

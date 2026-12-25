@@ -11,7 +11,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const namespacePolicySource = "k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
+// The pinned output of the add-default-deny policy. test-namespace-defaults.sh
+// proves that the policy generates exactly these objects.
+const namespacePolicySource = "scripts/tests/namespace-defaults/expected.yaml"
 
 type namespacePolicy struct {
 	api, rule string
@@ -26,29 +28,30 @@ func readNamespacePolicies(input io.Reader) (map[string]namespacePolicy, error) 
 		return nil, errors.New("namespace-policy-source")
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var source object
-	if decoder.Decode(&source) != nil || text(source, "apiVersion") != "kyverno.io/v1" || text(source, "kind") != "ClusterPolicy" || text(child(source, "metadata"), "name") != "add-default-deny" {
-		return nil, errors.New("namespace-policy-source")
-	}
-	var extra yaml.Node
-	if !errors.Is(decoder.Decode(&extra), io.EOF) {
-		return nil, errors.New("namespace-policy-source")
-	}
 	wanted := map[string]string{"CiliumNetworkPolicy/default-deny": "generate-default-deny", "CiliumNetworkPolicy/allow-dns": "generate-allow-dns", "CiliumNetworkPolicy/allow-cnpg-operator": "generate-allow-cnpg-operator", "NetworkPolicy/default-deny": "generate-default-deny-networkpolicy"}
 	policies := map[string]namespacePolicy{}
-	for _, rule := range items(child(source, "spec"), "rules") {
-		generate := child(rule, "generate")
-		key := text(generate, "kind") + "/" + text(generate, "name")
+	for {
+		var generated object
+		if err := decoder.Decode(&generated); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, errors.New("namespace-policy-source")
+		}
+		metadata := child(generated, "metadata")
+		key := text(generated, "kind") + "/" + text(metadata, "name")
+		if _, limit := generatedLimits[key]; limit {
+			continue
+		}
 		ruleName, ok := wanted[key]
 		api := "cilium.io/v2"
-		if text(generate, "kind") == "NetworkPolicy" {
+		if text(generated, "kind") == "NetworkPolicy" {
 			api = "networking.k8s.io/v1"
 		}
 		_, duplicate := policies[key]
-		if !ok || duplicate || text(rule, "name") != ruleName || text(generate, "apiVersion") != api || text(generate, "namespace") != "{{request.object.metadata.name}}" || generate["synchronize"] != true || generate["generateExisting"] != true || len(child(generate, "data")) != 1 {
+		if !ok || duplicate || text(child(metadata, "labels"), "generate.kyverno.io/rule-name") != ruleName || text(generated, "apiVersion") != api {
 			return nil, errors.New("namespace-policy-source")
 		}
-		encoded, err := json.Marshal(child(child(generate, "data"), "spec"))
+		encoded, err := json.Marshal(child(generated, "spec"))
 		var spec object
 		if err != nil || json.Unmarshal(encoded, &spec) != nil || len(spec) == 0 {
 			return nil, errors.New("namespace-policy-source")

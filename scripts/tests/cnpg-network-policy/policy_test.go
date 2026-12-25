@@ -165,6 +165,25 @@ func readYAML(t *testing.T, path string, target any) {
 	}
 }
 
+func readPolicies(t *testing.T, path string) []policy {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../..", path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policies []policy
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var p policy
+		if err := decoder.Decode(&p); errors.Is(err, io.EOF) {
+			return policies
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		policies = append(policies, p)
+	}
+}
+
 func loadPolicies(t *testing.T) []policy {
 	t.Helper()
 	paths := []string{
@@ -180,25 +199,15 @@ func loadPolicies(t *testing.T) []policy {
 		readYAML(t, path, &p)
 		policies = append(policies, p)
 	}
-	var generator struct {
-		Spec struct {
-			Rules []struct {
-				Name     string `yaml:"name"`
-				Generate struct {
-					Data policy `yaml:"data"`
-				} `yaml:"generate"`
-			} `yaml:"rules"`
-		} `yaml:"spec"`
-	}
-	readYAML(t, "k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml", &generator)
+	// The pinned output of add-default-deny; test-namespace-defaults.sh proves that
+	// the policy generates exactly these objects.
 	found := false
-	for _, r := range generator.Spec.Rules {
-		if r.Name != "generate-allow-cnpg-operator" {
+	for _, p := range readPolicies(t, "scripts/tests/namespace-defaults/expected.yaml") {
+		if p.Metadata.Name != "allow-cnpg-operator" {
 			continue
 		}
 		found = true
 		for _, namespace := range []string{"tenant-example", "umami", "observability"} {
-			p := r.Generate.Data
 			p.Metadata.Namespace = namespace
 			policies = append(policies, p)
 		}

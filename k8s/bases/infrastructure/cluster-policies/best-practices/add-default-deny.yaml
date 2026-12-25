@@ -15,15 +15,15 @@
 # The standard NetworkPolicy is required because scanners and the CIS benchmark
 # (Kubescape C-0030/C-0260/C-0206) do not recognise CiliumNetworkPolicy as a
 # NetworkPolicy, so without it the cluster's real segmentation is invisible to them.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: add-default-deny
   annotations:
     policies.kyverno.io/title: Default Deny Network Policy
     policies.kyverno.io/category: Networking, Best Practices
     policies.kyverno.io/subject: NetworkPolicy, CiliumNetworkPolicy
-    policies.kyverno.io/minversion: 1.6.0
+    policies.kyverno.io/minversion: 1.19.0
     policies.kyverno.io/description: >-
       Generates a CiliumNetworkPolicy that activates Cilium's whitelist
       mode for all endpoints in a namespace (effectively deny-all), a
@@ -32,166 +32,163 @@ metadata:
       default-deny so the segmentation is visible to NetworkPolicy-aware
       scanners and the CIS benchmark.
 spec:
-  # Flux also server-side applies scanner-visible NetworkPolicy mirrors from
-  # tenant repositories. Kyverno's default create/update synchronization can
-  # race that apply even when both managers declare the same spec, producing an
-  # optimistic-lock PolicyError. Apply generated resources through SSA so the
-  # two field managers converge without a resourceVersion update race.
+  # These must keep their values while any object from this policy exists (#4999).
+  # This policy must also keep its name: Kyverno only takes over an existing object
+  # whose policy label holds the same name and whose trigger label holds the
+  # namespace's current UID, and skips it silently otherwise.
+  # - orphanDownstreamOnPolicyDelete: deleting this policy must never delete what
+  #   it generated.
+  # - The two labels on each generated object are the ones the earlier ClusterPolicy
+  #   wrote. The recovery scripts recognise the objects by them.
+  # - useServerSideApply: takes over an object in place and keeps its other fields,
+  #   labels and annotations. Once taken over, the whole object is held as it is: a
+  #   label or annotation that a manifest adds later is removed again.
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
   useServerSideApply: true
-  rules:
-    - name: generate-default-deny
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      generate:
-        generateExisting: true
-        apiVersion: cilium.io/v2
-        kind: CiliumNetworkPolicy
-        name: default-deny
-        synchronize: true
-        namespace: "{{request.object.metadata.name}}"
-        data:
-          spec:
-            endpointSelector: {}
-            # Selecting every endpoint activates whitelist mode. Keep this as
-            # default-deny-by-selection: an explicit ingressDeny/egressDeny
-            # rule would take precedence over the namespace's allow policies.
-            # The CRD schema only asks for a direction key to be present, but
-            # the Cilium agent rejects the whole policy (Valid=False, nothing
-            # enforced) unless at least one direction holds a rule, so an empty
-            # list (`ingress: []`) is not enough. A single empty rule names no
-            # peer and no port, so it allows nothing and only switches each
-            # direction to default-deny — the same rule Cilium derives from the
-            # standard NetworkPolicy default-deny below. Never copy this shape
-            # into a standard NetworkPolicy: there, `ingress: [{}]` and
-            # `egress: [{}]` allow ALL traffic.
-            ingress:
-              - {}
-            egress:
-              - {}
-            enableDefaultDeny:
-              ingress: true
-              egress: true
-    - name: generate-allow-dns
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      generate:
-        generateExisting: true
-        apiVersion: cilium.io/v2
-        kind: CiliumNetworkPolicy
-        name: allow-dns
-        synchronize: true
-        namespace: "{{request.object.metadata.name}}"
-        data:
-          spec:
-            endpointSelector: {}
-            egress:
-              - toEndpoints:
-                  - matchLabels:
-                      k8s:io.kubernetes.pod.namespace: kube-system
-                      k8s-app: kube-dns
-                toPorts:
-                  - ports:
-                      - port: "53"
-                        protocol: UDP
-                      - port: "53"
-                        protocol: TCP
-    # The CloudNativePG operator runs in cnpg-system and connects directly to each
-    # instance pod — 8000 for the instance manager's status endpoint, 5432 for
-    # PostgreSQL. That path crosses a namespace boundary, and
-    # restrict-tenant-network-policies refuses a tenant selector that names another
-    # namespace, so a tenant CANNOT declare it: a selector carrying no namespace key
-    # is scoped to the policy's own namespace and can never select the operator's
-    # pods. The platform therefore generates it, for the same reason it generates
-    # allow-dns — a platform-required cross-namespace path the tenant may not name.
-    # The destination is pinned to CNPG instance pods (every one carries
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  # Never add a condition here that a live namespace can stop meeting, such as one
+  # on deletionTimestamp: Kyverno then deletes that namespace's network policies.
+  # A name never changes.
+  matchConditions:
+    - name: exclude-system-namespaces
+      expression: >-
+        !(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease"])
+  generate:
+    # CiliumNetworkPolicy default-deny: selecting every endpoint activates
+    # whitelist mode. Keep this as default-deny-by-selection: an explicit
+    # ingressDeny/egressDeny rule would take precedence over the namespace's allow
+    # policies. The CRD schema only asks for a direction key to be present, but the
+    # Cilium agent rejects the whole policy (Valid=False, nothing enforced) unless
+    # at least one direction holds a rule, so an empty list (`ingress: []`) is not
+    # enough. A single empty rule names no peer and no port, so it allows nothing
+    # and only switches each direction to default-deny — the same rule Cilium
+    # derives from the standard NetworkPolicy default-deny below. Never copy this
+    # shape into a standard NetworkPolicy: there, `ingress: [{}]` and
+    # `egress: [{}]` allow ALL traffic.
+    #
+    # CiliumNetworkPolicy allow-cnpg-operator: the CloudNativePG operator runs in
+    # cnpg-system and connects directly to each instance pod — 8000 for the instance
+    # manager's status endpoint, 5432 for PostgreSQL. That path crosses a namespace
+    # boundary, and restrict-tenant-network-policies refuses a tenant selector that
+    # names another namespace, so a tenant CANNOT declare it: a selector carrying no
+    # namespace key is scoped to the policy's own namespace and can never select the
+    # operator's pods. The platform therefore generates it, for the same reason it
+    # generates allow-dns — a platform-required cross-namespace path the tenant may
+    # not name. The destination is pinned to CNPG instance pods (every one carries
     # `cnpg.io/cluster`) rather than to the whole namespace, so a namespace running
     # no database gains no reachable path.
-    - name: generate-allow-cnpg-operator
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      generate:
-        generateExisting: true
-        apiVersion: cilium.io/v2
-        kind: CiliumNetworkPolicy
-        name: allow-cnpg-operator
-        synchronize: true
-        namespace: "{{request.object.metadata.name}}"
-        data:
-          spec:
-            endpointSelector:
-              matchExpressions:
-                - key: k8s:cnpg.io/cluster
-                  operator: Exists
-            ingress:
-              - fromEndpoints:
-                  - matchLabels:
-                      k8s:io.kubernetes.pod.namespace: cnpg-system
-                      k8s:app.kubernetes.io/name: cloudnative-pg
-                      k8s:app.kubernetes.io/instance: cloudnative-pg
-                toPorts:
-                  - ports:
-                      - port: "8000"
-                        protocol: TCP
-                      - port: "5432"
-                        protocol: TCP
-    # Standard Kubernetes NetworkPolicy mirror of the Cilium default-deny above.
-    # Pure deny (no allow rules); Cilium unions allows across both policy types,
-    # so real traffic keeps flowing via the CiliumNetworkPolicies. This exists so
-    # NetworkPolicy-aware scanners (Kubescape C-0030/C-0260/C-0206) can see that
-    # every namespace is segmented.
-    - name: generate-default-deny-networkpolicy
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      generate:
-        generateExisting: true
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        name: default-deny
-        synchronize: true
-        namespace: "{{request.object.metadata.name}}"
-        data:
-          spec:
-            podSelector: {}
-            policyTypes:
-              - Ingress
-              - Egress
+    #
+    # NetworkPolicy default-deny: a pure deny mirror of the Cilium default-deny.
+    # Cilium unions allows across both policy types, so real traffic keeps flowing
+    # via the CiliumNetworkPolicies. It exists so NetworkPolicy-aware scanners
+    # (Kubescape C-0030/C-0260/C-0206) can see that every namespace is segmented.
+    - expression: >-
+        generator.Apply(
+          string(object.metadata.name),
+          [
+            {
+              "apiVersion": dyn("cilium.io/v2"),
+              "kind": dyn("CiliumNetworkPolicy"),
+              "metadata": dyn({
+                "name": dyn("default-deny"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-default-deny"
+                })
+              }),
+              "spec": dyn({
+                "endpointSelector": dyn({}),
+                "ingress": dyn([{}]),
+                "egress": dyn([{}]),
+                "enableDefaultDeny": dyn({"ingress": true, "egress": true})
+              })
+            },
+            {
+              "apiVersion": dyn("cilium.io/v2"),
+              "kind": dyn("CiliumNetworkPolicy"),
+              "metadata": dyn({
+                "name": dyn("allow-dns"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-allow-dns"
+                })
+              }),
+              "spec": dyn({
+                "endpointSelector": dyn({}),
+                "egress": dyn([{
+                  "toEndpoints": dyn([{
+                    "matchLabels": {
+                      "k8s:io.kubernetes.pod.namespace": "kube-system",
+                      "k8s-app": "kube-dns"
+                    }
+                  }]),
+                  "toPorts": dyn([{
+                    "ports": [
+                      {"port": "53", "protocol": "UDP"},
+                      {"port": "53", "protocol": "TCP"}
+                    ]
+                  }])
+                }])
+              })
+            },
+            {
+              "apiVersion": dyn("cilium.io/v2"),
+              "kind": dyn("CiliumNetworkPolicy"),
+              "metadata": dyn({
+                "name": dyn("allow-cnpg-operator"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-allow-cnpg-operator"
+                })
+              }),
+              "spec": dyn({
+                "endpointSelector": dyn({
+                  "matchExpressions": [
+                    {"key": "k8s:cnpg.io/cluster", "operator": "Exists"}
+                  ]
+                }),
+                "ingress": dyn([{
+                  "fromEndpoints": dyn([{
+                    "matchLabels": {
+                      "k8s:io.kubernetes.pod.namespace": "cnpg-system",
+                      "k8s:app.kubernetes.io/name": "cloudnative-pg",
+                      "k8s:app.kubernetes.io/instance": "cloudnative-pg"
+                    }
+                  }]),
+                  "toPorts": dyn([{
+                    "ports": [
+                      {"port": "8000", "protocol": "TCP"},
+                      {"port": "5432", "protocol": "TCP"}
+                    ]
+                  }])
+                }])
+              })
+            },
+            {
+              "apiVersion": dyn("networking.k8s.io/v1"),
+              "kind": dyn("NetworkPolicy"),
+              "metadata": dyn({
+                "name": dyn("default-deny"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-default-deny-networkpolicy"
+                })
+              }),
+              "spec": dyn({
+                "podSelector": dyn({}),
+                "policyTypes": dyn(["Ingress", "Egress"])
+              })
+            }
+          ]
+        )

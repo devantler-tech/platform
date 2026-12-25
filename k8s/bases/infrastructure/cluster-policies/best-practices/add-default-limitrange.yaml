@@ -1,6 +1,6 @@
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: add-default-limitrange
   annotations:
@@ -21,57 +21,70 @@ metadata:
       cannot occur: each namespace either matches a policy (and is generated for)
       or does not (and produces no UpdateRequest).
 spec:
-  # Required for generateExisting + synchronize to reconcile pre-existing
-  # namespaces and keep the generated LimitRange in sync.
-  background: true
-  rules:
-    - name: generate-limitrange
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - flux-system
-                # Longhorn instance-managers must run WITHOUT the default memory
-                # limit: during a volume rebuild they burst past the default
-                # (512Mi), get OOMKilled, and longhorn-manager recreates the IM
-                # pod -- faulting every replica engine on the node and cascading
-                # into CNPG failover (observed 2026-06-20). observability and
-                # velero are intentionally NOT excluded here -- they are exempt
-                # from the ResourceQuota (see add-ns-quota) but still need sane
-                # default requests/limits.
-                - longhorn-system
-      preconditions:
-        all:
-          # Skip a terminating namespace: it rejects a new LimitRange with
-          # "namespace is being terminated", which Kyverno surfaces as a
-          # PolicyError Warning event. Mirrors add-ns-quota.
-          - key: "{{ request.object.metadata.deletionTimestamp || '' }}"
-            operator: Equals
-            value: ""
-      generate:
-        apiVersion: v1
-        kind: LimitRange
-        name: default-limitrange
-        namespace: "{{request.object.metadata.name}}"
-        synchronize: true
-        generateExisting: true
-        data:
-          spec:
-            limits:
-              - default:
-                  cpu: 500m
-                  memory: 512Mi
-                defaultRequest:
-                  # Below the auto-vpa-* minAllowed CPU floor (25m) on purpose:
-                  # idle controllers start lower until VPA right-sizes them.
-                  cpu: 15m
-                  memory: 128Mi
-                type: Container
+  # These must keep their values while any object from this policy exists (#4999).
+  # This policy must also keep its name: Kyverno only takes over an existing object
+  # whose policy label holds the same name, and skips it silently otherwise.
+  # - orphanDownstreamOnPolicyDelete: deleting this policy must never delete what
+  #   it generated.
+  # - The two labels on each generated object are the ones the earlier ClusterPolicy
+  #   wrote. The recovery scripts recognise the objects by them.
+  # - useServerSideApply: takes over an object in place and keeps its other fields,
+  #   labels and annotations.
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  useServerSideApply: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    # Longhorn instance-managers must run WITHOUT the default memory limit: during a
+    # volume rebuild they burst past the default (512Mi), get OOMKilled, and
+    # longhorn-manager recreates the IM pod -- faulting every replica engine on the
+    # node and cascading into CNPG failover (observed 2026-06-20). observability and
+    # velero are intentionally NOT excluded here -- they are exempt from the
+    # ResourceQuota (see add-ns-quota) but still need sane default requests/limits.
+    - name: exclude-system-namespaces
+      expression: >-
+        !(object.metadata.name in ["kube-system", "kube-public", "kube-node-lease",
+        "flux-system", "longhorn-system"])
+    # A terminating namespace rejects a new LimitRange, which Kyverno reports as a
+    # PolicyError event. Mirrors add-ns-quota.
+    - name: exclude-terminating-namespaces
+      expression: '!has(object.metadata.deletionTimestamp)'
+  generate:
+    # The CPU request sits below the auto-vpa-* minAllowed floor (25m) on purpose:
+    # idle controllers start lower until VPA right-sizes them.
+    - expression: >-
+        generator.Apply(
+          string(object.metadata.name),
+          [
+            {
+              "apiVersion": dyn("v1"),
+              "kind": dyn("LimitRange"),
+              "metadata": dyn({
+                "name": dyn("default-limitrange"),
+                "labels": dyn({
+                  "generate.kyverno.io/policy-namespace": "",
+                  "generate.kyverno.io/rule-name": "generate-limitrange"
+                })
+              }),
+              "spec": dyn({
+                "limits": [
+                  {
+                    "type": dyn("Container"),
+                    "default": dyn({"cpu": "500m", "memory": "512Mi"}),
+                    "defaultRequest": dyn({"cpu": "15m", "memory": "128Mi"})
+                  }
+                ]
+              })
+            }
+          ]
+        )

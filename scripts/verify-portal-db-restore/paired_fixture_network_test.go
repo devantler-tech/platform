@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -91,46 +92,45 @@ func heldFixtureTestPolicyObjects(binding pairedRestoreBinding, extra ...object)
 
 func generatedFixtureTestPolicies(t *testing.T, binding pairedRestoreBinding) []object {
 	t.Helper()
-	const path = "../../k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
-	raw, err := os.ReadFile(path)
+	// The pinned output of add-default-deny; test-namespace-defaults.sh proves that
+	// the policy generates exactly these objects.
+	raw, err := os.ReadFile("../tests/namespace-defaults/expected.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var policy struct {
-		Spec struct {
-			Rules []struct {
-				Name     string
-				Generate struct {
-					APIVersion string
-					Kind       string
-					Name       string
-					Data       object
-				}
+	resources := []object{}
+	for _, document := range strings.Split(string(raw), "\n---\n") {
+		var generated struct {
+			APIVersion string
+			Kind       string
+			Metadata   struct {
+				Name   string
+				Labels map[string]string
 			}
+			Spec object
 		}
-	}
-	if err := yaml.Unmarshal(raw, &policy); err != nil {
-		t.Fatal(err)
-	}
-	if len(policy.Spec.Rules) != 4 {
-		t.Fatal("expected the four generated platform network policies")
-	}
-	resources := make([]object, 0, len(policy.Spec.Rules))
-	for index, rule := range policy.Spec.Rules {
-		generate := rule.Generate
+		if err := yaml.Unmarshal([]byte(document), &generated); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(generated.Kind, "NetworkPolicy") {
+			continue
+		}
 		resources = append(resources, object{
-			"apiVersion": generate.APIVersion, "kind": generate.Kind, "spec": generate.Data["spec"],
+			"apiVersion": generated.APIVersion, "kind": generated.Kind, "spec": generated.Spec,
 			"metadata": object{
-				"name": generate.Name, "namespace": fixturePairedNamespace, "uid": brokerTestUID(80 + index), "generation": 1,
+				"name": generated.Metadata.Name, "namespace": fixturePairedNamespace, "uid": brokerTestUID(80 + len(resources)), "generation": 1,
 				"labels": object{
 					"app.kubernetes.io/managed-by":     "kyverno",
 					"generate.kyverno.io/policy-name":  "add-default-deny",
-					"generate.kyverno.io/rule-name":    rule.Name,
+					"generate.kyverno.io/rule-name":    generated.Metadata.Labels["generate.kyverno.io/rule-name"],
 					"generate.kyverno.io/trigger-kind": "Namespace",
 					"generate.kyverno.io/trigger-uid":  binding.NamespaceUID,
 				},
 			},
 		})
+	}
+	if len(resources) != 4 {
+		t.Fatal("expected the four generated platform network policies")
 	}
 	return resources
 }

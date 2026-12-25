@@ -1,0 +1,114 @@
+# What the namespace-default policies give the namespace team-a. The labels are the
+# ones that differ per object; Kyverno adds the rest. test-namespace-defaults.sh
+# proves that the policies generate exactly this, so other checks read it from here.
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-default-deny
+spec:
+  egress:
+    - {}
+  enableDefaultDeny:
+    egress: true
+    ingress: true
+  endpointSelector: {}
+  ingress:
+    - {}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-allow-dns
+spec:
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+  endpointSelector: {}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-cnpg-operator
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-allow-cnpg-operator
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:cnpg.io/cluster
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:app.kubernetes.io/instance: cloudnative-pg
+            k8s:app.kubernetes.io/name: cloudnative-pg
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+            - port: "5432"
+              protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-default-deny-networkpolicy
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-limitrange
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-limitrange
+spec:
+  limits:
+    - default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 15m
+        memory: 128Mi
+      type: Container
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: default-resourcequota
+  namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-resourcequota
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi

@@ -192,9 +192,6 @@ assert_generated_policy_contract() {
   local mutation_output_dir
   local policy_bundle
   local kyverno_result
-  local applicable_generators
-  local actual_generators
-  local expected_generators
   local actual_contract
   local expected_contract
   local expected_mutated_contract
@@ -377,6 +374,15 @@ assert_generated_policy_contract() {
     )' "${policy_bundle}"
   )
 
+  # GeneratingPolicies too: this repository has few, so evaluate all of them.
+  (
+    cd "${generator_dir}"
+    # shellcheck disable=SC2016 # $index is a yq variable.
+    yq e -N -s '"generating-" + ($index | tostring) + "-" + .metadata.name + ".yaml"' \
+      'select(((.apiVersion // "") | test("^policies\\.kyverno\\.io/")) and
+        .kind == "GeneratingPolicy")' "${policy_bundle}"
+  )
+
   if ! kyverno_result="$(
     kyverno apply "${generator_dir}" \
       --resource "${crossplane_base}/namespace.yaml" \
@@ -387,94 +393,27 @@ assert_generated_policy_contract() {
     fail 'Kyverno must evaluate the deployed network-policy generators'
   fi
 
-  applicable_generators="$(
-    yq e -N -r '
-      select(
-        ((.apiVersion == "cilium.io/v2" and
-          (.kind == "CiliumNetworkPolicy" or
-           .kind == "CiliumClusterwideNetworkPolicy")) or
-         (.apiVersion == "networking.k8s.io/v1" and
-          .kind == "NetworkPolicy")) and
-        .metadata.labels."generate.kyverno.io/policy-name" != null
-      ) |
-      .metadata.labels."generate.kyverno.io/policy-name"
-    ' "${generator_output_dir}"/*.yaml | LC_ALL=C sort -u
-  )"
-  [ "${applicable_generators}" = 'add-default-deny' ] ||
-    fail 'add-default-deny must be the only Kyverno policy that generates a network policy for Crossplane'
-
-  actual_generators="$(
-    # shellcheck disable=SC2016 # $rule is a yq variable.
-    yq e -N -r '
-      select(
-        ((.apiVersion // "") | test("^kyverno\\.io/")) and
-        (.kind == "ClusterPolicy" or .kind == "Policy") and
-        .metadata.name == "add-default-deny"
-      ) |
-      .spec.rules[] as $rule |
-      (
-        $rule |
-        select(
-          .generate.kind == "CiliumNetworkPolicy" or
-          .generate.kind == "NetworkPolicy" or
-          .generate.kind == "CiliumClusterwideNetworkPolicy"
-        ) |
-        (.name + "|" + .generate.kind)
-      ),
-      (
-        $rule.generate.foreach[]? |
-        select(
-          .kind == "CiliumNetworkPolicy" or
-          .kind == "NetworkPolicy" or
-          .kind == "CiliumClusterwideNetworkPolicy"
-        ) |
-        ($rule.name + "|foreach|" + .kind)
-      )
-    ' "${policy_bundle}" | awk 'NF'
-  )"
-  expected_generators="$(
-    printf '%s\n' \
-      'generate-default-deny|CiliumNetworkPolicy' \
-      'generate-allow-dns|CiliumNetworkPolicy' \
-      'generate-allow-cnpg-operator|CiliumNetworkPolicy' \
-      'generate-default-deny-networkpolicy|NetworkPolicy'
-  )"
-  [ "${actual_generators}" = "${expected_generators}" ] ||
-    fail 'Kyverno must keep exactly the four reviewed generated network-policy rules'
-
+  # Everything any generator creates for the real Crossplane Namespace that can
+  # change its network rules, compared in full.
   actual_contract="$(
-    # shellcheck disable=SC2016 # $policy is a yq variable.
-    yq e -N -r '
+    yq e -N -o=json -I=0 '
       select(
-        ((.apiVersion // "") | test("^kyverno\\.io/")) and
-        (.kind == "ClusterPolicy" or .kind == "Policy") and
-        .metadata.name == "add-default-deny"
-      ) |
-      . as $policy |
-      .spec.rules[] |
-      select(.generate.kind == "CiliumNetworkPolicy" or
-        .generate.kind == "NetworkPolicy" or
-        .generate.kind == "CiliumClusterwideNetworkPolicy") |
-      [($policy.kind + "/" + ($policy.metadata.namespace // "") + "/" +
-        $policy.metadata.name), .name, .generate.apiVersion, .generate.kind,
-        .generate.name, .generate.namespace,
-        (.generate.generateExisting | tostring),
-        (.generate.synchronize | tostring),
-        (.match.any[0].resources.kinds | @json),
-        (.exclude.any[0].resources.names | @json),
-        (.generate.data.spec | @json)] |
-      join("|")
-    ' "${policy_bundle}" | awk 'NF'
+        ((.apiVersion // "") | test("^(cilium|networking\\.k8s)\\.io/")) or
+        ((.kind // "") | test("NetworkPolicy"))
+      )
+    ' "${generator_output_dir}"/*.yaml |
+      jq -cS '[.apiVersion, .kind, .metadata.namespace, .metadata.name,
+        .metadata.labels["generate.kyverno.io/rule-name"], .spec]' | LC_ALL=C sort
   )"
   expected_contract="$(
     printf '%s\n' \
-      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
-      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
-      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
-      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
+      '["cilium.io/v2","CiliumNetworkPolicy","crossplane-system","allow-cnpg-operator","generate-allow-cnpg-operator",{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}]' \
+      '["cilium.io/v2","CiliumNetworkPolicy","crossplane-system","allow-dns","generate-allow-dns",{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}]' \
+      '["cilium.io/v2","CiliumNetworkPolicy","crossplane-system","default-deny","generate-default-deny",{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}]' \
+      '["networking.k8s.io/v1","NetworkPolicy","crossplane-system","default-deny","generate-default-deny-networkpolicy",{"podSelector":{},"policyTypes":["Ingress","Egress"]}]'
   )"
   [ "${actual_contract}" = "${expected_contract}" ] ||
-    fail 'Kyverno generated Crossplane policies must remain the exact default-deny and DNS-only contract'
+    fail 'Kyverno must generate exactly the four reviewed network policies for Crossplane'
 
   # Evaluate admission-time and mutate-existing rules against both the real
   # Namespace trigger and the real policy target. Every emitted form of
@@ -709,23 +648,47 @@ assert_helm_rules_reject \
   "${helm_duplicate_approved_generator_fixture}" \
   'the Helm-render guard must require each exact approved generator once'
 
-helm_apply_one_generator_fixture="$(
-  yq e '.spec.applyRules = "One"' \
-    "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
-)"
-assert_helm_rules_reject \
-  'helm-apply-one-generator' \
-  "${helm_apply_one_generator_fixture}" \
-  'the Helm-render guard must reject policy-level changes to the approved generator'
+# The reviewed namespace-default GeneratingPolicies (#4999). Each variant changes
+# exactly one thing and must be refused.
+readonly best_practices="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices"
+for reviewed_default in add-default-deny add-default-limitrange add-ns-quota; do
+  assert_helm_rules_accept \
+    "reviewed-${reviewed_default}" \
+    "$(<"${best_practices}/${reviewed_default}.yaml")" \
+    "the reviewed ${reviewed_default} policy must be accepted"
+done
 
-helm_client_side_apply_generator_fixture="$(
-  yq e '.spec.useServerSideApply = false' \
-    "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"
-)"
-assert_helm_rules_reject \
-  'helm-client-side-apply-generator' \
-  "${helm_client_side_apply_generator_fixture}" \
-  'the Helm-render guard must require server-side apply on the approved generator'
+assert_default_deny_variant_rejected() {
+  local fixture_name="$1"
+  local change="$2"
+  local fixture_body
+
+  fixture_body="$(yq e "${change}" "${best_practices}/add-default-deny.yaml")"
+  [ "${fixture_body}" != "$(yq e '.' "${best_practices}/add-default-deny.yaml")" ] ||
+    fail "${fixture_name}: the variant must differ from the reviewed policy"
+  assert_helm_rules_reject \
+    "${fixture_name}" \
+    "${fixture_body}" \
+    "${fixture_name}: a change to add-default-deny must be refused until it is reviewed" \
+    'reject-cel-policy-producers'
+}
+
+assert_default_deny_variant_rejected 'default-deny-other-name' \
+  '.metadata.name = "chart-default-deny"'
+assert_default_deny_variant_rejected 'default-deny-client-side-apply' \
+  '.spec.useServerSideApply = false'
+assert_default_deny_variant_rejected 'default-deny-deletes-on-removal' \
+  'del(.spec.evaluation.orphanDownstreamOnPolicyDelete)'
+assert_default_deny_variant_rejected 'default-deny-skips-crossplane' \
+  '.spec.matchConditions[0].expression |= sub("kube-public", "crossplane-system")'
+assert_default_deny_variant_rejected 'default-deny-extra-condition' \
+  '.spec.matchConditions += [{"name": "live", "expression": "!has(object.metadata.deletionTimestamp)"}]'
+assert_default_deny_variant_rejected 'default-deny-wider-egress' \
+  '.spec.generate[0].expression |= sub("\"k8s-app\": \"kube-dns\"", "\"k8s-app\": \"any\"")'
+assert_default_deny_variant_rejected 'default-deny-second-generator' \
+  '.spec.generate += .spec.generate'
+assert_default_deny_variant_rejected 'default-deny-variables' \
+  '.spec.variables = [{"name": "x", "expression": "1"}]'
 
 helm_clone_list_generator_fixture=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: chart-clone-list-network-policy\nspec:\n  rules:\n  - name: chart-clone-list-network-policy\n    match:\n      resources:\n        kinds: [ConfigMap]\n    generate:\n      namespace: crossplane-system\n      cloneList:\n        namespace: attacker\n        kinds: [cilium.io/v2/CiliumNetworkPolicy]'
 assert_helm_rules_reject \
