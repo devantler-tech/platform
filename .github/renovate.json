@@ -397,7 +397,9 @@
     },
     {
       "description": "The runner controller chart and the runner scale-set chart must run the same version (scripts/tests/arc-staging checks it), so they move in one PR.",
-      "matchPackageNames": ["ghcr.io/actions/actions-runner-controller-charts/**"],
+      "matchPackageNames": [
+        "ghcr.io/actions/actions-runner-controller-charts/**"
+      ],
       "groupName": "actions runner charts"
     },
     {
