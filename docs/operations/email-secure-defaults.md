@@ -554,8 +554,11 @@ listener.
 An administrator creates the provider's key once, by hand, because the server has no
 other way to hand out a first key:
 
-1. In the mail server's web interface, create an API key with the description
-   `temporary`, permissions `Inherit` and an expiry today, and copy it.
+1. In the mail server's web interface, sign in with the administrator's address. An
+   empty address signs you in to your own mailbox account, which cannot create this key.
+   An account may have five keys, and expired ones count, so delete those first. Then
+   create an API key with the description `temporary`, permissions `Inherit` and an
+   expiry tomorrow, and copy it.
 2. Run `scripts/create-mail-settings-key.sh` on a Mac. It takes the temporary key from
    the clipboard, puts the new key there and deletes the temporary one.
 3. In OpenBao, add the new key to `infrastructure/email/drift-check` as
