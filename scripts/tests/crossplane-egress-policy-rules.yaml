@@ -717,6 +717,8 @@ rules:
   # only adds a topology spread to their pod template. It cannot change a network
   # policy, or the labels network policies select Pods by. Its whole spec is
   # compared as written, like the resolver policy's.
+  # The anti-affinity policy (#4997) acts on the same workloads, and only adds a
+  # preferred pod anti-affinity to their pod template. It is compared the same way.
   - name: reject-cel-policy-producers
     expression: >-
       !has(object.apiVersion) ||
@@ -811,6 +813,31 @@ rules:
          'mutations': [{
            'patchType': 'JSONPatch',
            'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/topologySpreadConstraints", value: [{ "maxSkew": dyn(1), "topologyKey": dyn("kubernetes.io/hostname"), "whenUnsatisfiable": dyn("DoNotSchedule"), "matchLabelKeys": dyn(["pod-template-hash"]), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})}]}]"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {'resourceRules': [{
+           'apiGroups': ['apps'], 'apiVersions': ['v1'],
+           'operations': ['CREATE', 'UPDATE'],
+           'resources': ['deployments', 'statefulsets']
+         }]},
+         'matchConditions': [
+           {'name': 'outside-kube-system',
+            'expression': "object.metadata.?namespace.orValue('') != 'kube-system'"},
+           {'name': 'not-the-agent-worker-pool',
+            'expression': "!(object.kind == 'Deployment' && object.metadata.?namespace.orValue('') == 'agentic-engineer' && object.metadata.name == 'agent-workers')"},
+           {'name': 'pods-carry-a-name-label',
+            'expression': "object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''"},
+           {'name': 'no-affinity-of-its-own',
+            'expression': "!has(object.spec.template.spec.affinity)"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/affinity", value: { "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [{ "weight": dyn(1), "podAffinityTerm": dyn({ "topologyKey": dyn("kubernetes.io/hostname"), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})})}]}}}]"""}
          }]
        }) ||
       (object.kind == 'MutatingPolicy' &&
