@@ -8,9 +8,10 @@ owner. No controller or blockOwnerDeletion permission is added.
 
 The ownership change is backported from reviewed kyverno-policies revision
 8a36995dcf62df42448f494e024681533ebbe48a. The Platform keeps its existing
-name formula, namespace exclusions, update modes and resource bounds. Both consumer
-discovery guards allow only the complete reviewed generators, without CEL
-variables, arbitrary resource reads or additional generated objects.
+name formula, namespace exclusions, update modes and resource bounds, except for a
+640Mi memory ceiling on the two AWS providers (#7922). Both consumer discovery
+guards allow only the complete reviewed generators, without CEL variables, arbitrary
+resource reads or additional generated objects.
 
 ## Validation and deployment evidence
 

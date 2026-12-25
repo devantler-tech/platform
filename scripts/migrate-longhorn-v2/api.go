@@ -41,13 +41,17 @@ func commandContextActive(ctx context.Context) bool {
 }
 
 func execute(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
+	return executeReader(ctx, bytes.NewReader(input), program, args...)
+}
+
+func executeReader(ctx context.Context, input io.Reader, program string, args ...string) ([]byte, error) {
 	if !commandContextActive(ctx) {
 		return nil, errors.New("external command context is inactive")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Stdin = bytes.NewReader(input)
+	cmd.Stdin = input
 	// Host configuration and provider replies never enter public workflow logs:
 	// stderr is only classified, never returned or printed. Either output bound,
 	// cancellation or an incomplete pipe rejects all output, including conflicts.
@@ -128,8 +132,14 @@ type client struct {
 	context              string
 	inventoryPools       map[string]migrationPool
 	inventoryPreparation *journal
-	nativeSeed           bool
-	readProviderVolume   func(context.Context, string) (object, error)
+	// inventoryAssignment resolves temporary selections by a recorded member
+	// replacement instead of by sorted name.
+	inventoryAssignment  map[string]string
+	cnpgStreamingCutover cnpgSource
+	// Only the scheduling operation may inspect its exact provisional disk as enabled.
+	attachedSchedulingProbe attachedSchedulingProbe
+	nativeSeed              bool
+	readProviderVolume      func(context.Context, string) (object, error)
 	// reader replaces the native Talos connection in tests.
 	reader inventoryReaderFactory
 }

@@ -95,11 +95,13 @@ func (c client) readCNPGObservationForMode(ctx context.Context, selected cnpgSou
 	if err != nil {
 		return cnpgObservation{}, err
 	}
-	owned, err := healthyCNPGPodsForObservation(cluster, pods, retainedStandby, readOnlyStreamStage)
+	streamingCutover := c.cnpgStreamingCutover == selected && selected.Name != ""
+	owned, err := healthyCNPGPodsForObservation(cluster, pods, retainedStandby, readOnlyStreamStage, streamingCutover)
 	if err != nil {
 		return cnpgObservation{}, err
 	}
-	return cnpgObservation{Cluster: cluster, Pods: owned, States: map[string]postgresState{}, retainedStandby: retainedStandby, readOnlyStreamStage: readOnlyStreamStage}, nil
+	return cnpgObservation{Cluster: cluster, Pods: owned, States: map[string]postgresState{}, retainedStandby: retainedStandby,
+		readOnlyStreamStage: readOnlyStreamStage, streamingCutover: streamingCutover}, nil
 }
 
 // readCNPGPhysicalState captures the primary barrier before the standbys.

@@ -67,3 +67,33 @@ func TestCorootClickHouseCopyConfirmationBindsBothMembersAndOrdinal(t *testing.T
 		t.Fatal("two replicas on the same host do not establish an independent survivor")
 	}
 }
+
+func TestCorootClickHouseCopyConfirmationRequiresTheSelectedMemberOnProviderStorage(t *testing.T) {
+	before := clickHousePlanFixture()
+	peer := &before.Members[1]
+	pv := "pvc-88888888-8888-4888-8888-888888888888"
+	peer.Volume = providerVolumeClaim{}
+	peer.V2 = corootClickHouseV2Binding{
+		Claim:  benchmarkResource{Name: "data-" + peer.Pod.Name, Namespace: corootClickHouseNamespace, UID: "88888888-8888-4888-8888-888888888888"},
+		PV:     benchmarkResource{Name: pv, UID: "99999999-9999-4999-8999-999999999999"},
+		Volume: benchmarkResource{Name: pv, Namespace: "longhorn-system", UID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+		Cutover: benchmarkResource{Name: "longhorn-v2-coroot-clickhouse-cutover-1", Namespace: "longhorn-system",
+			UID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+	}
+	confirmation, err := corootClickHouseCopyConfirmation(before, 0)
+	if err != nil || !retentionDigest.MatchString(confirmation) {
+		t.Fatal("the remaining provider member needs its serving V2 peer bound into the confirmation")
+	}
+	if _, err := corootClickHouseCopyConfirmation(before, 1); err == nil {
+		t.Fatal("an already migrated member cannot be selected as a provider copy source")
+	}
+	peer.V2.Volume.UID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	changed, err := corootClickHouseCopyConfirmation(before, 0)
+	if err != nil || changed == confirmation {
+		t.Fatal("changing the serving V2 backend must invalidate the previous confirmation")
+	}
+	peer.V2.Cutover = benchmarkResource{}
+	if _, err := corootClickHouseCopyConfirmation(before, 0); err == nil {
+		t.Fatal("a serving V2 peer without its own completed cutover receipt is unverified")
+	}
+}

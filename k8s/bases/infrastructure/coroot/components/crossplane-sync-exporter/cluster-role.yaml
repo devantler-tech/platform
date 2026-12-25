@@ -10,8 +10,46 @@ rules:
   - apiGroups:
       - actions.github.m.upbound.io
     resources:
+      - actionsvariables
+      - organizationactionsvariables
       - repositorypermissions
       - runnergroups
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - anthropic.m.crossplane.io
+    resources:
+      - federationissuers
+      - federationrules
+      - serviceaccounts
+      - workspaces
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - cloudflare.m.crossplane.io
+    resources:
+      - accounttokens
+      - botmanagements
+      - dnsrecords
+      - r2bucketlifecycles
+      - r2bucketlocks
+      - r2buckets
+      - r2manageddomains
+      - zones
+      - zonesettings
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - database.vault.m.upbound.io
+    resources:
+      - secretbackendconnections
+      - secretbackendstaticroles
     verbs:
       - get
       - list
@@ -33,11 +71,39 @@ rules:
       - list
       - watch
   - apiGroups:
+      - healthchecks.m.crossplane.io
+    resources:
+      - checks
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
       - iam.aws.m.upbound.io
     resources:
+      - accesskeys
       - openidconnectproviders
       - policies
       - roles
+      - userpolicyattachments
+      - users
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - jwt.vault.m.upbound.io
+    resources:
+      - authbackendroles
+      - authbackends
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - kubernetes.vault.m.upbound.io
+    resources:
+      - authbackendroles
     verbs:
       - get
       - list
@@ -66,11 +132,56 @@ rules:
       - list
       - watch
   - apiGroups:
+      - sesv2.aws.m.upbound.io
+    resources:
+      - emailidentities
+      - emailidentitymailfromattributes
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - stalwart.m.crossplane.io
+    resources:
+      - settings
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
       - team.github.m.upbound.io
     resources:
-      - teams
       - teammemberships
       - teamrepositories
+      - teams
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - transit.vault.m.upbound.io
+    resources:
+      - secretbackendkeys
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - umami.m.crossplane.io
+    resources:
+      - teams
+      - teamusers
+      - users
+      - websites
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - vault.vault.m.upbound.io
+    resources:
+      - mounts
+      - policies
     verbs:
       - get
       - list
@@ -79,6 +190,16 @@ rules:
       - vpn.unifi.m.crossplane.io
     resources:
       - clients
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - zitadel.m.crossplane.io
+    resources:
+      - oidcapplications
+      - organizations
+      - projects
     verbs:
       - get
       - list

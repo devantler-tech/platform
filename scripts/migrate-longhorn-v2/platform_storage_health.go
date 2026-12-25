@@ -6,7 +6,9 @@ var platformStorageProviders = []string{
 	"devantler-tech-provider-anthropic",
 	"devantler-tech-provider-cloudflare",
 	"devantler-tech-provider-healthchecks",
+	"devantler-tech-provider-stalwart",
 	"devantler-tech-provider-umami",
+	"loafoe-provider-zitadel",
 	"provider-aws-iam",
 	"provider-upjet-github",
 	"provider-upjet-unifi",
@@ -16,9 +18,13 @@ var platformStorageProviders = []string{
 }
 
 var platformStorageDatabases = []cnpgSource{
+	{Namespace: "business-site", Name: "business-site-portal-db"},
 	{Namespace: "observability", Name: "coroot-db"},
+	{Namespace: "customer-identity", Name: "customer-identity-db"},
 	{Namespace: "kagent", Name: "kagent-db"},
+	{Namespace: "business-site-dev", Name: "portal-preview-db"},
 	{Namespace: "ate-system", Name: "substrate-db"},
+	{Namespace: "testkube", Name: "testkube-db"},
 	{Namespace: "umami", Name: "umami-db"},
 	{Namespace: "wedding-app", Name: "wedding-db"},
 }

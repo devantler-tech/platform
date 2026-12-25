@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
     with:
       disable-issue-side-effects: true
     permissions:

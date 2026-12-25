@@ -29,8 +29,8 @@ spec:
             - port: "9093"
               protocol: TCP
     # The crossplane-sync-alerter CronJob (observability) POSTs /api/v2/alerts so
-    # the crossplane-sync-exporter's series reaches Slack through this
-    # Alertmanager's catch-all route. Scoped to that one pod label rather than the
+    # the crossplane-sync-exporter's series is held in this Alertmanager for the
+    # platform alert publisher. Scoped to that one pod label rather than the
     # whole observability namespace: everything else there is a scrape client and
     # has no reason to inject alerts.
     - fromEndpoints:
@@ -51,29 +51,24 @@ spec:
         - ports:
             - port: "9093"
               protocol: TCP
-  egress:
-    # Post alert notifications to the Slack incoming-webhook. Pinned by FQDN
-    # (not world:443) so a compromised pod cannot exfiltrate elsewhere — the same
-    # lockdown posture as allow-kubescape's toFQDNs list.
-    - toFQDNs:
-        - matchName: "hooks.slack.com"
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
-    # DNS resolution, so Cilium's L7 DNS proxy can learn hooks.slack.com's IPs and
-    # enforce the toFQDNs allow above (the base policy engages the proxy too, but
-    # keep this self-contained).
-    - toEndpoints:
+    # The Flux notification-controller POSTs reconciliation-failure events here
+    # through its alertmanager Provider (flux-notifications/), in place of Slack.
+    - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: flux-system
+            app: notification-controller
       toPorts:
         - ports:
-            - port: "53"
-              protocol: UDP
-            - port: "53"
+            - port: "9093"
               protocol: TCP
-          rules:
-            dns:
-              - matchPattern: "*"
+    # The platform alert publisher (observability) GETs /api/v2/alerts from
+    # each peer and turns active alerts into GitHub issues (#4683).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: mail-alert-publisher
+            app.kubernetes.io/component: publisher
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/devantler-tech/platform/internal/longhornmigration"
 )
 
 func nativeRestorePreparationFixture(selection string, index int) nativeRestorePreparationReceipt {
@@ -31,6 +33,39 @@ func TestNativeRestoreTemporaryRosterUsesJournalBoundDiskProfiles(t *testing.T) 
 	targets[2].Preparation.Profile = nativeRestoreUnusedProfile
 	if got, err := qualifyNativeRestoreTargets(targets, nodes, storage, "longhorn-native-v2-5678", false, poolConfigFixture()); err == nil || got != nil {
 		t.Fatal("profile substitution accepted a staged mapper")
+	}
+}
+
+func TestNativeRestoreUsesTheRecordedReplacementSlot(t *testing.T) {
+	const selection = "temporary-v1-1"
+	const replacement = "autoscale-longhorn-v1-f123"
+	const tag = "longhorn-native-v2-5678"
+	targets, nodes, storage := nativeRestoreTargetsFixture()
+	targets[0].Name = replacement
+	targets[0].Preparation.Journal.Name = longhornmigration.PreparationJournal(selection, replacement, true)
+	valueObject(nodes[0], "metadata")["name"] = replacement
+	valueObject(storage[0], "metadata")["name"] = replacement
+	// The replacement sorts after the survivor, and still owns the first slot.
+	targets[0], targets[1] = targets[1], targets[0]
+	receipts, err := qualifyNativeRestoreTargets(targets, nodes, storage, tag, false, poolConfigFixture())
+	if err != nil || len(receipts) != 3 || receipts[replacement].Preparation != targets[1].Preparation {
+		t.Fatalf("the recorded replacement did not qualify in its original slot: %v", err)
+	}
+	for _, invalid := range []struct {
+		name, journal string
+	}{
+		{"original receipt", longhornmigration.PreparationJournal(selection, replacement, false)},
+		{"another member's receipt", longhornmigration.PreparationJournal(selection, "autoscale-longhorn-v1-f124", true)},
+		{"another slot's receipt", longhornmigration.PreparationJournal("temporary-v1-2", replacement, true)},
+		{"malformed suffix", longhornmigration.PreparationJournal(selection, replacement, true) + "-extra"},
+	} {
+		t.Run(invalid.name, func(t *testing.T) {
+			changed := append([]nativeRestoreTarget(nil), targets...)
+			changed[1].Preparation.Journal.Name = invalid.journal
+			if got, err := qualifyNativeRestoreTargets(changed, nodes, storage, tag, false, poolConfigFixture()); err == nil || got != nil {
+				t.Fatal("an unrelated preparation receipt qualified the replacement")
+			}
+		})
 	}
 }
 

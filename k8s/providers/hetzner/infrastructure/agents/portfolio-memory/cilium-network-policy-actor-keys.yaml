@@ -1,0 +1,20 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-portfolio-memory-actor-keys
+  namespace: ate-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: ate-idp-server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: agentic-engineer
+            k8s:io.cilium.k8s.policy.serviceaccount: portfolio-memory
+            app.kubernetes.io/name: portfolio-memory
+            app.kubernetes.io/component: private-agent-endpoint
+      toPorts:
+        - ports:
+            - {port: "8443", protocol: TCP}

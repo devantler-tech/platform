@@ -58,12 +58,13 @@ the isolated checkout. This job has only read access to contents; SARIF upload
 remains in the existing manifest job. A distinct candidate cache key restores
 from the existing schema prefix; cached data never substitutes for evaluation.
 
-The manifest matrix has two groups. `contracts` retains Coroot application
-health, standby repair, Crossplane egress, Kyverno review admission, unscanned
-namespaces and the shared publisher pin. `native` retains static snapshot
-readback, isolated recovery, mail credential custody, account and recipient
-restrictions, and gateway identity. Both get their own runner and the complete
-pinned prerequisites. At most two run concurrently; fail-fast is disabled.
+The manifest matrix has three groups. `contracts` covers Coroot application
+health, KSail startup order, standby repair, Crossplane egress, Kyverno review
+admission and unscanned namespaces. `native-storage` runs static snapshot
+readback, Longhorn's read-only dashboard proof and isolated recovery. `native-mail`
+runs mail credential custody, account and recipient restrictions, and gateway
+identity. Each gets its own runner and the complete pinned prerequisites. At most
+three run concurrently, with fail-fast disabled.
 Setting this matrix's `max-parallel` to one is the equivalent serial diagnostic
 control. Neither setting changes the eleven validation steps or their deadlines.
 
@@ -75,14 +76,6 @@ merge-group prerequisites.
 The independent manifest-regression family remains PR-only, like its original
 execution. Required CI accepts success when selected and an intentional skip
 otherwise, rejecting unknown selection and every selected non-success result.
-
-The rollout regression's four snapshot-mutation families use two test-only
-workers. Each case owns its directory and reads an immutable seed. Foreground
-cases drain the workers first; shared policy changes have an explicit barrier.
-Every assigned case must return successfully and leave its exact completion
-receipt. Interruption, failure, missing receipts and duplicate assignments fail
-the suite, and cleanup joins the workers before removing shared scratch. The
-production verifier and all fixture assertions and real deadlines stay intact.
 
 ## Evidence and alternatives
 
@@ -211,11 +204,6 @@ The KSail startup regression renders both providers and their Flux dependency
 graph. It keeps the OIDC-dependent release alongside the Gateway, its signed
 source and namespace prerequisites earlier, production prune protection and
 authentication intact, and local KSail disabled unless explicitly opted in.
-`scripts/tests/test-fixture-workers.sh` proves actual overlap, complete receipts,
-serial operation and rejection of failures, early errors, duplicate or unknown
-cases, missing, corrupt or unassigned receipts, interruption and invalid worker
-bounds. A failing peer must still be joined with its healthy sibling before
-cleanup returns; serial mode also checks the observed concurrency bound.
 
 Before accepting a scheduling edit, compare its complete command inventory and
 step inputs with the reviewed baseline. A passing partition check establishes

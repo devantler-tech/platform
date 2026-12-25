@@ -28,6 +28,15 @@ spec:
       region: us-east-1
       pathStyle: true
       credentialsSecret: rustfs-credentials
+    atelet:
+      # atelet keeps its own image and snapshot caches on the node's system
+      # disk. By default it trims images only once the disk is 85% full, which
+      # is also where the kubelet starts evicting pods, and it never trims
+      # snapshots. The caps leave room for the images in use and keep a node
+      # with a small system disk clear of disk pressure (platform#8267).
+      extraArgs:
+        - --image-cache-max-bytes=8589934592 # 8 GiB
+        - --snapshot-cache-max-bytes=4294967296 # 4 GiB
   # Post-render only the release manifest; the guard models only that stream.
   postRenderStrategy: nohooks
   postRenderers:

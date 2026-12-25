@@ -1,0 +1,281 @@
+# Deletes Umami visitor statistics older than 12 months (platform#7915). The
+# devantler.tech privacy notice promises that statistics are deleted after 12
+# months, and Umami itself keeps events until something deletes them.
+#
+# What it deletes: rows whose `created_at` is older than `now() - 12 months` (or
+# missing: it is nullable in Umami and an untimed row cannot be kept under the promise),
+# computed once per run, from the tables in TABLES below (the visitor-data
+# tables of Umami 3.5.x, children before parents). It never touches `website`,
+# `user`, `team`, `team_user`, `report`, `segment`, `annotation` or any other
+# definition table, and the login below has no privilege on them.
+#
+# Least privilege: the run logs in as `umami_retention`, a CloudNativePG managed
+# role (cluster.yaml) that holds SELECT and DELETE on exactly TABLES. A managed
+# role cannot carry table grants, so the `grant` init container applies them with
+# the cluster's superuser login, on every run, and does nothing else. That keeps
+# the grants right after a restore or after Umami adds a table, and the retention
+# container never sees the superuser password: only the init container mounts it.
+#
+# Deletes run per website in bounded batches (BATCH_SIZE rows, one transaction each) so a
+# first run over a large backlog never holds long locks; lock_timeout and
+# statement_timeout bound a stuck batch. Logs carry table names and counts only.
+#
+# DRY_RUN=true prints what a run would delete and deletes nothing. A failed run
+# is reported by cronjob-failure-alert (components/coroot-cronjob-failure-alert/).
+# Run it once by hand and dry-run it: docs/operations/umami.md.
+#
+# Flux must not substitute the shell variables in the scripts below.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: umami-retention
+  namespace: umami
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  # Daily at 04:30 UTC: after the 03:00 base backup and before the 06:00 UTC
+  # base backups, so it does not compete with either.
+  schedule: "30 4 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # One retry for a transient connection error; the next day is the next try.
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: umami-retention
+        spec:
+          restartPolicy: Never
+          serviceAccountName: umami-retention
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            # 0440 so the non-root process can read it; libpq insists on 0600,
+            # so each script copies it into the in-memory runtime volume first.
+            - name: grant-auth
+              secret:
+                secretName: umami-db-superuser
+                defaultMode: 288
+                items:
+                  - key: pgpass
+                    path: pgpass
+            - name: retention-auth
+              secret:
+                secretName: umami-db-retention
+                defaultMode: 288
+                items:
+                  - key: pgpass
+                    path: pgpass
+            - name: runtime
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi
+          initContainers:
+            - name: grant
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  value: umami-db-rw
+                - name: PGDATABASE
+                  value: umami
+                - name: PGUSER
+                  value: postgres
+                - name: PGPASSFILE
+                  value: /runtime/pgpass
+                - name: PGSSLMODE
+                  value: require
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                - name: PGOPTIONS
+                  value: -c lock_timeout=10s -c statement_timeout=60s
+                - name: RETENTION_ROLE
+                  value: umami_retention
+                # The visitor-data tables of Umami 3.5.x. Keep in step with TABLES
+                # in the retention container (the contract test compares them).
+                - name: TABLES
+                  value: event_data revenue session_data session_link session_replay_saved session_replay heatmap_event error_event website_event session
+              volumeMounts:
+                - name: grant-auth
+                  mountPath: /credentials
+                  readOnly: true
+                - name: runtime
+                  mountPath: /runtime
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  umask 077
+                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  cat /credentials/pgpass >"$PGPASSFILE"
+                  # Exactly SELECT and DELETE, only on the visitor-data tables.
+                  # SELECT is needed because DELETE ... WHERE reads created_at.
+                  # Idempotent, so it is safe on every run.
+                  psql -X --no-password -v ON_ERROR_STOP=1 -v "role=${RETENTION_ROLE}" >/dev/null <<'SQL'
+                  GRANT USAGE ON SCHEMA public TO :"role";
+                  SQL
+                  for tbl in $TABLES; do
+                    psql -X --no-password -v ON_ERROR_STOP=1 -v "role=${RETENTION_ROLE}" -v "tbl=${tbl}" >/dev/null <<'SQL'
+                  GRANT SELECT, DELETE ON TABLE :"tbl" TO :"role";
+                  SQL
+                  done
+                  echo "granted SELECT, DELETE on the visitor-data tables to ${RETENTION_ROLE}"
+          containers:
+            - name: retention
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  value: umami-db-rw
+                - name: PGDATABASE
+                  value: umami
+                - name: PGUSER
+                  value: umami_retention
+                - name: PGPASSFILE
+                  value: /runtime/pgpass
+                - name: PGSSLMODE
+                  value: require
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                # Each batch is its own transaction; these bound a stuck one.
+                - name: PGOPTIONS
+                  value: -c lock_timeout=10s -c statement_timeout=300s
+                - name: RETENTION_MONTHS
+                  value: "12"
+                - name: BATCH_SIZE
+                  value: "10000"
+                # "true" prints the counts a run would delete and deletes nothing.
+                - name: DRY_RUN
+                  value: "false"
+                - name: TABLES
+                  value: event_data revenue session_data session_link session_replay_saved session_replay heatmap_event error_event website_event session
+              volumeMounts:
+                - name: retention-auth
+                  mountPath: /credentials
+                  readOnly: true
+                - name: runtime
+                  mountPath: /runtime
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  case "$RETENTION_MONTHS" in ''|*[!0-9]*|0*)
+                    echo "ERROR: RETENTION_MONTHS must be a positive integer" >&2; exit 1 ;;
+                  esac
+                  case "$BATCH_SIZE" in ''|*[!0-9]*|0*)
+                    echo "ERROR: BATCH_SIZE must be a positive integer" >&2; exit 1 ;;
+                  esac
+                  case "$DRY_RUN" in true|false) ;; *)
+                    echo "ERROR: DRY_RUN must be true or false" >&2; exit 1 ;;
+                  esac
+                  umask 077
+                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  cat /credentials/pgpass >"$PGPASSFILE"
+                  psql_run() { psql -X --no-password -v ON_ERROR_STOP=1 -At "$@"; }
+                  # Computed once, so every table and every batch of one run
+                  # shares one cutoff.
+                  cutoff=$(psql_run <<SQL
+                  SELECT (now() - interval '${RETENTION_MONTHS} months')::text;
+                  SQL
+                  )
+                  [ -n "$cutoff" ] || { echo "ERROR: no cutoff computed" >&2; exit 1; }
+                  # A row with no timestamp cannot be shown to be younger than the
+                  # cutoff, so it is deleted too (Umami's created_at is nullable).
+                  count_old() {
+                    psql_run -v "cutoff=${cutoff}" -v "tbl=$1" <<'SQL'
+                  SELECT count(*) FROM :"tbl" WHERE created_at IS NULL OR created_at < :'cutoff'::timestamptz;
+                  SQL
+                  }
+                  # Every table but session_link has an index on (website_id,
+                  # created_at), so each batch walks one website's old rows by that
+                  # index instead of scanning the table once per batch.
+                  websites_of() {
+                    psql_run -v "tbl=$1" <<'SQL'
+                  SELECT DISTINCT website_id FROM :"tbl" ORDER BY 1;
+                  SQL
+                  }
+                  delete_batch() {
+                    psql_run -v "cutoff=${cutoff}" -v "tbl=$1" -v "site=$2" -v "batch=${BATCH_SIZE}" <<'SQL'
+                  WITH gone AS (
+                    DELETE FROM :"tbl"
+                    WHERE ctid = ANY (ARRAY(
+                      SELECT ctid FROM :"tbl"
+                      WHERE website_id = :'site'::uuid
+                        AND (created_at IS NULL OR created_at < :'cutoff'::timestamptz)
+                      LIMIT :batch))
+                    RETURNING 1)
+                  SELECT count(*) FROM gone;
+                  SQL
+                  }
+                  mode=delete
+                  [ "$DRY_RUN" = true ] && mode=dry-run
+                  echo "retention start mode=${mode} cutoff=${cutoff} months=${RETENTION_MONTHS} batch_size=${BATCH_SIZE}"
+                  total=0
+                  for tbl in $TABLES; do
+                    if [ "$DRY_RUN" = true ]; then
+                      n=$(count_old "$tbl")
+                      printf 'table=%s would_delete=%s\n' "$tbl" "$n"
+                      total=$((total + n))
+                      continue
+                    fi
+                    # Assigned first: a failure inside a for-list would be ignored.
+                    websites=$(websites_of "$tbl")
+                    deleted=0
+                    batches=0
+                    for site in $websites; do
+                      while :; do
+                        n=$(delete_batch "$tbl" "$site")
+                        case "$n" in ''|*[!0-9]*)
+                          echo "ERROR: table ${tbl}: unexpected batch result" >&2; exit 1 ;;
+                        esac
+                        [ "$n" -gt 0 ] || break
+                        deleted=$((deleted + n))
+                        batches=$((batches + 1))
+                      done
+                    done
+                    printf 'table=%s deleted=%s batches=%s\n' "$tbl" "$deleted" "$batches"
+                    total=$((total + deleted))
+                  done
+                  echo "retention done mode=${mode} total=${total}"

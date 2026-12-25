@@ -53,6 +53,12 @@ spec:
     namespace:
       create: false
     controllerManager:
+      manager:
+        resources:
+          limits:
+            # VPA scales the limit with the request, and the manager peaks at
+            # about 106Mi. Four times the 64Mi request keeps the limit at 256Mi.
+            memory: 256Mi
       # HA to match the operator tier: the manager runs with --leader-elect, so
       # 2 replicas = one active reconciler + a warm standby that takes over on a
       # node drain/failure (not double-reconciliation). Drain safety comes from

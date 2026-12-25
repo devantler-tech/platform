@@ -296,8 +296,7 @@ DISABLE_ERRORS_LINTERS:
   # jscpd (17): all in test files — scripts/validate-eks-ci-role-policy/main_test.go (#2777) and
   # two scripts/tests/*.py files that are themselves migration targets off Python (#2778).
   - COPYPASTE_JSCPD
-  # cspell (1616 after the exclusions below, from 8043): product, tool and hostname spellings that
-  # need a curated project dictionary rather than per-file fixes. Tracked by #2786.
+  # CSpell findings remain advisory while #2786 resolves misspellings and curates the project dictionary.
   - SPELL_CSPELL
 
 # ---------------------------------------------------------------------------------------------
@@ -305,6 +304,8 @@ DISABLE_ERRORS_LINTERS:
 # linters (checkov, trivy, jscpd) must be scoped through their own arguments instead.
 
 SPELL_CSPELL_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*)
+# Suggestion generation exceeded the scan time limit. CSpell still reports each unknown word.
+SPELL_CSPELL_ARGUMENTS: --no-show-suggestions
 # The Hubble parser fixture is a captured index. Its relative asset links need the live Hubble UI.
 SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: (k8s/.*|\.agents/.*|(^|/)scripts/check-hubble-ui-streaming/testdata/frontend-v0\.13\.6-index\.html$)
 # approved-surface-history.md is frozen: history_frozen_test.go accepts only its recorded sha256,
@@ -349,6 +350,9 @@ YAML_YAMLLINT_FILTER_REGEX_EXCLUDE: k8s/.*
 # The bare GitHub API origin in the broker fixture is a protocol identifier.
 # Check the published REST documentation for that exact origin. API paths
 # remain subject to the normal link check.
+# MegaLinter ended the paced repository scan before Lychee could report results.
+# Give this scan eight minutes so the existing link verdict can finish.
+SPELL_LYCHEE_TIMEOUT_SECONDS: 480
 SPELL_LYCHEE_CLI_EXECUTABLE:
   - bash
   - ./scripts/check-lychee-links.sh
@@ -360,6 +364,10 @@ SPELL_LYCHEE_ARGUMENTS:
   - "3"
   - --max-concurrency
   - "8"
+  - --host-concurrency
+  - "2"
+  - --host-request-interval
+  - "500ms"
   - --format
   - json
   - --remap

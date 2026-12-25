@@ -12,8 +12,11 @@ candidate revision and does not use the recovery check.
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
-Before it publishes, the deployment's agent handoff check (`scripts/verify-agent-flux-handoff.sh
-before-publish`) reads the Flux inventories. When the stranded revision keeps `apps` failing its health check,
+A deployment that moves the agents or the infrastructure tenants to another Flux Kustomization switches on their
+handoff check (`scripts/verify-flux-handoff.sh before-publish`). Both are off now, because those moves are complete.
+The next four paragraphs apply only while one is on.
+
+Before it publishes, that check reads the Flux inventories. When the stranded revision keeps `apps` failing its health check,
 the check accepts `apps` in two states at the source revision: while it reports `HealthCheckFailed`, and while
 it retries that health check, because Flux records the inventory before either. It still refuses while a retry
 is applying, and at another revision or a stale generation. A recovery that reaches the check during the few
@@ -45,13 +48,11 @@ waiting at their common previous revision, and each guarded resource must have t
 exclusive inventory owner on the before-publish reads. The guard stops recovery while the controller retry is
 applying resources.
 
-Kustomize-controller does not cancel a running health check when a new revision arrives, because the
-`CancelHealthCheckOnNewRevision` feature gate is off. `infrastructure-controllers` applies a recovery at once,
-but `infrastructure` and `apps` apply it only after the running check passes, fails or reaches the
-`infrastructure` timeout, at most 30 minutes after that check started. The recovery's own convergence wait can
-therefore fail even though production recovers. Before starting another recovery, check whether
-`infrastructure`'s `Healthy` condition still reports a running check for the stranded revision, and wait for
-that check to end.
+Kustomize-controller cancels a running health check when a new revision arrives, because the
+`CancelHealthCheckOnNewRevision` feature gate is on. Each layer then applies the recovery without waiting for
+the old check to end. The cancelled layer briefly reports `Ready` as `False` with the reason
+`HealthCheckCanceled`, and starts on the new revision at once. A layer still applies a recovery only after the
+layers it depends on are ready at that revision.
 
 ## Hold production without wedging the deploy lane
 

@@ -8,7 +8,7 @@
 # control requests and limits and keep their ratio, and Kubernetes defaults a missing
 # request to the limit. A limit declared alone, or with the request raised to the
 # limit, turns the admitted 15m:2 pair into 2:2, and the VPA then pins the container's
-# limit at its ~50m request. The request value is what keeps the live values
+# limit at its small request. The request value is what keeps the live values
 # unchanged, so it is asserted exactly.
 #
 # Scope: this reads the HelmRelease values in the base and hetzner provider files. It

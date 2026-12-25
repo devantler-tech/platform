@@ -65,6 +65,10 @@
 - op: add
   path: /spec/template/spec/initContainers/0/args/-
   value: --portal-booking-account
+# Include the sandbox mailbox in the shared account declaration.
+- op: add
+  path: /spec/template/spec/initContainers/0/args/-
+  value: --bookkeeper-sandbox-mailbox
 # The drift check still receives only the shared server settings in args.
 - op: add
   path: /spec/template/spec/initContainers/0/command
@@ -118,6 +122,9 @@
       mountPath: /var/lib/stalwart
     - name: tls
       mountPath: /etc/stalwart/tls
+      readOnly: true
+    - name: relay
+      mountPath: /etc/private-mail-relay
       readOnly: true
     - name: temporary
       mountPath: /tmp

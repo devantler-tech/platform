@@ -119,10 +119,7 @@ readonly EXPECTED_MIN_IN_SCOPE=9
 readonly EXPECTED_MIN="${OCI_VERIFY_EXPECTED_MIN:-$EXPECTED_MIN_IN_SCOPE}"
 
 # <url><TAB><reason>, one per line; `#` lines are comments. The reason names what retires
-# the entry. Empty: every devantler-tech artifact in the tree is signed and verified. The
-# KHoist chart is staged off (platform#3476), so no rendered root applies
-# it; its OCIRepository already verifies the chart's own tag-run signing identity
-# (devantler-tech/khoist#27), so re-enabling it needs no row here.
+# the entry. Empty: every devantler-tech artifact in the tree is signed and verified.
 DEFAULT_EXEMPTIONS="$(
   cat <<'EOF'
 # oci://ghcr.io/devantler-tech/<artifact>	<why it cannot verify yet, and the issue that retires this row>
@@ -430,7 +427,7 @@ while IFS= read -r row; do
   [ -n "$row" ] || continue
   case "$row" in '#'*) continue ;; esac
   row_url="${row%%	*}"
-  if ! printf '%s' "$seen_exempt" | grep -qxF -- "$row_url"; then
+  if ! grep -qxF -- "$row_url" <<<"$seen_exempt"; then
     fail "exemption for $row_url is STALE: no rendered OCIRepository carries that URL. Remove the row."
   fi
 done <<EOF

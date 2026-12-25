@@ -59,6 +59,8 @@ excluded="$(printf '%s\n' "$excluded_raw" | tr ',' '\n' |
 # patch or valuesFrom that sets excludeNamespaces would narrow the deployed scope while this
 # guard kept reading the unchanged base. So the base is the one place the field may be set:
 # any other manifest that sets it, and any valuesFrom on the kubescape HelmRelease, fails.
+# An inline Kustomize valuesFrom patch must name a different HelmRelease literally; a
+# broad or missing target cannot establish that the patch is for another release.
 base_rel="bases/infrastructure/controllers/kubescape/helm-release.yaml"
 # Every branch ends in `filename + ...`, never a bare string literal: yq evaluates a literal
 # after `select` even when the select matched nothing, so `select(x) | "text"` always prints.
@@ -75,6 +77,13 @@ overrides_expr='
   (select(tag == "!!map" and .patches != null) | .patches[]
     | select(((.patch // "") | tostring) | test("excludeNamespaces"))
     | filename + ": an inline patch sets excludeNamespaces"),
+  (select(tag == "!!map" and .kind == "Kustomization" and .apiVersion != null)
+    | select(.apiVersion | test("^kustomize[.]config[.]k8s[.]io/"))
+    | .patches[]
+    | select(((.patch // "") | tostring) | test("valuesFrom"))
+    | select(.target.kind != "HelmRelease" or .target.group != "helm.toolkit.fluxcd.io"
+        or .target.name == "kubescape" or (((.target.name // "") | test("^[a-z0-9][a-z0-9-]*$")) | not))
+    | filename + ": an inline valuesFrom patch could select the kubescape HelmRelease"),
   (select(tag == "!!map" and .kind == "Kustomization" and .spec.patches != null) | .spec.patches[]
     | select(((.patch // "") | tostring) | test("excludeNamespaces|valuesFrom"))
     | filename + ": a Flux Kustomization patch touches the scan scope")'

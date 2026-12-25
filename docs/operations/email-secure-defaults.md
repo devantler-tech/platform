@@ -67,9 +67,8 @@ was checked against the Stalwart v0.16.27 source. Production runs 1.2.1 since
 
   **Value**  one day
 
-  **Why**  Upstream bans never expire. Mail apps and programs reach the server with their own address (#5448).
-  People on its web pages come through the GitHub sign-on and share one
-  ([below](#bans-and-limits-on-the-web-pages)).
+  **Why**  Upstream bans never expire. Mail apps, programs and people on its web pages reach the server with their own address (#5448,
+  [below](#bans-and-limits-on-the-web-pages)).
 
 ### Logging
 
@@ -239,7 +238,7 @@ refresh sender caches.
 People sign in with GitHub before they reach the mail server's own sign-in,
 account and administration pages at `stalwart.${domain}`. The route
 (`k8s/bases/infrastructure/stalwart/administration/http-route.yaml`) sends everything
-to oauth2-proxy except these paths, which go straight to the server as before:
+to `oauth2-proxy-mail` except these paths, which go straight to the server as before:
 
 | Open path | Match | Who calls it |
 | --- | --- | --- |
@@ -270,22 +269,23 @@ mailbox sign-in stays.
 
 ### Bans and limits on the web pages
 
-Through the sign-on, every person reaches the server with the address of one of
-the oauth2-proxy pods, and the server counts failed sign-ins and anonymous
-requests per address. Everyone on the pages therefore shares those counts. After
-100 failed sign-ins in a day the server bans that pod's address for a day, and
-the pages answer 502 through that pod. Mail apps, programs and the webmail's mail
-traffic go on, because they reach the server with their own addresses. To end it
-early, give oauth2-proxy new pods, and so new addresses:
+The server counts failed sign-ins and anonymous requests per address, and bans an
+address for a day after 100 failed sign-ins in a day. The Gateway writes each
+person's address into `X-Mail-Client-Address`, replacing anything the client
+sent. The sign-on passes that header on, and the mail server's client proxy reads
+the address from it alone. So people on the web pages are counted and banned by
+their own address, as mail apps and programs are, and one person's failed
+sign-ins do not affect anyone on another address. A ban also stops mail apps on
+the banned address. The client proxy answers 400 to
+a request without exactly one valid address there.
 
-```sh
-kubectl --context admin@prod -n oauth2-proxy rollout restart deployment oauth2-proxy
-```
+To end a ban early, follow the steps for a blocked address in
+[Own address blocked](#own-address-blocked).
 
 ### When GitHub or Dex is down
 
 Mail apps, programs and people already signed in to the webmail keep working. If
-oauth2-proxy itself is down, the webmail stops too, as before, and mail apps and
+`oauth2-proxy-mail` itself is down, the webmail stops too, as before, and mail apps and
 programs still work. An administrator reaches the pages with the cluster's
 [admin access](../oidc-kubectl.md), which needs neither GitHub nor Dex and is
 not affected by a ban. The mailbox sign-in stays:
@@ -313,6 +313,11 @@ configured issuer and audience before it maps the token to the account and
 applies its permissions.
 Stalwart reaches the issuer through a private TLS relay that accepts only Dex's
 hostname. Stalwart verifies Dex's certificate directly.
+
+With GitHub sign-in selected, setup manages the mailbox records without reading
+account password files or rewriting stored credentials. The initializer uses a
+fresh credential for its temporary recovery server. The explicit local recovery
+path uses the separately managed account credentials.
 
 While GitHub sign-in is enabled, Stalwart sends normal password authentication
 to the external directory. For independent local administration, run setup with
@@ -342,6 +347,52 @@ SMTP recipient restrictions still apply. The maintainer saves the generated
 secret in the [agent mail Keychain item](../../scripts/verify-agent-mail/README.md).
 The ordinary directory password stays in OpenBao for recovery of the local setup.
 
+For a managed rotation, the protected staging runner can call
+`scripts/stage-agent-mail-custody.sh` with its approved loopback OpenBao tunnel,
+the projected staging identity token, and the private memory-backed directory.
+The directory holds `agent-rotation-approval.json` from the verified host
+request and `agent-rotation-receipt.json` from Stalwart. The approval binds
+the rotation, native account and predecessor IDs, current custody version,
+and SHA-256 digest of the host's public recipient. The staging identity can
+create a pending record and confirm the exact readback. The enrolled host and
+the separately approved promotion must verify the same pending generation
+before the predecessor can retire.
+
+The staging workflow records the Job and Pod identities and signed image digest
+in `agent-rotation-source.json`. While it holds the production deployment lock
+and the Job is running, `scripts/capture-agent-mail-staging.sh` verifies the
+running container before and after the read. The workflow supplies registry
+read access through memory-backed Docker configuration. Continue after
+`AGENT_MAIL_STAGE_TRANSFER=PASS` confirms the immutable pending record.
+
+Run the protected Rotate Agent Mail Credential workflow after Stalwart has
+staged the replacement and custody has verified the pending record. Supply the
+approved rotation, native account and predecessor, prior custody version,
+temporary public Age recipient, and host receipt key fingerprint. The workflow
+checks the current custody version and confirms the immutable pending record
+matches those inputs before sealing the replacement. Its one-day artifact
+contains the ciphertext and Sigstore bundle. Match the GitHub run ID and signed
+revision to the local approval before installing the handoff. The local
+approval holds the predecessor verifier on the Mac.
+
+The protected promotion runner uses `scripts/promote-agent-mail-custody.sh`
+with its own projected identity and the verifier built from the reviewed
+revision. It checks the signed host receipt against the approved request and
+the exact pending credential. It uses the approved prior version for the
+conditional write and confirms the successor in OpenBao. The active record
+retains the verified receipt for subsequent retirement. If the dispatch stops
+after OpenBao commits the write, submit the same approval and receipt in a new
+protected dispatch. It confirms the exact successor without creating another
+version.
+
+A protected retirement workflow must hold the production deployment lock while
+using `scripts/read-agent-mail-retirement.sh` to read the current generation.
+The script uses a dedicated read-only identity, rechecks the signed host receipt,
+and writes a password-free ticket to the private memory-backed directory.
+Pass the directory to Stalwart bootstrap to verify the replacement and remove
+the single predecessor. Require `AGENT_MAIL_RETIREMENT=VERIFIED` and live
+authentication readback before recording retirement as complete.
+
 Require a pass from `go run ./scripts/verify-agent-mail -require-app-password`
 before and after activating GitHub sign-in. It checks allowed authenticated
 submission and rejected recipients and senders without sending a message. After
@@ -349,6 +400,93 @@ activation, also verify the maintainer's native client. A restored mailbox
 datastore retains the app-password record. When rebuilding from configuration
 alone, enroll a new app password and update the Keychain before relying on agent
 mail again.
+
+The protected bootstrap can stage a replacement for the declared agent mailbox
+with `--agent-rotation-staging-dir`. With the flag unset, enrollment is disabled.
+The staging directory must be a private tmpfs mount. The protected input
+`agent-rotation-request.json` supplies the rotation ID and, when available, the
+preceding credential ID. Initial enrollment without a preceding ID requires
+exactly one existing app password.
+
+Use the staged receipt only after the bootstrap reports `AGENT_MAIL_ENROLLMENT=STAGED`.
+The receipt stays in the memory-backed staging directory for the protected
+custody handoff. A failed stage leaves normal mail startup and the prior
+credential available.
+
+Render the staging or retirement Job with
+`scripts/render-agent-mail-rotation-job.sh` from the approved pre-maintenance
+StatefulSet snapshot. The protected caller verifies the exact signed serving
+image, fences the serving workload, verifies exclusive custody of the bound
+claim, and checks that the rotation network policy is active before launching
+one Job. Create its immutable input Secret with the name of the Job. Staging
+uses the approved request and makes its receipt available after a verified
+bootstrap shutdown. Retirement uses the verified promotion ticket and fails
+the Job if bootstrap cannot confirm retirement. Remove the maintenance Job and
+confirm that the store is released before resuming the serving workload.
+
+Deploy a signed bootstrap image with both credential rotation modes before
+starting the first rotation. Staging checks both modes on the serving image
+before pausing mail, using a local container without mounted data or network
+access. Retirement checks its own mode on the image serving mail at that
+time.
+
+The protected launcher uses `scripts/fence-agent-mail-rotation.sh` with the
+recorded run, source revision, workload and storage UIDs, and suspended Job UID.
+Install the admission policy and binding produced by `render` before `pause`.
+The fence checks rejection of an unrelated Pod and admission of the exact
+Job-owned Pod on every serving API instance. Wait for `detached` before
+starting the worker. After removing the Job, wait for `released` while the
+admission fence is still in place. Remove the run-owned policy, binding, and
+input Secret, then call `resume` and check `ready`. The StatefulSet annotation
+preserves the approved owner and workload spec digest if an API response is
+interrupted.
+
+Dispatch **Maintain Agent Mail Credential** from main with `stage` and
+`stage-agent-mail`. The approval contains the account ID, predecessor ID,
+rotation ID, approved recipient fingerprint and current OpenBao version. The
+run takes custody of the staged replacement in OpenBao and resumes serving mail.
+Before Stalwart issues the replacement, the worker records the exact pre-issue
+inventory on the encrypted store. It seals the one-time receipt to the approved
+post-quantum recovery recipient before returning it to the protected runner. The
+existing production SOPS identity opens that receipt in runner memory. The
+approved host recipient fingerprint stays bound to the later host handoff.
+
+An interrupted transfer can resume with the same stage approval once mail is
+serving. An existing OpenBao record is read back. If no pending record has ever
+existed and the approved current version still matches, the worker retries
+from the sealed receipt on the store. A lost native creation response can be
+retried only if the inventory proves the exact orphan and all pre-existing
+credentials. Retirement removes the sealed receipt after the promoted OpenBao
+and native credentials are verified.
+
+Pipe the successful signed host install into
+`scripts/prepare-agent-mail-promotion.sh <local-approval.json>` with Bash
+`pipefail` enabled. The helper reads the production post-quantum recipient
+from the signed main revision and emits only the protected dispatch JSON.
+Use that output with `gh workflow run maintain-agent-mail-credential.yaml
+--repo devantler-tech/platform --ref main --json` after the install and
+preparation pipeline has succeeded. The predecessor fingerprint stays in the
+local approval file. The protected runner uses the existing production SOPS
+identity and verifies the original signed publisher and the host's receipt
+before updating the OpenBao generation.
+
+After promotion passes, dispatch `retire` with `retire-agent-mail` and the
+same promotion approval. Retirement verifies the current generation and its
+signed host receipt before it pauses mail. The dispatch approval carries only
+identifiers, version numbers and fingerprints.
+
+The protected operation records its run, source revision, rotation and resource
+identities in an immutable ConfigMap before pausing mail. If the run ends while
+its fence remains, dispatch **Maintain Agent Mail Credential** with `recover`
+and confirmation `recover-agent-mail`. Supply the original `phase`, `run`,
+`source` and `rotation` in the approval JSON. The operation confirms the
+original dispatch is terminal, removes only the resources it owns, and checks
+that the same volume serves mail again before removing the recovery record.
+
+Do not re-run a failed run: a re-run stops at its first check and restores nothing.
+Dispatch `recover` instead, also after a cancelled or timed-out run. It works when
+`main` has moved on since the interrupted run. It tries three times. If it still
+refuses, dispatch it again: every step can be repeated.
 
 ## Drift check
 
@@ -388,8 +526,50 @@ minutes past every hour. It notices a change made in the web interface that is
 still there at a run; a start before that run reverts the change unseen. The
 kustomization copies the setup's flags and the server's image digest onto it, so
 neither can differ. Its pods reach the server's management port through the
-`private-mail-management` Service, without DNS, and nothing else; no other source
-reaches that port. To run it now, and follow it to its one line:
+`private-mail-management` Service, without DNS, and nothing else. The only other
+source admitted to that Service is the Crossplane provider for the server's
+settings, `devantler-tech-provider-stalwart` (monorepo#5328). It signs in with
+this check's read-only key and observes the settings in
+`k8s/bases/infrastructure/stalwart/settings`: each `Setting` there reports in its
+status whether the server differs from the declared value. It writes none of
+them, so the setup still sets them. This check stays the authority on drift. The
+`Setting`s cover the server's single settings objects, and each listener, route,
+limit, certificate, account and other list entry the setup declares. The
+maintainer's receiving aliases come from the list in OpenBao. The agent's
+account must have none.
+Flux fills the three private account names into the `Setting`s from an
+encrypted Secret; after a name changes, run
+`scripts/write-private-mail-variables.sh` and commit the file it writes. The
+provider reads the relay's user name from the `private-mail-relay` Secret, as the
+setup does. The relay's password is in the same Secret, and the server reads it from
+a file. The settings hold only the file's path. After the login changes, restart the
+server: its setup writes the new user name, and a settings reload alone would pair
+the old name with the new password. Then check that a message is delivered. Until
+then a message the relay refuses stays queued. A
+`Setting` does not notice an entry the setup does not declare, such as another
+listener.
+
+Before the `Setting`s can change the server, the provider needs a key of its own.
+An administrator creates it once, by hand, because the server has no other way to
+hand out a first key:
+
+1. In the mail server's web interface, create an API key with the description
+   `temporary`, permissions `Inherit` and an expiry today, and copy it.
+2. Run `scripts/create-mail-settings-key.sh` on a Mac. It takes the temporary key from
+   the clipboard, puts the new key there and deletes the temporary one.
+3. In OpenBao, add the new key to `infrastructure/email/drift-check` as
+   `settings-key`. Keep the other property, which the hourly check uses.
+
+To replace the key, delete `Crossplane mail settings` in the web interface first. If
+the script is interrupted, delete both `temporary` and `Crossplane mail settings` there
+and start again. If it stops by itself, it says what to do.
+
+That key reads and changes every kind of setting that Git describes, also entries
+Git does not name, such as another domain. It deletes nothing and changes no account: the server lets a key change an account only if the key holds
+all of that account's permissions itself, a mailbox's included. A test keeps
+`scripts/create-mail-settings-key.permissions.json` equal to what the `Setting`s need.
+
+To run the check now, and follow it to its one line:
 
 ```sh
 job="private-mail-drift-check-$(date +%s)"
@@ -449,6 +629,30 @@ For rollback, reactivate the previous personal script with a fresh state
 check before turning off receipt routing in the private settings. Keep the
 sender list and mailbox details in the approved private configuration.
 
+The initializer can declare an isolated Bookkeeper mailbox with
+`--bookkeeper-sandbox-mailbox`. Its permission set lets Bookkeeper list
+mailboxes, find and read messages, download attachments, and mark handled
+receipts. The candidate rehearsal checks that company-mailbox access and
+message deletion are refused.
+
+Use `--bookkeeper-sandbox-fixture` alongside the sandbox enrollment directory
+in a protected rollout to seed the fictional receipt for the development
+collector. The initializer checks the mailbox revision when importing and
+verifies the PDF before reporting `BOOKKEEPER_SANDBOX_FIXTURE=VERIFIED`.
+It records that verification on the mail volume so a restart can find the
+same receipt, and a later deletion does not cause a second import. The sandbox
+mailbox disables SMTP delivery and the collector keeps its read and mark
+permissions. An unverified fixture leaves mail service available.
+
+The optional `--bookkeeper-sandbox-enrollment-dir` writes a private receipt
+for one app password while the initializer owns the recovery process. The
+initializer creates the private staging directory under its existing parent
+on the mail volume when needed. Reuse the enrollment directory until the
+verified receipt has been stored in
+OpenBao. If the one-time response is lost, reconcile the uniquely labeled
+attempt through the protected recovery procedure before retrying. Connect the
+collector after custody and synthetic fixture delivery have been verified.
+
 ## Enroll the portal booking credential
 
 The encrypted booking selection records the approved owner calendar ID under
@@ -461,8 +665,16 @@ Run **Seed Website Mail or Booking Credential** with `seed-portal-stalwart-calen
 after the mail rollout is Ready. The protected workflow moves the staged record
 into OpenBao and removes the staging file after matching the stored record. Run
 the protected Stalwart calendar verification separately before enabling booking.
+Supply the digest of the approved serving Business Site release. The verifier
+checks the serving replicas against that digest before projecting the calendar
+credential and again after appointment cleanup.
 
 ## Recover portal booking enrollment
+
+The mail initializer reports `PORTAL_BOOKING_ENROLLMENT=STAGED` when it writes the
+credential projection. If it reports `UNVERIFIED`, use the fixed `stage` field to distinguish
+availability, discovery, credential, and staging failures. The output contains
+no account identifiers, credential values, or raw provider errors.
 
 The initializer uses the company mailbox’s Copenhagen working hours for
 availability verification. It configures the approved weekday and weekend

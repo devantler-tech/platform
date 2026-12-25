@@ -1,0 +1,33 @@
+---
+# KHoist follows its own signed releases. The stage is excluded from the deploy's
+# readiness gate, and nothing depends on it, so a broken KHoist release is
+# reported here without failing a platform deploy (#6428).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: khoist
+  namespace: flux-system
+  annotations:
+    ksail.devantler.tech/reconcile-exclude: "true"
+spec:
+  interval: 10m
+  retryInterval: 2m
+  timeout: 15m
+  path: providers/__PROVIDER__/infrastructure/khoist
+  sourceRef:
+    kind: OCIRepository
+    name: flux-system
+  dependsOn:
+    - name: infrastructure
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: variables-base
+      - kind: ConfigMap
+        name: variables-cluster
+  prune: true
+  # Preserve the workloads if a heal or revert restores the previous stages.
+  deletionPolicy: Orphan
+  wait: true
+  # Platform Flux layers never force-recreate (persistence safety).
+  force: false

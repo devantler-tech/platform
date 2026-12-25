@@ -25,14 +25,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 			if command([]string{"--input-dir", input, "--output-file", output}, &log) != 0 {
 				t.Fatalf("reviewed runtime schema refused: %s", &log)
 			}
-			raw, err := os.ReadFile(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ops, err := planOperations(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, ops := readMailTestPlan(t, output)
 			domainFlag, listenerFlag, appFlag, interval, aliasFlag := "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled"
 			if version != "0.16.27" {
 				domainFlag, listenerFlag, appFlag, interval, aliasFlag = "enable", "implicitTls", "enable", "autoUpdateInterval", "enable"
@@ -92,7 +85,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					if op.Type != "upsert" || len(op.Value) != 1 || len(r) != 9 || r["@type"] != "Relay" || r["name"] != "ses" ||
 						r[host] != "email-smtp.eu-central-1.amazonaws.com" || r[foreign] != nil || r["port"] != float64(587) ||
 						r["protocol"] != "smtp" || r["implicitTls"] != false || r["allowInvalidCerts"] != false ||
-						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "Value" || secret["secret"] != testRelayPassword {
+						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "File" || secret["filePath"] != "/etc/private-mail-relay/password" {
 						t.Fatal("relay route schema, endpoint or credential changed")
 					}
 					found["route"] = true

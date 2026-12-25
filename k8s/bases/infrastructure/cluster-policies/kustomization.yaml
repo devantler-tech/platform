@@ -20,13 +20,18 @@ resources:
   - best-practices/propagate-reloader-to-flagger-primary.yaml
   - best-practices/require-homepage-href-for-non-root-routes.yaml
   - best-practices/restrict-business-site-preview-namespace.yaml
+  - best-practices/restrict-business-site-ses-token-requests.yaml
+  - best-practices/bind-business-site-ses-token-request-policy.yaml
   - best-practices/restrict-github-team-external-identity.yaml
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
   - best-practices/restrict-arc-openbao-listener-settings.yaml
   - best-practices/restrict-arc-retirement.yaml
   - best-practices/restrict-explicit-dns-records.yaml
+  - best-practices/restrict-business-site-ses-workload.yaml
+  - best-practices/bind-business-site-ses-workload-policy.yaml
   - best-practices/restrict-homepage-service-groups.yaml
+  - best-practices/restrict-kro-deletion-policy.yaml
   - best-practices/restrict-tenant-issuer-refs.yaml
   - best-practices/restrict-tenant-image-repositories.yaml
   - best-practices/restrict-tenant-network-policies.yaml
@@ -44,6 +49,10 @@ resources:
   # Cloudflare object.
   - best-practices/restrict-cloudflare-apply-management-policies.yaml
   - best-practices/restrict-cloudflare-prune-management-policies.yaml
+  - best-practices/bind-customer-identity-ses-token-request-policy.yaml
+  - best-practices/bind-customer-identity-ses-workload-policy.yaml
+  - best-practices/restrict-customer-identity-ses-token-requests.yaml
+  - best-practices/restrict-customer-identity-ses-workload.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml
@@ -54,11 +63,11 @@ resources:
   - flux/enforce-flux-best-practices.yaml
   - flux/helm-release-enable-tests.yaml
   - flux/helm-release-install-crds.yaml
-  - flux/helm-release-remediation-retries.yaml
   # Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
   # platform#4257: the upstream paths stopped resolving, so the nightly sync was
-  # retired. The upstream files are kept verbatim; the platform changes stay in
-  # the patches below so they remain easy to review.
+  # retired. The first two files are kept verbatim; their platform changes stay
+  # in the patches below so they remain easy to review. spread-pods is written
+  # out in full since its move to a MutatingPolicy (#4997).
   - best-practices/add-ns-quota.yaml
   - best-practices/create-pod-antiaffinity.yaml
   - best-practices/spread-pods-across-topology.yaml
@@ -195,92 +204,3 @@ patches:
       - op: replace
         path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(affinity)/+(podAntiAffinity)/+(preferredDuringSchedulingIgnoredDuringExecution)/0/podAffinityTerm/labelSelector/matchExpressions/0/values/0
         value: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
-  # --- Topology spread: remove label gate, add StatefulSet, hostname key, DoNotSchedule, exclude kube-system and the agent worker pool ---
-  - target:
-      kind: ClusterPolicy
-      name: spread-pods
-    patch: |
-      - op: replace
-        path: /spec/rules/0/match/any
-        value:
-          - resources:
-              kinds:
-                - Deployment
-                - StatefulSet
-      - op: add
-        path: /spec/rules/0/exclude
-        value:
-          any:
-            - resources:
-                namespaces:
-                  - kube-system
-            # The agent worker pool is capacity, not replicas of one service:
-            # each worker holds one run and drains it before it moves, so a
-            # lost node costs only the runs on it. One worker per node capped
-            # the pool at the nodes with room left and kept its fifth worker
-            # Pending while three nodes could hold it (platform#6903). The
-            # scheduler's default spread still prefers empty nodes.
-            - resources:
-                kinds:
-                  - Deployment
-                namespaces:
-                  - agentic-engineer
-                names:
-                  - agent-workers
-      - op: add
-        path: /spec/rules/0/preconditions
-        value:
-          all:
-            - key: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\" || ''}}"
-              operator: NotEquals
-              value: ""
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/topologyKey
-        value: "kubernetes.io/hostname"
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/whenUnsatisfiable
-        value: "DoNotSchedule"
-      # Scope skew per ReplicaSet revision so rolling updates don't deadlock under
-      # DoNotSchedule (surge pods of the new revision would otherwise count against
-      # the old revision's skew). Requires k8s >=1.27 (GA in 1.34). For StatefulSets
-      # the pod-template-hash key is absent, so k8s ignores it and falls back to the
-      # labelSelector — fine, since StatefulSet updates roll one pod at a time.
-      - op: add
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/matchLabelKeys
-        value:
-          - pod-template-hash
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/labelSelector
-        value:
-          matchExpressions:
-            - key: "app.kubernetes.io/name"
-              operator: In
-              values:
-                - "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
-      # The exclusion above keeps the spread off a new worker Deployment but
-      # cannot take back the one the live Deployment already has. No field
-      # manager owns that constraint, since Kyverno added it to the operator's
-      # server-side apply, so the operator's applies never drop it. This rule
-      # drops it on the operator's next apply and does nothing once it is gone.
-      - op: add
-        path: /spec/rules/-
-        value:
-          name: drop-agent-worker-spread
-          match:
-            any:
-              - resources:
-                  kinds:
-                    - Deployment
-                  namespaces:
-                    - agentic-engineer
-                  names:
-                    - agent-workers
-          preconditions:
-            all:
-              - key: "{{ length(request.object.spec.template.spec.topologySpreadConstraints || `[]`) }}"
-                operator: GreaterThan
-                value: 0
-          mutate:
-            patchesJson6902: |-
-              - op: remove
-                path: /spec/template/spec/topologySpreadConstraints

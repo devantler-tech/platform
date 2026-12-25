@@ -314,6 +314,11 @@ func (j *judge) deployInput(change mergedChange) (string, string, error) {
 	}
 	for _, path := range paths {
 		if before.Covers(path) || after.Covers(path) {
+			if path == productioninputs.CIWorkflow && productioninputs.OnlyPRManifestRegressionsChanged(change.parent, change.commit, func(args ...string) ([]byte, error) {
+				return gitOutputRaw(j.cfg, j.run, args...)
+			}) {
+				continue
+			}
 			return input, pattern, nil
 		}
 	}

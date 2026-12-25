@@ -50,7 +50,7 @@ func (j corootClickHouseCutoverJournal) readVerifiedServingPeer(ctx context.Cont
 		if err != nil {
 			return corootClickHouseSource{}, err
 		}
-		return readCorootClickHouseSource(ctx, j.client, cohort.Controller, cohort.Revision, ordinal, attachments)
+		return readCorootClickHouseSource(ctx, j.client, cohort.Controller, cohort.Revision, ordinal, attachments, j.disks...)
 	}
 	before, err := read()
 	if err != nil {

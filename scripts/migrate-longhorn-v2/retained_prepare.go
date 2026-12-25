@@ -45,6 +45,10 @@ func (p temporaryPreparation) verifyRetainedLayoutConfig(ctx context.Context, ad
 // Read the complete native configuration. An unknown user volume could claim
 // the freed root extent after reset even when it has no physical partition yet.
 func (p temporaryPreparation) readRetainedVolumeConfigs(ctx context.Context, address string) (map[string]object, error) {
+	return p.readVolumeConfigs(ctx, address, "")
+}
+
+func (p temporaryPreparation) readVolumeConfigs(ctx context.Context, address, additionalRawID string) (map[string]object, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	payload, err := p.c.run(ctx, nil, "talosctl", "--nodes="+address, "get", "volumeconfig", "--output=json")
@@ -67,7 +71,7 @@ func (p temporaryPreparation) readRetainedVolumeConfigs(ctx context.Context, add
 			return nil, errInventory
 		}
 		if (strings.HasPrefix(id, "r-") || strings.HasPrefix(id, "u-")) &&
-			id != "r-longhorn" && id != longhornmigration.RetainedStageRawID {
+			id != "r-longhorn" && id != longhornmigration.RetainedStageRawID && id != additionalRawID {
 			return nil, errInventory
 		}
 		configs[id] = config

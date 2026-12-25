@@ -19,7 +19,7 @@
 # Disappearing low-ID rows below are not clearance for those compatibility defaults.
 1	k8s/bases/apps/tenants/business-site/practice/tenant.yaml	INSTANCE-CONTENT	SHA256	fa0032fcc26c95366b6b8af85c4a5439d294e7134b17899848274937f4e6cef3
 1	k8s/bases/apps/tenants/business-site/tenant.yaml	INSTANCE-CONTENT	SHA256	87d4dea1f69b326cfe8d013e2e6b72949413f1bdfe9293825ab69b97d4206a9d
-1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml	RGD-CONTENT	SHA256	9397ff9410d82f7e27fe33472b519d66a576238c0db5426dac089872b7381aa7
+1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml	RGD-CONTENT	SHA256	86522bf9ab606d6fec0a3fc3e2db8251c6e6c0c9a94eead83133c2a485c8da4a
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/defaultDeny.yaml	KSV-0039	LOW	CAUSE-SHA256:a2265d1d299462f16ecc9cc286f8738f334c1445a15972a688edb5646313a834
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/defaultDeny.yaml	KSV-0040	LOW	CAUSE-SHA256:a2265d1d299462f16ecc9cc286f8738f334c1445a15972a688edb5646313a834
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/kustomization.yaml	KSV-0039	LOW	CAUSE-SHA256:8c10da5ff473744057ecd21583783774e1906b57fa768c295107f36ba9a91c97
@@ -29,7 +29,7 @@
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/ociRepository.yaml	KSV-0039	LOW	CAUSE-SHA256:2cd7a6b76d590e4bdd3d192a134e1cd560eed42fa0bd1e6cba22b2c2cc86adbb
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/ociRepository.yaml	KSV-0040	LOW	CAUSE-SHA256:2cd7a6b76d590e4bdd3d192a134e1cd560eed42fa0bd1e6cba22b2c2cc86adbb
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/resourceQuota.yaml	KSV-0039	LOW	CAUSE-SHA256:6c734e7055af24d7df7253ea2132440b043ba4d16d969ea187f684ae1722b82c
-1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml	RGD-CONTENT	SHA256	da4bb7a18bb13e08975a5b6f02adde1db41005f0ffbf1f324e93f0ede17fa8fd
+1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml	RGD-CONTENT	SHA256	900448ddbdd8794b972c29f6bb8287cd8cde4da86e706b562dd2192c212660b4
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0013	MEDIUM	CAUSE-SHA256:c801aedba500c27744aa5111215741ee7a4703a4968fb26c3e42a1fd33423767
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0014	HIGH	CAUSE-SHA256:c801aedba500c27744aa5111215741ee7a4703a4968fb26c3e42a1fd33423767
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0039	LOW	CAUSE-SHA256:795d693c989cf3ef4a5acf5509bc8be073a5010241448665622101926a0c00b3

@@ -17,7 +17,7 @@ func TestProductionRouteCarriesGatewayClientIdentity(t *testing.T) {
 			}
 		}
 	}
-	if modifiers != 2 {
-		t.Fatalf("production must set the client address header once for each direct rule, got %d filters", modifiers)
+	if modifiers != 3 {
+		t.Fatalf("production must set the client address header once for each rule, got %d filters", modifiers)
 	}
 }

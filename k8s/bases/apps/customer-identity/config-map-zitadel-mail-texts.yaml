@@ -1,0 +1,78 @@
+---
+# The emails ZITADEL sends customers (accounts.devantler.tech): the account
+# invitation, password reset, email check and password notice, in the Devantler
+# Tech look. The setup CronJob (cron-job-setup.yaml) runs this jq program and
+# keeps the message texts of the Customers organization equal to its output.
+#
+# ZITADEL's own HTML template cannot be changed through its API. It puts the
+# logo and colours of the label policy around a greeting, a text, a button and a
+# footer, and it keeps HTML in those texts. So the design below lives in the
+# text. ZITADEL escapes the {{.Name}} values before it fills them in.
+#
+# - The emails are in English, like the sign-in pages: ZITADEL v4 refuses Danish
+#   message texts. The portal's own emails follow the customer's language.
+# - ZITADEL sends HTML only, without a plain-text part.
+# - ZITADEL does not wrap lines, and mail servers refuse lines over 998 bytes, so
+#   the program breaks the text after every closed element.
+# - Styles are inline and there are no images here; the only remote image is the
+#   logo ZITADEL itself adds.
+# - The portal's own emails share this look: server/internal/mail/html.go in
+#   devantler-tech/business-site.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zitadel-mail-texts
+  namespace: customer-identity
+data:
+  mail-texts.jq: |
+    def p: "<p style='margin:0 0 16px'>" + . + "</p>";
+    def fact($label; $value):
+      "<p style='margin:0 0 12px;padding:10px 14px;background:#f0f7f2;border-left:3px solid #15803d;word-break:break-word'>"
+      + "<span style='color:#53655a;font-size:13px'>" + $label + "</span><br><strong>" + $value + "</strong></p>";
+    def code: fact("Code, if the page asks for it"; "{{.Code}}");
+    def steps:
+      "<table role='presentation' width='100%' cellpadding='0' cellspacing='0' border='0' style='margin:18px 0 6px'>"
+      + (to_entries | map("<tr><td width='38' valign='top' style='padding:0 0 12px'>"
+          + "<div style='width:26px;height:26px;border-radius:13px;background:#0a0d0b;color:#39ff14;font-size:14px;line-height:26px;font-weight:700;text-align:center'>"
+          + "\(.key + 1)</div></td><td valign='top' style='padding:1px 0 12px;font-size:16px;line-height:1.5;color:#152b1c'>\(.value)</td></tr>") | add)
+      + "</table>";
+    # The dark title panel and the white card under it.
+    def card($title; $body):
+      "<div style='text-align:left;font-size:16px;line-height:1.5;color:#152b1c'>"
+      + "<div style='padding:24px 26px;background:#0a0d0b linear-gradient(120deg,#0a0d0b 62%,#0f3a1a);border-top:4px solid #39ff14;border-radius:12px 12px 0 0'>"
+      + "<div style='color:#ffffff;font-size:24px;line-height:1.25;font-weight:700'>" + $title + "</div></div>"
+      + "<div style='padding:24px 26px 8px;background:#ffffff;border:1px solid #d5e3d9;border-top:0;border-radius:0 0 12px 12px'>"
+      + $body + "</div></div>";
+    def message($path; $title; $button; $body):
+      {path: $path, texts: {
+        title: $title,
+        preHeader: $title,
+        subject: $title,
+        greeting: "Hi {{.FirstName}}",
+        text: (card($title; $body) | gsub("(?<end></(p|div|td|table)>)"; "\(.end)\n")),
+        buttonText: $button,
+        footerText: "Devantler Tech · CVR 46830385 · devantler.tech"}};
+    def invitation($path; $facts):
+      message($path; "Welcome to your client portal"; "Get started";
+        ("You are invited to the Devantler Tech client portal, where we keep your projects, proposals and orders." | p)
+        + $facts
+        + (["Press the button below and choose a password.",
+            "Set up two-step sign-in with an authenticator app on your phone.",
+            "Sign in at portal.devantler.tech to see your workspace."] | steps)
+        + ("The link works for a limited time. Write to ned@devantler.tech if it has expired or you did not expect this email." | p));
+
+    [
+      invitation("init"; fact("Username"; "{{.PreferredLoginName}}") + code),
+      invitation("invite_user"; ""),
+      message("passwordreset"; "Reset your password"; "Set a new password";
+        ("We received a request to reset your password. Press the button below to choose a new one." | p)
+        + code
+        + ("If you did not ask for this, you can ignore this email. Your password has not changed." | p)),
+      message("verifyemail"; "Confirm your email address"; "Confirm email";
+        ("Press the button below to confirm that this email address is yours." | p)
+        + code
+        + ("If you did not add this address, you can ignore this email." | p)),
+      message("password_change"; "Your password has changed"; "Open your account";
+        ("The password for your Devantler Tech account has just been changed." | p)
+        + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p))
+    ]

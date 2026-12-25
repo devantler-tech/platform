@@ -494,11 +494,14 @@ type testStore struct {
 	name                   string
 	log                    *eventLog
 	archive                []byte
+	stagedArchive          []byte
+	corruptStaging         bool
 	owner                  string
 	token                  string
 	locked                 bool
 	endless                bool
 	failWrite              bool
+	partialWriteBytes      int64
 	afterSavedBeforeUnlock func()
 	// timeouts lists the Timeout of each LOCK the store accepts, in order.
 	timeouts []string
@@ -547,6 +550,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveRuns(w, r)
 		return
 	}
+	staging := s.object == stateObject && r.URL.Path == stagedSnapshotObject
 	switch r.Method {
 	case http.MethodOptions:
 		if s.writes != 0 && s.afterSavedBeforeUnlock != nil {
@@ -568,21 +572,46 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		s.record("release")
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodGet:
-		if r.URL.Path != s.object || !s.locked {
+		if (!staging && r.URL.Path != s.object) || !s.locked {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if s.archive == nil {
+		archive := s.archive
+		if staging {
+			archive = s.stagedArchive
+		}
+		if archive == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = w.Write(s.archive)
+		_, _ = w.Write(archive)
 	case http.MethodPut:
-		if !s.endless || r.URL.Path != s.object || r.Header.Get("If") != "("+s.token+")" {
+		if !s.endless || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}
+		if staging {
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if s.corruptStaging {
+				data = []byte("incomplete staged archive")
+			}
+			s.stagedArchive = data
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
 		if s.failWrite {
+			if s.partialWriteBytes > 0 {
+				data, err := io.ReadAll(io.LimitReader(r.Body, s.partialWriteBytes))
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				s.archive = data
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}

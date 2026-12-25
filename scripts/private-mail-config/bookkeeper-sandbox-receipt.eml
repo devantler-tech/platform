@@ -1,0 +1,34 @@
+From: Synthetic Supplier <supplier@receipt-fixture.invalid>
+To: Sandbox Receipt Fixture <collector@receipt-fixture.invalid>
+Subject: Synthetic invoice for Bookkeeper sandbox verification
+Message-ID: <bookkeeper-sandbox-20261221-a@receipt-fixture.invalid>
+Date: Mon, 21 Dec 2026 04:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="bookkeeper-sandbox-20261221-a"
+
+--bookkeeper-sandbox-20261221-a
+Content-Type: text/plain; charset=UTF-8
+
+Fictional invoice for an isolated Bookkeeper sandbox. No payment is due.
+
+--bookkeeper-sandbox-20261221-a
+Content-Disposition: attachment; filename="synthetic-invoice-20261221-a.pdf"
+Content-Transfer-Encoding: base64
+Content-Type: application/pdf
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+NzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAw
+IFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgIC9MZW5ndGggMjgyID4+CnN0cmVhbQpCVAovRjEgMTIg
+VGYKNDAgNzAwIFRkIChTeW50aGV0aWMgVGVzdCBTdXBwbGllcikgVGoKMCAtMTggVGQgKEJpbGwg
+dG86IEJvb2trZWVwZXIgVGVzdCBDb21wYW55KSBUagowIC0xOCBUZCAoUmVmZXJlbmNlOiBCT09L
+S0VFUEVSLVNBTkRCT1gtMjAyNjEyMjEtQSkgVGoKMCAtMTggVGQgKElzc3VlZDogMjAyNi0xMi0y
+MSkgVGoKMCAtMTggVGQgKFRvdGFsIHBhaWQ6IDk4LjAwIERLSykgVGoKMCAtMTggVGQgKEZpY3Rp
+b25hbCB0ZXN0IGZpeHR1cmUuIE5vIHBheW1lbnQgaXMgZHVlLikgVGoKRVQKZW5kc3RyZWFtCmVu
+ZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hl
+bHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyA+PgplbmRvYmoKeHJlZgowIDYKMDAw
+MDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAK
+MDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDA1NzUgMDAwMDAg
+biAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo2NzIKJSVFT0YK
+--bookkeeper-sandbox-20261221-a--

@@ -343,6 +343,7 @@ func TestLongStuckCloseLogIsRecognised(t *testing.T) {
 }
 
 func TestDetachThatDoesNotFollowIsReportedNotRetried(t *testing.T) {
+	t.Parallel()
 	a := newAPI()
 	a.detaches = false
 	output, err := runRelease(t, a, volume, sha)
@@ -356,6 +357,7 @@ func TestDetachThatDoesNotFollowIsReportedNotRetried(t *testing.T) {
 }
 
 func TestReplacementThatNeverBecomesReadyFails(t *testing.T) {
+	t.Parallel()
 	a := newAPI()
 	a.readyReplace = false
 	output, err := runRelease(t, a, volume, sha)

@@ -66,9 +66,14 @@ func (k client) startPairedFixtureIdentity(run string, imported pairedFixtureImp
 			return pairedFixtureIdentityStart{}, refusal{"fixture-identity-policy-readback"}
 		}
 	}
-	if !k.matchesPairedRestoreBinding(binding) || !k.matchesFixtureGuardRoute(binding, imported.Guard) ||
-		!k.matchesFixtureGuardTransport(binding, transport) {
-		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-ready-hold"}
+	if !k.matchesPairedRestoreBinding(binding) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-binding"}
+	}
+	if !k.matchesFixtureGuardRoute(binding, imported.Guard) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-route"}
+	}
+	if !k.matchesFixtureGuardTransport(binding, transport) {
+		return pairedFixtureIdentityStart{}, refusal{"fixture-identity-post-ready-transport"}
 	}
 	return pairedFixtureIdentityStart{
 		Binding: binding, Deployment: revision, PodUID: podUID, Guard: imported.Guard, Transport: transport, Policies: policyUIDs,
@@ -101,31 +106,46 @@ func (k client) installHeldIdentityPolicy(binding pairedRestoreBinding, expected
 }
 
 func (k client) matchesFixtureIdentity(identity pairedFixtureIdentityStart) bool {
+	return k.checkFixtureIdentity(identity) == nil
+}
+
+func (k client) checkFixtureIdentity(identity pairedFixtureIdentityStart) error {
 	binding := identity.Binding
 	authority := pairedRestoreAuthority{
 		NamespaceUID: binding.NamespaceUID, Policy: binding.Policy, Portal: binding.Portal, Identity: binding.Identity,
 	}
-	if !k.matchesFixtureGuardRoute(binding, identity.Guard) ||
-		!k.matchesFixtureGuardTransport(binding, identity.Transport) || identity.Deployment.Generation != 1 {
-		return false
+	if err := k.checkFixtureGuardRoute(binding, identity.Guard); err != nil {
+		return err
+	}
+	if err := k.checkFixtureGuardTransport(binding, identity.Transport); err != nil {
+		return err
+	}
+	if identity.Deployment.Generation != 1 {
+		return refusal{"identity-generation"}
 	}
 	plan, err := k.planPairedFixtureIdentity(binding.Run, authority, identity.Guard.Address)
 	if err != nil {
-		return false
+		return refusal{"identity-plan"}.because(err)
 	}
 	items := plan["items"].([]object)
 	for index, policy := range items[:2] {
 		if !k.matchHeldFixturePolicy(binding, policy, identity.Policies[index]) {
-			return false
+			return refusal{"identity-policy"}
 		}
 	}
 	namespace := pairedRestoreNamespace + binding.Run
 	live, err := k.get(namespace, "deployments.apps", pairedIdentityServiceName)
 	if err != nil || !pairedFixtureDeploymentMatches(live, items[3], binding, identity.Deployment) ||
 		!fixtureDeploymentAvailable(live, identity.Deployment) {
-		return false
+		return refuseObject("identity-deployment", err)
 	}
 	spec, _ := value(live, "spec", "template", "spec").(object)
 	podUID, err := k.verifyHeldFixturePod(binding, pairedIdentityWorkload, identity.Deployment, spec)
-	return err == nil && podUID == identity.PodUID
+	if err != nil {
+		return err
+	}
+	if podUID != identity.PodUID {
+		return refusal{"identity-pod-changed"}
+	}
+	return nil
 }

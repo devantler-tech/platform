@@ -256,7 +256,7 @@ workloads='[ .[] | select(.kind as $k | ["Deployment", "StatefulSet", "DaemonSet
       selector: ((.spec.selector.matchLabels? // {}) | with_entries(.value |= tostring)),
       origin: $origin, mode: $mode } ]'
 
-# Operator v1.10.8, controller/controller.go Labels and Reconcile, and the three
+# Operator v1.11.0, controller/controller.go Labels and Reconcile, and the three
 # StatefulSet constructors. Unknown operator versions and external ClickHouse
 # do not qualify a budget based on an assumed runtime workload.
 # shellcheck disable=SC2016 # jq variables, not shell expansions
@@ -273,7 +273,7 @@ coroot_workloads='
     | if ($releases|length) != 1 or ($repositories|length) != 1 then [] else
       $releases[0].spec as $release
       | if $release.suspend == true or ($release.targetNamespace // "observability") != "observability" or
-           $release.chart.spec.chart != "coroot-operator" or $release.chart.spec.version != "0.10.8" or
+           $release.chart.spec.chart != "coroot-operator" or $release.chart.spec.version != "0.11.0" or
            $release.chart.spec.sourceRef.kind != "HelmRepository" or $release.chart.spec.sourceRef.name != "coroot" or
            ($release.chart.spec.sourceRef.namespace // "observability") != "observability" or
            $repositories[0].spec.url != "https://coroot.github.io/helm-charts" or
@@ -284,7 +284,7 @@ coroot_workloads='
             {"app.kubernetes.io/managed-by":"coroot-operator","app.kubernetes.io/part-of":$cr.metadata.name,
              "app.kubernetes.io/component":$component} as $labels
             | {namespace:$cr.metadata.namespace, kind:"StatefulSet",name:$name,labels:$labels,selector:$labels,
-               origin:"Coroot operator 0.10.8",mode:"any"};
+               origin:"Coroot operator 0.11.0",mode:"any"};
           [member("coroot"; "coroot-coroot"),
            (if $cr.spec.externalClickhouse == null then
               member("clickhouse-keeper"; "coroot-clickhouse-keeper"),

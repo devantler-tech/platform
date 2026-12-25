@@ -7,9 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -58,16 +56,8 @@ func TestNativeSeedJournalThroughKubectl(t *testing.T) {
 					}
 				}
 				if r.Method == http.MethodGet {
-					switch r.URL.Path {
-					case "/api":
-						write(200, object{"apiVersion": "v1", "kind": "APIVersions", "versions": []any{"v1"}})
-						return
-					case "/apis":
-						write(200, object{"apiVersion": "v1", "kind": "APIGroupList", "groups": []any{}})
-						return
-					case "/api/v1":
-						write(200, object{"apiVersion": "v1", "kind": "APIResourceList", "groupVersion": "v1", "resources": []any{object{
-							"name": "configmaps", "singularName": "configmap", "namespaced": true, "kind": "ConfigMap", "verbs": []any{"get", "patch"}}}})
+					if response := nativeJournalDiscovery(r.URL.Path); response != nil {
+						write(http.StatusOK, response)
 						return
 					}
 				}
@@ -137,19 +127,7 @@ func TestNativeSeedJournalThroughKubectl(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			config := object{"apiVersion": "v1", "kind": "Config", "current-context": "admin@prod",
-				"clusters": []any{object{"name": "fixture", "cluster": object{"server": server.URL}}},
-				"contexts": []any{object{"name": "admin@prod", "context": object{"cluster": "fixture", "user": "fixture"}}},
-				"users":    []any{object{"name": "fixture", "user": object{}}}}
-			configBody, err := json.Marshal(config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			configPath := filepath.Join(t.TempDir(), "config")
-			if err = os.WriteFile(configPath, configBody, 0600); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("KUBECONFIG", configPath)
+			configureNativeJournalKubectl(t, server.URL)
 			c := client{context: "admin@prod", nativeSeed: true, run: func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if program == "git" && input == nil && strings.Join(args, " ") == "ls-remote --exit-code https://github.com/devantler-tech/platform.git refs/heads/main" {
 					return fmt.Appendf(nil, "%s\trefs/heads/main\n", record.Source), nil

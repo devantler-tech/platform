@@ -214,7 +214,7 @@ func r2CanonicalFields() map[string][]string {
 		"journal.receipts[]": {"operation", "issue", "comment", "verifiedAt"},
 	}
 	for name := range routes {
-		fields["journal.routes."+name] = []string{"observedAt", "state", "episode", "issue"}
+		fields["journal.routes."+name] = []string{"observedAt", "state", "episode", "issue", "attempts", "shown"}
 	}
 	return fields
 }

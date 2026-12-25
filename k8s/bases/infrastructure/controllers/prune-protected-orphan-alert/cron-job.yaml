@@ -40,9 +40,11 @@
 # WARN FIRST, ESCALATE LATER
 #
 # Between steps 2 and 3 a left-behind object is expected, so a young one is only
-# logged. Once one has been seen for BOUND_SECONDS it is posted to Slack, and
-# posted again on every daily run until it is deleted, restored or marked
-# adopted. The age is measured from the first run that saw it, kept in this
+# logged. Once one has been seen for BOUND_SECONDS it fails the Job, and fails it
+# again on every daily run until it is deleted, restored or marked adopted
+# (#4683): the platform alert publisher reads this CronJob's last run and opens
+# or updates one GitHub issue, while the details stay in the in-cluster Job log.
+# The age is measured from the first run that saw it, kept in this
 # CronJob's own ConfigMap (config-map.yaml), so it
 # lags the deploy that dropped the object by at most one schedule interval.
 #
@@ -59,7 +61,7 @@
 # Lives in its own controller folder with its own CiliumNetworkPolicy, not inside
 # controllers/coroot/, so retiring Coroot cannot prune or isolate the check that
 # would report what that retirement leaves behind (see kustomization.yaml).
-# Delivery, secret handling and the silent-zero guards follow
+# The silent-zero guards follow
 # controllers/coroot/cron-job-stranded-volume-attach-alert.yaml.
 ---
 apiVersion: batch/v1
@@ -99,7 +101,7 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
-            # fsGroup makes the mounted webhook readable by the non-root user;
+            # fsGroup gives the non-root user group access to the pod's volumes;
             # see cron-job-stranded-volume-attach-alert.yaml.
             fsGroup: 65532
             fsGroupChangePolicy: OnRootMismatch
@@ -126,21 +128,6 @@ spec:
                   # so ask for metadata: no chart values or status history.
                   META='application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1'
 
-                  WEBHOOK_URL=$(cat /etc/prune-protected-orphan-alert/url)
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  # The webhook token travels in the URL path, and the network
-                  # policy allows TCP/443 by port, not by scheme.
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
-
                   now=$(date -u +%s)
 
                   api_get() {
@@ -156,7 +143,7 @@ spec:
                       --cacert "$SA/ca.crt" \
                       -H "Authorization: Bearer $(cat "$SA/token")" \
                       -H 'Content-Type: application/merge-patch+json' \
-                      --data @"$1" \
+                      --data-binary @"$1" \
                       "$API$STATE_PATH?fieldManager=prune-protected-orphan-alert"
                   }
                   # A non-2xx or unparseable list must NOT read as "nothing left
@@ -257,8 +244,8 @@ spec:
                     + [ $f[0][] | select(.status == "owner-not-ready" and $p[0][.id] != null)
                         | { key: .id, value: $p[0][.id] } ] ) | from_entries
                   ' >/tmp/next.json
-                  # Persist BEFORE delivering, so a failed delivery never resets
-                  # the grace window.
+                  # Persist BEFORE reporting, so a firing run never resets the
+                  # grace window.
                   if ! cmp -s /tmp/prior.json /tmp/next.json; then
                     jq -n --arg s "$(jq -c -S . /tmp/next.json)" '{data: {"first-seen.json": $s}}' >/tmp/patch.json
                     code=$(api_patch_state /tmp/patch.json /tmp/patch-response.json)
@@ -293,23 +280,15 @@ spec:
 
                   echo "Prune-protected resource(s) left behind for ${BOUND_SECONDS}s or longer:"
                   echo "$stale"
-
-                  text=$(printf '*A retirement left resources running*\n\n%s\n\n_These carry `kustomize.toolkit.fluxcd.io/prune: disabled` and Flux no longer manages them, so they will never be updated or removed. If nothing depends on them, delete them by hand (step 3 of "Persistence retirement is always two-stage" in docs/production-lane.md of the platform repository); if the manifest was removed by mistake, restore it; if another controller adopted them on purpose, annotate them `platform.devantler.tech/prune-orphan: adopted`. See #3503._' \
-                    "$stale")
-                  jq -n --arg t "$text" '{text: $t}' >/tmp/payload.json
-
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
+              # Kubernetes copies the end of a failed run's log into the pod status, so
+              # someone without access to pod logs can see what was left behind.
+              terminationMessagePolicy: FallbackToLogsOnError
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -324,9 +303,6 @@ spec:
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
-                - name: webhook
-                  mountPath: /etc/prune-protected-orphan-alert
-                  readOnly: true
               resources:
                 requests:
                   cpu: 5m
@@ -337,8 +313,3 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
-            # 288 is 0440: readable by root and the pod's fsGroup only.
-            - name: webhook
-              secret:
-                secretName: prune-protected-orphan-alert-webhook
-                defaultMode: 288

@@ -533,6 +533,24 @@ type refusal struct{ phase string }
 
 func (r refusal) Error() string { return "refused in phase " + r.phase }
 
+// because appends the name of the check that failed, when that check has one.
+func (r refusal) because(err error) refusal {
+	var cause refusal
+	if errors.As(err, &cause) {
+		r.phase += "/" + cause.phase
+	}
+	return r
+}
+
+// refuseObject names the object that stopped a check. A read that failed says
+// nothing about the object, so it gets a name of its own.
+func refuseObject(name string, readErr error) refusal {
+	if readErr != nil {
+		name += "-read"
+	}
+	return refusal{name}
+}
+
 func prove(k client, run, sha string) (result object, err error) {
 	phase := "preflight"
 	// Registered first, so it runs after cleanup and reports a cleanup failure.
@@ -741,7 +759,7 @@ func main() {
 				mode = "prepare-paired-fixture-dex-client"
 			case "--prepare-paired-fixture-guard", "--plan-paired-fixture-guard-edge", "--plan-paired-fixture-guard-denylist",
 				"--prepare-paired-fixture-replay", "--prepare-paired-fixture-journal", "--verify-paired-fixture-journal-custody",
-				"--prepare-paired-fixture-issued-journal",
+				"--prepare-paired-fixture-issued-journal", "--verify-paired-fixture-capacity",
 				"--verify-paired-fixture-journal-reader",
 				"--verify-paired-fixture-removal", "--verify-paired-fixture-entry-hold",
 				"--verify-paired-fixture-post-replay-hold", "--replay-paired-fixture-removal", "--plan-paired-fixture-sign-in",
@@ -784,6 +802,12 @@ func main() {
 		}}
 		stage = mode
 		switch mode {
+		case "verify-paired-fixture-capacity":
+			capacity, err := k.verifyPairedFixtureCapacity(run, os.Getenv("PORTAL_PAIRED_POSTGRES_IMAGE"))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(capacity)
 		case "probe-paired-fixture-sign-in":
 			podUID := os.Getenv("FIXTURE_POD_UID")
 			if !uuid.MatchString(podUID) {
