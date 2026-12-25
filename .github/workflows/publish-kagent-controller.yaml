@@ -24,7 +24,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/devantler-tech/platform-kagent-controller
-  IMAGE_TAG: 1.0.1-startup-${{ github.sha }}
+  IMAGE_TAG: 1.1.1-startup-${{ github.sha }}
 
 jobs:
   verify:
@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kagent-dev/kagent
-          ref: 558e3d761d8ed2b0d23bfef1867a9d1915210121
+          ref: 1728858c3b60e94f5c637b3cd3227310f859ba94
           path: upstream
           persist-credentials: false
       - name: Set up Go
@@ -82,7 +82,7 @@ jobs:
             cd upstream/go
             # kagent's chart checks that the binary reports the release of its harness catalog.
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.0.1 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=558e3d761d8ed2b0d23bfef1867a9d1915210121 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.0.0' \
+              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.1.1 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=1728858c3b60e94f5c637b3cd3227310f859ba94 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.1.0' \
               -o "${context}/app" ./core/cmd/controller
           )
           docker build --platform linux/amd64 --tag "${IMAGE}:${IMAGE_TAG}" \

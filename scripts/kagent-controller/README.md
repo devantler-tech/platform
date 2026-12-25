@@ -1,12 +1,12 @@
 # kagent controller startup backport
 
-The upstream kagent 1.0 scheduler can give up while Substrate is still
+The upstream kagent scheduler can give up while Substrate is still
 restoring a cold worker. A rejected start can then keep its one dispatch claim
 and the worker indefinitely. The [startup incident](https://github.com/devantler-tech/platform/issues/6463)
 records the production evidence.
 
-`scheduled-startup.patch` applies to kagent 1.0.1 at commit
-`558e3d761d8ed2b0d23bfef1867a9d1915210121`. It gives cold startup time to
+`scheduled-startup.patch` applies to kagent 1.1.1 at commit
+`1728858c3b60e94f5c637b3cd3227310f859ba94`. It gives cold startup time to
 finish within the router budget. If no task was accepted, the scheduler
 releases the empty runtime through the session lifecycle with a matching
 execution lease. The session row lock fences late task saves. A live dispatch
