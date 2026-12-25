@@ -149,6 +149,16 @@ Error response from daemon: manifest unknown
 denied: requested access to the resource is denied
 FINAL
 
+# The last failure must show all of Docker's output, whether or not it was retried.
+for message in 'invalid response status 503' 'exit code: 1'; do
+  docker_error="step 1 of 2"$'\n'"ERROR: ${message}"$'\n'"Dockerfile:7" docker_good_run=9 status=0
+  : >"${scratch}/calls"
+  DOCKER_DOWNLOAD_RETRY_DELAY=0 docker_download build . >"${scratch}/stdout" 2>"${scratch}/stderr" || status=$?
+  runs="$(wc -l <"${scratch}/calls" | tr -d ' ')"
+  [ "$(tail -n 4 "${scratch}/stderr")" = "${docker_error}"$'\n'"FAIL: docker build ended with status 17 in run ${runs}" ] ||
+    fail "the log must end with all output for: ${message}"
+done
+
 # Print the commands in the shell files under $1 that pull or build an image
 # without the helper. The Coroot proof is left out: its workflow does not run
 # when only the helper changes. `docker run` can still pull by itself.
@@ -157,11 +167,12 @@ direct_images() {
   find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
     ! -name test-pinned-download-lib.sh ! -path '*/coroot-security-native/*' | sort | while IFS= read -r file; do
     awk -v file="${file#"$1"/}" '
+      line == "" && /^[[:space:]]*#/ { next }
       { line = line $0 }
       /\\$/ { sub(/\\$/, " ", line); next }
-      { if (line !~ /^[[:space:]]*#/) print file ": " line; line = "" }
+      { print file ": " line; line = "" }
     ' "${file}"
-  done | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:]]|\$)" || true
+  done | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:];)]|\$)" || true
 }
 mkdir -p "${scratch}/images"
 planted=0
@@ -179,10 +190,13 @@ docker --debug pull x
 docker buildx --builder=b build .
 docker buildx --builder b build .
 docker compose -f a.yaml pull
+(docker compose pull)
 PLANTED
-[ "${planted}" -eq 9 ] || fail 'the planted image commands were not read'
+[ "${planted}" -eq 10 ] || fail 'the planted image commands were not read'
 printf "docker %s\n  pull x\n" "\\" >"${scratch}/images/a.shlib"
 [ -n "$(direct_images "${scratch}/images")" ] || fail "the image scan misses a command that spans lines"
+printf '%s\n' "# Download the image \\" 'docker pull x' >"${scratch}/images/a.shlib"
+[ -n "$(direct_images "${scratch}/images")" ] || fail 'the image scan misses a command after a comment'
 printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker run --name a pull x' >"${scratch}/images/a.shlib"
 [ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
 unguarded="$(direct_images "${root_dir}/scripts/tests")"
@@ -196,9 +210,10 @@ direct_downloads() {
   find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
     ! -name test-pinned-download-lib.sh | sort | while IFS= read -r file; do
     awk -v file="${file#"$1"/}" '
+      line == "" && /^[[:space:]]*#/ { next }
       { line = line $0 }
       /\\$/ { sub(/\\$/, " ", line); next }
-      { if (line !~ /^[[:space:]]*#/) print file ": " line; line = "" }
+      { print file ": " line; line = "" }
     ' "${file}"
   done | grep -E ':(.*[^[:alnum:]_./-])?(curl|wget)[[:space:]]' |
     grep -E 'https://|--proto(-redir)?[ =]["'"'"']?=https|--location|[[:space:]]-[[:alpha:]]*L' || true
@@ -224,6 +239,8 @@ PLANTED
 [ "${planted}" -eq 7 ] || fail 'the planted downloads were not read'
 printf 'curl --fail %s\n  "https://x.invalid/a" -o a\n' "\\" >"${scratch}/planted/lines.sh"
 [ -n "$(direct_downloads "${scratch}/planted")" ] || fail 'the scan misses a command that spans lines'
+printf '%s\n' "# Download the tool \\" 'curl -fsS https://x.invalid/a' >"${scratch}/planted/lines.sh"
+[ -n "$(direct_downloads "${scratch}/planted")" ] || fail 'the scan misses a command after a comment'
 printf '%s\n' '# curl https://x.invalid/a' 'curl -sS --max-time 5 "http://127.0.0.1:8080/a"' \
   'curl --proto "=http" http://127.0.0.1:8080/jmap' >"${scratch}/local/a.sh"
 [ -z "$(direct_downloads "${scratch}/local")" ] || fail 'the scan must leave local calls alone'
