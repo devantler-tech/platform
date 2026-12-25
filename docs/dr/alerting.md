@@ -360,7 +360,7 @@ that. It lists the nodes and reports to an **external**
 | What the job sees | What it does | When the issue opens |
 | --- | --- | --- |
 | Every server is ready | Pings. That also proves a node, the scheduler, kubelet, the CNI, DNS, egress and the API server work | — |
-| A server has not been ready for a minute | Reports a failure | At once |
+| A server has not been ready for a minute, or a permanent server is gone | Reports a failure | At once |
 | The nodes cannot be read, or the job cannot run | Nothing | When the check's timeout and grace have passed |
 
 The issue's text is fixed and never names a server. While the check is down,
@@ -369,7 +369,8 @@ further failure reports open no new issue.
 **Planned restarts.** Cordon the server first. A cordoned server, or one the
 autoscaler is removing, may be not ready for 30 minutes before it is reported,
 so a planned restart opens no issue. Nothing has to be switched back on. A
-server younger than 10 minutes is still joining and is left out.
+server younger than 10 minutes is still joining and is left out. The number of
+permanent servers follows `ksail.prod.yaml`, and a test keeps the two equal.
 
 GitHub sends a phone notification for a mention, not for an issue in a watched
 repository. The `mention-on-outside-alert.yaml` workflow therefore comments on

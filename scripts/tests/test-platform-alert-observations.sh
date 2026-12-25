@@ -652,6 +652,9 @@ cl_egress="$(yq eval -o=json '.spec.egress' "${cluster_dir}/cilium-network-polic
   fail "the cluster heartbeat may reach only the API server and the ping host, got $cl_egress"
 pass 'the cluster heartbeat lists nodes, reaches only the ping host, and runs every minute'
 
+permanent="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "PERMANENT_SERVERS") | .value' "$cluster_job")"
+[ "$permanent" = "$(yq eval '.spec.cluster.controlPlanes + .spec.cluster.workers' "${root_dir}/ksail.prod.yaml")" ] ||
+  fail "the cluster heartbeat must expect every permanent server ksail.prod.yaml declares, not $permanent"
 cl_script="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' "$cluster_job")"
 cl_node() { # name ready seconds-in-that-state [cordoned] [age] [taint]
   jq -n --arg name "$1" --arg ready "$2" --arg t "$(iso $(($(date -u +%s) - $3)))" --argjson cordoned "${4:-false}" \
@@ -694,7 +697,7 @@ STUB
 }
 cl_run() {
   sed -e "s#/etc/cluster-heartbeat/#${1}/url/#g" -e "s#/identity/#${1}/identity/#g" <<<"$cl_script" >"${1}/heartbeat.sh"
-  PATH="${1}/bin:${PATH}" SCENARIO_DIR="$1" sh "${1}/heartbeat.sh" >"${1}/stdout" 2>"${1}/stderr"
+  PATH="${1}/bin:${PATH}" PERMANENT_SERVERS="${2:-1}" SCENARIO_DIR="$1" sh "${1}/heartbeat.sh" >"${1}/stdout" 2>"${1}/stderr"
 }
 readonly cl_ok='url = "https://hc-ping.invalid/fixture-check"'
 readonly cl_fail='url = "https://hc-ping.invalid/fixture-check/fail"
@@ -724,6 +727,12 @@ other-taint|Unknown|90|false|900000|node.kubernetes.io/unreachable|fail
 joining|False|300|false|300||ok
 joining-too-long|False|700|false|700||fail
 CASES
+dir="$({ cl_node a True 900; cl_node b True 900; } | cl_setup gone)"
+cl_run "$dir" 3
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a missing permanent server must be reported'
+dir="$({ cl_node a True 900; cl_node b True 900 | jq '.metadata.labels["ksail.io/autoscaled"] = "true"'; } | cl_setup autoscaled)"
+cl_run "$dir" 2
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a server the autoscaler added must not stand in for a permanent one'
 dir="$(cl_setup unread </dev/null)"
 cl_expect "$dir" '' 'an empty node list'
 rm "${dir}/nodes.json"

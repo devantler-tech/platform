@@ -1,6 +1,7 @@
 # The cluster-heartbeat CronJob's only egress: the API server, to list nodes,
-# HTTPS to Healthchecks' ping host, and DNS to resolve that one name. Everything
-# else stays denied by the namespace's default-deny policy.
+# HTTPS to Healthchecks' ping host, and DNS to resolve that one name. The API
+# server's own name resolves through the namespace's generated allow-dns policy.
+# Everything else stays denied by the namespace's default-deny policy.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

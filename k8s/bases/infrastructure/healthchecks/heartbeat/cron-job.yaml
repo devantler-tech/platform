@@ -4,8 +4,8 @@
 # issue out-of-band, from outside the cluster:
 #   * every server is ready: a normal ping. It also proves that a node, the
 #     scheduler, kubelet, the CNI, DNS, egress and the API server all work;
-#   * a server has not been ready for a minute: a failure report, which
-#     Healthchecks acts on at once;
+#   * a server has not been ready for a minute, or a permanent one is gone: a
+#     failure report, which Healthchecks acts on at once;
 #   * the nodes cannot be read, or this Job cannot run: no ping, so the check
 #     goes down when its timeout and grace have passed.
 # Repeated failure reports open no further issues while the check is down.
@@ -54,7 +54,7 @@ spec:
             app: cluster-heartbeat
         spec:
           restartPolicy: Never
-          # Only the public heartbeat hostname is resolved. Try it before
+          # Try each name as written before the
           # cluster search suffixes, preserving the cluster DNS server and
           # normal fallback search behavior for names that do not resolve.
           dnsConfig:
@@ -87,6 +87,10 @@ spec:
             - name: heartbeat
               image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
+              env:
+                # controlPlanes + workers in ksail.prod.yaml; a test keeps them equal.
+                - name: PERMANENT_SERVERS
+                  value: "6"
               command:
                 - /bin/sh
                 - -c
@@ -108,15 +112,19 @@ spec:
                     ;;
                   esac
 
-                  # Prints true or false only for a complete, non-empty node list.
+                  # Prints true only when every listed server passes and none of the
+                  # permanent ones is missing. A server the autoscaler added
+                  # carries a label and may leave. An empty, cut-off or unreadable
+                  # list prints nothing.
                   ready=$(printf 'oauth2-bearer = "%s"\n' "$token" |
                     curl --disable --silent --fail --noproxy '*' --proto '=https' \
                       --connect-timeout 3 --max-time 10 --max-filesize 4194304 \
                       --cacert /identity/ca.crt --config - \
                       https://kubernetes.default.svc/api/v1/nodes |
-                    jq -r --argjson now "$(date -u +%s)" '
+                    jq -r --argjson now "$(date -u +%s)" --argjson permanent "$PERMANENT_SERVERS" '
                       select(.kind == "NodeList" and (.items | length) > 0)
-                      | all(.items[];
+                      | ([.items[] | select(.metadata.labels["ksail.io/autoscaled"] != "true")] | length) >= $permanent
+                        and all(.items[];
                           (.metadata.creationTimestamp | fromdateiso8601) as $created
                           | ([.status.conditions[]? | select(.type == "Ready")] | first) as $ready
                           | (if .spec.unschedulable == true
