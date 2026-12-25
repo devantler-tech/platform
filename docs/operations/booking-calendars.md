@@ -18,10 +18,15 @@ up by hand, and stays a recorded exception to
 2. In Google Calendar, share the calendar with the service account's address as **See only free/busy
    (hide details)**. Copy the calendar's ID from its integration settings.
 3. In the Apple account, create an app-specific password for the portal.
-4. Store both credentials in OpenBao, never in Git. The
-   [portal's booking guide](https://github.com/devantler-tech/business-site/blob/main/server/BOOKINGS.md)
-   describes the fields of each record.
-5. Run the protected check from `main` once for each calendar:
+4. Store both credentials in OpenBao, never in Git:
+
+   | Record                                      | Properties                                                                                                                                             |
+   |---------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+   | `apps/business-site/portal-calendar-google` | `calendar-id`, and `service-account-json` with the key                                                                                                 |
+   | `apps/business-site/portal-calendar-icloud` | `verification-json`, in the form that the [portal's booking guide](https://github.com/devantler-tech/business-site/blob/main/server/BOOKINGS.md) shows |
+
+5. Run the protected check from `main` once for each calendar. It accepts only runs that `devantler`
+   starts:
 
    ```sh
    gh workflow run verify-portal-google-calendar.yaml -R devantler-tech/platform -f confirm=verify-portal-google-calendar
