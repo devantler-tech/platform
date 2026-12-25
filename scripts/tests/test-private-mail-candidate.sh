@@ -46,8 +46,13 @@ run() {
     --mount "type=bind,source=$scratch/tmp,target=/tmp" "$@"
 }
 setup() { run "$image" --hostname=mail.example.test "$@" >"$scratch/setup.log" 2>&1; }
+# Only the serving container has the relay's password as a file, as in production. The
+# server refuses to reload its settings, and so to end the rules task, without it.
 serve() {
-  run --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
+  mkdir -p "$scratch/relay"
+  cp "$scratch/inputs/relay-password" "$scratch/relay/password"
+  run --mount "type=bind,source=$scratch/relay,target=/etc/private-mail-relay,readonly" \
+    --detach --name "$name" --entrypoint /usr/local/bin/stalwart "$@" "$image" --config /etc/stalwart/config.json >/dev/null
   ready
 }
 ready() {
@@ -691,7 +696,7 @@ chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
-curl --disable --fail --silent --show-error --location --max-time 60 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
+curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
 docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {

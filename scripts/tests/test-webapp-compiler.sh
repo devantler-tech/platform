@@ -53,7 +53,7 @@ gateway="$(go -C "${fixture}" mod download -json sigs.k8s.io/gateway-api | jq -e
 fetch_schema() {
   local url="$1" expected_digest="$2" output="$3" actual_digest
   curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-    --fail --silent --show-error --connect-timeout 10 --max-time 90 \
+    --fail --silent --show-error --connect-timeout 10 --max-time 90 --retry 3 --retry-delay 5 \
     --max-filesize 10000000 "$url" --output "$output"
   actual_digest="$(shasum -a 256 "$output" | cut -d ' ' -f 1)"
   [[ "$actual_digest" == "$expected_digest" ]] || {
@@ -96,7 +96,7 @@ case "$(uname -s)/$(uname -m)" in
     ;;
 esac
 curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-  --fail --silent --show-error --connect-timeout 10 --max-time 180 \
+  --fail --silent --show-error --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 \
   "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
   --output "${work}/envtest.tar.gz"
 actual="$(shasum -a 256 "${work}/envtest.tar.gz" | cut -d ' ' -f 1)"

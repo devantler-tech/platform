@@ -925,6 +925,39 @@ for target in wildcard-scope source-kind missing-condition no-label condition-si
     'reject-cel-policy-producers'
 done
 
+# #4997: the Coroot resolver policy only adds resolver options to Pods created
+# in the observability namespace. Its whole spec is the reviewed exception.
+resolver_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/set-observability-dns-ndots.yaml")"
+assert_helm_rules_accept \
+  'resolver-policy' "${resolver_fixture}" \
+  'the complete reviewed resolver policy must be accepted'
+for target in network-policy-kind update-operation missing-namespace other-namespace condition-side-effect label-patch patch-side-effect second-mutation controllers background mutate-existing target-constraints variables beta-version; do
+  resolver_candidate="${test_temp_root}/resolver-${target}.yaml"
+  printf '%s\n' "${resolver_fixture}" >"${resolver_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${resolver_candidate}" ;;
+    update-operation) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${resolver_candidate}" ;;
+    missing-namespace) yq -i 'del(.spec.matchConditions[0])' "${resolver_candidate}" ;;
+    other-namespace) yq -i '.spec.matchConditions[0].expression |= sub("observability"; "crossplane-system")' "${resolver_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[2].expression += " && http.Get(\"https://example.test\") != null"' "${resolver_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/dnsConfig/options"; "/metadata/labels")' "${resolver_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${resolver_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${resolver_candidate}" ;;
+    controllers) yq -i 'del(.spec.autogen)' "${resolver_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${resolver_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${resolver_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${resolver_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${resolver_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${resolver_candidate}" ;;
+  esac
+  changed_resolver_fixture="$(cat "${resolver_candidate}")"
+  [ "${changed_resolver_fixture}" != "${resolver_fixture}" ] || fail "resolver/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "resolver-policy-${target}" "${changed_resolver_fixture}" \
+    'an altered resolver policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # The variants below edit a reviewed fixture with ${fixture/pattern/replacement}.
 # Bash 3.2 (macOS /bin/bash) keeps a backslash in the replacement half and bash 5
 # removes it, so the replacement halves carry none: a slash needs no escape
