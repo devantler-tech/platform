@@ -83,6 +83,14 @@ components:
 patches:
   - path: cilium/patches/disable-encryption-and-mutual-auth.yaml
   - path: metrics-server/patches/allow-insecure-kubelet-tls.yaml
+  # A JSON patch does not name its object, so this one needs a target.
+  - path: dex/patches/accept-actual-budget-sign-in.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
   - path: flux-operator/patches/trust-platform-ca.yaml
   # Opt-in patches — uncomment alongside the matching controller above:
   #   - path: kubescape/patches/disable-heavy-capabilities.yaml

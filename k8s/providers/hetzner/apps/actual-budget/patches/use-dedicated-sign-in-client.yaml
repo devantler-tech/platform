@@ -2,8 +2,8 @@
 # (#8124). Accounts are matched by user name, not by client. The server stores
 # this client at startup, but only if Dex answers: otherwise it starts anyway
 # and keeps the client it had. Its log then lacks "OpenID configured!", and the
-# pod needs another restart. To go back, revert the change that added this
-# patch, including its test: the shared client still accepts this app.
+# pod needs another restart. The shared client no longer accepts this app in
+# production: to go back, register the callback there again first.
 - op: add
   path: /spec/postRenderers/-
   value:

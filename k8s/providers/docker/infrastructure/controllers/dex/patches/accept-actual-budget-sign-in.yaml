@@ -1,0 +1,8 @@
+# The local Actual Budget signs in through the shared Dex client. Production has
+# its own client for it, so only the local cluster registers this callback (#8124).
+- op: test
+  path: /spec/values/config/staticClients/0/id
+  value: public-client
+- op: add
+  path: /spec/values/config/staticClients/0/redirectURIs/-
+  value: https://budget.${domain}/openid/callback

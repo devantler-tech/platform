@@ -203,14 +203,28 @@ jq -e --arg key "${reload}" --arg secret "${app_secret}" '[.[] | select(.kind ==
   .metadata.annotations[$key] // "" | split(",") | index($secret) != null] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'Actual Budget must restart when its sign-in credential changes'
-kubectl kustomize "${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers" | yq ea -o=json '[.]' |
-  jq -e --arg key "${reload}" --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
-    [.[] | select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex") |
-      .spec.values.deploymentAnnotations[$key] // "" | split(",") | index($secret) != null] == [true]' >/dev/null ||
+# Print the Dex HelmRelease that provider $1 deploys.
+dex_release() {
+  kubectl kustomize "${scratch_dir}/k8s/providers/$1/infrastructure/controllers" | yq ea -o=json '[.]' |
+    jq '[.[] | select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex")]'
+}
+dex_release hetzner >"${scratch_dir}/dex-prod.json"
+dex_release docker >"${scratch_dir}/dex-local.json"
+jq -e --arg key "${reload}" --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
+  [.[].spec.values.deploymentAnnotations[$key] // "" | split(",") | index($secret) != null] == [true]' \
+  "${scratch_dir}/dex-prod.json" >/dev/null ||
   fail "Dex must restart when Actual Budget's sign-in credential changes"
 [[ "$(yq -r '.spec.refreshInterval' "${app_credential}")" == 5m &&
 "$(yq -r '.spec.refreshInterval' "${dex_credential}")" == 5m ]] ||
   fail 'Actual Budget and Dex must both pick up a new credential within 5 minutes'
+# Each cluster accepts Actual Budget on exactly one client: its own in production, the shared
+# one locally.
+for cluster in prod:"${dex_client}" local:public-client; do
+  jq -e --arg client "${cluster#*:}" --arg callback "${hostname}/openid/callback" '
+    [.[].spec.values.config.staticClients[] | select(any(.redirectURIs[]?; . == $callback)) | .id] == [$client]' \
+    "${scratch_dir}/dex-${cluster%%:*}.json" >/dev/null ||
+    fail "only the ${cluster#*:} client may accept Actual Budget (${cluster%%:*})"
+done
 # A new credential is made on a schedule and replaces the stored one that both read.
 # Judge what production deploys, so a file that no overlay includes fails here.
 for secret in "${app_credential}" "${dex_credential}"; do

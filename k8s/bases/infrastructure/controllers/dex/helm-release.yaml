@@ -194,9 +194,6 @@ spec:
             - "https://stalwart.${domain}:443/oauth2/callback"
             - "https://vault.${domain}/oauth2/callback"
             - "https://vault.${domain}:443/oauth2/callback"
-            # actual-budget (sync-server) hardcodes its OIDC callback path as
-            # /openid/callback (ACTUAL_OPENID_SERVER_HOSTNAME=https://budget.${domain}).
-            - "https://budget.${domain}/openid/callback"
             - "https://vault.${domain}/ui/vault/auth/oidc/oidc/callback"
             # OpenBao CLI OIDC login starts a loopback callback listener. Keep
             # this paired with the admin role's allowed_redirect_uris.

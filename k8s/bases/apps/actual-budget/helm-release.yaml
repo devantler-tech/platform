@@ -67,11 +67,12 @@ spec:
               # when `login.method: openid`); they are inert at runtime (same
               # ingress gate), so the real config is these env vars. SERVER_HOSTNAME
               # drives the redirect_uri https://budget.${domain}/openid/callback,
-              # which must be registered on the Dex public-client (see the dex
-              # HelmRelease). The server reads the ESO-synced client credential
-              # from the read-only mount below.
+              # which must be registered on its Dex client: the shared one locally
+              # (providers/docker), its own in production (providers/hetzner). The
+              # server reads the ESO-synced client credential from the read-only
+              # mount below.
               # On the next pod start OpenID becomes the active login method
-              # (sessions reset; ENFORCE=true removes the password option).
+              # (sessions continue; ENFORCE=true removes the password option).
               - op: add
                 path: /spec/template/spec/containers/0/env/-
                 value:
