@@ -29,13 +29,16 @@ if [[ -s $PLATFORM_TEST_KSAIL_FAILURES ]]; then
   mv "$PLATFORM_TEST_KSAIL_FAILURES.next" "$PLATFORM_TEST_KSAIL_FAILURES"
   exit 1
 fi
+# The retry cases must not depend on the network.
+[[ -z ${PLATFORM_TEST_KSAIL_OFFLINE:-} ]] || exit 0
 exec "$PLATFORM_TEST_KSAIL_BINARY" "$@"
 BASH
-cat >bin/sleep <<'BASH'
+mkdir no-wait
+cat >no-wait/sleep <<'BASH'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >>"$PLATFORM_TEST_SLEEPS"
 BASH
-chmod 700 bin/ksail bin/sleep
+chmod 700 bin/ksail no-wait/sleep
 export PATH="$scratch/bin:$PATH"
 
 cat >ksail.yaml <<'YAML'
@@ -104,7 +107,11 @@ if ! bash scripts/validate-workload-overlays.sh >pinned.log 2>&1; then
   cat pinned.log >&2
   exit 1
 fi
-if [[ $(grep -cFx -- '--kyverno-policies=true' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true) != 2 ]]; then
+# A refused download may repeat a run here too, so compare the runs instead of expecting two.
+runs=$(grep -cFx -- '--config' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true)
+if [[ $(grep -cFx -- '--kyverno-policies=true' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true) != "$runs" ]] ||
+  ! grep -qFx ksail.yaml "$PLATFORM_TEST_KSAIL_ARGUMENTS" ||
+  ! grep -qFx ksail.prod.yaml "$PLATFORM_TEST_KSAIL_ARGUMENTS"; then
   echo 'CI must explicitly enable Kyverno for both overlays.' >&2
   exit 1
 fi
@@ -122,7 +129,8 @@ expect_runs() {
   local name=$1 want_status=$2 want_runs=$3 want_sleeps=$4 status=0
   : >"$PLATFORM_TEST_KSAIL_ARGUMENTS"
   : >"$PLATFORM_TEST_SLEEPS"
-  bash scripts/validate-workload-overlays.sh >"$name.log" 2>&1 || status=$?
+  PLATFORM_TEST_KSAIL_OFFLINE=1 PATH="$scratch/no-wait:$PATH" \
+    bash scripts/validate-workload-overlays.sh >"$name.log" 2>&1 || status=$?
   local runs sleeps
   runs=$(grep -cFx -- '--require-flux-workloads' "$PLATFORM_TEST_KSAIL_ARGUMENTS" || true)
   sleeps=$(paste -sd ' ' - <"$PLATFORM_TEST_SLEEPS")
