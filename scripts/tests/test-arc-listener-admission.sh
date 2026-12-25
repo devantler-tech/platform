@@ -14,8 +14,8 @@ fail() {
 yq -o=json '.' "$policy" | jq -e '
   .kind == "ValidatingPolicy" and .spec.failurePolicy == "Fail" and
   .spec.validationActions == ["Deny"] and .spec.evaluation.background.enabled == true and
-  .spec.matchConstraints == {resourceRules:[["*"],["v1"] | {apiGroups:[""],apiVersions:.,operations:["*"],resources:["configmaps"],resourceNames:["arc-openbao-listener"]}]} and
-  (.spec.matchConditions | map(.name)) == ["exact-generated-name","not-grandfathered-update"]
+  .spec.matchConstraints == {resourceRules:([["*"],["v1"] | {apiGroups:[""],apiVersions:.,operations:["*"],resources:["configmaps"],resourceNames:["arc-openbao-listener"]}] + [{apiGroups:[""],apiVersions:["v1"],operations:["DELETE"],resources:["configmaps"]}])} and
+  (.spec.matchConditions | map(.name)) == ["reserved-name","not-grandfathered-update"]
 ' >/dev/null || fail 'scope, background reporting or fail-closed disposition changed'
 GITHUB_OUTPUT="$scratch/version" bash "$root/.github/scripts/kyverno-version.sh"
 engine_version="$(cd "$root/scripts/tests/tenant-webapp-admission" && go list -m -f '{{.Version}}' github.com/kyverno/kyverno)"
@@ -25,15 +25,17 @@ good="$(yq -o=json 'select(documentIndex == 0)' "$root/tests/restrict-arc-openba
 policy_name="$(yq -r '.metadata.name' "$policy")"
 count=0
 check() {
-  local label="$1" object="$2" old="$3" operation="$4" expected="$5"
+  local label="$1" object="$2" old="$3" operation="$4" expected="$5" collection="${6:-false}"
   jq -cn --arg label "$label" --arg policy "$policy_name" --argjson object "$object" --argjson old "$old" \
-    --arg operation "$operation" --arg expected "$expected" \
-    '{label:$label,policy:$policy,object:$object,oldObject:$old,actor:"synthetic",operation:$operation,expected:$expected}' >>"$scratch/controls.jsonl"
+    --arg operation "$operation" --arg expected "$expected" --argjson collection "$collection" \
+    '{collection:$collection,label:$label,policy:$policy,object:$object,oldObject:$old,actor:"synthetic",operation:$operation,expected:$expected}' >>"$scratch/controls.jsonl"
   count=$((count + 1))
 }
 check create-audited "$good" null CREATE pass
 check update-audited "$good" "$good" UPDATE pass
 check delete-audited null "$good" DELETE pass
+# Deleting a collection sends each stored object without a request name.
+check collection-delete-audited null "$good" DELETE pass true
 # Every independent constraint must reject a newly introduced violation while
 # preserving the documented allowance for an already violating UPDATE.
 for change in \
@@ -50,6 +52,7 @@ for change in \
   check "repair-update-$count" "$good" "$bad" UPDATE pass
   check "existing-update-violation-$count" "$bad" "$bad" UPDATE skip
   check "delete-rejected-$count" null "$bad" DELETE fail
+  check "collection-delete-rejected-$count" null "$bad" DELETE fail true
 done
 for change in '.binaryData = null' '.binaryData = {}'; do
   equivalent="$(jq "$change" <<<"$good")"
@@ -73,7 +76,8 @@ check generated-other-name "$(generated other-)" null CREATE excluded
 check reserved-name-with-generate-name "$(jq '.metadata.generateName = "other-"' <<<"$bad")" null CREATE fail
 check longer-name "$(named arc-openbao-listener-2)" null CREATE excluded
 check other-name-update "$(named other)" "$(named other)" UPDATE excluded
-check other-name-delete null "$(named other)" DELETE excluded
+check other-name-delete null "$(named other)" DELETE skip
+check other-name-collection-delete null "$(named other)" DELETE skip true
 (
   cd "$root/scripts/tests/tenant-webapp-admission"
   go test -mod=readonly -count=1 -timeout 60s ./...
@@ -83,9 +87,10 @@ check other-name-delete null "$(named other)" DELETE excluded
 # The cases above must notice a policy that covers less or more than it should.
 for broken in \
   '.spec.matchConstraints.resourceRules[].operations = ["CREATE", "UPDATE"]' \
+  'del(.spec.matchConstraints.resourceRules[2])' \
   '.spec.matchConstraints.resourceRules[].operations = ["CREATE", "DELETE"]' \
   '.spec.matchConstraints.resourceRules[].resourceNames = ["other"]' \
-  'del(.spec.matchConditions[] | select(.name == "exact-generated-name"))' \
+  'del(.spec.matchConditions[] | select(.name == "reserved-name"))' \
   'del(.spec.matchConditions[] | select(.name == "not-grandfathered-update"))'; do
   yq "$broken" "$policy" >"$scratch/broken.yaml"
   if "$scratch/admission" "$scratch/broken.yaml" <"$scratch/controls.jsonl" >/dev/null 2>&1; then
