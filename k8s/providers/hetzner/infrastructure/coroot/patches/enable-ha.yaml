@@ -170,7 +170,7 @@ spec:
       className: hcloud
       # The approved two-day window needs room for yesterday and today before
       # the space manager reaches its 70% cleanup threshold (platform#6143).
-      size: 35Gi
+      size: 50Gi
     # hcloud storage above: required baseline-worker node affinity (see the
     # server `affinity` for why). Merges beside the base podAntiAffinity.
     affinity:
