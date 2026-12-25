@@ -1,0 +1,19 @@
+---
+# Reads the Cilium operator's pods and logs, and may evict a pod. An eviction
+# respects the operator's PodDisruptionBudget. The job must not change the
+# Deployment: that would let it run any image with the operator's rights.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-controller-recovery
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]

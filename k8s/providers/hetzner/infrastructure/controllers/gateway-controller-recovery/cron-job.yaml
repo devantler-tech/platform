@@ -1,0 +1,121 @@
+---
+# Restarts a Cilium operator that runs without its Gateway API controller (#6793).
+#
+# When an operator becomes leader, it checks that the Gateway API is installed.
+# If the API server answers that check too late, Cilium 1.20 takes the API for
+# missing, logs it, and keeps running without the controller. Route changes and
+# renewed certificates then no longer reach the gateway.
+#
+# This job looks for that log line and evicts the pod. The standby operator takes
+# over and repeats the check. Traffic is not affected: the agents and Envoy carry
+# it, not the operator.
+#
+# Remove this directory when we run a Cilium release that has the fix
+# (cilium/cilium#50615 for 1.20).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gateway-controller-recovery
+  namespace: kube-system
+  annotations:
+    checkov.io/skip1: "CKV_K8S_38=the script reads and evicts the operator's pods through kubectl"
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # The next run is the retry.
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app: gateway-controller-recovery
+        spec:
+          serviceAccountName: gateway-controller-recovery
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          securityContext:
+            fsGroupChangePolicy: OnRootMismatch
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: recovery
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              securityContext:
+                seLinuxOptions: {}
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                # kubectl keeps its cache under $HOME, and the root is read-only.
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  # scripts/verify-gateway-routes-applied.sh looks for the same line.
+                  failed_start='Required GatewayAPI resources are not found'
+                  kc() { kubectl --request-timeout=20s "$@"; }
+
+                  pods="$(kc -n kube-system get pods -l io.cilium/app=operator \
+                    --field-selector=status.phase=Running \
+                    -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')"
+                  if [ -z "$pods" ]; then
+                    echo "ERROR: no running Cilium operator"
+                    exit 1
+                  fi
+
+                  result=0
+                  for pod in $pods; do
+                    if ! kc -n kube-system logs "$pod" -c cilium-operator >"$HOME/operator.log"; then
+                      echo "ERROR: could not read the log of $pod"
+                      result=1
+                      continue
+                    fi
+                    if ! grep -Fq "$failed_start" "$HOME/operator.log"; then
+                      echo "OK: $pod"
+                      continue
+                    fi
+                    # A restart only helps when the API is really there and answers now.
+                    if ! kc get --raw /apis/gateway.networking.k8s.io/v1 >/dev/null; then
+                      echo "ERROR: $pod runs without its Gateway API controller, but the Gateway API does not answer; not restarting"
+                      result=1
+                      continue
+                    fi
+                    echo "RESTART: $pod runs without its Gateway API controller"
+                    printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"%s","namespace":"kube-system"}}' "$pod" >"$HOME/eviction.json"
+                    if ! kc create --raw "/api/v1/namespaces/kube-system/pods/$pod/eviction" -f "$HOME/eviction.json"; then
+                      echo "ERROR: could not restart $pod"
+                      result=1
+                    fi
+                  done
+                  exit "$result"
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi

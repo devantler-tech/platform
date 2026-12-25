@@ -896,6 +896,7 @@ jobs:
               - 'scripts/tests/test-run-ksail-prod-traces.sh'
               - 'scripts/verify-gateway-routes-applied.sh'
               - 'scripts/tests/test-verify-gateway-routes-applied.sh'
+              - 'scripts/tests/test-gateway-controller-recovery.sh'
               - 'docs/dr/runbook.md'
               - '.github/actions/deploy-prod/**'
               - '.github/workflows/dr-rebuild.yaml'
@@ -2423,6 +2424,13 @@ jobs:
             scripts/verify-gateway-routes-applied.sh \
             scripts/tests/test-verify-gateway-routes-applied.sh
           bash scripts/tests/test-verify-gateway-routes-applied.sh
+
+      - name: 🚦 Validate the Gateway API controller recovery job
+        # Local test with a fake kubectl: no cluster access.
+        if: needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'
+        run: |
+          shellcheck scripts/tests/test-gateway-controller-recovery.sh
+          bash scripts/tests/test-gateway-controller-recovery.sh
 
       - name: 🧩 Validate embedded JSON blobs
         # ConfigMaps that embed whole JSON documents as block scalars (e.g. the
