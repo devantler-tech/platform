@@ -208,7 +208,8 @@ for round in 1 2; do
 
   step "Round $round: the comparison agrees, and a volume in use is refused"
   kubectl -n velero get datadownloads -o json >"$work/downloads.json"
-  result="$(jq -r --slurpfile downloads "$work/downloads.json" --argjson left '[]' -f "$root/scripts/unrestored-volumes.jq" "$work/volumes.json")"
+  kubectl get pvc -A -o json >"$work/claims.json"
+  result="$(jq -r --slurpfile downloads "$work/downloads.json" --slurpfile claims "$work/claims.json" --argjson left '[]' -f "$root/scripts/unrestored-volumes.jq" "$work/volumes.json")"
   [[ -z "$result" ]] || rv_fail "the comparison says: $result"
   if refused="$( (copy_volume "trial-$round" 3 made-up/files "$work/volumes.json") 2>&1)" || [[ "$refused" != *'already has a volume'* ]]; then
     rv_fail "a volume in use was not refused: $refused"

@@ -46,6 +46,7 @@ case "$*" in
   '-n velero get backups.velero.io/velero-daily-full-20261220021500 -o json') cat "$WORK/backup.json" ;;
   '-n velero get podvolumebackups.velero.io -l velero.io/backup-uid=1a1a1a1a-1234-1234-1234-123456789012 -o json') cat "$WORK/volumes.json" ;;
   '-n velero get datadownloads.velero.io -o json') cat "$WORK/downloads.json" ;;
+  'get persistentvolumeclaims -A -o json') cat "$WORK/claims.json" ;;
   *) printf 'Unexpected call: %s\n' "$*" >&2 && exit 1 ;;
 esac
 STUB
@@ -56,7 +57,9 @@ good="$(jq -n --arg name "$backup" --arg uid "$uid" '
     spec:{pod:{namespace:$ns}}, status:{phase:"Completed",snapshotID:$snapshot,progress:$progress}};
   def copy($ns; $claim; $snapshot; $progress): {spec:{targetVolume:{namespace:$ns,pvc:$claim},snapshotID:$snapshot},
     status:{phase:"Completed",progress:$progress}};
-  { backup:{metadata:{name:$name,uid:$uid},status:{phase:"Completed"}},
+  def claim($ns; $name): {metadata:{namespace:$ns,name:$name},spec:{volumeName:"pv-1"}};
+  { claims:{items:[claim("harbour";"files"),claim("harbour";"empty"),claim("umami";"umami-db-1")]},
+    backup:{metadata:{name:$name,uid:$uid},status:{phase:"Completed"}},
     volumes:{items:[volume("harbour";"files";"aa11";{totalBytes:100,bytesDone:100}),
       volume("harbour";"empty";"bb22";{}),
       volume("umami";"umami-db-3";"cc33";{totalBytes:5,bytesDone:5})]},
@@ -66,7 +69,7 @@ good="$(jq -n --arg name "$backup" --arg uid "$uid" '
 
 check() { # <jq change to the good state>
   jq "$1" <<<"$good" >"$work/state.json"
-  for part in backup volumes downloads; do jq ".$part" "$work/state.json" >"$work/$part.json"; done
+  for part in backup volumes downloads claims; do jq ".$part" "$work/state.json" >"$work/$part.json"; done
   bash scripts/verify-restored-volumes.sh "$backup" "$uid" >"$work/out" 2>&1
 }
 passed=0
@@ -92,10 +95,19 @@ allowed 'a claim that is left out is named' '.' 'Left out: umami/umami-db-3. '
 allowed 'more bytes than the backup recorded' '.downloads.items[0].status.progress = {totalBytes:120,bytesDone:120}' 'Every one of the 3'
 allowed 'a failed copy before a good one' '.downloads.items |= [(.[0] | .status.phase = "Failed")] + .' 'Every one of the 3'
 allowed 'volumes that no application used' '.backup.status.backupItemOperationsAttempted = 4' '::warning title=Volumes not compared::4 volumes'
+allowed 'warnings of the backup' '.backup.status.warnings = 5' 'finished with 5 warnings'
+allowed 'a failed backup of a claim that is left out' '.volumes.items[2].status.phase = "Failed"' 'Its backup is not complete.'
+allowed 'a claim without a volume' '.claims.items += [{metadata:{namespace:"harbour",name:"unused"},spec:{}}]' 'Every one of the 3'
+allowed 'a claim kept out of backups' '.claims.items += [{metadata:{namespace:"harbour",name:"cache",labels:{"velero.io/exclude-from-backup":"true"}},spec:{volumeName:"pv-2"}}]' 'Every one of the 3'
+
+refused 'a claim that the backup does not list' '.claims.items += [{metadata:{namespace:"harbour",name:"photos"},spec:{volumeName:"pv-2"}}]' 'harbour/photos: the backup lists no volume'
+refused 'a volume record that was not read' 'del(.volumes.items[0])' 'harbour/files: the backup lists no volume'
+refused 'an unreadable list of claims' '.claims = {}' 'could not be compared'
+refused 'an empty list of claims' '.claims.items = []' 'could not be compared'
 
 refused 'no copy' 'del(.downloads.items[0])' 'harbour/files: no completed copy'
 refused 'no copy of an empty volume' 'del(.downloads.items[1])' 'harbour/empty: no completed copy'
-refused 'no copies at all' '.downloads.items = []' '2 of 3 volumes'
+refused 'no copies at all' '.downloads.items = []' '2 volumes do not have their files back'
 refused 'an unfinished copy' '.downloads.items[0].status.phase = "InProgress"' 'harbour/files: no completed copy'
 refused 'a copy of another snapshot' '.downloads.items[0].spec.snapshotID = "ee55"' 'harbour/files: no completed copy'
 refused 'a copy into another namespace' '.downloads.items[0].spec.targetVolume.namespace = "orchard"' 'harbour/files: no completed copy'
