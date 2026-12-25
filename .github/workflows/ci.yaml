@@ -1240,6 +1240,11 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
+      - name: 💶 Validate the control-plane price watch
+        run: |
+          shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
+          bash scripts/tests/test-find-cheaper-control-plane-types.sh
+
       - name: 🧱 Validate the KSail deployment pins
         run: |
           go test ./scripts/validate-ksail-pins
