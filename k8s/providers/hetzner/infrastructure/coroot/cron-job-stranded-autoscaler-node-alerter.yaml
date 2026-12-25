@@ -1,4 +1,5 @@
-# Alerts on an autoscaler node whose pool no longer exists.
+# Alerts on an autoscaler node whose pool no longer exists, on a Longhorn disk that
+# is filling up, and on a workload that cannot download its image.
 #
 # WHY THIS EXISTS
 #
@@ -26,6 +27,11 @@
 # HelmRelease's storageOverProvisioningPercentage). Longhorn places no replica
 # below 25% free, so the alert fires before that floor is reached.
 #
+# It also reports a workload that has waited 15 minutes to download an image
+# (#8667). The clock and the alert belong to the workload, not to one pod, so
+# replacing the pod neither restarts the clock nor sends the alert again. The
+# alert has no route of its own and reaches the "platform-alert" issue.
+#
 # NO SILENT ZERO. Every read either succeeds with a complete, well-formed node
 # list or fails the Job. A list with no nodes, a continuation token (a truncated
 # page), or a missing control-plane node is a broken read, never "nothing
@@ -37,17 +43,18 @@
 #
 # TIME BUDGET. Every curl call caps both each attempt (--max-time) and its whole
 # retry sequence (--retry-max-time), because curl restarts --max-time on each
-# retry. Worst case is about 45s for each of the two reads and 30s per Alertmanager
-# peer, well inside the 180s Job deadline, so one unreachable peer cannot use up
-# the time the healthy peer needs.
+# retry. Worst case is about 45s for each of the two node reads and 30s per
+# Alertmanager peer, well inside the 300s Job deadline, so one unreachable peer
+# cannot use up the time the healthy peer needs. The image check runs last: a run
+# it cannot finish fails, after the node and disk alerts were delivered.
 #
 # DELIVERY follows cron-job-crossplane-sync-alerter.yaml: POST to every
 # Alertmanager peer's v2 API, read by the platform alert publisher. Each alert
 # carries an `endsAt` of three missed runs, so it self-resolves once the node is
 # gone and a broken Job degrades to "the alert resolves", never to a stuck alert.
 #
-# READ-ONLY BY CONSTRUCTION. The ClusterRole grants `list` on nodes and Longhorn
-# nodes, and nothing else. This never cordons, drains or deletes; the removal procedure is
+# READ-ONLY BY CONSTRUCTION. The ClusterRole grants `list` on nodes, Longhorn
+# nodes, pods and events, and nothing else. This never cordons, drains or deletes; the removal procedure is
 # docs/dr/runbook.md, "Stranded autoscaler nodes on a LIVE cluster".
 #
 # PROD-ONLY: autoscaler pools and Alertmanager exist only in the hetzner
@@ -75,7 +82,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 180
+      activeDeadlineSeconds: 300
       template:
         metadata:
           labels:
@@ -109,6 +116,13 @@ spec:
                 # replicas below 25% free.
                 - name: DISK_FREE_PERCENT
                   value: "40"
+                # How long a workload may wait for an image before it is reported.
+                - name: IMAGE_WAIT_SECONDS
+                  value: "900"
+                # A failed pull this recent still belongs to the same fault, also when
+                # its pod was replaced. Longer than one run, so the clock carries over.
+                - name: IMAGE_RECENT_SECONDS
+                  value: "1200"
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -261,37 +275,139 @@ spec:
                   if [ "$stranded" -eq 0 ]; then
                     echo "checked $total node(s); every autoscaler node belongs to a declared pool ($DECLARED_POOLS)"
                   fi
-                  if [ "$n" -eq 0 ]; then
-                    if [ -n "$disk_error" ]; then
-                      echo "ERROR: $disk_error"
+                  # Posts a JSON list of alerts to every peer. --fail makes a rejected
+                  # POST observable; the Job fails only when no peer accepted it.
+                  post_alerts() {
+                    delivered=0
+                    for am in $AM_PEERS; do
+                      if curl -sS --retry 3 --retry-delay 2 --retry-all-errors --max-time 10 --retry-max-time 20 \
+                           --fail -X POST -H 'Content-Type: application/json' \
+                           -d "$1" "$am/api/v2/alerts" >/dev/null; then
+                        delivered=$((delivered + 1))
+                      else
+                        echo "WARN: $am rejected the POST"
+                      fi
+                    done
+                    if [ "$delivered" -eq 0 ]; then
+                      echo "ERROR: no alertmanager peer accepted the POST; $(printf '%s' "$1" | jq -r 'length') alert(s) NOT delivered"
                       exit 1
                     fi
-                    echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
-                    exit 0
-                  fi
-                  printf '%s' "$alerts" | jq -r '.[] | "\(.labels.alertname): \(.labels.node) (\(.labels.pool // .labels.disk))"'
+                    echo "posted $(printf '%s' "$1" | jq -r 'length') alert(s) to $delivered alertmanager peer(s)"
+                  }
 
-                  # --fail makes a rejected POST observable; the Job fails only
-                  # when no peer accepted the alerts.
-                  delivered=0
-                  for am in $AM_PEERS; do
-                    if curl -sS --retry 3 --retry-delay 2 --retry-all-errors --max-time 10 --retry-max-time 20 \
-                         --fail -X POST -H 'Content-Type: application/json' \
-                         -d "$alerts" "$am/api/v2/alerts" >/dev/null; then
-                      delivered=$((delivered + 1))
-                    else
-                      echo "WARN: $am rejected the POST"
-                    fi
-                  done
-                  if [ "$delivered" -eq 0 ]; then
-                    echo "ERROR: no alertmanager peer accepted the POST; $n alert(s) NOT delivered"
-                    exit 1
+                  if [ "$n" -gt 0 ]; then
+                    printf '%s' "$alerts" | jq -r '.[] | "\(.labels.alertname): \(.labels.node) (\(.labels.pool // .labels.disk))"'
+                    post_alerts "$alerts"
+                  elif [ -z "$disk_error" ]; then
+                    echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
                   fi
-                  echo "posted $n alert(s) to $delivered alertmanager peer(s)"
+
+                  # ---- Images a workload cannot download (#8667) ----
+                  # Runs after the alerts above are delivered, so a failed read here
+                  # never hides them.
+                  image_error=""
+
+                  # Reads every page of a list and keeps only what the filter selects,
+                  # because a whole cluster's pods do not fit in this pod's memory.
+                  read_pages() { # path-with-query list-kind jq-filter output-file
+                    : > "$4"
+                    seen=0 page=0 next=""
+                    while :; do
+                      page=$((page + 1))
+                      if [ "$page" -gt 50 ]; then
+                        image_error="$2 did not end after 50 pages"
+                        return 1
+                      fi
+                      code=$(curl -sS --retry 2 --retry-delay 1 --retry-all-errors \
+                        --max-time 10 --retry-max-time 20 -o /tmp/page.json -w '%{http_code}' \
+                        --cacert "$SA_DIR/ca.crt" \
+                        -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
+                        "$KUBE_API$1&limit=50$next") || code=000
+                      if [ "$code" != "200" ]; then
+                        image_error="kube API returned HTTP $code reading $2"
+                        return 1
+                      fi
+                      if ! jq -e --arg k "$2" '.kind == $k and ((.items | type) == "array")' /tmp/page.json >/dev/null 2>&1 ||
+                        ! jq -c "$3" /tmp/page.json >> "$4"; then
+                        image_error="unexpected response shape reading $2"
+                        return 1
+                      fi
+                      seen=$((seen + $(jq -r '.items | length' /tmp/page.json)))
+                      next=$(jq -r '.metadata.continue // ""' /tmp/page.json)
+                      [ -n "$next" ] || return 0
+                      next="&continue=$next"
+                    done
+                  }
+
+                  # A pod's workload is its controller. A Deployment's pods belong to a
+                  # ReplicaSet named after it, so the revision hash is cut off.
+                  PODS='.items[]
+                    | select(.metadata.deletionTimestamp == null)
+                    | select(any((.status.initContainerStatuses[]?, .status.containerStatuses[]?);
+                        .state.waiting.reason as $r
+                        | any("ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
+                              "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)))
+                    | (.metadata.labels["pod-template-hash"] // "") as $hash
+                    | (first(.metadata.ownerReferences[]? | select(.controller == true)) // null) as $owner
+                    | { ns: .metadata.namespace, pod: .metadata.name, created: .metadata.creationTimestamp,
+                        workload: (if $owner == null then .metadata.name
+                          elif $owner.kind == "ReplicaSet" and $hash != "" then ($owner.name | rtrimstr("-" + $hash))
+                          else $owner.name end) }'
+                  EVENTS='.items[]
+                    | select(.involvedObject.kind == "Pod")
+                    | select((.message // "") | test("^Failed to pull image|^Error: [A-Za-z]*Image"))
+                    | { ns: .involvedObject.namespace, pod: .involvedObject.name,
+                        first: (.firstTimestamp // .eventTime // .metadata.creationTimestamp),
+                        last: (.lastTimestamp // .series.lastObservedTime // .eventTime // .metadata.creationTimestamp) }'
+                  images="[]"
+                  if read_pages '/api/v1/pods?fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed' PodList "$PODS" /tmp/waiting.jsonl; then
+                    pods=$seen
+                    if [ "$pods" -eq 0 ]; then
+                      image_error="the pod list is empty; that is not a real cluster read"
+                    elif read_pages '/api/v1/events?fieldSelector=reason%3DFailed' EventList "$EVENTS" /tmp/pulls.jsonl; then
+                      # The clock belongs to the workload: it starts at the first failed
+                      # pull of any of its pods, including one that was replaced since, as
+                      # long as that pod still failed within IMAGE_RECENT_SECONDS. Pod name
+                      # suffixes use the letters and digits Kubernetes generates them from.
+                      images=$(jq -nc --slurpfile waiting /tmp/waiting.jsonl --slurpfile pulls /tmp/pulls.jsonl \
+                        --argjson now "$(date -u +%s)" --argjson wait "$IMAGE_WAIT_SECONDS" \
+                        --argjson recent "$IMAGE_RECENT_SECONDS" --arg e "$ENDS" '
+                        def ts: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+                        def of($w): . == $w or (startswith($w + "-") and
+                          (.[($w | length) + 1:] | test("^([bcdfghjklmnpqrstvwxz2456789]{1,10}-)?([bcdfghjklmnpqrstvwxz2456789]{5}|[0-9]+)$")));
+                        [ $waiting | group_by([.ns, .workload])[]
+                          | .[0].ns as $ns | .[0].workload as $w | map(.pod) as $names
+                          | ([ $pulls[] | select(.ns == $ns) | .pod as $p
+                               | select(any($names[]; . == $p) or ($p | of($w)))
+                               | select($now - (.last | ts) <= $recent) | .first | ts ]
+                             | if length > 0 then min else null end) as $first
+                          | ($first // (map(.created | ts) | min)) as $since
+                          | select($now - $since >= $wait)
+                          | { labels: { alertname: "ImagePullFailing", severity: "warning", namespace: $ns, workload: $w },
+                              annotations: {
+                                summary: "\($ns)/\($w) cannot download its image",
+                                description: "Waiting since \($since | todate): \($names | join(", ")). The pod events name the image and the reason.",
+                                runbook: "docs/dr/runbook.md: A workload cannot download its image."
+                              },
+                              endsAt: $e } ]') || image_error="could not evaluate the pod and event lists"
+                    fi
+                  fi
+                  if [ -z "$image_error" ]; then
+                    if [ "$images" = "[]" ]; then
+                      echo "checked $pods pod(s); no workload has waited ${IMAGE_WAIT_SECONDS}s for its image"
+                    else
+                      printf '%s' "$images" | jq -r '.[] | "ImagePullFailing: \(.annotations.summary). \(.annotations.description)"'
+                      post_alerts "$images"
+                    fi
+                  fi
+
                   if [ -n "$disk_error" ]; then
                     echo "ERROR: $disk_error"
-                    exit 1
                   fi
+                  if [ -n "$image_error" ]; then
+                    echo "ERROR: $image_error"
+                  fi
+                  [ -z "$disk_error$image_error" ]
           volumes:
             - name: scratch
               emptyDir:
