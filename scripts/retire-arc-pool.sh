@@ -302,25 +302,35 @@ bind_current() {
 }
 installed_policy() {
   stage=installed-retirement-policy
-  kc get clusterpolicy restrict-arc-retirement -o json >"$work/policy.json" || fail missing-retirement-policy
-  yq -o=json '.spec' k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement.yaml >"$work/declared-policy.json"
-  jq -e '.spec.admission!=false and .spec.background==false and
-    .spec.webhookConfiguration.failurePolicy=="Fail" and
-    all(.spec.rules[]; .validate.failureAction=="Enforce" and .validate.allowExistingViolations==false)' "$work/policy.json" >/dev/null || fail retirement-policy-enforcement
-  jq '.spec | del(.admission,.emitWarning,.validationFailureAction) | .rules |= map(del(.skipBackgroundRequests))' "$work/policy.json" >"$work/live-policy.json"
-  jq -es '.[0]==.[1]' "$work/declared-policy.json" "$work/live-policy.json" >/dev/null || fail retirement-policy-drift
+  local rule names=() files=()
+  # One ValidatingPolicy holds each rule. Every live spec must equal the declared one, except
+  # for whitespace: rendering adds blank lines to a multi-line expression. Readiness lives in
+  # status.conditionStatus.ready.
+  for rule in fence-pool-retirement fence-scale-set-retirement fence-listener-retirement fence-retired-listener-pod \
+    fence-credential-recreation fence-retired-secret preserve-retirement-journal preserve-retiring-namespace; do
+    names+=("restrict-arc-retirement-$rule")
+    files+=("k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement-$rule.yaml")
+  done
+  kc get validatingpolicies.policies.kyverno.io "${names[@]}" -o json >"$work/policies.json" || fail missing-retirement-policy
+  yq -o=json -I=0 '{"name": .metadata.name, "spec": .spec}' "${files[@]}" >"$work/declared-policies.json"
+  jq -e '(.items|length)==8 and all(.items[]; .status.conditionStatus.ready==true and .spec.failurePolicy=="Fail" and
+    .spec.validationActions==["Deny"] and .spec.evaluation=={background:{enabled:false}})' "$work/policies.json" >/dev/null || fail retirement-policy-enforcement
+  jq -e --slurpfile declared "$work/declared-policies.json" '
+    def comparable: sort_by(.name)|walk(if type=="string" then gsub("\\s+";" ") else . end);
+    ([.items[]|{name:.metadata.name,spec}]|comparable)==($declared|comparable)' \
+    "$work/policies.json" >/dev/null || fail retirement-policy-drift
 }
 denied_create() {
   local rule=$1 file=$2
   if kc create --dry-run=server -f "$file" >"$work/probe-output"; then fail inert-retirement-admission; fi
-  if ! grep -Fq 'restrict-arc-retirement' "$work/kubectl-error" || ! grep -Fq "$rule" "$work/kubectl-error"; then
+  if ! grep -Fq "Policy restrict-arc-retirement-$rule failed: $rule: " "$work/kubectl-error"; then
     fail unproven-retirement-denial
   fi
 }
 denied_patch() {
   local kind=$1 name=$2 rule=$3 file=$4
   if kc -n arc-runners patch "$kind" "$name" --dry-run=server --type=json --patch-file "$file" >"$work/probe-output"; then fail inert-retirement-update; fi
-  if ! grep -Fq 'restrict-arc-retirement' "$work/kubectl-error" || ! grep -Fq "$rule" "$work/kubectl-error"; then fail unproven-retirement-update; fi
+  if ! grep -Fq "Policy restrict-arc-retirement-$rule failed: $rule: " "$work/kubectl-error"; then fail unproven-retirement-update; fi
 }
 admission_receipts() {
   stage=retirement-admission

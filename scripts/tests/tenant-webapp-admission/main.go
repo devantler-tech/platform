@@ -135,7 +135,7 @@ func run() error {
 			return fmt.Errorf("%s: %w", f.Label, err)
 		}
 		count++
-		if f.Expected != "skip" {
+		if f.Expected != "skip" && f.Expected != "excluded" {
 			decisionControls++
 		}
 	}
@@ -151,7 +151,7 @@ func run() error {
 
 func evaluate(f fixture, policies map[string]*policiesv1beta1.ValidatingPolicy) error {
 	policy, ok := policies[f.Policy]
-	if !ok || f.Label == "" || f.Actor == "" || (f.Expected != "pass" && f.Expected != "fail" && f.Expected != "error" && f.Expected != "skip") {
+	if !ok || f.Label == "" || f.Actor == "" || (f.Expected != "pass" && f.Expected != "fail" && f.Expected != "error" && f.Expected != "skip" && f.Expected != "excluded") {
 		return fmt.Errorf("incomplete fixture")
 	}
 	if (f.LookupFailure != "" && f.LookupFailure != "forbidden" && f.LookupFailure != "servererror") ||
@@ -231,6 +231,14 @@ func evaluate(f fixture, policies map[string]*policiesv1beta1.ValidatingPolicy) 
 	response, err := eng.Handle(context.Background(), req, nil)
 	if err != nil {
 		return err
+	}
+	// A request the match constraints do not cover must say so. An unevaluated
+	// policy still fails every other expectation.
+	if f.Expected == "excluded" {
+		if len(response.Policies) != 1 || len(response.Policies[0].Rules) != 0 {
+			return fmt.Errorf("expected no match, got %+v", response.Policies)
+		}
+		return nil
 	}
 	if len(response.Policies) != 1 || len(response.Policies[0].Rules) == 0 {
 		return fmt.Errorf("policy did not evaluate: %+v", response.Policies)

@@ -384,6 +384,7 @@ jobs:
               - 'scripts/tests/kyverno-auth-reviews/**'
               - 'scripts/tests/test-tenant-webapp-boundary.sh'
               - 'scripts/tests/test-arc-listener-admission.sh'
+              - 'scripts/tests/test-arc-retirement-fence.sh'
               - 'scripts/tests/test-github-team-identity-admission.sh'
               - 'scripts/tests/tenant-webapp-admission/**'
               - 'scripts/tests/test-umami-rendered-placement.sh'
@@ -2109,6 +2110,8 @@ jobs:
           # Reuse the same pinned native compiler build within this job.
           shellcheck scripts/tests/test-arc-listener-admission.sh
           bash scripts/tests/test-arc-listener-admission.sh
+          shellcheck scripts/tests/test-arc-retirement-fence.sh
+          bash scripts/tests/test-arc-retirement-fence.sh
           shellcheck scripts/tests/test-github-team-identity-admission.sh
           bash scripts/tests/test-github-team-identity-admission.sh
           shellcheck scripts/tests/test-restrict-tenant-secret-stores.sh
@@ -2627,12 +2630,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           KYVERNO_RELEASE: ${{ steps.kyverno-version.outputs.release }}
         run: bash .github/scripts/setup-kyverno-cli.sh
-
-      - name: 🛑 Validate owned ARC retirement admission
-        if: needs.changes.outputs.k8s == 'true'
-        run: |
-          shellcheck scripts/tests/test-arc-retirement-fence.sh
-          bash scripts/tests/test-arc-retirement-fence.sh
 
       - name: 🔒 Validate Umami admin password rotation
         if: needs.changes.outputs.k8s == 'true'

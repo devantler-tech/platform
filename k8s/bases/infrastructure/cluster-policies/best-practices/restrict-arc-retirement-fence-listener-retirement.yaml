@@ -1,0 +1,102 @@
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-arc-retirement-fence-listener-retirement
+  annotations:
+    policies.kyverno.io/title: Keep Listeners of the Retired ARC Pool at Zero
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: AutoscalingListener
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  # Admission only: every decision is about a change, so there is nothing to report on
+  # existing objects.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["actions.github.com"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["autoscalinglisteners"]
+  matchConditions:
+    - name: in-arc-systems
+      expression: "object.metadata.?namespace.orValue('') == 'arc-systems'"
+  variables:
+    # One fresh read of the Namespace gives both the presence and the content of the journal.
+    # A failed read or an unreadable journal is an error, which failurePolicy Fail refuses.
+    - name: namespace
+      expression: "resource.Get('v1', 'namespaces', '', 'arc-runners')"
+    - name: annotations
+      expression: "variables.namespace.metadata.?annotations.orValue({})"
+    - name: present
+      expression: "'platform.devantler.tech/arc-retirement' in variables.annotations"
+    - name: journal
+      expression: >-
+        variables.annotations[?'platform.devantler.tech/arc-retirement'].orValue('') == ''
+        ? dyn({'phase': 'unknown'})
+        : json.unmarshal(variables.annotations['platform.devantler.tech/arc-retirement'])
+    - name: record
+      expression: "type(variables.journal) == map ? variables.journal : dyn({})"
+    # The values that count as "not recorded" in a journal field.
+    - name: unset
+      expression: "[dyn(null), dyn(''), dyn(false), dyn([]), dyn({})]"
+    - name: phase
+      expression: >-
+        !variables.present ? dyn('unfenced')
+        : variables.record.?phase.orValue(null) in variables.unset ? dyn('unknown') : variables.record.phase
+    - name: baseline
+      expression: "type(variables.record.?baseline.orValue(null)) == map ? variables.record.baseline : dyn({})"
+    # The recorded baseline belongs to this Namespace and names one exact publication.
+    - name: authentic
+      expression: >-
+        variables.record.?namespaceUID.orValue(null) == variables.namespace.metadata.uid &&
+        variables.baseline.?version.orValue(null) == 1 &&
+        (variables.baseline.?maximum.orValue(null) == 0 || variables.baseline.?maximum.orValue(null) == 1) &&
+        string(variables.baseline.?sourceSHA.orValue('')).matches('^[0-9a-f]{40}$') &&
+        string(variables.baseline.?digest.orValue('')).matches('^sha256:[0-9a-f]{64}$')
+    # One runner slot is open only after the zero-runner source was proven for known objects.
+    - name: opened
+      expression: >-
+        variables.baseline.?maximum.orValue(null) == 1 &&
+        !(variables.baseline.?hrUID.orValue(null) in variables.unset) &&
+        !(variables.baseline.?arsUID.orValue(null) in variables.unset) &&
+        !(variables.baseline.?esoUID.orValue(null) in variables.unset) &&
+        string(variables.baseline.?zeroSource.?sha.orValue('')).matches('^[0-9a-f]{40}$') &&
+        string(variables.baseline.?zeroSource.?digest.orValue('')).matches('^sha256:[0-9a-f]{64}$')
+    # The journal is read before the pool is considered, so a failed read refuses every
+    # listener in this namespace, as the ClusterPolicy did.
+    - name: spec
+      expression: "has(object.spec) && object.spec != null ? object.spec : dyn({})"
+    - name: ours
+      expression: >-
+        variables.spec.?autoscalingRunnerSetNamespace.orValue('') == 'arc-runners' &&
+        variables.spec.?autoscalingRunnerSetName.orValue('') == 'platform-linux'
+    # The controller leaves a zero bound out of the spec.
+    - name: zeroMinimum
+      expression: "variables.spec.?minRunners.orValue(null) == 0 || variables.spec.?minRunners.orValue(null) in variables.unset"
+    - name: zeroMaximum
+      expression: "variables.spec.?maxRunners.orValue(null) == 0 || variables.spec.?maxRunners.orValue(null) in variables.unset"
+  validations:
+    # The journal is judged before anything else, so one that cannot be read refuses the
+    # request instead of being hidden by another condition that happens to hold.
+    # A listener that is already being deleted must still be able to drop its finalizers, but
+    # its spec cannot change on the way.
+    - expression: >-
+        !variables.present ? true : variables.phase != null && (!variables.ours ||
+        (variables.zeroMinimum && variables.zeroMaximum) ||
+        (request.operation == 'UPDATE' &&
+        object.metadata.?deletionTimestamp.orValue(null) != null &&
+        oldObject.metadata.?deletionTimestamp.orValue(null) != null &&
+        variables.spec == oldObject.?spec.orValue(null)) ||
+        (variables.phase == 'baseline' && variables.authentic && variables.opened &&
+        variables.zeroMinimum && variables.spec.?maxRunners.orValue(null) == 1))
+      message: "fence-listener-retirement: ARC retirement permits only a zero-capacity listener or unchanged deletion cleanup."
+    - expression: >-
+        !variables.present || !variables.ours || request.operation != 'CREATE' ||
+        !(variables.phase in ['uninstalled', 'credential-removing', 'absent', 'restored'])
+      message: "fence-listener-retirement: ARC retirement permits only a zero-capacity listener or unchanged deletion cleanup."

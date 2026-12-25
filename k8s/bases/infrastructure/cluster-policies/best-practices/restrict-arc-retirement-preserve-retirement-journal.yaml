@@ -1,0 +1,47 @@
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-arc-retirement-preserve-retirement-journal
+  annotations:
+    policies.kyverno.io/title: Preserve the ARC Retirement Journal
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Namespace
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  # Admission only: every decision is about a change, so there is nothing to report on
+  # existing objects.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: named-arc-runners
+      expression: "object.metadata.name == 'arc-runners'"
+  variables:
+    - name: before
+      expression: >-
+        has(oldObject.metadata.annotations) && oldObject.metadata.annotations != null
+        ? oldObject.metadata.annotations : dyn({})
+    - name: after
+      expression: >-
+        has(object.metadata.annotations) && object.metadata.annotations != null
+        ? object.metadata.annotations : dyn({})
+    - name: key
+      expression: "'platform.devantler.tech/arc-retirement'"
+  validations:
+    # Adding, removing and changing the journal are all refused. An empty journal counts as
+    # present, so it cannot be dropped quietly either.
+    - expression: >-
+        'system:masters' in request.userInfo.?groups.orValue([]) ||
+        ((variables.key in variables.before) == (variables.key in variables.after) &&
+        variables.before[?variables.key].orValue('') == variables.after[?variables.key].orValue(''))
+      message: "preserve-retirement-journal: Only protected administrator recovery may replace or clear the ARC retirement journal."
