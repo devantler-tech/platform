@@ -189,7 +189,7 @@ expect_fetch() {
   }
 }
 # A lost connection is retried once, and a success on the retry still counts it.
-for lost in 7:000 28:000 52:000 56:000 0:520 0:524; do
+for lost in 7:000 28:000 52:000 56:000 0:520 0:521 0:522 0:523 0:524; do
   expect_fetch '0 2 1 ' 60 "$lost" 0:200
 done
 # A second loss is refused with its numeric cause.
