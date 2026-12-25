@@ -399,6 +399,7 @@ jobs:
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
+              - 'scripts/tests/lib/pinned-download.shlib'
               - 'scripts/tests/test-oauth2-proxy-sso-redirects.sh'
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
@@ -1086,6 +1087,13 @@ jobs:
         run: |
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
+
+      # Scans every test, so it runs whichever paths a pull request touches.
+      - name: 📥 Validate test download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/test-pinned-download-lib.sh
+          bash scripts/tests/test-pinned-download-lib.sh
 
       - name: 💾 Validate storage audit regressions
         run: |
