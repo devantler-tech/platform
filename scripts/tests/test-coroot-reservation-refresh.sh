@@ -23,12 +23,12 @@ yq -e '
   .spec.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-21-coroot-reservation-refresh" and
   .spec.podAnnotations."secret.reloader.stakater.com/reload" == "coroot-db-app,coroot-mcp-agent" and
   .spec.replicas == 2 and
-  .spec.resources.requests.memory == "4Gi" and
+  .spec.resources.requests.memory == "1Gi" and
   .spec.resources.limits.memory == "6Gi" and
   .spec.clickhouse.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-25-clickhouse-reservation-refresh" and
   .spec.clickhouse.replicas == 2 and
-  .spec.clickhouse.resources.requests.memory == "3Gi" and
-  .spec.clickhouse.resources.limits.memory == "4Gi" and
+  .spec.clickhouse.resources.requests.memory == "512Mi" and
+  .spec.clickhouse.resources.limits.memory == "2Gi" and
   (.spec.clickhouse.keeper.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not) and
   (.spec.prometheus.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not)
 ' "${scratch}/infrastructure.yaml" >/dev/null || {
