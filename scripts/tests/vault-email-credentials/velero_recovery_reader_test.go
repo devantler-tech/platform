@@ -252,7 +252,7 @@ func TestVeleroRecoveryReaderHasOnlyItsOwnStore(t *testing.T) {
 }
 
 // openBaoKey returns the key a PushSecret's remoteKey writes through a store
-// with path "secret" and version "v2", as External Secrets v2.15.0's Vault
+// with path "secret" and version "v2", as External Secrets v3.0.0's Vault
 // buildPath resolves it: a leading "secret/" is dropped, then a leading
 // "data/". Cleaning the result folds the other spellings of the same key, a
 // leading or doubled slash among them, so none of them escapes the check.
