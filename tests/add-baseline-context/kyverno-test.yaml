@@ -1,75 +1,40 @@
 ---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). New pods
+# in an opted-in namespace get fsGroupChangePolicy, and an empty seLinuxOptions on
+# each container. A value that is already there stays. Without the label, and on a
+# mirror pod, nothing changes.
+#
+# scripts/tests/test-add-baseline-context.sh compares every whole pod as well:
+# this command passes a pod the policy never touched, and cannot tell an empty
+# seLinuxOptions from none.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: add-baseline-context-optin
+  name: add-baseline-context
 policies:
-  - >-
-    ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-security-context.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-baseline-context.yaml
 resources:
   - resources.yaml
-# Declares the namespace labels the namespaceSelector matches on. Without it the
-# CLI reports every resource "Excluded" and the fixture passes vacuously —
-# including the default-off control, which would then prove nothing.
 variables: values.yaml
 results:
-  # ON state: an opted-in namespace gets both fields, pod level and every
-  # container/initContainer.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
+  - policy: add-baseline-context
     resources:
       - velero/plain
       - velero/no-init
       - velero/partial
       - velero/podlevel
       - velero/podlevel-partial
-      - observability/coroot-node-agent
-    kind: Pod
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - velero/plain
-      - velero/no-init
-      - observability/coroot-node-agent
-    kind: Pod
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
-    resources:
-      - flux-system/unlabelled
-      - velero/preset
-    kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - flux-system/unlabelled
-      - velero/partial
-      - velero/preset
-      - velero/podlevel
-      - velero/podlevel-partial
-    kind: Pod
-    result: skip
-  # Mirror pod in opted-in kube-system namespace must NOT be mutated by either rule (#3921).
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
-    resources:
-      - kube-system/kube-apiserver-mirror
-    kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - kube-system/kube-apiserver-mirror
-    kind: Pod
-    result: skip
-  # Explicit empty container overrides are preserved unchanged.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
       - velero/empty-override
+      - velero/empty-pod
+      - observability/coroot-node-agent
+      # Sets both fields itself, so it comes back as it was.
+      - velero/preset
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-baseline-context
+    resources:
+      - flux-system/unlabelled
+      - kube-system/kube-apiserver-mirror
     kind: Pod
     result: skip

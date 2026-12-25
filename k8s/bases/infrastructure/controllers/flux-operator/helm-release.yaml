@@ -43,8 +43,8 @@ spec:
   #
   # flux-system is excluded from add-pod-security-context / add-container-security-context
   # because its workloads need elevated privilege by design, and the namespace-scoped
-  # add-baseline-context-optin-* rules cannot close the gap here: all three match
-  # `kinds: Pod`, so they mutate at ADMISSION and leave the stored workload spec
+  # add-baseline-context policy cannot close the gap here: it matches
+  # Pods only, so it mutates at ADMISSION and leaves the stored workload spec
   # Kubescape reads untouched. Only a template-level change moves the measurement —
   # the same reason #3541 (velero) and #3544 (the four FluxInstance controllers) were
   # done this way rather than by labelling the namespace.

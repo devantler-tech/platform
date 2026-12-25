@@ -1,0 +1,83 @@
+# Fills in two inert C-0211 fields on new pods, in namespaces that opt in:
+# `fsGroupChangePolicy` and an empty `seLinuxOptions` on each container.
+#
+# add-security-context leaves out the namespaces whose workloads need elevated
+# privilege. That reason covers users, groups and container hardening, but not
+# these two fields, which grant nothing:
+# - fsGroupChangePolicy only decides how the kubelet relabels a volume when the
+#   pod has an fsGroup. fsGroup itself is a group field, so it is NOT set here.
+# - An empty seLinuxOptions keeps the label the runtime picks, and does nothing
+#   on this AppArmor cluster.
+# So the policy completes a pod's declared posture without changing how it runs.
+#
+# Default-off: a namespace opts in with a label, one at a time. Each one is pinned
+# in scripts/tests/test-add-baseline-context.sh, and docs/baseline-context-rollout.md
+# describes the rollout. A value that is already there stays, an empty one too.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-baseline-context
+  annotations:
+    policies.kyverno.io/title: Baseline Security Context for Elevated Namespaces
+    policies.kyverno.io/category: Pod Security, Best Practices
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Adds fsGroupChangePolicy and an empty seLinuxOptions to new pods in
+      namespaces that opt in, so they meet C-0211. Values that are already set
+      stay as they are.
+spec:
+  evaluation:
+    background:
+      enabled: false
+  # The policy matches Pods only, so no copy for their controllers is generated.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        pod-security.devantler.tech/baseline-context: enabled
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        # CREATE only: a pod's spec cannot change, so touching an update of a pod
+        # from before the policy would make that update fail.
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    # A mirror pod shows a static pod that the kubelet runs from the Talos machine
+    # config. Changing it would make Kubescape pass the control plane while its real
+    # containers stay as they were (#3921). Talos has no setting for these fields
+    # (#3919).
+    - name: not-a-mirror-pod
+      expression: "!('kubernetes.io/config.mirror' in object.metadata.?annotations.orValue({}))"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          has(object.spec.?securityContext.fsGroupChangePolicy) ? [] :
+          [has(object.spec.securityContext) ?
+          JSONPatch{op: "add", path: "/spec/securityContext/fsGroupChangePolicy", value: "OnRootMismatch"} :
+          JSONPatch{op: "add", path: "/spec/securityContext", value: {"fsGroupChangePolicy": "OnRootMismatch"}}]
+    # A container's `seLinuxOptions` replaces the pod's as a whole, so the empty
+    # one goes in only where the pod sets none.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.?securityContext.seLinuxOptions) ? [] :
+          lists.range(size(object.spec.containers)).filter(i,
+          !has(object.spec.containers[i].?securityContext.seLinuxOptions)).map(i,
+          has(object.spec.containers[i].securityContext) ?
+          JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} :
+          JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.?securityContext.seLinuxOptions) ? [] :
+          lists.range(size(object.spec.?initContainers.orValue([]))).filter(i,
+          !has(object.spec.initContainers[i].?securityContext.seLinuxOptions)).map(i,
+          has(object.spec.initContainers[i].securityContext) ?
+          JSONPatch{op: "add", path: "/spec/initContainers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} :
+          JSONPatch{op: "add", path: "/spec/initContainers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})
