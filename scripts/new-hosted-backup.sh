@@ -27,7 +27,7 @@ esac
 
 # The offboarding tool refuses a project that the manifests still name. A name that is also an
 # ordinary word in them could never be offboarded.
-used="$(grep -rnE "(^|[^A-Za-z0-9-])$project([^A-Za-z0-9-]|\$)" "$root/k8s" | grep -vE "/(tenants|openbao)/" | cut -d: -f1,2 | head -5 || true)"
+used="$(grep -rnE "(^|[^A-Za-z0-9-])$project([^A-Za-z0-9-]|\$)" "$root/k8s" | grep -vE "^[^:]*/(tenants|openbao)/" | cut -d: -f1,2 | head -5 || true)"
 [[ -z "$used" ]] || fail "the manifests already use the word \"$project\", so choose another name:
 $used"
 tenant="$root/k8s/providers/hetzner/apps/tenants/$project"

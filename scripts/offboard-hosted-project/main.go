@@ -627,6 +627,13 @@ func (o offboarding) expire(ctx context.Context, entry ending, deleted time.Time
 	if err != nil {
 		return fmt.Errorf("list the rules of the backup buckets: %w", err)
 	}
+	own := entry.Project + "-db-backups"
+	if slices.ContainsFunc(rules.Items, func(rule unstructured.Unstructured) bool {
+		return text(&rule, "spec", "forProvider", "bucketName") == own
+	}) &&
+		!slices.ContainsFunc(entry.Backups, func(path string) bool { return strings.HasPrefix(path, "s3://"+own+"/") }) {
+		return fmt.Errorf("the project has the bucket %s, which the record does not say", own)
+	}
 	o.say("\nBackups:\n")
 	if len(entry.Backups) == 0 {
 		o.say("  - the record says that the project had no database backups\n")

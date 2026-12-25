@@ -218,6 +218,10 @@ func guard(base, head revision, now time.Time) error {
 		if old, _ := endingOf(base.ended, entry.Project); reflect.DeepEqual(old, entry) {
 			continue
 		}
+		_, hosted := base.objects[strings.TrimSuffix(entry.Project, "-dev")]
+		if _, itself := base.objects[entry.Project]; !hosted && !itself {
+			problems = append(problems, fmt.Sprintf("%s: no such project is in the manifests on main. Check the name", entry.Project))
+		}
 		recorded, declared := slices.Sorted(slices.Values(entry.Backups)), slices.Sorted(slices.Values(base.backups[entry.Project]))
 		if !slices.Equal(recorded, declared) {
 			problems = append(problems, fmt.Sprintf("%s: the entry names the backups %q, but the manifests name %q", entry.Project, recorded, declared))

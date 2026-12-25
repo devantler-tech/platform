@@ -62,6 +62,8 @@ func TestGuard(t *testing.T) {
 		"backups left out":               {store + all, none, store + all + "---\n" + offline, record("harbour", "2027-03-30", ""), "but the manifests name"},
 		"backups made up":                {all, none, all + "---\n" + offline, record("harbour", "2027-03-30", "") + "    backups: [\"s3://x/y\"]\n", "but the manifests name"},
 		"no place for backups":           {all, none, all, over + "    backups: [\"somewhere\"]\n", "is not a place for backups"},
+		"mistyped project":               {all, none, all, record("harbor", "2027-03-30", ""), "no such project"},
+		"entry for a preview":            {all, none, all, record("harbour-dev", "2027-03-30", ""), ""},
 		"unreadable record":              {all, none, all, "projects: [{project: harbour, lastday: x}]\n", "head: read the record"},
 		"empty record":                   {all, none, all, "", "head: read the record"},
 		"no date":                        {all, none, all, record("harbour", "soon", ""), "lastDay is not a date"},

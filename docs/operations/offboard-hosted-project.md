@@ -64,8 +64,8 @@ write down which parts this project has.
 On the day after `E`, run `scripts/end-hosted-project.sh <tenant> <E>`. It writes two things, and you merge
 them as one pull request that removes nothing:
 
-- A policy that closes the project to visitors and stops it from reaching the internet, so it also sends
-  no more emails or reminders. The database keeps running and keeps its backups.
+- A policy that closes the project to visitors and stops it from reaching the internet and the other
+  services in the cluster, so it also sends no more emails or reminders. The database keeps running and keeps its backups.
 - An entry in [the record of ended projects](../../scripts/offboard-hosted-project/ended.yaml): the last
   day, and where its databases are backed up. That place cannot be looked up later.
 
@@ -260,7 +260,7 @@ an assumption.
 | Orphan alert (partial) | the optional Job in step 3.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
 | Velero | step 6 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 
-Write the date and time of the last readback of the platform checks in the ticket. That is `D`, the
+`D` is the date that **delete** printed. Write it in the ticket with the time of the last readback. It is the
 **deletion date** of the platform data. Every backup copy expires or is removed by `V`.
 
 ## 8. Confirm to the customer
@@ -320,7 +320,7 @@ slot of its own. It needs no customer data and costs nothing extra beyond a buck
    rows, one uploaded file, and the backups from
    [TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database). Register a second one
    the same way. It must survive. Wait for one night's backup of both.
-2. **End** the first one. Check that visitors no longer reach it, that its pods cannot reach the internet,
+2. **End** the first one. Check that visitors no longer reach it, that its pods cannot reach the internet or the mail service,
    that its data is still there and that the next database backup succeeds. This is the first time the
    policy runs in production.
 3. **Try to go too early.** Open the removal as a draft: CI must refuse it. Run **delete**: it must refuse.

@@ -346,3 +346,16 @@ setup 'role lacks the policy' 'no right to read the key' "sed -i.bak 's/,app-cas
 setup 'not in hostDatabases' 'an unregistered database' "sed -i.bak '/case-db/d' scripts/migrate-longhorn-v2/host_reboot.go"
 setup 'cannot be read' 'an unreadable manifest' "printf 'kind: [\n' >$tenant/cluster.yaml"
 printf 'PASS: every step a hosted database needs is missed when it is left out\n'
+
+# A name that the manifests use as a word could never be offboarded.
+words="$work/words"
+mkdir -p "$words/k8s/bases/infrastructure" "$words/k8s/bases/apps/tenants/harbour"
+printf 'metadata: {name: harbour}\n' >"$words/k8s/bases/apps/tenants/harbour/tenant.yaml"
+printf 'labels: {role: berth, zone: harbour-side}\n' >"$words/k8s/bases/infrastructure/other.yaml"
+bash "$root/scripts/new-hosted-backup.sh" harbour "$words" >/dev/null ||
+  { printf 'FAIL: a free name is refused\n' >&2; exit 1; }
+if output="$(bash "$root/scripts/new-hosted-backup.sh" berth "$words" 2>&1)" || [[ "$output" != *'already use the word "berth"'* ]]; then
+  printf 'FAIL: a name that is an ordinary word is accepted\n%s\n' "$output" >&2
+  exit 1
+fi
+printf 'PASS: a name that the manifests already use is refused\n'

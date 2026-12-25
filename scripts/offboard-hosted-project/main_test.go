@@ -965,8 +965,9 @@ func TestAProjectWithoutADatabase(t *testing.T) {
 	f := setup(t)
 	delete(f.objects, fmt.Sprintf(objectStore, leaving))
 	delete(f.objects, fmt.Sprintf(database, leaving))
-	delete(f.objects, rule+leaving+"-db-backups")
 	f.backups("")
+	f.refused("which the record does not say", "list", leaving)
+	delete(f.objects, rule+leaving+"-db-backups")
 	f.must("delete", leaving, f.code())
 	if out := f.must("check", leaving, "2027-03-31"); !strings.Contains(out, "gone: 2027-04-13 at the latest") {
 		t.Error(out)

@@ -35,7 +35,7 @@ backups="$(PROJECT="$project" yq -N 'select(.kind == "ObjectStore" and .metadata
 
 cat >"$policy" <<YAML
 # Hosting has ended. This closes the project to visitors and stops it from reaching the
-# internet, so it sends nothing more. Its data stays until the customer's days are over
+# internet and the other services in the cluster, mail included, so it sends nothing more. Its data stays until the customer's days are over
 # (docs/operations/offboard-hosted-project.md). The database pods are left out: they must
 # still reach their backup bucket.
 apiVersion: cilium.io/v2
@@ -62,6 +62,12 @@ spec:
   egressDeny:
     - toEntities:
         - world
+    # kube-system answers name lookups.
+    - toEndpoints:
+        - matchExpressions:
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [$project, kube-system]
 YAML
 updated="$(sed 's/^projects: \[\]$/projects:/' "$record")"
 printf '%s\n  - project: %s\n    lastDay: "%s"\n' "$updated" "$project" "$last_day" >"$record"
