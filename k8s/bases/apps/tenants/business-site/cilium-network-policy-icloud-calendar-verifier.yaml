@@ -1,0 +1,33 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: business-site-icloud-calendar-verifier
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: business-site-icloud-calendar-verifier
+  egress:
+    - toFQDNs:
+        - matchName: caldav.icloud.com
+        # Apple assigns calendars to numbered CalDAV hosts. The application
+        # also validates the exact host and rejects redirects.
+        - matchPattern: p*-caldav.icloud.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: caldav.icloud.com
+              - matchPattern: p*-caldav.icloud.com

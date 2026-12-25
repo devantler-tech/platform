@@ -10,14 +10,52 @@ import (
 	"testing"
 )
 
+func TestBackupRefreshCleanupBelongsToTheParentShell(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repositoryRoot(), "scripts/refresh-email-recovery-backup.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, _, ok := strings.Cut(string(raw), "\n[[ ${BASH_VERSINFO")
+	if !ok {
+		t.Fatal("missing dispatch boundary")
+	}
+	// Bash can terminate an asynchronous child before it resets its inherited EXIT
+	// handler. Reinstall that native handler in a real child to select the otherwise
+	// scheduling-dependent window, then exercise the actual cleanup function.
+	command := exec.Command("bash", "-c", prefix+`
+work="$FIXTURE/work"
+mkdir "$work"
+sleep 60 &
+watchers=("$!")
+watch_pid="${watchers[0]}"
+inherited=$(trap -p EXIT)
+( eval "$inherited"; exit 0 )
+[[ -d "$work" ]] || { printf 'child removed parent workspace\n'; exit 1; }
+kill -0 "$watch_pid" || { printf 'child stopped parent watch\n'; exit 1; }
+cleanup
+watchers=()
+trap - EXIT
+[[ ! -e "$work" ]] || { printf 'parent retained its workspace\n'; exit 1; }
+if kill -0 "$watch_pid" 2>/dev/null; then
+  printf 'parent retained its watch\n'; exit 1
+fi
+printf 'BACKUP_CLEANUP_OWNER=PASS child=REFUSED parent=VERIFIED\n'
+`)
+	command.Env = append(os.Environ(), "FIXTURE="+t.TempDir())
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "BACKUP_CLEANUP_OWNER=PASS child=REFUSED parent=VERIFIED") {
+		t.Fatalf("cleanup ownership: %v: %s", err, output)
+	}
+}
+
 func TestBackupRefreshRequiresTheOwnedCompletedSnapshotAndMirror(t *testing.T) {
-	for _, scenario := range []string{"complete", "owned-unfinished", "owned-complete", "foreign-unfinished", "jobs-read-failed", "jobs-partial", "active", "image", "pvc", "changed", "create-unknown", "failed", "replacement", "pod-missing"} {
+	for _, scenario := range []string{"complete", "owned-unfinished", "owned-complete", "foreign-unfinished", "jobs-read-failed", "jobs-partial", "active", "image", "pvc", "legacy-pvc", "changed", "create-unknown", "failed", "replacement", "pod-missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			work := t.TempDir()
 			if err := os.Chmod(work, 0700); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-backup/cron-job.yaml"))
+			raw, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/backup/cron-job.yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +71,8 @@ func TestBackupRefreshRequiresTheOwnedCompletedSnapshotAndMirror(t *testing.T) {
 			spec["jobTemplate"].(map[string]any)["metadata"] = map[string]any{"labels": map[string]any{"example.invalid/retain": "yes"}, "annotations": map[string]any{"example.invalid/retain": "yes"}}
 			template := spec["jobTemplate"].(map[string]any)["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			volumes := template["volumes"].([]any)
-			volumes[0].(map[string]any)["persistentVolumeClaim"].(map[string]any)["claimName"] = "vault-snapshots-recovery"
+			snapshots := volumes[0].(map[string]any)["persistentVolumeClaim"].(map[string]any)
+			snapshots["claimName"] = "vault-snapshots-recovery-v2"
 			mirror := template["containers"].([]any)[0].(map[string]any)
 			mirror["env"].([]any)[1].(map[string]any)["value"] = "true"
 			if scenario == "active" {
@@ -43,7 +82,10 @@ func TestBackupRefreshRequiresTheOwnedCompletedSnapshotAndMirror(t *testing.T) {
 				mirror["image"] = "unreviewed.invalid/image:latest"
 			}
 			if scenario == "pvc" {
-				volumes[0].(map[string]any)["persistentVolumeClaim"].(map[string]any)["claimName"] = "other"
+				snapshots["claimName"] = "other"
+			}
+			if scenario == "legacy-pvc" {
+				snapshots["claimName"] = "vault-snapshots-recovery"
 			}
 			data, err := json.Marshal(cron)
 			if err != nil {
@@ -106,7 +148,7 @@ esac
 			if strings.Contains(string(calls), " delete ") {
 				t.Fatal("unknown resource was deleted")
 			}
-			early := scenario == "owned-unfinished" || scenario == "jobs-read-failed" || scenario == "jobs-partial" || scenario == "active" || scenario == "image" || scenario == "pvc" || scenario == "changed"
+			early := scenario == "owned-unfinished" || scenario == "jobs-read-failed" || scenario == "jobs-partial" || scenario == "active" || scenario == "image" || scenario == "pvc" || scenario == "legacy-pvc" || scenario == "changed"
 			if early && strings.Contains(string(calls), " create ") {
 				t.Fatal("unsafe source created a job")
 			}

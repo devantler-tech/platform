@@ -1,0 +1,99 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kagent
+  namespace: kagent
+  labels:
+    helm.toolkit.fluxcd.io/remediation: enabled
+spec:
+  interval: 10m0s
+  timeout: 10m
+  # A HelmRepository chart, not a chartRef: see helm-repository.yaml.
+  chart:
+    spec:
+      chart: kagent
+      # Use the same release as the CRD chart and signed controller.
+      version: 1.0.1
+      sourceRef:
+        kind: HelmRepository
+        name: kagent
+  dependsOn:
+    - name: kagent-crds
+    # The controller fetches Substrate's actor JWT keys at startup.
+    - name: substrate
+      namespace: ate-system
+  values:
+    # No default model, MCP tool server or provider Secret: each agent
+    # namespace declares the ModelConfig it uses.
+    providers: null
+    kagent-tools:
+      enabled: false
+    rbac:
+      # Watch and manage only the control plane and the agent namespaces,
+      # through Roles instead of cluster-wide ClusterRoles.
+      namespaces:
+        - kagent
+        - agentic-engineer
+    database:
+      postgres:
+        ownerConnectionStringSecretRef:
+          name: kagent-db-owner
+          key: ownerConnectionString
+        readWriteConnectionStringSecretRef:
+          name: kagent-db-readwrite
+          key: readWriteConnectionString
+    controller:
+      # The controller calls the Substrate API and router over mTLS with its
+      # Pod Certificate; Substrate trusts its SPIFFE ID
+      # (bootstrapOwners and ingressAllowedSPIFFEIDs in the Substrate release).
+      substrateClientCertificate:
+        enabled: true
+    config:
+      server:
+        # The agents' schedule Job manages their kagent scheduled runs
+        # with grpcurl, which reads the API from gRPC reflection
+        # (providers/hetzner/infrastructure/services/agent-schedules). kagent serves reflection
+        # without authentication, and only this namespace, Substrate's egress
+        # gateway and that Job reach the port (cilium-network-policy.yaml).
+        grpcReflection: true
+        auth:
+          # The chart grants TokenReview to the controller. Kagent requires
+          # the kagent-invocation audience when verifying these tokens.
+          serviceAccount:
+            authority: platform-prod
+      runtimeDefaults:
+        # Every agent runtime needs CPU and memory limits. Claude Code working
+        # a Git checkout needs more than the 1 CPU / 1 GiB default.
+        cpu: "2"
+        memory: 4Gi
+    # The platform's pod-security policy checks runAsNonRoot on every
+    # container, not only on the pod.
+    securityContext:
+      runAsNonRoot: true
+  # Post-render only the release manifest; the guard models only that stream.
+  postRenderStrategy: nohooks
+  postRenderers:
+    - kustomize:
+        images:
+          # The signed controller reclaims failed scheduled starts (#6463) and ends
+          # a run that ignores cancellation after its deadline (#7977).
+          - name: ghcr.io/kagent-dev/kagent/controller
+            newName: ghcr.io/devantler-tech/platform-kagent-controller
+            digest: sha256:76ede6180e288e33e36e02358af79cc414dc258011363c2c1a201ce11067413c
+          # kagent UI 1.0.2 includes the upstream nginx security fixes.
+          - name: ghcr.io/kagent-dev/kagent/ui
+            digest: sha256:389a9c31fbc3f3a4019f41c8b115557e841d6d87cf57714afaea1f57228011bc
+        patches:
+          # One agent run at a time is the only user: a short gap while a node
+          # drains only delays the next call.
+          - target:
+              kind: Deployment
+              name: kagent-controller|kagent-ui
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: any
+                labels:
+                  platform.devantler.tech/replica-floor: exempt

@@ -11,8 +11,31 @@ data:
   issuer_group: cert-manager.io
   issuer_kind: ClusterIssuer
   issuer_name: letsencrypt-prod
-  # Per-env prefixes inside the shared R2 bucket.
-  r2_prefix_velero: velero/prod
+  # The bucket for recovery data, with a credential of its own. It holds
+  # OpenBao's raft snapshots and the locked copies of OpenBao's unseal key
+  # (scripts/lock-openbao-unseal-key.sh). OpenBao keeps its credential at
+  # secret/recovery/r2-credential: the vault-config Job copies it there from
+  # the path below while that key is absent, and the rebuild workflow writes
+  # it there from the prod environment. The path below is only that one-time
+  # copy's source: a rotation writes secret/recovery/r2-credential itself
+  # (docs/dr/runbook.md, Scenario 7).
+  r2_recovery_bucket: platform-recovery
+  r2_recovery_credential: infrastructure/backup/recovery-r2
+  # The public half of the recovery key, which must be post-quantum (age1pq1…;
+  # docs/dr/openbao.md, Replace the recovery key). Its private half is held only
+  # in the GitHub prod environment (OPENBAO_RECOVERY_AGE_KEY) and the
+  # maintainer's own safe copy, so only a prod workflow can open a locked copy.
+  openbao_recovery_recipient: age1pq189qtgm6xkya8v6mhywpm4pcj89rph3jx8jg7qmcpa26q2jqa9c4j0f3xc2w9qyu0jzm4daq4w5y9m87u8m93s9s0saraqf6jaze42wlrxdg7p2wj4ght00x8yka8qgnprl5njjafvahw43dsrdv6af4rkxng8pjsrp23kwq6uqrtf80n2rhf4ypvqc728gstacec8qjgjy2hx5sw6vrgssf8m8g6y702pwg4pqndtdh8ddglzm78j5yt2rmxff5c279u534elkytn7yyzz8psduvk3hctw3cg92pqlqv6qrtnjr0uczrttqts5ertj5mdx24xuxnmfxpupdefsjkkle6ey30ygayp9sxwamzhrmmk59qg3nud34edy0tjvrheaqvh4lgfvhuvduy3jjlcj7yegaege0yqgcaj7y48d2t3jmsplthk3pcju5akpw6kkqx7fukfg5vckpjesz3fqh3zxsxlzy4vumt7l690yzdghfv59hxar93y63qhtvmqyg5kjhkc94kazvnyep6d906w6geyu45clyhd4e8gfj97sc9czsq95rxz4mlaan9xqstpn22fp9zegn9ys5zq47rmyehhr6r43wdjv3scj7ez8y6syjner33x0xr5d6ypd5f09jhcuuqpnvjxgsdje3ktqqpfyckzjjufq7fdnv2nn5gef424vv85mtg5nr3ccx629xs3y64rxrqwc28as6xfs0uk268dj4fdcugrw7p5hexru5wtgkgyccfn7zh4c4qcav8z5c73wvcgs8xvqpjrtmpuhyt9ts056nfj2h6zckgcmucp8vrn3mu2lgrx3krmxgxsng5ng8shnvrv20fxy3p393ur5592dwptucyck88hdgkszeenlrkhh0xwzdakysq4qsmny22eyvcxxjvhjfdxw59rx7w2guaaq9ee7ryq3yd3gjj8gsfs9rc2gnjlntzzft5nx6f4x3ux9t2r4p2hr4celx62vwuzxmtve2p6xrhuz38cwg8vh8su5kuqpytd8dh6pzn3xcuq8zkxp52y7fw0ydh7np5c2mf23u5s36h4gvpzryz6dvrc8drdp5dzwdzpdvaptax3pf5gctzwlp2qdvgs9g8j43pr74900hfjgvqyxtevwe8u8256xwk5f89wky8j2dflkfpdvf63e7srnv9kjeav27axx2pwpts2ntxxp4nq2sms4z7wsn6sxkqukwgdu9u5cvtg4ykfk4uq5avn7tmzgp6vryersrkd4ch0lg3fup2pashkqj37g78kd5ghwa85z38s6jqjzkp22aqcspawcensem8wxwpqpvx7vwfwaj6n0s58y89f5cwrzxv8sukeauy3heyrzd9sr2sg9axj3t0cpxp97g6nc76jnwwfqrvwav0k32pr0murd8pdv55n3a6kw9em36v35t3mxn2e7q5jykvtzqdpyv7xea4pf23fnt2kxjxmjxv7acz793u25smv4ym9g8zj4walqdp8zwy287ugdh0vdms9zh093m8y43fk0kzt7yz26ntx44a6k4pul3sqqxmcp09v2z4cev9uyager2pk7u62xlwga05yt95hdfm4v6nl5883ucg0x5e7kkql3wzhajuhj6gk5nlqhn2vg0mz3q5j9q54n6xj2uxeqc56qac44mwg6qy9w845jvnz0wgmwwlk9umw8k2ylzyfa60n3x4k3xej2j9076sm6lt0ukgyd7xsalpzx4apcycxyttd2na0fjsdyantyf979t2tkqr573a9dzjezr0paurz73x9fye84z02u45jfmmshy8u22glf99p275qrddht8tr0geyxmufkrn8etysluze0jysgvk3pn7rdwyug3mkssdvuz5jfxvjzkcwdgm7gp57wxwqd5q0gu2lfqgwp4skcqmqwa50l52ujm69yw27wvh
+  # Exercise the disposable single-copy class for the immediate V1 snapshot
+  # uploads in #6320. The WFFC uploads retain their existing staging class.
+  velero_backup_pvc_storage_class: longhorn-backup
+  velero_backup_wffc_pvc_storage_class: longhorn-wffc
+  # V2 upload intermediates use one replica and are deleted after use.
+  velero_backup_v2_pvc_storage_class: longhorn-backup-v2
+  # Per-volume transfer pods are tied to one node. The node-agent's own modest
+  # tier lets them make room on a full node by preempting default-priority
+  # workloads, never databases or platform infrastructure.
+  velero_data_mover_priority_class: hcloud-volume-workload
   # --- Critical controllers (2 replicas for HA; the require-replica-floor minimum) ---
   # With VPA updateMode=InPlaceOrRecreate, single-replica services get 502s during
   # eviction. The replica-floor (#1898/#1900) wants 2 so a maxUnavailable: 1 PDB +
@@ -59,25 +82,13 @@ data:
   # Always-on UIs (the KEDA HTTPScaledObjects that used to scale these to zero
   # were removed). Static single replica each; auto-vpa right-sizes them at idle
   # so they stay cheap. whoami: diagnostic echo, one replica is plenty.
-  # fleetdm: disabled in prod since 2026-06-03, so this var is idle until
-  # re-enable.
   whoami_replicas: "1"
-  fleetdm_replicas: "1"
-  # Standalone MySQL (no replication). The bitnami replication topology causes
-  # VPA `InPlaceOrRecreate` evictions to drop DDL connections mid-migration on
-  # initial install (3 mysql pods churning simultaneously). Standalone is
-  # simpler, faster to install, and Hetzner CSI snapshots/Velero handle DR.
-  fleetdm_mysql_architecture: "standalone"
-  fleetdm_mysql_secondary_replicas: "0"
-  fleetdm_redis_architecture: "standalone"
-  fleetdm_redis_replicas: "0"
   # actual-budget: static single replica (always on). SQLite on an RWO PVC is
   # single-writer, so it can never run 2 (single-by-design — see
   # validate-replica-floor); auto-vpa right-sizes it at idle. It used to be parked
   # at 0 behind KEDA scale-to-zero; with the HTTPScaledObject removed, 0 would
   # mean permanently down, so it is pinned to 1.
   actual_budget_replicas: "1"
-  hubble_ui_replicas: "1"
   # Auth chain: 2 replicas for HA (the require-replica-floor minimum). User-facing
   # auth survives a node drain; also prevents 502s during VPA InPlaceOrRecreate
   # evictions.
@@ -98,7 +109,7 @@ data:
   snapshot_controller_replicas: "2"
   # --- Longhorn distributed storage ---
   # All 3 static workers carry Longhorn disks (labeled with
-  # node.longhorn.io/create-default-disk=true). Replica count matches the
+  # node.longhorn.io/create-default-disk=config). Replica count matches the
   # worker count (3), so every volume is fully replicated across all storage
   # nodes.
   longhorn_replica_count: "3"
@@ -121,18 +132,10 @@ data:
   longhorn_csi_attacher_replicas: "2"
   longhorn_csi_provisioner_replicas: "2"
   longhorn_csi_resizer_replicas: "2"
-  # The longhorn-ui (longhorn-frontend) is the web dashboard only — it is NOT in
-  # the storage data path (longhorn-manager, the CSI sidecars, and the
-  # instance-managers run the data plane and never touch the UI). Static single
-  # replica (always on); auto-vpa right-sizes it at idle. It used to be parked at
-  # 0 behind KEDA scale-to-zero; with the HTTPScaledObject removed, 0 would mean
-  # permanently down, so it is pinned to 1 (single-by-design admin UI — see
-  # validate-replica-floor).
-  longhorn_ui_replicas: "1"
-  # --- Non-essential services scaled to 0 ---
-  # Origin CA issuer requests 1 CPU (50% of worker allocatable) for a simple
-  # cert controller. Disabled until we actually need Cloudflare Origin certs.
-  origin_ca_issuer_replicas: "0"
+  # Keep a ready dashboard endpoint while one worker is drained. The chart
+  # prefers different workers and the Longhorn UI disruption budget guards
+  # voluntary evictions.
+  longhorn_ui_replicas: "2"
   # VPA recommender computes resource recommendations; admission controller
   # applies them at pod start. Updater evicts pods to apply new resource
   # recommendations continuously.

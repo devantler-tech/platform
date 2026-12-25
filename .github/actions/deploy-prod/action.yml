@@ -1,3 +1,4 @@
+---
 name: Deploy to Production
 description: >-
   Deploy the platform's GitOps manifests to the production Talos + Hetzner
@@ -28,41 +29,27 @@ inputs:
     description: talosconfig for the prod cluster (secrets.TALOS_CONFIG) used by `ksail cluster update`.
     required: true
   ghcr-token:
-    description: GHCR PAT with write:packages (secrets.GHCR_TOKEN) for OCI push and signing; every pull path uses the Git/SOPS credential.
+    description: >-
+      The job's built-in token, with packages: write, for OCI push and signing and for reading the
+      published evidence back. The cluster pulls anonymously.
     required: true
   hcloud-token:
     description: Hetzner Cloud API token (secrets.HCLOUD_TOKEN) used by the KSail Hetzner provider and CCM/CSI.
     required: true
-  wg-server-private-key:
+  production-inputs-only:
     description: >-
-      WireGuard private key for the control-plane wg0 listener
-      (secrets.WG_SERVER_PRIVATE_KEY); env-expanded by ksail into
-      talos/control-planes/wireguard.yaml when rendering machine config.
-    required: true
-  recover-orphaned-fence:
-    description: >-
-      Release the GHCR synchronization Lease before staging when its holder is a
-      GitHub run the API reports terminal, no other fence is held, and its
-      heartbeat has stopped. Default-off: a deploy that dies holding the Lease
-      blocks every later deploy AND its own heal path, and clearing that today
-      needs a human with cluster write access. Any unproven condition refuses
-      rather than releasing.
+      Remove every tracked file that scripts/production-inputs/inputs.txt does
+      not list from the working tree before this action installs a tool or
+      reads production. Every caller sets it, so a file outside that list cannot
+      influence a deploy and a dependency the list misses fails here or at the
+      step that needs it. Needs Go on the runner.
     required: false
     default: "false"
 
 runs:
   using: composite
   steps:
-    # The action and policy come from the same checkout. Recovery therefore
-    # restores the policy of main even during the first narrowing rollout.
-    - name: 🔐 Enforce approved publication signers
-      shell: bash
-      env:
-        APPROVED_REVISIONS_ENFORCE: '1'
-      run: ./scripts/guard-publish-workflow-approved-revisions.sh
-
-    # Keep signer approval ahead of credentials, then refuse stale recovery
-    # before installing tools or changing production.
+    # Refuse stale recovery before installing tools or changing production.
     - name: 🧭 Verify the validated recovery still matches main
       id: verify_recovery_source
       shell: bash
@@ -74,6 +61,26 @@ runs:
           bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
         fi
 
+    # Everything below runs from the declared production inputs alone. The
+    # recovery gate above keeps its pinned place. It does nothing in a merge-queue
+    # deploy. In a manual or recovery deploy it reads the whole checkout, and the
+    # publisher runs it again after the restriction, where it compares the files
+    # that remain.
+    - name: 🧹 Keep only the declared production inputs
+      if: inputs.production-inputs-only == 'true'
+      shell: bash
+      run: go run ./scripts/production-inputs restrict
+
+    - name: 🔥 Start compiling the publication check
+      id: publication_build
+      # The publisher runs this Go program at its required gates. Compiling it
+      # beside the setup steps fills this runner's own build cache in time.
+      # A failed or slow build changes nothing: the publisher compiles it then.
+      shell: bash
+      run: |
+        nohup timeout --kill-after=5s 90s go build -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
+        printf 'pid=%s\n' "$!" >>"${GITHUB_OUTPUT}"
+
     - name: ⚙️ Setup KSail
       # Install the KSail CLI from the release tarball and verify the
       # downloaded asset against GitHub's published release checksum before
@@ -83,17 +90,10 @@ runs:
       shell: bash
       env:
         # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-        KSAIL_VERSION: "7.205.3"
+        KSAIL_VERSION: "7.225.12"
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         .github/scripts/setup-ksail.sh
-
-    - name: ⚙️ Setup talosctl
-      # refresh-flux-ghcr-auth.sh uses the host API for a secret-safe,
-      # per-node RegistryAuthConfig patch and exact image-pull proof.
-      shell: bash
-      run: |
-        .github/scripts/setup-talosctl.sh
 
     - name: 🔐 Create SOPS Age key
       shell: bash
@@ -176,7 +176,11 @@ runs:
           sleep 10
         done
         last_err=$(printf '%s' "$last_err" | tr '\n' ' ')
-        echo "::error::Prod Kubernetes API (context admin@prod) failed its readiness probe after stable endpoint selection (last kubectl error: ${last_err}). Inspect the selected endpoint, network reachability, and API readiness, then diagnose any reported TLS, authentication, or authorization failure. Recover kubeconfig credentials only if that diagnosis confirms a credential failure; this Kubernetes probe does not test Talos credentials. See docs/dr/runbook.md → 'Endpoint selection during ordinary deployments' and, for confirmed credential failures, 'Credential refresh after a full rebuild'."
+        # echo joins its arguments with single spaces: the annotation is still one line.
+        echo "::error::Prod Kubernetes API (context admin@prod) failed its readiness probe after stable endpoint selection (last kubectl error: ${last_err})." \
+          "Inspect the selected endpoint, network reachability, and API readiness, then diagnose any reported TLS, authentication, or authorization failure." \
+          "Recover kubeconfig credentials only if that diagnosis confirms a credential failure; this Kubernetes probe does not test Talos credentials." \
+          "See docs/dr/runbook.md → 'Endpoint selection during ordinary deployments' and, for confirmed credential failures, 'Credential refresh after a full rebuild'."
         exit 1
 
     - name: 🧱 Register and verify the Talos Image Factory schematic
@@ -210,11 +214,7 @@ runs:
 
     - name: 🧭 Validate GitHub bootstrap isolation
       shell: bash
-      run: |
-        bootstrap_render="$(mktemp)"
-        trap 'rm -f "$bootstrap_render"' EXIT
-        kubectl kustomize k8s/providers/hetzner/apps > "$bootstrap_render"
-        bash scripts/guard-github-bootstrap-isolation.sh "$bootstrap_render"
+      run: bash scripts/guard-github-bootstrap-isolation.sh
 
     - name: 💾 Validate live persistence retirement safety
       # A commit parent is not evidence that its protection reached production:
@@ -229,6 +229,17 @@ runs:
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
 
+    - name: 🧭 Recheck the recovery source before the live handoff
+      id: verify_recovery_before_handoff
+      # Main can advance while preparing a recovery. Refuse an obsolete source
+      # before the remaining live checks and retain the publisher's final check.
+      if: inputs.recovery-source-sha != ''
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+
     - name: 🛑 Verify ARC drain recovery has no active pool
       # Read complete metadata lists before the mutable artifact can move.
       # No App key, JIT configuration or full Pod response is requested.
@@ -238,6 +249,37 @@ runs:
       run: |
         bash scripts/retire-arc-pool.sh before-publish
         go run ./scripts/guard-arc-recovery before-publish
+
+    - name: Verify Flux handoff protection
+      id: verify_flux_handoff_protection
+      shell: bash
+      env:
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        # The agents and the infrastructure tenants changed Flux owner between
+        # 12 and 14 December 2026, and every object has had one settled owner
+        # since. Their prune protection stays. Set these to "true" again for a
+        # pull request that moves either group to another Flux Kustomization.
+        VERIFY_AGENT_HANDOFF: "false"
+        VERIFY_TENANT_HANDOFF: "false"
+        VERIFY_TESTKUBE_HANDOFF: ${{ hashFiles('k8s/providers/hetzner/infrastructure/testkube/runtime/kustomization.yaml') != '' }}
+      run: |
+        bash scripts/verify-flux-handoff-phase.sh before-publish
+        {
+          printf 'agents=%s\n' "${VERIFY_AGENT_HANDOFF}"
+          printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
+          printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
+        } >>"${GITHUB_OUTPUT}"
+
+    - name: 🔥 Wait for the publication check to compile
+      shell: bash
+      env:
+        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
+      # Two builds at once would compile the same packages twice.
+      run: |
+        for ((second = 0; second < 100; second++)); do
+          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
+          sleep 1
+        done
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -252,44 +294,18 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --before-publish
 
-    - name: 🧯 Recover an orphaned GHCR deploy fence
-      # Runs BEFORE staging, because staging is what fails when the Lease is
-      # orphaned — and both the deploy job and the heal job reach this composite,
-      # so one step covers the two paths that wedge together.
-      #
-      # GH_TOKEN is what makes the liveness proof possible: the holder identity
-      # embeds its run reference, and only the API can say whether that attempt
-      # is terminal. Without it the script refuses rather than guessing.
-      if: inputs.recover-orphaned-fence == 'true'
+    - name: 🔓 Detach the root source from its pull secret
+      id: detach_flux_root_pull_secret
+      # The root manifests package is public (#6272), and a stale credential
+      # breaks even a public pull, so the root source must hold none. KSail
+      # wrote spec.sync.pullSecret at bootstrap and Flux cannot remove it, so
+      # remove it here, before the mutable tag can move, and only after an
+      # anonymous pull of the synced artifact is proved. It waits for the source
+      # to be re-rendered without the secret, not for it to be Ready: a bad live
+      # verify matcher is repaired only by the reassert step after publish. A
+      # detached cluster takes no write; spec.verify is never touched.
       shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: ./scripts/refresh-flux-ghcr-auth.sh --recover-fences
-
-    - name: 🔑 Stage Flux and consumer GHCR pull credential
-      id: stage_flux_ghcr_auth
-      # Validate all ten packages, synchronize and prove an uncached pull of
-      # the declared incoming image on every stale Talos node, then stage and
-      # verify the Kubernetes fan-out BEFORE publishing latest. Every pull
-      # consumer has one known-readable credential before the mutable tag can
-      # be observed. The non-secret exact-node proof survives only in this job
-      # so the post-update pass can distinguish annotation loss from real
-      # credential, image, or node drift.
-      shell: bash
-      run: >-
-        ./scripts/refresh-flux-ghcr-auth.sh
-        --record-runtime-proof
-        "${RUNNER_TEMP}/ghcr-runtime-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
-
-    - name: 💾 Detach volumes for the reviewed Longhorn client migration
-      id: longhorn_client_prepare
-      # The pinned migration is a no-op after positive live completion proof.
-      # Its durable journal precedes every owned pause; it never deletes storage.
-      # Both production entrypoints already hold the prod-deploy concurrency lock.
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: go run ./scripts/maintain-longhorn-clients before-publish
+      run: ./scripts/detach-flux-root-pull-secret.sh
 
     - name: 📋 Record the Flux control-plane baseline
       # Before the mutable tag moves, because Flux may observe the new revision
@@ -298,9 +314,7 @@ runs:
       # window would already be reflected in a snapshot taken inside the reconcile
       # wrapper, making its "before" and "after" identical and reporting a
       # cancellation this deploy inflicted on itself as a workload failure
-      # (#3478). Also follow maintenance's completed controller rolls, which
-      # must not grant a retry for an unrelated later reconciliation failure.
-      # Never fails the deploy: without a baseline the wrapper reads the
+      # (#3478). Never fails the deploy: without a baseline the wrapper reads the
       # generations itself, exactly as it did before this step existed.
       shell: bash
       env:
@@ -324,13 +338,6 @@ runs:
         ghcr-token: ${{ inputs.ghcr-token }}
         hcloud-token: ${{ inputs.hcloud-token }}
 
-    - name: 🔎 Verify Flux GHCR pull credential after publish
-      id: verify_flux_ghcr_auth_after_push
-      # Revalidate the newly-published artifact before apps reconcile. The
-      # complete consumer fan-out was staged before the mutable tag moved.
-      shell: bash
-      run: ./scripts/refresh-flux-ghcr-auth.sh --check-only
-
     - name: 🛡️ Reassert the root source verification
       id: reassert_flux_root_verify
       # The root source's cosign matcher is delivered through that same source,
@@ -342,9 +349,14 @@ runs:
       shell: bash
       run: ./scripts/reassert-flux-root-verify.sh
 
-    - name: 💾 Apply Longhorn clients and restore the owned database pauses
+    - name: 🔥 Start compiling the checks that follow the deploy
+      # The deployment waits for Flux next, so this runner has time to fill its
+      # own build cache. A failed or slow build changes nothing: each check
+      # compiles its program itself then.
       shell: bash
-      run: go run ./scripts/maintain-longhorn-clients after-publish
+      run: |
+        nohup timeout --kill-after=5s 5m go build -o /dev/null \
+          ./scripts/gateway-receiver-binding ./scripts/guard-arc-recovery ./scripts/retire-arc-pool >/dev/null 2>&1 &
 
     - name: 🔁 Trigger Flux reconciliation
       id: reconcile
@@ -355,6 +367,7 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
         FLUX_CONTROL_PLANE_BASELINE_FILE: ${{ runner.temp }}/flux-control-plane-baseline
         MAIL_PROBE_ROLLOUT_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        KSAIL_PROD_TRACES: "true"
       # Through the wrapper, not the bare command: a deploy that changes the Flux
       # control plane restarts the controllers this reconcile runs through, which
       # cancels the reconcile the deploy itself triggered (#3478). The wrapper
@@ -385,6 +398,22 @@ runs:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"
 
+    - name: Verify the new Flux owners
+      shell: bash
+      env:
+        PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
+        RECOVERY_SOURCE_SHA: ${{ inputs.recovery-source-sha }}
+        VERIFY_AGENT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.agents }}
+        VERIFY_TENANT_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.tenants }}
+        VERIFY_TESTKUBE_HANDOFF: ${{ steps.verify_flux_handoff_protection.outputs.testkube }}
+      run: bash scripts/verify-flux-handoff-phase.sh after-reconcile
+
+    - name: 🧪 Verify Longhorn CSI registration for the signed runtime
+      # The CSI DaemonSet is created by the driver's deployment, outside the
+      # Helm release inventory. Helm Ready cannot prove its kubelet sockets.
+      shell: bash
+      run: bash scripts/verify-longhorn-csi-registration.sh
+
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still
       # reports the layer reconciled, so the two steps above pass while the
@@ -395,23 +424,6 @@ runs:
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: ./scripts/check-flux-prune-failures.sh "${PLATFORM_MANIFEST_DIGEST}"
-
-    - name: 💾 Verify restored database redundancy and retained storage
-      shell: bash
-      run: go run ./scripts/maintain-longhorn-clients verify
-
-    - name: 💾 Restore owned maintenance on every failure path
-      if: >-
-        always() &&
-        (steps.longhorn_client_prepare.outcome == 'success' ||
-        steps.longhorn_client_prepare.outcome == 'failure' ||
-        steps.longhorn_client_prepare.outcome == 'cancelled')
-      shell: bash
-      env:
-        # Only a step that never ran proves the candidate was not published.
-        # A failed publish may have moved the tag and is never treated as skipped.
-        LONGHORN_PUBLICATION_NOT_STARTED: ${{ steps.publish_platform_manifest.outcome == 'skipped' || steps.publish_platform_manifest.outcome == '' }}
-      run: go run ./scripts/maintain-longhorn-clients restore
 
     - name: 🛑 Verify ARC stayed inactive across recovery
       shell: bash
@@ -431,8 +443,8 @@ runs:
         WEDDING_BACKUP_WAIT_RESULT: ${{ steps.wait_flux_revision.outcome }}
         WEDDING_BACKUP_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
         # Approved encrypted input and its bootstrap resource membership.
-        WEDDING_BACKUP_CIPHER_SHA256: d6bb515a499858776b042800164b8804ca1685c7f6f8e500d91eaf5e8380b906
-        WEDDING_BACKUP_BOOTSTRAP_SHA256: ce03b858d87dd669a5a67c552af6f85790f8ebb57f535c066fd3b62c60a4eda7
+        WEDDING_BACKUP_CIPHER_SHA256: 9ac44dc8988ff562ef82d9eb35e98d1ed10f6822bce6448285eaeb0d7a0ec082
+        WEDDING_BACKUP_BOOTSTRAP_SHA256: ae35ecbfb6acca8dde8d4acbb2e217d90b3f71f9bc4c73fa9c2accd454d7e9d5
       run: |
         if [[ "${WEDDING_BACKUP_VERIFY}" == "false" || -z "${WEDDING_BACKUP_VERIFY}" ]]; then
           exit 0
@@ -517,11 +529,8 @@ runs:
       shell: bash
       env:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
-        # ksail env-expands ${WG_SERVER_PRIVATE_KEY} in the talos patches at
-        # load time; an unset var renders an empty key and Talos rejects the
-        # whole machine config ('private key is invalid: wrong key "" length: 0').
-        WG_SERVER_PRIVATE_KEY: ${{ inputs.wg-server-private-key }}
-      run: ./scripts/run-ksail-prod-with-pull-auth.sh cluster update
+        KSAIL_PROD_TRACES: "true"
+      run: ./scripts/run-ksail-prod.sh cluster update
 
     - name: ⏳ Wait for the production Kubernetes API to stabilize
       id: wait_prod_api_stability
@@ -535,6 +544,9 @@ runs:
         !cancelled() &&
         steps.cluster_update.outcome != 'skipped'
       shell: bash
+      env:
+        # Nothing restarts when the update changed nothing, so a short check is enough then.
+        PROD_API_STABILITY_CONSECUTIVE_SUCCESSES: ${{ steps.cluster_update.outcome == 'success' && steps.cluster_update.outputs.unchanged == 'true' && '3' || '20' }}
       run: ./scripts/wait-for-prod-api-stability.sh
 
     - name: 🧾 Read back the Talos boot image on every node
@@ -602,41 +614,6 @@ runs:
         CILIUM_ROLLOUT_REVISION_READY: ${{ steps.wait_flux_revision.outcome == 'success' }}
       run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-deploy
 
-    - name: 🔑 Reassert Flux and consumer GHCR pull credential
-      id: reassert_flux_ghcr_auth
-      # cluster update is already wrapped with Git/SOPS auth, but reassert the
-      # full transaction afterward in case KSail fails part-way. Reassert after
-      # its synchronous consumer fan-out when that update fails part-way, but
-      # only after the publish, signing, attestation, post-publish auth check,
-      # and Flux reconcile all succeeded. Never mutate auth as cleanup for a
-      # failed delivery.
-      # Runs on failure but NOT on cancellation. This step takes the
-      # `ghcr-auth-refresh` Lease, which has no automatic expiry takeover
-      # because Talos writes cannot be fenced — a non-empty holder needs
-      # explicit human recovery. Under `always()` a cancelled job still
-      # entered here, then the runner force-killed it when the
-      # post-cancellation grace expired, so the release never landed and every
-      # later deploy failed to acquire the Lease. A merge-queue eviction
-      # cancels this job routinely. The next deploy's staging step performs
-      # this same reassertion with a full time budget.
-      # `ksail cluster update` re-renders Talos node annotations. Reuse only
-      # the same job's credential+image+Node-UID proof to restore those markers
-      # without another uncached pull or rolling reboot. Any mismatch falls
-      # back to the full safety path.
-      if: >-
-        !cancelled() &&
-        steps.verify_flux_ghcr_auth_after_push.outcome == 'success' &&
-        steps.reconcile.outcome == 'success' &&
-        (
-          steps.cluster_update.outcome == 'skipped' ||
-          steps.wait_prod_api_stability.outcome == 'success'
-        )
-      shell: bash
-      run: >-
-        ./scripts/refresh-flux-ghcr-auth.sh
-        --reuse-runtime-proof
-        "${RUNNER_TEMP}/ghcr-runtime-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
-
     - name: 🚦 Verify the gateway applies every HTTPRoute
       # The Cilium operator can run for hours without its Gateway API
       # controller, which starts only if a CRD check succeeds when a leader
@@ -657,7 +634,8 @@ runs:
       shell: bash
       run: ./scripts/verify-gateway-routes-applied.sh
 
-    - name: Restore or install and verify the reviewed Gateway receiver state
+    - name: Restore or install the reviewed Gateway receiver state
+      id: gateway_receiver
       if: >-
         !cancelled() &&
         steps.wait_flux_revision.outcome == 'success' &&
@@ -671,7 +649,14 @@ runs:
       run: |
         go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
         go run ./scripts/gateway-receiver-binding apply-selected --context admin@prod
-        go run ./scripts/gateway-receiver-binding verify --context admin@prod
+        # The verification only reads, so it runs beside the next check. The step
+        # after that one waits for its result and fails without a recorded pass.
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        rm -f "${result}.exit"
+        nohup bash -c '
+          go run ./scripts/gateway-receiver-binding verify --context admin@prod
+          printf "%s\n" "$?" >"$1.exit.new" && mv "$1.exit.new" "$1.exit"
+        ' verify "${result}" >"${result}.log" 2>&1 &
 
     - name: Remove an unselected Gateway receiver fence after a failed convergence
       # Flux prunes the bindings but not the fields they installed, and the step
@@ -687,77 +672,30 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: go run ./scripts/gateway-receiver-binding restore-disabled --context admin@prod
 
-    - name: Verify the deployed data product UI release
-      # The protected deployment must prove current Apps/chart/Helm identities,
-      # all current Pods and public endpoints before its candidate can merge.
-      # Recovery reads this action from main's checkout with main's release pins.
-      if: >-
-        !cancelled() &&
-        steps.wait_flux_revision.outcome == 'success' &&
-        (
-          steps.cluster_update.outcome == 'skipped' ||
-          steps.wait_prod_api_stability.outcome == 'success'
-        )
+    - name: 🧪 Run the production data product test
+      # KHoist releases itself, so its health is reported and never fails a deploy (#6428).
+      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
       run: |
         export KUBECONFIG="${HOME}/.kube/config"
-        umask 077
-        apps_verify_file="$(mktemp "${RUNNER_TEMP}/dpc-apps-verify.XXXXXX")"
-        trap 'rm -f "${apps_verify_file}"' EXIT
-        # Read the exact declared root-source policy, including its immutable
-        # approved signers, rather than maintaining a second signer list.
-        yq -o=json '[.spec.kustomize.patches[] |
-          select(.target.kind == "OCIRepository" and .target.name == "flux-system")]' \
-          k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml |
-          jq -er 'if length == 1 then .[0].patch else error("ambiguous root source patch") end' |
-          yq -o=json '.' |
-          jq -e 'if type != "array" then error("invalid root policy patch") else . end |
-            [.[] | select((.path // "") as $p | $p == "/spec/verify" or
-              ($p | startswith("/spec/verify/")) or ("/spec/verify" | startswith($p + "/")))] |
-            if length == 1 and .[0].path == "/spec/verify" and
-              (.[0].op == "add" or .[0].op == "replace") and (.[0].value | type) == "object"
-            then .[0].value else error("ambiguous root verification policy") end' >"${apps_verify_file}"
-        domain="$(yq -er '.data.domain' k8s/clusters/prod/bootstrap/config-map.yaml)"
-        image_digest="$(yq -er '.spec.values.image.digest' k8s/bases/apps/data-product-controller/helm-release.yaml)"
-        chart_digest="$(yq -er '.spec.ref.digest' k8s/bases/apps/data-product-controller/oci-repository.yaml)"
-        # CRI image IDs can report the index or its selected platform manifest.
-        # Admit the immutable index only after validating its supported platform
-        # children. Resolve only this release; attestations are not runtimes.
-        resolve_runtime_digests() {
-          local image_ref=$1
-          docker buildx imagetools inspect "${image_ref}" --raw |
-          jq -ers --arg image_digest "${image_ref##*@}" '
-            if length != 1 then error("ambiguous image manifest") else .[0] end |
-            if .schemaVersion != 2 then error("unsupported image schema")
-            elif .mediaType == "application/vnd.oci.image.manifest.v1+json" or
-                 .mediaType == "application/vnd.docker.distribution.manifest.v2+json"
-            then $image_digest
-            elif .mediaType == "application/vnd.oci.image.index.v1+json" or
-                 .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"
-            then [.manifests[] | select(.platform.os == "linux" and
-                   (.platform.architecture == "amd64" or .platform.architecture == "arm64")) | .digest] |
-              if length > 0 and all(.[]; type == "string" and test("^sha256:[0-9a-f]{64}$"))
-              then (. + [$image_digest]) | unique[] else error("no valid runtime manifests") end
-            else error("unsupported image media type") end'
-        }
-        runtime_digests="$(resolve_runtime_digests "ghcr.io/devantler-tech/data-product-controller@${image_digest}")"
-        probe_image="$(yq -o=json '.spec.template.spec.containers' \
-          k8s/bases/apps/data-product-controller/deployment-contract-probe.yaml |
-          jq -ers 'if length==1 and (.[0]|type=="array" and length==1) and .[0][0].name=="contract-probe" and
-            (.[0][0].image|type=="string" and test("^ghcr.io/devantler-tech/(data-product-controller|khoist)(:[0-9]+\\.[0-9]+\\.[0-9]+)?@sha256:[0-9a-f]{64}$"))
-            then .[0][0].image else error("invalid probe declaration") end')"
-        probe_runtime_digests="$(resolve_runtime_digests "${probe_image}")"
-        runtime_args=()
-        while IFS= read -r runtime_digest; do
-          runtime_args+=(--runtime-digest "${runtime_digest}")
-        done <<<"${runtime_digests}"
-        while IFS= read -r runtime_digest; do
-          runtime_args+=(--probe-runtime-digest "${runtime_digest}")
-        done <<<"${probe_runtime_digests}"
-        ./scripts/verify-data-product-ui-rollout.sh \
-          --context admin@prod --domain "${domain}" \
-          --image-digest "${image_digest}" "${runtime_args[@]}" \
-          --chart-digest "${chart_digest}" --apps-digest "${PLATFORM_MANIFEST_DIGEST}" \
-          --apps-verify-file "${apps_verify_file}"
+        verdict="$(bash scripts/run-production-data-product-test.sh admin@prod "${PLATFORM_MANIFEST_DIGEST}" \
+          "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}")" && echo "${verdict}" ||
+          echo "::warning::${verdict:-data product test: could not run}"
+
+    - name: 🚦 Verify the reviewed Gateway receiver state
+      if: "!cancelled() && steps.gateway_receiver.outcome == 'success'"
+      shell: bash
+      run: |
+        result="${RUNNER_TEMP}/gateway-receiver-verify"
+        # The verification stops itself after 90 seconds, plus its compile time.
+        for ((second = 0; second < 180; second++)); do
+          [[ ! -e "${result}.exit" ]] || break
+          sleep 1
+        done
+        cat "${result}.log"
+        if [[ "$(cat "${result}.exit" 2>/dev/null)" != 0 ]]; then
+          echo '::error::The Gateway receiver verification did not pass.'
+          exit 1
+        fi

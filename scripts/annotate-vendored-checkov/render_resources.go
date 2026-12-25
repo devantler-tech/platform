@@ -2,14 +2,10 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Preserve the upstream document order so concatenation restores every byte.
@@ -85,19 +81,4 @@ func joinCertApproverResources(dir string) ([]byte, error) {
 		result.Write(data)
 	}
 	return result.Bytes(), nil
-}
-
-func validateOriginCRD(input []byte) error {
-	decoder := yaml.NewDecoder(bytes.NewReader(input))
-	var doc manifestIdentity
-	if err := decoder.Decode(&doc); err != nil {
-		return fmt.Errorf("read CRD: %w", err)
-	}
-	if doc.Kind != "CustomResourceDefinition" || (doc.Metadata.Name != "originissuers.cert-manager.k8s.cloudflare.com" && doc.Metadata.Name != "clusteroriginissuers.cert-manager.k8s.cloudflare.com") {
-		return errors.New("source must be one of the two declared origin-ca-issuer CRDs")
-	}
-	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
-		return errors.New("CRD source must contain exactly one document")
-	}
-	return nil
 }

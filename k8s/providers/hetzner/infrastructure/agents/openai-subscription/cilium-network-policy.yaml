@@ -1,0 +1,24 @@
+# The sign-in store takes requests only from Substrate's egress gateway, which
+# carries them only for a sandbox whose egress policy names it. It connects to
+# nothing (lookups are allowed in every namespace).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-openai-sign-in
+  namespace: kagent-credentials
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: openai-sign-in
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

@@ -13,9 +13,9 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly hetzner_dir="${root_dir}/k8s/providers/hetzner"
 readonly bootstrap_dir="${root_dir}/k8s/providers/hetzner/bootstrap"
 readonly controllers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers"
+readonly crossplane_base="${root_dir}/k8s/bases/infrastructure/controllers/crossplane"
 readonly infrastructure_dir="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly apps_dir="${root_dir}/k8s/providers/hetzner/apps"
 readonly helm_policy_rules="${root_dir}/scripts/tests/crossplane-egress-policy-rules.yaml"
@@ -31,10 +31,12 @@ rendered="$(kubectl kustomize "${controllers_dir}")" ||
   fail 'the deployed Hetzner controller overlay must render'
 infrastructure_rendered="$(kubectl kustomize "${infrastructure_dir}")" ||
   fail 'the deployed Hetzner infrastructure overlay must render'
+infrastructure_tenants_rendered="$(kubectl kustomize "${infrastructure_dir}/tenants")" ||
+  fail 'the deployed Hetzner infrastructure tenant overlay must render'
 apps_rendered="$(kubectl kustomize "${apps_dir}")" ||
   fail 'the deployed Hetzner apps overlay must render'
 
-effective_policy_render="${bootstrap_rendered}"$'\n---\n'"${rendered}"$'\n---\n'"${infrastructure_rendered}"$'\n---\n'"${apps_rendered}"
+effective_policy_render="${bootstrap_rendered}"$'\n---\n'"${rendered}"$'\n---\n'"${infrastructure_rendered}"$'\n---\n'"${infrastructure_tenants_rendered}"$'\n---\n'"${apps_rendered}"
 
 command -v yq >/dev/null 2>&1 ||
   fail 'mikefarah yq v4.9+ is required to inspect generated policy templates'
@@ -118,37 +120,15 @@ static_crossplane_policy_inventory() {
       (
         select(
           .apiVersion == "cilium.io/v2" and
-          .kind == "CiliumNetworkPolicy" and
-          .metadata.namespace == "crossplane-system"
+          ((.kind == "CiliumNetworkPolicy" and .metadata.namespace == "crossplane-system") or
+           .kind == "CiliumClusterwideNetworkPolicy")
         ) |
+        .kind as $kind |
         (.spec, .specs[]?) as $rule |
         select(
           (((($rule.egress // []) | length > 0) or
             (($rule.egressDeny // []) | length > 0)) and
-           (($rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" == null or
-             $rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" ==
-               "crossplane-system") and
-            ([$rule.endpointSelector.matchExpressions[]? |
-              select(.key == "k8s:io.kubernetes.pod.namespace") |
-              select(
-                (.operator == "In" and
-                 (((.values // []) | any_c(. == "crossplane-system")) | not)) or
-                (.operator == "NotIn" and
-                 ((.values // []) | any_c(. == "crossplane-system"))) or
-                .operator == "DoesNotExist"
-              )] | length == 0)))
-        )
-      ),
-      (
-        select(
-          .apiVersion == "cilium.io/v2" and
-          .kind == "CiliumClusterwideNetworkPolicy"
-        ) |
-        (.spec, .specs[]?) as $rule |
-        select(
-          (((($rule.egress // []) | length > 0) or
-            (($rule.egressDeny // []) | length > 0)) and
-           $rule.nodeSelector == null and
+           ($kind != "CiliumClusterwideNetworkPolicy" or $rule.nodeSelector == null) and
            (($rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" == null or
              $rule.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace" ==
                "crossplane-system") and
@@ -232,6 +212,7 @@ assert_generated_policy_contract() {
   generator_output_dir="${case_dir}/generated"
   mutation_dir="${case_dir}/mutations"
   mutation_output_dir="${case_dir}/mutated"
+  mkdir "${generator_dir}" "${mutation_dir}"
   printf '%s\n' "${candidate_render}" >"${policy_bundle}"
 
   # Every policies.kyverno.io version counts, not only v1: the shipped report-prune
@@ -348,10 +329,11 @@ assert_generated_policy_contract() {
   # Ask Kyverno itself which generators apply to the real Crossplane Namespace.
   # This preserves names, selectors, expressions, any/all blocks, exclusions,
   # and future matcher semantics instead of reimplementing them in yq.
-  # shellcheck disable=SC2016 # $index is a yq variable.
-  CROSSPLANE_GENERATOR_DIR="${generator_dir}" yq e -N \
-    -s 'strenv(CROSSPLANE_GENERATOR_DIR) + "/" + ($index | tostring) + "-" + .metadata.name + ".yaml"' \
-    'select(
+  (
+    cd "${generator_dir}"
+    # shellcheck disable=SC2016 # $index is a yq variable.
+    yq e -N -s '($index | tostring) + "-" + .metadata.name + ".yaml"' \
+      'select(
       ((.apiVersion // "") | test("^kyverno\\.io/")) and
       (.kind == "ClusterPolicy" or .kind == "Policy") and
       ([.spec.rules[] |
@@ -393,10 +375,11 @@ assert_generated_policy_contract() {
             ))
         )] | length > 0)
     )' "${policy_bundle}"
+  )
 
   if ! kyverno_result="$(
     kyverno apply "${generator_dir}" \
-      --resource "${controllers_dir}/crossplane/namespace.yaml" \
+      --resource "${crossplane_base}/namespace.yaml" \
       --output "${generator_output_dir}" \
       --remove-color 2>&1
   )"; then
@@ -498,18 +481,20 @@ assert_generated_policy_contract() {
   # allow-crossplane must remain byte-for-byte equivalent at the spec level.
   # Kyverno 1.19 also loads --resource inputs into its offline target store;
   # repeating the same object as --target-resource causes a duplicate panic.
-  # shellcheck disable=SC2016 # $index is a yq variable.
-  CROSSPLANE_MUTATION_DIR="${mutation_dir}" yq e -N \
-    -s 'strenv(CROSSPLANE_MUTATION_DIR) + "/" + ($index | tostring) + "-" + .metadata.name + ".yaml"' \
-    'select(
+  (
+    cd "${mutation_dir}"
+    # shellcheck disable=SC2016 # $index is a yq variable.
+    yq e -N -s '($index | tostring) + "-" + .metadata.name + ".yaml"' \
+      'select(
       ((.apiVersion // "") | test("^kyverno\\.io/")) and
       (.kind == "ClusterPolicy" or .kind == "Policy") and
       ([.spec.rules[] | select(.mutate != null)] | length > 0)
     )' "${policy_bundle}"
+  )
 
   if ! kyverno_result="$(
     kyverno apply "${mutation_dir}" \
-      --resource "${controllers_dir}/crossplane/namespace.yaml" \
+      --resource "${crossplane_base}/namespace.yaml" \
       --resource "${controllers_dir}/crossplane/cilium-network-policy.yaml" \
       --output "${mutation_output_dir}" \
       --remove-color 2>&1
@@ -562,13 +547,13 @@ static_crossplane_policies="$(static_crossplane_policy_inventory "${effective_po
 # the effective additive allow-set is covered too.
 assert_generated_policy_contract "${effective_policy_render}"
 
-# kubectl kustomize intentionally stops at HelmRelease CRs. KSail walks every
-# deployed Hetzner layer, renders the declared charts in-process, then applies
-# these CEL rules to every chart child. Require a chart-only Deployment marker
-# so a skipped Helm pass cannot look indistinguishable from a clean inventory.
+# kubectl kustomize stops at HelmRelease CRs. Validate from the production
+# source root so KSail sees Flux's transforms and requester identity when it
+# renders the Helm children and evaluates admission. Require a chart-only
+# Deployment marker to establish that it inspected the Crossplane chart.
 if ! helm_validation="$(
-  ksail workload validate "${hetzner_dir}" \
-    --rules "${helm_policy_rules}" 2>&1
+  cd "${root_dir}" &&
+    ksail --config ksail.prod.yaml workload validate --rules "${helm_policy_rules}" 2>&1
 )"; then
   printf '%s\n' "${helm_validation}" >&2
   fail 'Helm-rendered Crossplane resources must satisfy the egress-policy contract'
@@ -907,36 +892,101 @@ assert_helm_rules_accept \
 
 # #5357: a complete reviewed default spec cannot affect egress or chart values.
 # The guard must still reject added CEL/evaluation fields and altered scopes.
-for suffix in enable-tests remediation-retries; do
-  default_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/flux/helm-release-${suffix}.yaml")"
-  assert_helm_rules_accept \
-    "helm-default-${suffix}" "${default_fixture}" \
-    'the complete reviewed Helm default must preserve effective-policy inspection'
-  for target in missing-kind source-kind no-label condition-side-effect patch-side-effect values-path failure-policy mutate-existing target-constraints variables extra-selector resource-names second-mutation; do
-    default_candidate="${test_temp_root}/default-${suffix}-${target}.yaml"
-    printf '%s\n' "${default_fixture}" >"${default_candidate}"
-    case "${target}" in
-      missing-kind) yq -i 'del(.spec.matchConditions[0])' "${default_candidate}" ;;
-      source-kind) yq -i '.spec.matchConditions[0].expression = "object.kind == '\''CiliumNetworkPolicy'\''"' "${default_candidate}" ;;
-      no-label) yq -i 'del(.spec.matchConstraints.objectSelector)' "${default_candidate}" ;;
-      condition-side-effect) yq -i '.spec.matchConditions[1].expression += " && http.Get(\"https://example.test\") != null"' "${default_candidate}" ;;
-      patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${default_candidate}" ;;
-      values-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/"; "/spec/values/")' "${default_candidate}" ;;
-      failure-policy) yq -i '.spec.failurePolicy = "Ignore"' "${default_candidate}" ;;
-      mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${default_candidate}" ;;
-      target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${default_candidate}" ;;
-      variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${default_candidate}" ;;
-      extra-selector) yq -i '.spec.matchConstraints.namespaceSelector.matchLabels.team = "unreviewed"' "${default_candidate}" ;;
-      resource-names) yq -i '.spec.matchConstraints.resourceRules[0].resourceNames = ["unreviewed"]' "${default_candidate}" ;;
-      second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${default_candidate}" ;;
-    esac
-    changed_default_fixture="$(cat "${default_candidate}")"
-    [ "${changed_default_fixture}" != "${default_fixture}" ] || fail "${suffix}/${target} control did not change its policy"
-    assert_helm_rules_reject \
-      "helm-default-${suffix}-${target}" "${changed_default_fixture}" \
-      'an altered Helm default cannot inherit the reviewed approval' \
-      'reject-cel-policy-producers'
-  done
+suffix=enable-tests
+default_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/flux/helm-release-${suffix}.yaml")"
+assert_helm_rules_accept \
+  "helm-default-${suffix}" "${default_fixture}" \
+  'the complete reviewed Helm default must preserve effective-policy inspection'
+for target in wildcard-scope source-kind missing-condition no-label condition-side-effect patch-side-effect values-path failure-policy mutate-existing target-constraints variables extra-selector resource-names second-mutation; do
+  default_candidate="${test_temp_root}/default-${suffix}-${target}.yaml"
+  printf '%s\n' "${default_fixture}" >"${default_candidate}"
+  case "${target}" in
+    # #6135: the pre-#6135 match on every resource must stay unreviewed.
+    wildcard-scope) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["*"] | .spec.matchConstraints.resourceRules[0].resources = ["*"]' "${default_candidate}" ;;
+    source-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${default_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[0])' "${default_candidate}" ;;
+    no-label) yq -i 'del(.spec.matchConstraints.objectSelector)' "${default_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${default_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${default_candidate}" ;;
+    values-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/"; "/spec/values/")' "${default_candidate}" ;;
+    failure-policy) yq -i '.spec.failurePolicy = "Ignore"' "${default_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${default_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${default_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${default_candidate}" ;;
+    extra-selector) yq -i '.spec.matchConstraints.namespaceSelector.matchLabels.team = "unreviewed"' "${default_candidate}" ;;
+    resource-names) yq -i '.spec.matchConstraints.resourceRules[0].resourceNames = ["unreviewed"]' "${default_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${default_candidate}" ;;
+  esac
+  changed_default_fixture="$(cat "${default_candidate}")"
+  [ "${changed_default_fixture}" != "${default_fixture}" ] || fail "${suffix}/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "helm-default-${suffix}-${target}" "${changed_default_fixture}" \
+    'an altered Helm default cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the Coroot resolver policy only adds resolver options to Pods created
+# in the observability namespace. Its whole spec is the reviewed exception.
+resolver_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/set-observability-dns-ndots.yaml")"
+assert_helm_rules_accept \
+  'resolver-policy' "${resolver_fixture}" \
+  'the complete reviewed resolver policy must be accepted'
+for target in network-policy-kind update-operation missing-namespace other-namespace condition-side-effect label-patch patch-side-effect second-mutation controllers background mutate-existing target-constraints variables beta-version; do
+  resolver_candidate="${test_temp_root}/resolver-${target}.yaml"
+  printf '%s\n' "${resolver_fixture}" >"${resolver_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${resolver_candidate}" ;;
+    update-operation) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${resolver_candidate}" ;;
+    missing-namespace) yq -i 'del(.spec.matchConditions[0])' "${resolver_candidate}" ;;
+    other-namespace) yq -i '.spec.matchConditions[0].expression |= sub("observability"; "crossplane-system")' "${resolver_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[2].expression += " && http.Get(\"https://example.test\") != null"' "${resolver_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/dnsConfig/options"; "/metadata/labels")' "${resolver_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${resolver_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${resolver_candidate}" ;;
+    controllers) yq -i 'del(.spec.autogen)' "${resolver_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${resolver_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${resolver_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${resolver_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${resolver_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${resolver_candidate}" ;;
+  esac
+  changed_resolver_fixture="$(cat "${resolver_candidate}")"
+  [ "${changed_resolver_fixture}" != "${resolver_fixture}" ] || fail "resolver/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "resolver-policy-${target}" "${changed_resolver_fixture}" \
+    'an altered resolver policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the node-spread policy only adds a topology spread to the pod template
+# of Deployments and StatefulSets. Its whole spec is the reviewed exception.
+spread_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/spread-pods-across-topology.yaml")"
+assert_helm_rules_accept \
+  'spread-policy' "${spread_fixture}" \
+  'the complete reviewed node-spread policy must be accepted'
+for target in network-policy-kind extra-kind missing-condition condition-side-effect label-patch patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  spread_candidate="${test_temp_root}/spread-${target}.yaml"
+  printf '%s\n' "${spread_fixture}" >"${spread_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${spread_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${spread_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[1])' "${spread_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${spread_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/topologySpreadConstraints"; "/spec/template/metadata/labels")' "${spread_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${spread_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${spread_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${spread_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${spread_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${spread_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${spread_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${spread_candidate}" ;;
+  esac
+  changed_spread_fixture="$(cat "${spread_candidate}")"
+  [ "${changed_spread_fixture}" != "${spread_fixture}" ] || fail "spread/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "spread-policy-${target}" "${changed_spread_fixture}" \
+    'an altered node-spread policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
 done
 
 # The variants below edit a reviewed fixture with ${fixture/pattern/replacement}.
@@ -1095,8 +1145,13 @@ spec:
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
                       "controlledValues": dyn("RequestsAndLimits"),
-                      "minAllowed": dyn({"cpu": "50m", "memory": "64Mi"}),
-                      "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
+                      "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
+                      "maxAllowed": dyn({
+                        "cpu": "3",
+                        "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("provider-aws-iam-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")) ? "640Mi" : "6Gi"
+                      })
                     }
                   ]
                 })
@@ -1276,7 +1331,17 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-auto_vpa_statefulset_fixture="${auto_vpa_generating_policy_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
+# They keep one memory ceiling: only the Deployment policy lowers it for the two
+# AWS providers (#7922).
+auto_vpa_catalog_ceiling_fixture="$(sed \
+  -e '/"memory": string/,/startsWith("upbound-/d' \
+  -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
+  <<<"${auto_vpa_generating_policy_fixture}")"
+assert_reviewed_generation_variant_rejected \
+  'auto-vpa-generating-policy-without-provider-ceiling' \
+  "${auto_vpa_catalog_ceiling_fixture}" \
+  'the Deployment policy without the AWS provider ceiling is not the reviewed one'
+auto_vpa_statefulset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"deployments\"\]/resources: [\"statefulsets\"]}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture//\"kind\": \"Deployment\"/\"kind\": \"StatefulSet\"}"
@@ -1285,12 +1350,12 @@ assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
   "${auto_vpa_statefulset_fixture}" \
   'the catalog StatefulSet auto-vpa GeneratingPolicy is the reviewed exception'
-auto_vpa_daemonset_fixture="${auto_vpa_generating_policy_fixture/auto-vpa-deployment/auto-vpa-daemonset}"
+auto_vpa_daemonset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-daemonset}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/resources: \[\"deployments\"\]/resources: [\"daemonsets\"]}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"-deployment\"/\"-daemonset\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture//\"kind\": \"Deployment\"/\"kind\": \"DaemonSet\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\[\"cpu\", \"memory\"\]/[\"cpu\"]}"
-auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"50m\", \"memory\": \"64Mi\"/\"cpu\": \"50m\"}"
+auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"25m\", \"memory\": \"64Mi\"/\"cpu\": \"25m\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"6Gi\"/\"cpu\": \"1\"}"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-daemonset' \
@@ -1574,7 +1639,7 @@ https_egress_contract() {
   ' <<<"$1"
 }
 
-expected_https_egress=$'  - toFQDNs:\n    - matchName: ghcr.io\n    - matchName: pkg-containers.githubusercontent.com\n    - matchName: api.github.com\n    - matchName: xpkg.upbound.io\n    - matchName: d3qrbvrml4iuq4.cloudfront.net\n    - matchName: sts.eu-central-1.amazonaws.com\n    - matchName: iam.amazonaws.com\n    - matchName: api.ui.com\n    toPorts:\n    - ports:\n      - port: "443"\n        protocol: TCP'
+expected_https_egress=$'  - toFQDNs:\n    - matchName: ghcr.io\n    - matchName: pkg-containers.githubusercontent.com\n    - matchName: api.github.com\n    - matchName: xpkg.upbound.io\n    - matchName: d3qrbvrml4iuq4.cloudfront.net\n    - matchName: sts.eu-central-1.amazonaws.com\n    - matchName: iam.amazonaws.com\n    - matchName: email.eu-central-1.amazonaws.com\n    - matchName: api.ui.com\n    - matchName: healthchecks.io\n    - matchName: api.anthropic.com\n    - matchName: api.cloudflare.com\n    - matchName: accounts.devantler.tech\n    toPorts:\n    - ports:\n      - port: "443"\n        protocol: TCP'
 readonly expected_https_egress
 
 assert_direct_https_contract() {
@@ -1613,15 +1678,15 @@ assert_egress_shape() {
       '.spec.egress[] | keys | map(select(. != "toPorts")) | .[]' \
       - <<<"${candidate_policy}"
   )" || fail 'Crossplane egress rule shapes could not be inspected'
-  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints'
+  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints\ntoEndpoints'
   [ "${actual_rules}" = "${expected_rules}" ] ||
-    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, and DNS rules'
+    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, Umami, and mail server rules'
 }
 
 dns_egress_contract() {
   awk '
-    /^  - toEndpoints:$/ { in_dns_egress = 1 }
-    in_dns_egress && /^  [[:alnum:]_-]+:/ { exit }
+    /^  - toEndpoints:$/ && !in_dns_egress { in_dns_egress = 1; print; next }
+    in_dns_egress && (/^  [[:alnum:]_-]+:/ || /^  - /) { exit }
     in_dns_egress { print }
   ' <<<"$1"
 }
@@ -1632,7 +1697,7 @@ assert_dns_contract() {
   local expected_contract
 
   actual_contract="$(dns_egress_contract "${candidate_policy}")"
-  expected_contract=$'  - toEndpoints:\n    - matchLabels:\n        k8s-app: kube-dns\n        k8s:io.kubernetes.pod.namespace: kube-system\n    toPorts:\n    - ports:\n      - port: "53"\n        protocol: UDP\n      - port: "53"\n        protocol: TCP\n      rules:\n        dns:\n        - matchName: ghcr.io\n        - matchName: pkg-containers.githubusercontent.com\n        - matchName: api.github.com\n        - matchName: xpkg.upbound.io\n        - matchName: d3qrbvrml4iuq4.cloudfront.net\n        - matchName: sts.eu-central-1.amazonaws.com\n        - matchName: iam.amazonaws.com\n        - matchName: api.ui.com\n        - matchPattern: \x27*.cluster.local\x27'
+  expected_contract=$'  - toEndpoints:\n    - matchLabels:\n        k8s-app: kube-dns\n        k8s:io.kubernetes.pod.namespace: kube-system\n    toPorts:\n    - ports:\n      - port: "53"\n        protocol: UDP\n      - port: "53"\n        protocol: TCP\n      rules:\n        dns:\n        - matchName: ghcr.io\n        - matchName: pkg-containers.githubusercontent.com\n        - matchName: api.github.com\n        - matchName: xpkg.upbound.io\n        - matchName: d3qrbvrml4iuq4.cloudfront.net\n        - matchName: sts.eu-central-1.amazonaws.com\n        - matchName: iam.amazonaws.com\n        - matchName: email.eu-central-1.amazonaws.com\n        - matchName: api.ui.com\n        - matchName: healthchecks.io\n        - matchName: api.anthropic.com\n        - matchName: api.cloudflare.com\n        - matchName: accounts.devantler.tech\n        - matchPattern: \x27*.cluster.local\x27'
   [ "${actual_contract}" = "${expected_contract}" ] ||
     fail 'Crossplane DNS egress must remain the exact reviewed resolver, port, and name contract'
 }
@@ -1648,12 +1713,65 @@ assert_policy_scope() {
     fail 'Crossplane egress must select every pod in only the crossplane-system namespace'
 }
 
+# The fourth rule reaches only OpenBao's API, in-cluster, for provider-vault
+# (platform#7304). OpenBao's own ingress policy narrows it to that provider.
+expected_openbao_egress='{"toEndpoints":[{"matchLabels":{"app.kubernetes.io/name":"openbao","k8s:io.kubernetes.pod.namespace":"openbao"}}],"toPorts":[{"ports":[{"port":"8200","protocol":"TCP"}]}]}'
+readonly expected_openbao_egress
+
+assert_openbao_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[3]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane OpenBao egress could not be inspected'
+  [ "${actual_contract}" = "${expected_openbao_egress}" ] ||
+    fail 'Crossplane OpenBao egress must remain the exact in-cluster API rule'
+}
+
+# The fifth rule reaches only Umami's API, in-cluster, for
+# devantler-tech-provider-umami (monorepo#5328). Umami's own ingress policy
+# narrows it to that provider.
+expected_umami_egress='{"toEndpoints":[{"matchLabels":{"app.kubernetes.io/name":"umami-primary","k8s:io.kubernetes.pod.namespace":"umami"}}],"toPorts":[{"ports":[{"port":"3000","protocol":"TCP"}]}]}'
+readonly expected_umami_egress
+
+assert_umami_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[4]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane Umami egress could not be inspected'
+  [ "${actual_contract}" = "${expected_umami_egress}" ] ||
+    fail 'Crossplane Umami egress must remain the exact in-cluster API rule'
+}
+
+# The sixth rule reaches only the mail server's private adapter, in-cluster,
+# for devantler-tech-provider-stalwart (monorepo#5328). The mail server's own
+# ingress policy narrows it to that provider.
+expected_mail_egress='{"toEndpoints":[{"matchLabels":{"app":"private-mail","k8s:io.kubernetes.pod.namespace":"private-mail"}}],"toPorts":[{"ports":[{"port":"8082","protocol":"TCP"}]}]}'
+readonly expected_mail_egress
+
+assert_mail_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[5]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane mail server egress could not be inspected'
+  [ "${actual_contract}" = "${expected_mail_egress}" ] ||
+    fail 'Crossplane mail server egress must remain the exact in-cluster adapter rule'
+}
+
 assert_no_unrestricted_egress "${policy}"
 assert_direct_https_contract "${policy}"
 assert_kube_api_contract "${policy}"
 assert_egress_shape "${policy}"
 assert_dns_contract "${policy}"
 assert_policy_scope "${policy}"
+assert_openbao_contract "${policy}"
+assert_umami_contract "${policy}"
+assert_mail_contract "${policy}"
 
 # Prove the regression guard rejects scope, selector, resolver, transport,
 # proxy, and broad egress drift instead of merely checking that reviewed
@@ -1741,6 +1859,65 @@ dns_without_ghcr_prefix=$'      rules:\n        dns:'
 dns_missing_name_policy="${policy/${dns_rule_prefix}/${dns_without_ghcr_prefix}}"
 if (assert_dns_contract "${dns_missing_name_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject an incomplete Crossplane DNS allow-list'
+fi
+
+openbao_port_policy="${policy/port: \"8200\"/port: \"8201\"}"
+if (assert_openbao_contract "${openbao_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject a changed OpenBao egress port'
+fi
+
+openbao_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: openbao/k8s:io.kubernetes.pod.namespace: kube-system}"
+if (assert_openbao_contract "${openbao_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject OpenBao egress to another namespace'
+fi
+
+openbao_any_port_policy="${policy/$'\n    toPorts:\n    - ports:\n      - port: "8200"\n        protocol: TCP'/}"
+[ "${openbao_any_port_policy}" != "${policy}" ] ||
+  fail 'the OpenBao any-port mutation must change the rendered policy'
+if (assert_openbao_contract "${openbao_any_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject OpenBao egress on every port'
+fi
+
+umami_port_policy="${policy/port: \"3000\"/port: \"3001\"}"
+[ "${umami_port_policy}" != "${policy}" ] ||
+  fail 'the Umami port mutation must change the rendered policy'
+if (assert_umami_contract "${umami_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject a changed Umami egress port'
+fi
+
+umami_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: umami/k8s:io.kubernetes.pod.namespace: kube-system}"
+[ "${umami_namespace_policy}" != "${policy}" ] ||
+  fail 'the Umami namespace mutation must change the rendered policy'
+if (assert_umami_contract "${umami_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Umami egress to another namespace'
+fi
+
+umami_any_pod_policy="${policy/$'\n        app.kubernetes.io/name: umami-primary'/}"
+[ "${umami_any_pod_policy}" != "${policy}" ] ||
+  fail 'the Umami any-pod mutation must change the rendered policy'
+if (assert_umami_contract "${umami_any_pod_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject Umami egress to every pod in the namespace'
+fi
+
+mail_port_policy="${policy/port: \"8082\"/port: \"8080\"}"
+[ "${mail_port_policy}" != "${policy}" ] ||
+  fail 'the mail server port mutation must change the rendered policy'
+if (assert_mail_contract "${mail_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to the management listener'
+fi
+
+mail_namespace_policy="${policy/k8s:io.kubernetes.pod.namespace: private-mail/k8s:io.kubernetes.pod.namespace: kube-system}"
+[ "${mail_namespace_policy}" != "${policy}" ] ||
+  fail 'the mail server namespace mutation must change the rendered policy'
+if (assert_mail_contract "${mail_namespace_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to another namespace'
+fi
+
+mail_any_pod_policy="${policy/$'\n        app: private-mail'/}"
+[ "${mail_any_pod_policy}" != "${policy}" ] ||
+  fail 'the mail server any-pod mutation must change the rendered policy'
+if (assert_mail_contract "${mail_any_pod_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject mail server egress to every pod in the namespace'
 fi
 
 wrong_namespace_policy="${policy/namespace: crossplane-system/namespace: other-system}"

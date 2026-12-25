@@ -94,7 +94,7 @@ while [[ "$#" -gt 0 ]]; do
       # An unreachable node fails everything.
       [[ -d "${FIXTURES}/${node}" ]] || { printf 'error connecting to %s\n' "${node}" >&2; exit 1; }
       # A query that faults on a REACHABLE node.
-      if [[ -f "${FIXTURES}/${node}/queryfail_${type}" ]]; then
+      if [[ -f "${FIXTURES}/${node}/query-failure_${type}" ]]; then
         printf 'rpc error: code = Unavailable desc = connection error\n' >&2
         exit 1
       fi
@@ -164,6 +164,7 @@ reset_inventory() {
 }
 
 readonly rules_type='imageverificationrules.security.talos.dev'
+# cspell:words tuftrustedroots
 readonly roots_type='tuftrustedroots.security.talos.dev'
 readonly rules_owner='security.ImageVerificationConfigController'
 readonly roots_owner='security.TUFTrustedRootController'
@@ -180,6 +181,20 @@ readonly migrate_pattern='ghcr.io/devantler-tech/platform-kyverno-migrate'
 readonly background_pattern='ghcr.io/devantler-tech/platform-kyverno-background'
 readonly zone_pattern='ghcr.io/devantler-tech/world-at-ruin/zone'
 readonly mail_pattern='ghcr.io/devantler-tech/platform-private-mail-bootstrap'
+readonly mail_candidate_pattern='ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate'
+readonly dex_pattern='ghcr.io/devantler-tech/platform-dex'
+readonly kagent_pattern='ghcr.io/devantler-tech/platform-kagent-controller'
+readonly kagent_memory_pattern='ghcr.io/devantler-tech/platform-kagent-portfolio-memory'
+readonly longhorn_retirement_pattern='ghcr.io/devantler-tech/platform-longhorn-instance-manager'
+readonly longhorn_v2_pattern='ghcr.io/devantler-tech/platform-longhorn-manager'
+readonly longhorn_fio_pattern='ghcr.io/devantler-tech/platform-longhorn-fio'
+readonly alert_publisher_pattern='ghcr.io/devantler-tech/platform-alert-publisher'
+readonly identity_relay_pattern='ghcr.io/devantler-tech/platform-zitadel-ses-relay'
+readonly umami_provider_pattern='ghcr.io/devantler-tech/provider-umami'
+readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthchecks'
+readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
+readonly cloudflare_provider_pattern='ghcr.io/devantler-tech/provider-cloudflare'
+readonly stalwart_provider_pattern='ghcr.io/devantler-tech/provider-stalwart'
 readonly app_pattern='ghcr.io/devantler-tech/*'
 fixture_rules_json="$(yq -o=json '.rules' "${root_dir}/talos/cluster/verify-first-party-images.yaml" | jq '
   map({imagePattern: .image, skip: (.skip // false), deny: (.deny // false),
@@ -240,10 +255,24 @@ write_healthy_rules() {
     resource_obj 0007 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${checkpoint_collector_pattern}"
     resource_obj 0008 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${zone_pattern}"
     resource_obj 0009 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_pattern}"
-    resource_obj 0010 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${reports_pattern}"
-    resource_obj 0011 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${migrate_pattern}"
-    resource_obj 0012 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${background_pattern}"
-    resource_obj 0013 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0010 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_candidate_pattern}"
+    resource_obj 0011 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${reports_pattern}"
+    resource_obj 0012 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${migrate_pattern}"
+    resource_obj 0013 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${background_pattern}"
+    resource_obj 0015 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${dex_pattern}"
+    resource_obj 0016 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_pattern}"
+    resource_obj 0017 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_memory_pattern}"
+    resource_obj 0018 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_retirement_pattern}"
+    resource_obj 0019 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_v2_pattern}"
+    resource_obj 0020 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${longhorn_fio_pattern}"
+    resource_obj 0022 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${alert_publisher_pattern}"
+    resource_obj 0023 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${identity_relay_pattern}"
+    resource_obj 0024 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${umami_provider_pattern}"
+    resource_obj 0025 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${healthchecks_provider_pattern}"
+    resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
+    resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
+    resource_obj 0028 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${stalwart_provider_pattern}"
+    resource_obj 0029 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -269,13 +298,14 @@ run_script() {
 healthy_node good
 output="$(run_script TALOS_NODES=good 2>&1)" || fail "case 1: expected exit 0 for a node that can enforce"
 require_text "${output}" 'OK   good' 'case 1: reports the healthy node'
-require_text "${output}" '14 rule(s) in phase running' 'case 1: counts every declared running rule'
+expected_rule_count=$(jq -er 'length' <<<"${fixture_rules_json}")
+require_text "${output}" "$expected_rule_count rule(s) in phase running" 'case 1: counts every declared running rule'
 require_text "${output}" 'with exact declared decisions' 'case 1: confirms complete rule decisions were compared'
 require_text "${output}" 'All 1 node(s) can enforce image verification.' 'case 1: reports the summary'
 
-healthy_node wireids
-touch "${fixtures}/wireids/lossy_json_ids"
-output="$(run_script TALOS_NODES=wireids 2>&1)" || fail 'native zero-prefixed resource IDs must retain their declaration order'
+healthy_node wire-ids
+touch "${fixtures}/wire-ids/lossy_json_ids"
+output="$(run_script TALOS_NODES=wire-ids 2>&1)" || fail 'native zero-prefixed resource IDs must retain their declaration order'
 require_text "${output}" 'with exact declared decisions' 'native ID parsing still compares all decisions'
 
 # Exercise the workflow's normal build path rather than only an injected
@@ -284,7 +314,7 @@ output="$(run_script TALOS_NODES=good IMAGE_POLICY_CHECKER= 2>&1)" || fail 'norm
 require_text "${output}" 'with exact declared decisions' 'normal helper build must compare decisions'
 status=0
 output="$(run_script TALOS_NODES=good IMAGE_POLICY_CHECKER="${work_dir}/missing-checker" 2>&1)" || status=$?
-[[ "${status}" -eq 2 ]] || fail 'unavailable comparator must refuse an uninspected verdict'
+[[ "${status}" -eq 2 ]] || fail 'unavailable comparator must refuse a verdict without inspection'
 refute_text "${output}" 'OK   good' 'unavailable comparator must never report a node healthy'
 
 # ===========================================================================
@@ -292,106 +322,97 @@ refute_text "${output}" 'OK   good' 'unavailable comparator must never report a 
 # catch-all rule is absent. A presence-only check reports this node healthy even
 # though images matched only by that rule are pulled without verification.
 # ===========================================================================
-write_node partialrules
+write_node partial-rules
 {
   resource_obj 0000 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${ksail_pattern}"
   resource_obj 0001 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${provider_pattern}"
-} | write_rules partialrules
+} | write_rules partial-rules
 resource_obj trusted_root.json running "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots partialrules
+  write_roots partial-rules
 status=0
-output="$(run_script TALOS_NODES=partialrules 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=partial-rules 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 1a: a node missing one declared ImageVerificationRules resource MUST fail'
-require_text "${output}" 'FAIL partialrules' 'case 1a: names the partially materialised node'
+require_text "${output}" 'FAIL partial-rules' 'case 1a: names the partially materialised node'
 require_text "${output}" 'declared rule set' 'case 1a: names the incomplete policy'
 
 # ===========================================================================
 # Case 1b — RED: the right NUMBER of rules is running, but the last pattern is
 # stale. Counts alone cannot prove that the declared ordered policy materialised.
 # ===========================================================================
-write_node driftrules
-{
-  resource_obj 0000 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${analysis_pattern}"
-  resource_obj 0001 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${ksail_pattern}"
-  resource_obj 0002 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${provider_pattern}"
-  resource_obj 0003 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${storage_pattern}"
-  resource_obj 0004 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kubescape_node_agent_pattern}"
-  resource_obj 0005 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${coroot_node_agent_pattern}"
-  resource_obj 0006 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${checkpoint_server_pattern}"
-  resource_obj 0007 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${checkpoint_collector_pattern}"
-  resource_obj 0008 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${zone_pattern}"
-  resource_obj 0009 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${mail_pattern}"
-  resource_obj 0010 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${reports_pattern}"
-  resource_obj 0011 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${migrate_pattern}"
-  resource_obj 0012 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${background_pattern}"
-  resource_obj 0013 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' 'ghcr.io/devantler-tech/stale-*'
-} | write_rules driftrules
-resource_obj trusted_root.json running "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots driftrules
+healthy_node rule-drift
+drift_rules="${fixtures}/rule-drift/resources/${rules_type}"
+jq -s --arg pattern "${app_pattern}" \
+  'map(if .spec.imagePattern == $pattern then .spec.imagePattern = "ghcr.io/devantler-tech/stale-*" else . end)[]' \
+  "${drift_rules}" >"${work_dir}/changed-rules.json"
+mv "${work_dir}/changed-rules.json" "${drift_rules}"
 status=0
-output="$(run_script TALOS_NODES=driftrules 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=rule-drift 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 1b: a runtime rule pattern that differs from the declaration MUST fail'
-require_text "${output}" 'FAIL driftrules' 'case 1b: names the node with policy drift'
+require_text "${output}" 'FAIL rule-drift' 'case 1b: names the node with policy drift'
 require_text "${output}" 'declared rule set' 'case 1b: names the drifted policy'
 
 # The prepared analysis route is part of every node's policy, even before ARC
 # is activated. Missing it or substituting the legacy KSail release signer
 # must remain red while all other routes and trust material stay healthy.
-healthy_node oldanalysispolicy
-analysis_rules="${fixtures}/oldanalysispolicy/resources/${rules_type}"
+healthy_node old-analysis-policy
+analysis_rules="${fixtures}/old-analysis-policy/resources/${rules_type}"
 jq -s --arg pattern "${analysis_pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \
   "${analysis_rules}" >"${work_dir}/changed-rules.json"
 mv "${work_dir}/changed-rules.json" "${analysis_rules}"
 status=0
-output="$(run_script TALOS_NODES=oldanalysispolicy 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=old-analysis-policy 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'missing exact analysis route must fail'
 require_text "${output}" 'declared rule set' 'missing analysis route must name policy drift'
 
-healthy_node analysissignerdrift
+healthy_node analysis-signer-drift
 release_verifier=$(jq -c --arg pattern "${ksail_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
-analysis_rules="${fixtures}/analysissignerdrift/resources/${rules_type}"
+analysis_rules="${fixtures}/analysis-signer-drift/resources/${rules_type}"
 jq -s --arg pattern "${analysis_pattern}" --argjson verifier "${release_verifier}" \
   'map(if .spec.imagePattern == $pattern then .spec.keylessVerifier = $verifier else . end)[]' \
   "${analysis_rules}" >"${work_dir}/changed-rules.json"
 mv "${work_dir}/changed-rules.json" "${analysis_rules}"
 status=0
-output="$(run_script TALOS_NODES=analysissignerdrift 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=analysis-signer-drift 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'legacy KSail release signer must not satisfy the analysis route'
 
-# A complete node policy must include the dedicated mail route, and must not
+# A complete node policy must include its dedicated exact routes, and must not
 # substitute the ordinary application publisher while retaining its pattern.
-healthy_node oldmailpolicy
-mail_rules="${fixtures}/oldmailpolicy/resources/${rules_type}"
-jq -s --arg pattern "${mail_pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \
-  "${mail_rules}" >"${work_dir}/changed-rules.json"
-mv "${work_dir}/changed-rules.json" "${mail_rules}"
-status=0
-output="$(run_script TALOS_NODES=oldmailpolicy 2>&1)" || status=$?
-[[ "${status}" -eq 1 ]] || fail 'missing exact mail route must fail'
-require_text "${output}" 'declared rule set' 'missing mail route must name policy drift'
-
-healthy_node mailsignerdrift
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
-mail_rules="${fixtures}/mailsignerdrift/resources/${rules_type}"
-jq -s --arg pattern "${mail_pattern}" --argjson verifier "${app_verifier}" \
-  'map(if .spec.imagePattern == $pattern then .spec.keylessVerifier = $verifier else . end)[]' \
-  "${mail_rules}" >"${work_dir}/changed-rules.json"
-mv "${work_dir}/changed-rules.json" "${mail_rules}"
-status=0
-output="$(run_script TALOS_NODES=mailsignerdrift 2>&1)" || status=$?
-[[ "${status}" -eq 1 ]] || fail 'ordinary app signer must not satisfy the mail route'
+for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${identity_relay_pattern}" "${umami_provider_pattern}" \
+  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${stalwart_provider_pattern}" \
+  "${kagent_memory_pattern}"; do
+  healthy_node old-mail-policy
+  mail_rules="${fixtures}/old-mail-policy/resources/${rules_type}"
+  jq -s --arg pattern "${pattern}" 'map(select(.spec.imagePattern != $pattern))[]' \
+    "${mail_rules}" >"${work_dir}/changed-rules.json"
+  mv "${work_dir}/changed-rules.json" "${mail_rules}"
+  status=0
+  output="$(run_script TALOS_NODES=old-mail-policy 2>&1)" || status=$?
+  [[ "${status}" -eq 1 ]] || fail "missing exact route must fail: ${pattern}"
+  require_text "${output}" 'declared rule set' 'missing mail route must name policy drift'
+
+  healthy_node mail-signer-drift
+  mail_rules="${fixtures}/mail-signer-drift/resources/${rules_type}"
+  jq -s --arg pattern "${pattern}" --argjson verifier "${app_verifier}" \
+    'map(if .spec.imagePattern == $pattern then .spec.keylessVerifier = $verifier else . end)[]' \
+    "${mail_rules}" >"${work_dir}/changed-rules.json"
+  mv "${work_dir}/changed-rules.json" "${mail_rules}"
+  status=0
+  output="$(run_script TALOS_NODES=mail-signer-drift 2>&1)" || status=$?
+  [[ "${status}" -eq 1 ]] || fail "ordinary app signer must not satisfy the mail route: ${pattern}"
+done
 
 # A previously healthy six-rule fleet cannot clear activation of the new zone.
 # The existing app catch-all is present, but uses the wrong signer for this image.
-healthy_node oldzonepolicy
-old_rules="${fixtures}/oldzonepolicy/resources/${rules_type}"
+healthy_node old-zone-policy
+old_rules="${fixtures}/old-zone-policy/resources/${rules_type}"
 jq -s 'map(select(.spec.imagePattern != "ghcr.io/devantler-tech/world-at-ruin/zone"))[]' \
   "${old_rules}" >"${work_dir}/old-rules.json"
 mv "${work_dir}/old-rules.json" "${old_rules}"
 status=0
-output="$(run_script TALOS_NODES=oldzonepolicy 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=old-zone-policy 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 1c: a node missing the exact zone rule MUST block activation'
 require_text "${output}" 'declared rule set' 'case 1c: names the missing zone policy'
 
@@ -399,11 +420,11 @@ require_text "${output}" 'declared rule set' 'case 1c: names the missing zone po
 # installed signer or action differs. A pattern-only checker silently passes.
 assert_rule_drift() {
   local description="$1" mutation="$2" expected_status="$3" output status=0
-  healthy_node signerdrift
+  healthy_node signer-drift
   jq -s "map(if .spec.imagePattern == \"${zone_pattern}\" then (${mutation}) else . end)[]" \
-    "${fixtures}/signerdrift/resources/${rules_type}" >"${work_dir}/changed-rules.json"
-  mv "${work_dir}/changed-rules.json" "${fixtures}/signerdrift/resources/${rules_type}"
-  output="$(run_script TALOS_NODES=signerdrift 2>&1)" || status=$?
+    "${fixtures}/signer-drift/resources/${rules_type}" >"${work_dir}/changed-rules.json"
+  mv "${work_dir}/changed-rules.json" "${fixtures}/signer-drift/resources/${rules_type}"
+  output="$(run_script TALOS_NODES=signer-drift 2>&1)" || status=$?
   [[ "${status}" -eq "${expected_status}" ]] || fail "signer policy ${description}: expected ${expected_status}, got ${status}"
   refute_text "${output}" 'untrusted.example.invalid' 'signer comparison must not print raw issuer data'
   refute_text "${output}" 'sensitive-stale-subject' 'signer comparison must not print raw subject data'
@@ -424,13 +445,13 @@ assert_rule_drift 'unknown decision field' '.spec.unknownVerifier = {}' 2
 
 # The complete comparison covers every running rule, including the existing
 # catch-all, rather than checking only the newly installed zone signer.
-healthy_node catchalldrift
+healthy_node fallback-drift
 jq -s --arg pattern "${app_pattern}" \
   'map(if .spec.imagePattern == $pattern then .spec.keylessVerifier.issuer = "https://untrusted.example.invalid" else . end)[]' \
-  "${fixtures}/catchalldrift/resources/${rules_type}" >"${work_dir}/changed-rules.json"
-mv "${work_dir}/changed-rules.json" "${fixtures}/catchalldrift/resources/${rules_type}"
+  "${fixtures}/fallback-drift/resources/${rules_type}" >"${work_dir}/changed-rules.json"
+mv "${work_dir}/changed-rules.json" "${fixtures}/fallback-drift/resources/${rules_type}"
 status=0
-output="$(run_script TALOS_NODES=catchalldrift 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=fallback-drift 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'stale existing catch-all signer must fail'
 refute_text "${output}" 'untrusted.example.invalid' 'existing signer drift must not print raw identity'
 
@@ -438,29 +459,29 @@ refute_text "${output}" 'untrusted.example.invalid' 'existing signer drift must 
 # Case 2 — RED: the node holds NO ImageVerificationRules at all. The declared
 # rules were never materialised, so nothing constrains a pull.
 # ===========================================================================
-write_node norules
+write_node no-rules
 resource_obj trusted_root.json running "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots norules
+  write_roots no-rules
 status=0
-output="$(run_script TALOS_NODES=norules 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=no-rules 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 2: a node with no ImageVerificationRules MUST fail'
-require_text "${output}" 'FAIL norules' 'case 2: names the failing node'
+require_text "${output}" 'FAIL no-rules' 'case 2: names the failing node'
 require_text "${output}" 'never materialised' 'case 2: names the condition that failed'
 
 # ===========================================================================
 # Case 3 — RED: rules exist as resources but none reached phase "running".
 # This is the case a presence-only check would pass.
 # ===========================================================================
-write_node notrunning
+write_node not-running
 {
   resource_obj 0000 tearingDown "${rules_owner}" 'ImageVerificationRules.security.talos.dev'
-} | write_rules notrunning
+} | write_rules not-running
 resource_obj trusted_root.json running "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots notrunning
+  write_roots not-running
 status=0
-output="$(run_script TALOS_NODES=notrunning 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=not-running 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 3: rules present but not running MUST fail'
-require_text "${output}" 'FAIL notrunning' 'case 3: names the failing node'
+require_text "${output}" 'FAIL not-running' 'case 3: names the failing node'
 require_text "${output}" 'not being enforced' 'case 3: names the condition that failed'
 
 # ===========================================================================
@@ -468,15 +489,15 @@ require_text "${output}" 'not being enforced' 'case 3: names the condition that 
 # ImageVerificationConfig controller. Without the owner check, any resource of
 # that type parked in the namespace would vouch for enforcement.
 # ===========================================================================
-write_node wrongowner
+write_node wrong-owner
 resource_obj 0000 running some.other.Controller 'ImageVerificationRules.security.talos.dev' |
-  write_rules wrongowner
+  write_rules wrong-owner
 resource_obj trusted_root.json running "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots wrongowner
+  write_roots wrong-owner
 status=0
-output="$(run_script TALOS_NODES=wrongowner 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=wrong-owner 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 4: a rule owned by another controller MUST NOT satisfy the check'
-require_text "${output}" 'FAIL wrongowner' 'case 4: names the failing node'
+require_text "${output}" 'FAIL wrong-owner' 'case 4: names the failing node'
 require_text "${output}" 'not being enforced' 'case 4: names the condition that failed'
 
 # ===========================================================================
@@ -484,36 +505,36 @@ require_text "${output}" 'not being enforced' 'case 4: names the condition that 
 # nothing to verify a signature against, so the rules decide nothing. This is a
 # DIFFERENT failure from a missing rule and must be reported as its own.
 # ===========================================================================
-write_node noroot
-write_healthy_rules noroot
+write_node no-root
+write_healthy_rules no-root
 status=0
-output="$(run_script TALOS_NODES=noroot 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=no-root 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 5: running rules with no trust root MUST fail'
-require_text "${output}" 'FAIL noroot' 'case 5: names the failing node'
+require_text "${output}" 'FAIL no-root' 'case 5: names the failing node'
 require_text "${output}" 'no trust material' 'case 5: names the condition that failed'
 
 # ===========================================================================
 # Case 6 — RED: a trust root that exists but is not running.
 # ===========================================================================
-write_node staleroot
-write_healthy_rules staleroot
+write_node stale-root
+write_healthy_rules stale-root
 resource_obj trusted_root.json tearingDown "${roots_owner}" 'TUFTrustedRoots.security.talos.dev' |
-  write_roots staleroot
+  write_roots stale-root
 status=0
-output="$(run_script TALOS_NODES=staleroot 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=stale-root 2>&1)" || status=$?
 [[ "${status}" -eq 1 ]] || fail 'case 6: a non-running trust root MUST fail'
-require_text "${output}" 'FAIL staleroot' 'case 6: names the failing node'
+require_text "${output}" 'FAIL stale-root' 'case 6: names the failing node'
 require_text "${output}" 'no usable trust material' 'case 6: names the condition that failed'
 
 # ===========================================================================
 # Case 7 — a mixed fleet fails and reports EVERY bad node, not just the first.
 # ===========================================================================
 status=0
-output="$(run_script TALOS_NODES=good,norules,noroot 2>&1)" || status=$?
-[[ "${status}" -eq 1 ]] || fail 'case 7: a fleet containing an unenforcing node MUST fail'
+output="$(run_script TALOS_NODES=good,no-rules,no-root 2>&1)" || status=$?
+[[ "${status}" -eq 1 ]] || fail 'case 7: a fleet with a node missing enforcement must fail'
 require_text "${output}" 'OK   good' 'case 7: still reports the healthy node'
-require_text "${output}" 'FAIL norules' 'case 7: reports the node with no rules'
-require_text "${output}" 'FAIL noroot' 'case 7: reports the node with no trust root'
+require_text "${output}" 'FAIL no-rules' 'case 7: reports the node with no rules'
+require_text "${output}" 'FAIL no-root' 'case 7: reports the node with no trust root'
 require_text "${output}" '2 of 3 node(s) cannot enforce' 'case 7: counts every failure, not just the first'
 
 # ===========================================================================
@@ -522,13 +543,13 @@ require_text "${output}" '2 of 3 node(s) cannot enforce' 'case 7: counts every f
 # cluster for a runner-side fault; swallowing it would be a fail-open.
 # ===========================================================================
 healthy_node faulty
-touch "${fixtures}/faulty/queryfail_${rules_type}"
+touch "${fixtures}/faulty/query-failure_${rules_type}"
 status=0
 output="$(run_script TALOS_NODES=faulty 2>&1)" || status=$?
 [[ "${status}" -eq 2 ]] || fail 'case 8: a failed query MUST be an infrastructure error, not a verdict'
 require_text "${output}" 'could not read' 'case 8: names the query it could not run'
 refute_text "${output}" 'FAIL faulty' 'case 8: reported a verdict for a node it never inspected'
-rm -f "${fixtures}/faulty/queryfail_${rules_type}"
+rm -f "${fixtures}/faulty/query-failure_${rules_type}"
 output="$(run_script TALOS_NODES=faulty 2>&1)" || fail 'case 8: the same node must pass once the query fault is gone'
 require_text "${output}" 'OK   faulty' 'case 8: control — the node is otherwise healthy'
 
@@ -536,10 +557,10 @@ require_text "${output}" 'OK   faulty' 'case 8: control — the node is otherwis
 # Case 9 — a trust-root query that faults is likewise an infrastructure error,
 # not a "no trust material" verdict.
 # ===========================================================================
-healthy_node rootfaulty
-touch "${fixtures}/rootfaulty/queryfail_${roots_type}"
+healthy_node root-fault
+touch "${fixtures}/root-fault/query-failure_${roots_type}"
 status=0
-output="$(run_script TALOS_NODES=rootfaulty 2>&1)" || status=$?
+output="$(run_script TALOS_NODES=root-fault 2>&1)" || status=$?
 [[ "${status}" -eq 2 ]] || fail 'case 9: a failed trust-root query MUST be an infrastructure error'
 refute_text "${output}" 'no trust material' 'case 9: misreported a query fault as a missing trust root'
 
@@ -568,9 +589,9 @@ cat >"${fixtures}/nodes.json" <<'EOF'
 EOF
 status=0
 output="$(run_script 2>&1)" || status=$?
-[[ "${status}" -eq 1 ]] || fail 'case 11: discovery must surface the unenforcing discovered node'
+[[ "${status}" -eq 1 ]] || fail 'case 11: discovery must surface the node missing enforcement'
 require_text "${output}" 'OK   10.0.1.4' 'case 11: discovered the healthy node'
-require_text "${output}" 'FAIL 10.0.1.5' 'case 11: discovered the unenforcing node'
+require_text "${output}" 'FAIL 10.0.1.5' 'case 11: discovered the node missing enforcement'
 refute_text "${output}" 'worker-1' 'case 11: used InternalIP, not Hostname'
 
 # ===========================================================================
@@ -666,16 +687,16 @@ require_text "${output}" 'OK   10.0.1.6' 'case 16: control reports the second di
 # swallowed.
 # ===========================================================================
 rm -f "${fixtures}/NODE_FILE_WAS_READ"
-healthy_node credsafe
-output="$(run_script TALOS_NODES=credsafe 2>&1)" || fail 'case 17: control — the healthy node must still pass'
-require_text "${output}" 'OK   credsafe' 'case 17: control — reports the healthy node'
+healthy_node credentials-redacted
+output="$(run_script TALOS_NODES=credentials-redacted 2>&1)" || fail 'case 17: control — the healthy node must still pass'
+require_text "${output}" 'OK   credentials-redacted' 'case 17: control — reports the healthy node'
 [[ ! -e "${fixtures}/NODE_FILE_WAS_READ" ]] ||
   fail 'case 17: the check read a node file — registry credentials are reachable from a script whose output goes to CI logs'
 
 # ===========================================================================
 # Case 18 — RED: a node that JOINS while the serial pass is running must not be
-# skipped. The pass opens on a one-node fleet and a second, unenforcing worker
-# is present by the time it finishes.
+# skipped. The pass opens on a one-node fleet and a second worker without
+# enforcement is present by the time it finishes.
 #
 # Reading the opening snapshot only, the script inspects 10.0.2.1, finds it
 # healthy and prints "All 1 node(s) can enforce image verification" — a green
@@ -897,7 +918,7 @@ require_text "${output}" '1 node(s) skipped' 'case 23: reports the skip in the s
 # Case 23a — RED control: the SAME unreachable node WITHOUT the taint is a
 # member this run could not inspect, and still aborts. Differs from case 23 in
 # exactly one field, so the skip above is caused by the removal marker and not
-# by unreachability being tolerated in general.
+# by a general allowance for unreachable nodes.
 # ===========================================================================
 reset_inventory
 healthy_node 10.0.6.3

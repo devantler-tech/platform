@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: private-mail-dex-relay
+  namespace: private-mail
+  labels:
+    app.kubernetes.io/name: private-mail-dex-relay
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: private-mail-dex-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: private-mail-dex-relay
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: envoy
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          imagePullPolicy: IfNotPresent
+          args: ["--config-path", "/etc/private-mail-dex-relay/envoy.yaml", "--log-level", "warn"]
+          ports:
+            - name: tls
+              containerPort: 8443
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: tls
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: tls
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/private-mail-dex-relay
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: private-mail-dex-relay

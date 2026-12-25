@@ -2,8 +2,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # This is the operator layer: it provides the `coroot.com/v1` CRD (via the
-# coroot-operator HelmRelease) plus the namespace, network policy, SSO route
-# and heartbeat. The `Coroot` CR itself deliberately lives one layer down, in
+# coroot-operator HelmRelease) plus the namespace, network policy and SSO
+# route. The `Coroot` CR itself deliberately lives one layer down, in
 # `bases/infrastructure/coroot/`, so the CRD exists before the CR is applied —
 # see that directory's coroot.yaml for the deadlock rationale.
 resources:
@@ -11,37 +11,37 @@ resources:
   - helm-repository.yaml
   - helm-release.yaml
   - http-route.yaml
+  - service.yaml
   - cilium-network-policy.yaml
-  - cron-job.yaml
-  # Heartbeat monitor URL, held in a Secret rather than substituted into the
-  # CronJob spec above (see that file and secret-cluster-heartbeat.yaml):
-  - secret-cluster-heartbeat.yaml
+  - cilium-network-policy-allow-gateway-to-coroot-mcp.yaml
   # Degraded-CNPG-cluster alert (one resource per file, per the naming convention):
   - service-account-cnpg-degraded-alert.yaml
-  - secret-cnpg-degraded-alert.yaml
   - cluster-role-cnpg-degraded-alert.yaml
   - cluster-role-binding-cnpg-degraded-alert.yaml
   - cron-job-cnpg-degraded-alert.yaml
+  # Daily CNPG base-backup completion check (#7925), the databases' counterpart
+  # to the nightly Velero backup check:
+  - service-account-cnpg-backup-alert.yaml
+  - cluster-role-cnpg-backup-alert.yaml
+  - cluster-role-binding-cnpg-backup-alert.yaml
+  - cron-job-cnpg-backup-alert.yaml
   # Kubescape posture-staleness alert (one resource per file, per the naming
   # convention). Lives here rather than under controllers/kubescape/ to reuse the
-  # allow-coroot CiliumNetworkPolicy's kube-apiserver + Slack egress, same as the
+  # allow-coroot CiliumNetworkPolicy's kube-apiserver egress, same as the
   # CNPG alert above:
   - service-account-posture-staleness-alert.yaml
-  - secret-posture-staleness-alert.yaml
   - cluster-role-posture-staleness-alert.yaml
   - cluster-role-binding-posture-staleness-alert.yaml
   - cron-job-posture-staleness-alert.yaml
   # Stranded-volume-attach alert (#2754): the direct symptom of the 2026-07-01
   # nine-hour delivery wedge, read from FailedAttachVolume/FailedMount events.
   - service-account-stranded-volume-attach-alert.yaml
-  - secret-stranded-volume-attach-alert.yaml
   - cluster-role-stranded-volume-attach-alert.yaml
   - cluster-role-binding-stranded-volume-attach-alert.yaml
   - cron-job-stranded-volume-attach-alert.yaml
   # Unhealthy-Crossplane-Provider alert (#3457): Flux does not gate on Provider
   # health, so a provider fleet outage otherwise reads green. 404 off-Crossplane.
   - service-account-crossplane-provider-unhealthy-alert.yaml
-  - secret-crossplane-provider-unhealthy-alert.yaml
   - cluster-role-crossplane-provider-unhealthy-alert.yaml
   - cluster-role-binding-crossplane-provider-unhealthy-alert.yaml
   - cron-job-crossplane-provider-unhealthy-alert.yaml

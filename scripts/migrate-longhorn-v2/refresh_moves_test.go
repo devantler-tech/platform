@@ -32,6 +32,9 @@ type refreshCluster struct {
 	onEvict        func()
 	onRestart      func()
 	onPodsRead     func()
+	onNodesRead    func()
+	onNodeRead     func()
+	sourceMoved    bool
 	failPodReads   int
 }
 
@@ -74,6 +77,18 @@ func newRefreshCluster(t *testing.T, pods ...object) *refreshCluster {
 	refreshRetryDelay, readinessPoll, refreshSettle = time.Millisecond, time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { refreshRetryDelay, readinessPoll, refreshSettle = delay, poll, settle })
 	return &refreshCluster{t: t, node: refreshWorker(), spare: spareWorker(), pods: withPeers(pods)}
+}
+
+func newRefreshClusterWithLargePod(t *testing.T) *refreshCluster {
+	worker := text(refreshWorker(), "metadata", "name")
+	return newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+}
+
+func (f *refreshCluster) requireEvents(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.events, want) {
+		f.t.Fatalf("events %v, expected %v", f.events, want)
+	}
 }
 
 func (f *refreshCluster) list(items ...object) ([]byte, error) {
@@ -160,6 +175,9 @@ func (f *refreshCluster) patch(input []byte) ([]byte, error) {
 func (f *refreshCluster) run(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 	switch program {
 	case "git":
+		if f.sourceMoved {
+			return []byte(strings.Repeat("2", 40) + "\trefs/heads/main\n"), nil
+		}
 		return []byte(strings.Repeat("1", 40) + "\trefs/heads/main\n"), nil
 	case "kubectl":
 		call := args[2:]
@@ -169,6 +187,9 @@ func (f *refreshCluster) run(_ context.Context, input []byte, program string, ar
 		case call[0] == "patch":
 			return f.patch(input)
 		case call[0] == "get" && call[1] == "nodes":
+			if f.onNodesRead != nil {
+				f.onNodesRead()
+			}
 			return f.list(f.node, f.spare)
 		case call[0] == "get" && call[1] == "pods":
 			if f.onPodsRead != nil {
@@ -197,6 +218,9 @@ func (f *refreshCluster) run(_ context.Context, input []byte, program string, ar
 			}
 			return f.list(f.pods...)
 		case call[0] == "get" && call[1] == "node":
+			if f.onNodeRead != nil {
+				f.onNodeRead()
+			}
 			return json.Marshal(f.node)
 		}
 		f.t.Fatalf("unexpected kubectl call %v", call)
@@ -206,8 +230,8 @@ func (f *refreshCluster) run(_ context.Context, input []byte, program string, ar
 			return json.Marshal(object{"metadata": object{"id": "systeminformation", "namespace": "hardware"}, "spec": object{"uuid": "machine-uuid"}})
 		case args[1] == "read" && args[2] == "/proc/sys/vm/nr_hugepages":
 			return []byte("1024\n"), nil
-		case args[1] == "read":
-			return []byte("nvme_tcp 1 0 - Live 0\nvfio_pci 1 0 - Live 0\nuio_pci_generic 1 0 - Live 0\n"), nil
+		case args[1] == "ls":
+			return nil, nil
 		case args[1] == "service":
 			f.events = append(f.events, "restart")
 			if f.onRestart != nil {
@@ -230,6 +254,53 @@ func (f *refreshCluster) refresh(ctx context.Context) error {
 	return refreshHugepages(ctx, client{run: f.run, context: "admin@prod"}, strings.Repeat("1", 40), f.node, f.pods)
 }
 
+// TestRefreshStopsForwardWritesWhenMainMoves exercises stale-source stops at
+// each mutation boundary and confirms that the owned cordon is released.
+func TestRefreshStopsForwardWritesWhenMainMoves(t *testing.T) {
+	worker := text(refreshWorker(), "metadata", "name")
+	for _, tc := range []struct {
+		name string
+		want []string
+	}{
+		{name: "before cordon"},
+		{name: "between evictions", want: []string{"cordon", "evict a", "uncordon"}},
+		{name: "between eviction retries", want: []string{"cordon", "evict a", "uncordon"}},
+		{name: "before restart"},
+		{name: "before restart with owned cordon", want: []string{"cordon", "evict a", "uncordon"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pods := []object{podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "a", "1Gi", "a-rs"), movablePodOnWorker(worker, "b", "900Mi", "b-rs")}
+			switch tc.name {
+			case "before restart":
+				pods = []object{podOnWorker(worker, "1Gi")}
+			case "before restart with owned cordon":
+				pods = []object{podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "a", "2Gi", "a-rs")}
+			}
+			f := newRefreshCluster(t, pods...)
+			moveMain := func() { f.sourceMoved = true }
+			switch tc.name {
+			case "before cordon":
+				f.onNodesRead = moveMain
+			case "between evictions":
+				f.onEvict = moveMain
+			case "between eviction retries":
+				f.refuseEviction, f.onEvict = true, moveMain
+			case "before restart":
+				f.onPodsRead = moveMain
+			case "before restart with owned cordon":
+				f.onNodeRead = func() {
+					if len(f.evictions) == 1 {
+						moveMain()
+					}
+				}
+			}
+			if err := f.refresh(context.Background()); err == nil || !f.sourceMoved || !slices.Equal(f.events, tc.want) {
+				t.Fatalf("events %v, expected %v after main moved: %v", f.events, tc.want, err)
+			}
+		})
+	}
+}
+
 func TestRefreshMovesOnlyWhatDoesNotFitThenRestoresScheduling(t *testing.T) {
 	worker := text(refreshWorker(), "metadata", "name")
 	pinned := podOnWorker(worker, "12Gi")
@@ -237,9 +308,7 @@ func TestRefreshMovesOnlyWhatDoesNotFitThenRestoresScheduling(t *testing.T) {
 	if err := f.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"cordon", "evict large", "restart", "uncordon"}; !slices.Equal(f.events, want) {
-		t.Fatalf("events %v, expected %v", f.events, want)
-	}
+	f.requireEvents("cordon", "evict large", "restart", "uncordon")
 	if value(f.node, "metadata", "annotations", fenceAnnotation) != nil {
 		t.Fatal("the refresh left its ownership annotation behind")
 	}
@@ -334,24 +403,19 @@ func TestRefreshReleasesItsCordonWhenAMoveDoesNotWorkOut(t *testing.T) {
 		if err := f.refresh(context.Background()); err == nil || !strings.Contains(err.Error(), "after huge pages") {
 			t.Fatalf("a Pod back on the worker was accepted: %v", err)
 		}
-		if want := []string{"cordon", "evict large", "uncordon"}; !slices.Equal(f.events, want) {
-			t.Fatalf("events %v, expected %v", f.events, want)
-		}
+		f.requireEvents("cordon", "evict large", "uncordon")
 	})
 }
 
 func TestRefreshKeepsItsCordonAfterAnUncertainRestartAndAdoptsItLater(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	f.loseRestart = true
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := f.refresh(ctx); err == nil {
 		t.Fatal("an unproven restart was accepted")
 	}
-	if want := []string{"cordon", "evict large", "restart"}; !slices.Equal(f.events, want) {
-		t.Fatalf("events %v, expected %v", f.events, want)
-	}
+	f.requireEvents("cordon", "evict large", "restart")
 	if value(f.node, "spec", "unschedulable") != true {
 		t.Fatal("the cordon was released before the smaller allocatable was proven")
 	}
@@ -429,8 +493,7 @@ func TestASingleReplicaNeverMoves(t *testing.T) {
 }
 
 func TestEvictionIsTheOnlyWayAPodLeavesAndNamesThatExactPod(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	if err := f.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -451,9 +514,7 @@ func TestNextPodWaitsForTheMovedOneToLeave(t *testing.T) {
 	if err := f.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"cordon", "evict a", "evict b", "restart", "uncordon"}; !slices.Equal(f.events, want) {
-		t.Fatalf("events %v, expected %v", f.events, want)
-	}
+	f.requireEvents("cordon", "evict a", "evict b", "restart", "uncordon")
 }
 
 func TestStaleNodeWritesAreJudgedAgainFromFreshState(t *testing.T) {
@@ -467,9 +528,7 @@ func TestStaleNodeWritesAreJudgedAgainFromFreshState(t *testing.T) {
 		if err := f.refresh(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"cordon", "evict large", "restart", "uncordon"}; !slices.Equal(f.events, want) {
-			t.Fatalf("events %v, expected %v", f.events, want)
-		}
+		f.requireEvents("cordon", "evict large", "restart", "uncordon")
 	})
 	t.Run("a lost cordon response is not applied twice and is still released", func(t *testing.T) {
 		f := newRefreshCluster(t, pods()...)
@@ -477,9 +536,7 @@ func TestStaleNodeWritesAreJudgedAgainFromFreshState(t *testing.T) {
 		if err := f.refresh(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"cordon", "evict large", "restart", "uncordon"}; !slices.Equal(f.events, want) {
-			t.Fatalf("events %v, expected %v", f.events, want)
-		}
+		f.requireEvents("cordon", "evict large", "restart", "uncordon")
 		if value(f.node, "spec", "unschedulable") == true {
 			t.Fatal("the cordon leaked")
 		}
@@ -487,8 +544,7 @@ func TestStaleNodeWritesAreJudgedAgainFromFreshState(t *testing.T) {
 }
 
 func TestALostReleaseResponseIsNotAFalseRefusal(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	f.loseUncordon = true
 	if err := f.refresh(context.Background()); err != nil {
 		t.Fatal(err)
@@ -496,15 +552,12 @@ func TestALostReleaseResponseIsNotAFalseRefusal(t *testing.T) {
 }
 
 func TestALostEvictionResponseStillCountsAsMoved(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	f.loseEviction = true
 	if err := f.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"cordon", "evict large", "restart", "uncordon"}; !slices.Equal(f.events, want) {
-		t.Fatalf("events %v, expected %v", f.events, want)
-	}
+	f.requireEvents("cordon", "evict large", "restart", "uncordon")
 }
 
 func scannerOnWorker(worker, memory string) object {
@@ -583,14 +636,11 @@ func TestAMoveHoldsWhenItsPeerStoppedBeingReady(t *testing.T) {
 	if err := f.refresh(context.Background()); err == nil {
 		t.Fatal("a Pod left although its workload no longer had another Ready replica")
 	}
-	if want := []string{"cordon", "evict a", "uncordon"}; !slices.Equal(f.events, want) {
-		t.Fatalf("events %v, expected %v", f.events, want)
-	}
+	f.requireEvents("cordon", "evict a", "uncordon")
 }
 
 func TestRefreshHoldsUnderPressureBeforeAnyPodMoves(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	f.node["status"].(object)["conditions"] = []any{object{"type": "Ready", "status": "True"}, object{"type": "MemoryPressure", "status": "True"}}
 	if err := f.refresh(context.Background()); err == nil {
 		t.Fatal("a refresh started under memory pressure")
@@ -614,8 +664,7 @@ func TestAPodThatLandedAfterMeasuringHoldsTheRestart(t *testing.T) {
 }
 
 func TestAPodRejectedByTheRestartFailsTheRunAndKeepsTheCordon(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	f.onRestart = func() {
 		f.pods[0]["status"].(object)["phase"] = "Failed"
 		f.pods[0]["status"].(object)["reason"] = "OutOfmemory"
@@ -656,8 +705,7 @@ func TestAProvenCordonIsReleasedAheadOfOtherGates(t *testing.T) {
 }
 
 func TestARejectionAfterCapacityIsProvenStillFailsTheRun(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	reads := -1
 	f.onRestart = func() { reads = 0 }
 	f.onPodsRead = func() {
@@ -678,8 +726,7 @@ func TestARejectionAfterCapacityIsProvenStillFailsTheRun(t *testing.T) {
 }
 
 func TestAnUnreadRetryNeverEvicts(t *testing.T) {
-	worker := text(refreshWorker(), "metadata", "name")
-	f := newRefreshCluster(t, podOnWorker(worker, "12Gi"), movablePodOnWorker(worker, "large", "2Gi", "large-rs"))
+	f := newRefreshClusterWithLargePod(t)
 	pod := f.pods[1]
 	f.refuseEviction = true
 	first := true
@@ -689,7 +736,7 @@ func TestAnUnreadRetryNeverEvicts(t *testing.T) {
 			f.failPodReads = 1000
 		}
 	}
-	err := client{run: f.run, context: "admin@prod"}.movePod(context.Background(), pod, f.pods)
+	err := client{run: f.run, context: "admin@prod"}.movePod(context.Background(), strings.Repeat("1", 40), pod, f.pods)
 	if err == nil {
 		t.Fatal("a refused eviction was reported as moved")
 	}

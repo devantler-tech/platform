@@ -66,9 +66,6 @@ spec:
         - remote-node
     # External HTTPS, pinned by FQDN instead of world:443 so a compromised
     # pod cannot exfiltrate telemetry to arbitrary external services:
-    # - hooks.slack.com  — Coroot incident notifications (Slack webhook)
-    # - hc-ping.com      — the cluster-heartbeat CronJob's dead-man ping
-    #                      (${alertmanager_heartbeat_url})
     # - coroot.com       — Coroot version checks / usage statistics
     # - coroot.github.io — the cloud-pricing data dump
     #                      (coroot.github.io/cloud-pricing/data/cloud-pricing.json.gz).
@@ -86,8 +83,6 @@ spec:
     #                      future unpinned or newly added component; without it
     #                      that lookup is denied and the rollout stalls.
     - toFQDNs:
-        - matchName: "hooks.slack.com"
-        - matchName: "hc-ping.com"
         - matchName: "coroot.com"
         - matchName: "coroot.github.io"
         - matchName: "ghcr.io"

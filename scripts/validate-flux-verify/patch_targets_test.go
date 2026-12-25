@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,6 +34,32 @@ spec:
 func TestPatchTargetsAcceptEveryGeneratedResource(t *testing.T) {
 	if err := validatePatchTargets([]byte(patchTargetsManifest)); err != nil {
 		t.Fatalf("validatePatchTargets() error = %v", err)
+	}
+}
+
+func TestPatchTargetsMatchGeneratedHelmReleaseCRD(t *testing.T) {
+	const patch = "      - target:\n          kind: CustomResourceDefinition\n          name: helmreleases.helm.toolkit.fluxcd.io\n        patch: crd\n"
+	base := strings.Replace(patchTargetsManifest, "  components:\n", "  components:\n    - helm-controller\n", 1) + patch
+	if err := validatePatchTargets([]byte(base)); err != nil {
+		t.Fatalf("generated HelmRelease CRD target was refused: %v", err)
+	}
+	for _, tc := range []struct {
+		name, manifest, want string
+	}{
+		{"absent controller", patchTargetsManifest + patch, "requires helm-controller"},
+		{"wrong CRD", strings.ReplaceAll(base, "helmreleases.helm.toolkit.fluxcd.io", "helmcharts.source.toolkit.fluxcd.io"), "generated HelmRelease CRD"},
+		{"wrong group", strings.ReplaceAll(base, "kind: CustomResourceDefinition", "group: apps\n          kind: CustomResourceDefinition"), "apiextensions.k8s.io"},
+		{"wrong version", strings.ReplaceAll(base, "kind: CustomResourceDefinition", "version: v1beta1\n          kind: CustomResourceDefinition"), "version \"v1beta1\""},
+		{"namespace", strings.ReplaceAll(base, "kind: CustomResourceDefinition", "namespace: flux-system\n          kind: CustomResourceDefinition"), "by name without"},
+		{"label selector", strings.ReplaceAll(base, "kind: CustomResourceDefinition", "labelSelector: app.kubernetes.io/part-of=flux\n          kind: CustomResourceDefinition"), "by name without"},
+		{"annotation selector", strings.ReplaceAll(base, "kind: CustomResourceDefinition", "annotationSelector: name=flux\n          kind: CustomResourceDefinition"), "by name without"},
+		{"duplicate", base + patch, "already targets"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validatePatchTargets([]byte(tc.manifest)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validatePatchTargets() = %v; want %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -246,23 +270,11 @@ func TestPatchTargetsRejectATargetThatSelectsNothing(t *testing.T) {
 	}
 }
 
-// TestCommittedFluxInstancesPatchOnlyGeneratedResources pins both providers'
-// real FluxInstances, including the docker one CI does not pass on the command
-// line.
+// TestCommittedFluxInstancesPatchOnlyGeneratedResources covers the shared
+// default and the production overlay used by protected recovery.
 func TestCommittedFluxInstancesPatchOnlyGeneratedResources(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "k8s", "providers", "*", "infrastructure", "controllers", "flux-instance", "flux-instance.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) < 2 {
-		t.Fatalf("found %d committed FluxInstances, want both providers: %v", len(paths), paths)
-	}
-	for _, path := range paths {
-		manifest, err := os.ReadFile(path) //nolint:gosec // Repository path from a fixed glob.
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := validatePatchTargets(manifest); err != nil {
+	for _, path := range []string{"../../k8s/bases/bootstrap/flux-instance", productionFluxOverlay} {
+		if err := validatePatchTargets(renderFluxInstance(t, path)); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 	}

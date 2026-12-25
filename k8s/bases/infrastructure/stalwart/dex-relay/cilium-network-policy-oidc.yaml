@@ -1,0 +1,19 @@
+# The relay verifies the TLS server name before forwarding to Dex.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: private-mail-oidc-egress
+  namespace: private-mail
+spec:
+  endpointSelector:
+    matchLabels:
+      app: private-mail
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app.kubernetes.io/name: private-mail-dex-relay
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP

@@ -1,3 +1,4 @@
+---
 # Trivy misconfiguration checks skipped on this repository, with the reason each one is skipped.
 #
 # The bar here is the same one .mega-linter.yml applies: a skip names a technical reason that
@@ -28,6 +29,24 @@ misconfigurations:
     statement: >-
       LimitRange is namespace-scoped but this check evaluates each file independently, including
       resources that cannot carry a LimitRange and the LimitRange manifests themselves.
+
+  # KSV-0040 "resource quota usage" — 579 findings on this tree, all LOW, first reported when
+  # MegaLinter 10.1.0 (trivy 0.74.0) began scanning it with the current checks bundle.
+  #
+  # The same per-FILE evaluation as KSV-0039, for a namespace's ResourceQuota instead of its
+  # LimitRange. The check's input selector names ResourceQuota, but `trivy fs` applies it to every
+  # Kubernetes file, so each file that is not a ResourceQuota fails it — the firing set is
+  # 47 cilium-network-policy.yaml, 45 helm-release.yaml, 32 helm-repository.yaml,
+  # 24 pod-disruption-budget.yaml, 15 oci-repository.yaml and so on. The one ResourceQuota on this
+  # tree, k8s/bases/apps/tenants/world-at-ruin/resource-quota.yaml, sets all four hard fields and
+  # passes. No per-file edit can satisfy the rest, so this is not a deferral either.
+  #
+  # ⚠️ The cost is the same as KSV-0039's: a ResourceQuota added later without the four hard fields is
+  # not reported here.
+  - id: KSV-0040
+    statement: >-
+      ResourceQuota is namespace-scoped but this check evaluates each file independently, so every
+      resource that is not a ResourceQuota fails it; the repository's only ResourceQuota passes.
 
   # KSV-0037 "user resources should not be placed in kube-system namespace" — 47 of trivy's 157
   # findings on this tree (30%), all MEDIUM.
@@ -68,16 +87,22 @@ misconfigurations:
   # input-derived namespace expression —
   # `${tenantNamespace.metadata.name}` in Tenant or `${schema.spec.name}` in WebApp. Their only
   # kube-system references are RBAC grants naming the shared Gateway, not workload placement.
+  #
+  # The kube-system LimitRange has since moved to k8s/bases/bootstrap/limit-ranges/, where the
+  # bootstrap layer applies it before anything else. It is listed by its exact path rather than by
+  # widening a glob over the bootstrap tree, which also holds the shared Flux variables.
   - id: KSV-0037
     paths:
       - k8s/bases/infrastructure/**
       - k8s/providers/*/infrastructure/**
+      - k8s/bases/bootstrap/limit-ranges/kube-system.yaml
     statement: >-
       These are cluster infrastructure components that belong in kube-system by construction — CNI,
       DNS, CSI, cloud-controller-manager and their namespace-local VerticalPodAutoscalers,
-      PodDisruptionBudgets and Gateway material. Application trees remain covered by this check.
+      PodDisruptionBudgets and Gateway material, plus kube-system's own default LimitRange.
+      Application trees remain covered by this check.
 
-  # KSV-0109 matches identifier text rather than secret material at both sites below. Keep the
+  # KSV-0109 matches identifier text rather than secret material at each site below. Keep the
   # dispositions separate so each path carries the reason that was checked against its content.
   - id: KSV-0109
     paths:
@@ -91,6 +116,13 @@ misconfigurations:
     statement: >-
       external_secrets_replicas is a public controller replica count; Trivy matches the word
       secrets in the key name, not secret material.
+  - id: KSV-0109
+    paths:
+      - k8s/providers/hetzner/infrastructure/agents/model-proxy/config-map.yaml
+    statement: >-
+      The agents' shared model-proxy ConfigMap embeds its token-refresher script and Envoy
+      configuration. Trivy matches the printf template that writes the exchanged token to an
+      in-memory file at runtime, not credential values.
 
   # KSV-01010 "ConfigMap with sensitive content" is a SEPARATE check from KSV-0109 above, not that
   # check renumbered — verified with a with/without-ignorefile ablation rather than assumed. With
@@ -135,141 +167,7 @@ misconfigurations:
       Port 53 is the required DNS service port; the pinned CoreDNS binary carries the file
       capability needed to bind it while the container runs as non-root UID/GID 65532.
 
-  # RBAC breadth in the vendored KubeVirt and CDI operator bundles — 16 of the 25 HIGH/CRITICAL
-  # findings on this tree, dispositioned here once as a class rather than finding by finding
-  # (#2990, which follows the precedent #2899 set for the same bundles under checkov).
-  #
-  # Both files are upstream release artifacts, not manifests this repository authors.
-  # scripts/update-vendored-operators.sh fetches each one from its project's release URL at a
-  # pinned version and verifies it against a recorded SHA-256 before it replaces the committed
-  # copy, so the bytes carrying these rules are upstream's and are re-verified on every refresh.
-  # The only local modification the updater makes is injecting resource-scoped checkov
-  # annotations; it never edits a rule.
-  #
-  # Every finding sits on a ClusterRole or Role named for the operator itself —
-  # cdi-operator-cluster, cdi-operator and kubevirt-operator — and each grant is one the operator
-  # needs to do its job: reconciling VirtualMachines and DataVolumes across every namespace,
-  # registering its own admission webhooks, and managing the services and endpoints that front
-  # them. Narrowing them at the manifest would break the operators, and would also diverge the
-  # bundle from the checksum-verified artifact, which the updater treats as a hard failure. There
-  # is no manifest-level fix available short of forking upstream, which is why these are excepted
-  # rather than repaired.
-  #
-  # SCOPE, and what still fails. Each entry is path-scoped to the two bundles, so all five checks
-  # stay live everywhere else — including on the cluster roles this repository does author, where
-  # they continue to report and are owned by #2990. The paths are written out on every entry
-  # rather than shared through a YAML anchor: an alias that a reader or tool resolves to an empty
-  # list would read as an unscoped skip, which is the one failure mode this block must not have.
-  # The boundary is not left to review either —
-  # scripts/tests/test-trivyignore-vendored-operator-boundary.sh writes identical offending
-  # ClusterRole bytes to a vendored path and to a first-party path and fails if the suppression
-  # reaches the second, so widening a glob or dropping a paths key breaks the build instead of
-  # silently going quiet.
-  #
-  # ALSO covered here: KSV-0014 on the two operator Deployments, the last two HIGH findings on this
-  # tree (#3228). An earlier revision of this block deferred it, reasoning that a read-only root
-  # filesystem is a container setting rather than an RBAC grant, so a kustomize patch could supply
-  # it without touching upstream's rules. Three measured facts retired that plan.
-  #
-  # First, a kustomize patch cannot clear this finding. trivy scans the raw committed file, not the
-  # rendered overlay output, so patching moves the deployed posture while the count stays at two —
-  # the effect is real but invisible here, and the check would keep failing the gate forever.
-  #
-  # Second, upstream omits the setting deliberately. Both bundles already set
-  # allowPrivilegeEscalation: false, drop ALL capabilities and run as non-root; readOnlyRootFilesystem
-  # is the one container control they leave out, which reads as a requirement of the operators rather
-  # than an oversight. Forcing it on without upstream's agreement risks a crash-loop on a component
-  # whose write paths we do not own.
-  #
-  # Third, and decisive for the severity: these two Deployments never run in production. The VM
-  # stack is the base aggregate's ONE exclusion — k8s/bases/infrastructure/controllers/kustomization.yaml
-  # documents it, and the hetzner overlay's header records why (no VirtualMachines or DataVolumes
-  # exist on Hetzner, and virt-handler crash-looped with zero VMs). They ship only through
-  # k8s/providers/docker/, the local/CI test-bed. Confirmed against the live prod cluster on
-  # 2026-08-19: zero cdi/kubevirt pods and zero such Deployments, CRDs only.
-  #
-  # So this is a scoped exception on a control that is genuinely irreducible HERE, not a threshold.
-  # KSV-0014 stays live on every other workload in the repository, including every first-party
-  # Deployment, and the local/CI-only premise the third point rests on is asserted by
-  # scripts/tests/test-trivyignore-vendored-operator-boundary.sh rather than left to review: if any
-  # non-docker overlay ever reaches these bundles, the build fails instead of quietly keeping an
-  # exception whose reason has expired.
-  - id: KSV-0014
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Upstream ships both operator Deployments with allowPrivilegeEscalation disabled, all
-      capabilities dropped and runAsNonRoot set, omitting only readOnlyRootFilesystem; the bundles
-      come from upstream artifacts whose SHA-256 is verified on download before this repository
-      adds resource-scoped Checkov annotations. Trivy reads the raw committed file, so a kustomize
-      patch would change the deployed posture without clearing this finding. The two Deployments
-      ship only to the docker (local/CI) provider and are excluded from the production overlay.
-  #
-  # ALSO covered here: KSV-0020 and KSV-0021 on the same two operator Deployments (#2787). Both
-  # bundles set runAsNonRoot: true and then omit runAsUser and runAsGroup entirely, which is what
-  # these two checks read as "UID/GID <= 10000" — an absent value, not a low one. The three facts
-  # that carry the KSV-0014 entry above carry these unchanged: trivy reads the raw committed file,
-  # so a kustomize patch would move the deployed posture while the count stayed at four; the
-  # omission is upstream's, inside a release artifact whose SHA-256 update-vendored-operators.sh
-  # verifies on download before this repository adds its resource-scoped Checkov annotations (so
-  # the committed file is upstream plus those annotations, not a verbatim copy — the securityContext
-  # fields at issue here are untouched upstream ones), and pinning a UID upstream does not set risks
-  # a component whose filesystem ownership we do not own; and the VM stack ships only through
-  # k8s/providers/docker/, never to production.
-  #
-  # Severity note, stated precisely because it bounds what is actually being excepted. runAsNonRoot
-  # rejects UID 0; it does NOT require a UID above 10000, and it constrains the UID only. So the
-  # residual differs per check: for KSV-0020 it is an unpinned but guaranteed non-root UID, while
-  # for KSV-0021 the primary GID is left image- or runtime-defined and MAY be 0 — runAsGroup sets
-  # the primary GID, not supplementary groups, and nothing here constrains it. That is a real
-  # residual, accepted only because these two Deployments never run outside the local/CI provider.
-  #
-  # Both ids stay live on every other workload in this repository, and the same
-  # scripts/tests/test-trivyignore-vendored-operator-boundary.sh that guards KSV-0014 asserts it —
-  # its checks array now lists them, so dropping a path or widening a glob fails the build.
-  - id: KSV-0020
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Both operator Deployments set runAsNonRoot and omit runAsUser, so the kubelet rejects UID 0
-      while the specific non-root UID stays image-defined; runAsNonRoot does not itself require a
-      UID above 10000. The bundles are upstream release artifacts whose SHA-256 is verified on
-      download before this repository adds its resource-scoped Checkov annotations, and trivy reads
-      the raw committed file, so a kustomize patch would change the deployed posture without
-      clearing the finding. They ship only to the docker (local/CI) provider and are excluded from
-      the production overlay.
-  - id: KSV-0021
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Both operator Deployments omit runAsGroup, which sets the PRIMARY GID rather than any
-      supplementary group, so the primary GID stays image- or runtime-defined and may be 0;
-      runAsNonRoot constrains the UID only and does not cover this. The bundles are upstream
-      release artifacts whose SHA-256 is verified on download before this repository adds its
-      resource-scoped Checkov annotations, and trivy reads the raw committed file, so a kustomize
-      patch would change the deployed posture without clearing the finding. They ship only to the
-      docker (local/CI) provider and are excluded from the production overlay.
-  - id: KSV-0011
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Neither operator Deployment sets a CPU limit; both set a CPU request (cdi-operator 100m,
-      virt-operator 10m), so both are schedulable and neither is unbounded in the scheduler's view.
-      CPU is a compressible resource, so the residual is contention under saturation rather than
-      eviction, and an omitted CPU limit is upstream's deliberate default for both bundles. The
-      bundles are upstream release artifacts whose SHA-256 is verified on download before this
-      repository adds its resource-scoped Checkov annotations, and trivy reads the raw committed
-      file, so a kustomize patch would change the deployed posture without clearing the finding.
-      They ship only to the docker (local/CI) provider and are excluded from the production overlay.
-
-  # KSV-0011 again, for a different reason and so a separate entry — the same convention the two
-  # KSV-0109 entries above follow, so each path carries the reason that was checked against its
-  # content. The entry above accepts an upstream bundle's omitted CPU limit; this one records that
-  # the limit is SUPPLIED, just not by the file trivy reads.
+  # The CoreDNS CPU limit is supplied by its namespace LimitRange.
   - id: KSV-0011
     paths:
       - k8s/providers/docker/infrastructure/controllers/coredns/deployment.yaml
@@ -286,106 +184,12 @@ misconfigurations:
       checkov.io/skip3 carries for CKV_K8S_11. The [limitrange-premise] marker opts this entry
       into scripts/guard-limitrange-premise.sh, which checks it against each provider's
       kustomize graph and fails when the provider shipping this file ships no CPU-defaulting
-      LimitRange into its namespace. scripts/tests/test-trivyignore-vendored-operator-boundary.sh
+      LimitRange into its namespace. scripts/tests/test-trivyignore-scoped-boundary.sh
       registers this pair in reviewed_admission_pairs and fails unless that guard reports a
       passing verdict naming this file, and it also fails if this entry widens to any path not
-      reviewed for THIS check. The
-      other premise this entry names — that the Deployment still reserves CPU — is held by
-      checkov CKV_K8S_10, which is a hard gate: dropping requests.cpu fails the build there.
-  - id: KSV-0018
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Neither operator Deployment sets a memory limit; both set a memory request (cdi-operator
-      150Mi, virt-operator 450Mi). Memory is NOT compressible, so unlike the CPU entry above this
-      is a real residual: a leaking operator is bounded only by node capacity and can drive
-      eviction of co-scheduled pods. It is accepted on exactly the premise the KSV-0014, KSV-0020
-      and KSV-0021 entries above rest on, and no wider — these two Deployments never run outside
-      the local/CI provider, so the blast radius is a developer's own local cluster. The bundles are
-      upstream release artifacts whose SHA-256 is verified on download before this repository adds
-      its resource-scoped Checkov annotations, and trivy reads the raw committed file, so a
-      kustomize patch would change the deployed posture without clearing the finding.
-  - id: KSV-0041
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      The operators reconcile DataVolumes and VirtualMachines that carry their own TLS material and
-      registry pull credentials, so their install bundles grant secret access cluster-wide. The
-      grant is upstream's, in a release artifact whose SHA-256 is verified on download before
-      this repository adds its resource-scoped Checkov annotations.
-  - id: KSV-0046
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      The KubeVirt and CDI operators install and reconcile their own CustomResourceDefinitions and
-      the controllers behind them, which upstream expresses as a wildcard rule in the install
-      bundle. The grant is upstream's, in a release artifact whose SHA-256 is verified on download
-      before this repository adds its resource-scoped Checkov annotations.
-  - id: KSV-0053
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      virt-operator execs into the virt-handler and virt-launcher pods it manages, for VM lifecycle
-      and migration. The grant is upstream's, in a release artifact whose SHA-256 is verified on
-      download before this repository adds its resource-scoped Checkov annotations.
-      This disposition covers both operator bundles as one class; of the two, only the
-      KubeVirt bundle currently carries such a rule.
-  - id: KSV-0056
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Both operators create and reconcile the services and endpoints fronting their API and webhook
-      deployments. The grant is upstream's, in a release artifact whose SHA-256 is verified on
-      download before this repository adds its resource-scoped Checkov annotations.
-  - id: KSV-0114
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Both operators register, update and remove their own validating and mutating admission
-      webhooks as part of installing and upgrading themselves. The grant is upstream's, in a
-      release artifact whose SHA-256 is verified on download before this repository adds its
-      resource-scoped Checkov annotations.
-  - id: KSV-0048
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Creating and reconciling workloads is what both operators are for. CDI creates the importer,
-      uploader and cloner pods that populate a DataVolume; virt-operator creates and upgrades the
-      virt-api, virt-controller and virt-handler deployments that make up KubeVirt itself. A grant
-      narrow enough to satisfy this check would stop either operator installing or running. The
-      grant is upstream's, in a release artifact whose SHA-256 is verified on download before
-      this repository adds its resource-scoped Checkov annotations.
-  - id: KSV-0049
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Both operators own the configmaps that configure the components they install, including their
-      generated CA bundles, and must create them to install and rotate them. The grant is upstream's,
-      in a release artifact whose SHA-256 is verified on download before this repository adds
-      its resource-scoped Checkov annotations.
-  - id: KSV-0113
-    paths:
-      - k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml
-      - k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml
-    statement: >-
-      Every rule this fires on concerns the serving certificates the operators are issued or
-      generate, in their own namespace. Three of the five grant only get/list/watch; CDI's own cert
-      rule adds create because CDI generates that material itself. The fifth, KubeVirt's namespaced
-      Role, does grant create/patch/delete — but is resourceNames-scoped to sixteen explicitly named
-      kubevirt-* certificate secrets it issues and rotates, so it cannot reach any other secret in
-      the namespace. The grant is upstream's, in a release artifact whose SHA-256 is verified on
-      download before this repository adds its resource-scoped Checkov annotations.
+      reviewed for this check. Checkov CKV_K8S_10 requires a CPU request.
 
-  # First-party RBAC this repository authors — the 7 HIGH/CRITICAL the vendored-operator block
-  # above deliberately left live, now dispositioned per class (#2990). Each verdict was checked
+  # First-party RBAC dispositions depend on how each role is bound.
   # against how the role is actually BOUND, which is the fact these checks cannot see: trivy
   # evaluates a ClusterRole's rules in isolation, so it reads every grant as cluster-wide even
   # when the only binding is namespace-scoped. Every entry below is path-scoped, so all three
@@ -490,7 +294,7 @@ misconfigurations:
       scanners disagreeing about one deliberate decision.
   - id: KSV-0113
     paths:
-      - k8s/bases/infrastructure/vault-config/role.yaml
+      - k8s/bases/infrastructure/openbao/config/role.yaml
     statement: >-
       This is a namespaced Role in the openbao namespace, bound to the openbao/vault-config
       ServiceAccount, and it fires twice because the grant is deliberately split. The read/write
@@ -500,6 +304,68 @@ misconfigurations:
       cannot enumerate the namespace's Secrets, cannot read any Secret other than openbao-unseal,
       and cannot destroy one. The residual capability is creating a NEW Secret in the openbao
       namespace, which is what the store-keys init container does with the unseal material.
+  - id: KSV-0113
+    paths:
+      - k8s/bases/infrastructure/substrate/role.yaml
+    statement: >-
+      This is a namespaced Role in the ate-system namespace, bound to the
+      ate-system/substrate-ca-reader ServiceAccount that External Secrets uses to rewrite
+      cert-manager's certificate authorities into the CA-pool format Substrate reads. Its one rule
+      grants get alone, scoped by resourceNames to the six substrate-* CA Secrets cert-manager
+      issues, so the identity cannot list or watch the namespace's Secrets, cannot read any other
+      Secret, and cannot create, change or delete one.
+  - id: KSV-0113
+    paths:
+      - k8s/bases/apps/customer-identity/role.yaml
+    statement: >-
+      This is a namespaced Role in the customer-identity namespace, bound to the
+      customer-identity/customer-identity-setup ServiceAccount of the ZITADEL setup CronJob. Its one
+      rule grants get and patch alone, scoped by resourceNames to the three Secrets the CronJob fills
+      with credentials ZITADEL issues: customer-dex-zitadel-client (the customer Dex's client),
+      business-portal-zitadel-token (the portal service account's token) and crossplane-zitadel-token
+      (Crossplane's ZITADEL token, platform#7306). So the identity cannot
+      list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
+      delete one.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: &khoist_deploy >-
+      This is a namespaced Role in the data-product-controller namespace, bound only to the
+      data-product-controller-deploy ServiceAccount that Helm uses to install KHoist (platform#6428).
+      Helm stores its release records as Secrets, and it must list and create the chart's Services
+      and Deployments, which RBAC cannot limit by name. So this identity can read and change every
+      Secret, Service, Deployment, ServiceAccount, Role and RoleBinding in that one namespace, and
+      so run a Pod as any account there, the documentation source's included. It replaces
+      helm-controller's own cluster-wide access for this release. No Pod runs as this account
+      itself, and it holds no wildcard and no exec.
+  - id: KSV-0056
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
+  - id: KSV-0113
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
+  - id: KSV-0113
+    paths:
+      - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml
+    statement: >-
+      This is a namespaced Role in the agentic-engineer namespace, bound to the
+      kagent-credentials/github-token-refresher ServiceAccount that keeps the agents' GitHub token
+      fresh. Its one rule grants patch alone, scoped by resourceNames to the one Secret it fills,
+      brokered-github-token. So the identity cannot get, list, watch, create or delete any Secret,
+      and cannot change another. It sees that one's contents, which it wrote itself, because the
+      answer to a patch is the whole object.
+  - id: KSV-0113
+    paths:
+      - k8s/bases/infrastructure/github-credentials/crossplane/role.yaml
+    statement: >-
+      This is a namespaced Role in the github-config namespace, bound to the
+      github-config/github-token-refresher ServiceAccount that keeps Crossplane's GitHub token
+      fresh. Its one rule grants patch alone, scoped by resourceNames to the one Secret it fills,
+      brokered-github-credentials. So the identity cannot get, list, watch, create or delete any
+      Secret, and cannot change another. It sees that one's contents, which it wrote itself,
+      because the answer to a patch is the whole object.
   # KSV-0020 "runs with UID <= 10000" on the vault-config Job — 2 findings, both LOW.
   #
   # UID 100 is the identity the openbao image itself DEFINES — measured against the pinned
@@ -536,7 +402,7 @@ misconfigurations:
   # this disposition does not borrow it. It stands on the image-defined identity alone.
   - id: KSV-0020
     paths:
-      - k8s/bases/infrastructure/vault-config/job.yaml
+      - k8s/bases/infrastructure/openbao/config/job.yaml
     statement: >-
       UID 100 is the identity the openbao image itself DEFINES: its /etc/passwd carries
       openbao:x:100:1000::/home/openbao and its /etc/group carries openbao:x:1000, both read
@@ -581,8 +447,8 @@ misconfigurations:
   #
   - id: KSV-0020
     paths:
-      - k8s/bases/infrastructure/vault-backup/job.yaml
-      - k8s/bases/infrastructure/vault-backup/cron-job.yaml
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
     statement: >-
       UID 100 is the identity the openbao image itself DEFINES, measured against the same pinned
       digest these workloads share with the vault-config Job: /etc/passwd carries
@@ -609,8 +475,8 @@ misconfigurations:
   # remains present. Identical bytes copied to an unlisted probe path must continue to report.
   - id: KSV-0021
     paths:
-      - k8s/bases/infrastructure/vault-backup/job.yaml
-      - k8s/bases/infrastructure/vault-backup/cron-job.yaml
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
     statement: >-
       Primary GID 1000 is the group the digest-pinned openbao image defines for its snapshot
       container: /etc/passwd carries openbao:x:100:1000 and /etc/group carries openbao:x:1000.
@@ -653,7 +519,7 @@ misconfigurations:
   # only" premise is not available here and is not borrowed.
   - id: KSV-0021
     paths:
-      - k8s/bases/infrastructure/vault-config/job.yaml
+      - k8s/bases/infrastructure/openbao/config/job.yaml
     statement: >-
       GID 1000 is the group the openbao image itself DEFINES — /etc/group carries openbao:x:1000
       and /etc/passwd carries openbao:x:100:1000, both read from the pinned DIGEST rather than the
@@ -665,3 +531,191 @@ misconfigurations:
       primary gid, so the split costs no access. Because trivy scopes by path rather than by
       resource, scripts/tests/test-trivyignore-vault-config-identity-boundary.sh asserts that per
       container so this entry cannot silently cover a future low-GID container.
+
+  # The private-mail StatefulSet runs Stalwart at the identity its own image defines, measured
+  # against the pinned DIGEST ghcr.io/stalwartlabs/stalwart@sha256:c429b311c93d…885836c rather than
+  # the tag: the image config's User is `stalwart`, and its layers carry `stalwart:x:2000:2000` in
+  # /etc/passwd and `stalwart:x:2000` in /etc/group. The platform bootstrap image is built FROM that
+  # same digest and ends with `USER 2000:2000` (scripts/private-mail-config/Dockerfile), so every
+  # container here — Stalwart, the configure init container and the Caddy client-proxy — restates
+  # the identity its image runs as. The mail store on the data volume is owned by it as well, so a
+  # different UID would also lose write access to existing data.
+  #
+  # The two patches are fragments of the same StatefulSet: serve-after-initialization replaces its
+  # pod spec, and add-client-proxy adds the client-proxy container, which inherits that pod's
+  # securityContext. Both are scanned on their own, so each reports the identity it carries or
+  # inherits.
+  #
+  # ⚠️ Path-scoped like the openbao entries above, so a container added to one of these files at
+  # another low identity would be suppressed too.
+  # scripts/tests/test-trivyignore-private-mail-identity-boundary.sh asserts per container that
+  # nothing but 2000:2000 runs here and that the images are still the measured digest.
+  - id: KSV-0020
+    paths:
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+    statement: >-
+      UID 2000 is the stalwart user the digest-pinned Stalwart image defines and runs as; the
+      bootstrap image is built from that digest with USER 2000:2000, and the mail store on the data
+      volume is owned by that identity. The boundary test asserts every container in these files
+      runs at it and that the measured image digest is unchanged.
+  - id: KSV-0021
+    paths:
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+    statement: >-
+      GID 2000 is the stalwart group the same digest-pinned image defines (/etc/group
+      stalwart:x:2000) and that the UID entry above runs with; fsGroup 2000 owns the mail store.
+      The same boundary test asserts it per container.
+
+  # Stalwart's binary carries an effective NET_BIND_SERVICE file capability, and a binary with an
+  # effective file capability cannot be executed while that capability is outside the container's
+  # bounding set, even when it binds only an unprivileged port (recovery mode serves 8080). Both
+  # containers that exec it drop every capability and add back only this one. The Caddy
+  # client-proxy, which binds only 8081, had the capability removed from its binary at image build
+  # (`setcap -r` in scripts/private-mail-config/Dockerfile) and adds nothing.
+  - id: KSV-0022
+    paths:
+      - k8s/bases/infrastructure/stalwart/server/stateful-set.yaml
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+    statement: >-
+      The Stalwart binary's effective file capability requires NET_BIND_SERVICE in the bounding
+      set for it to execute at all; each container drops every other capability and runs as the
+      non-root image identity.
+
+  # KSV-0013 "image tag" on two StatefulSet patch fragments. Administration
+  # pins the bootstrap image by digest. The proxy uses the same reference
+  # through a Kustomize replacement.
+  - id: KSV-0013
+    paths:
+      - k8s/bases/infrastructure/stalwart/administration/patches/serve-after-initialization.yaml
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+    statement: >-
+      The files name only the image repository; the kustomization's images transformer and
+      replacements pin every rendered container to the signed bootstrap image digest.
+
+  # KSV-0118 "default security context" on the add-client-proxy and serve-from-encrypted-storage
+  # fragments. The first adds one container and carries that container's full securityContext;
+  # the second changes only the volumes. The pod securityContext (runAsNonRoot, 2000:2000,
+  # fsGroup and RuntimeDefault seccomp) comes from the serve-after-initialization pod spec both
+  # overlays build on.
+  - id: KSV-0118
+    paths:
+      - k8s/bases/infrastructure/stalwart/client-identity/proxy/patches/add-client-proxy.yaml
+      - k8s/providers/hetzner/infrastructure/stalwart/server/patches/serve-from-encrypted-storage.yaml
+    statement: >-
+      These patches add a hardened container or change volumes on a StatefulSet whose pod
+      securityContext is set by serve-after-initialization; the rendered pod does not use the
+      default security context.
+
+  # KSV-0036 reads automountServiceAccountToken from the WORKLOAD's own spec — a Deployment, Job or
+  # CronJob spec, which has no such field — and otherwise fires on any container that mounts the
+  # conventional token path. Each of these pods sets automountServiceAccountToken: false and instead
+  # projects a short-lived token, through an explicit volume, into the one container that
+  # authenticates with it: the vault-backup snapshot container logs in to OpenBao through its
+  # Kubernetes auth method (the checkov.io/skip1 CKV_K8S_38 annotation on both workloads records
+  # the same reason), the security-progress collector reads its scan results through the API, and
+  # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account, and the
+  # token issuer's proxy reads the issuer's two public documents (scripts/tests/test-oidc-issuer.sh
+  # fails if its pod or account mounts a token automatically). The rule's source confirms it: it
+  # inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
+  # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
+  - id: KSV-0036
+    paths:
+      - k8s/bases/infrastructure/openbao/backup/job.yaml
+      - k8s/bases/infrastructure/openbao/backup/cron-job.yaml
+      - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
+      - k8s/providers/hetzner/infrastructure/agents/shared/deployment-cluster-reader.yaml
+      - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
+    statement: >-
+      The pods disable token automounting and project a short-lived token only into the container
+      that authenticates with it; the check cannot see the pod-level setting.
+
+  # The Codex lane's pods find their few hosts at the lane's egress proxy through their own hosts file,
+  # because they may look up no name (cilium-network-policy-lane.yaml). The entries are fixed in Git and
+  # replace no real lookup: no resolver is reachable. The lane's test compares them with the proxy's list.
+  - id: KSV-0007
+    paths:
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/cron-job.yaml
+      - k8s/providers/hetzner/infrastructure/agents/codex-subscription/job-probe.yaml
+    statement: >-
+      The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
+
+  # The three Longhorn retrofit roles have the same shape as the umami Kyverno role above: a
+  # namespaced Role in longhorn-system, bound to the Kyverno background controller, whose one rule is
+  # pinned by resourceNames to the workloads its mutate-existing policy names, with verbs get, patch
+  # and update. No create, no delete, and no other Deployment or DaemonSet in the namespace.
+  - id: KSV-0048
+    paths:
+      - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml
+    statement: >-
+      Namespaced longhorn-system Roles for the Kyverno background controller, each pinned by
+      resourceNames to the workloads one mutate-existing policy retrofits, with get, patch and update
+      only; they can neither create nor delete a workload nor reach any other.
+
+  # The prune-protected orphan alert's only write: get and patch on its own first-seen record, one
+  # ConfigMap by resourceNames. `create` is deliberately absent because Flux creates the object.
+  - id: KSV-0049
+    paths:
+      - k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml
+    statement: >-
+      A namespaced Role whose single rule grants get and patch on exactly one ConfigMap by
+      resourceNames — the detector's own state record — with no create, delete or wider reach.
+
+  # The World at Ruin zone trial's operator role: pods/exec and pods/portforward create in the
+  # world-at-ruin namespace, bound to the owner's own OIDC user and nothing else. The role's header
+  # records the decision and its retirement condition: it goes before player accounts, authoritative
+  # persistence or production zone credentials exist. The namespace has no Secret API or workload
+  # write grant for this user.
+  - id: KSV-0053
+    paths:
+      - k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml
+    statement: >-
+      An owner-only, namespaced exception for the private zone trial, bound to the owner's OIDC user
+      and retired before the zone holds player accounts, persistent state or production credentials.
+
+  # KSV-01010 matches `key:`, `email:`, SHA1 and similar TEXT anywhere in a ConfigMap. In the
+  # homepage layout it matched the `Email:` dashboard group heading; in the generated
+  # security-progress ConfigMap it matched jq source that builds `{key, value}` entries. Neither
+  # holds credential material. The security-progress match for KSV-0109 is the prose comment
+  # "never a clean pass" in the embedded scripts/check-kubescape-result-coverage.sh. Both files'
+  # matched sets are checked by scripts/tests/test-trivyignore-configmap-content-boundary.sh
+  # against the same Trivy version as the CI scan.
+  - id: KSV-01010
+    paths:
+      - k8s/bases/apps/homepage/config-map.yaml
+    statement: >-
+      The match is the Email service group heading in the Homepage layout, not a credential.
+  - id: KSV-01010
+    paths:
+      - k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml
+    statement: >-
+      The ConfigMap is generated from reviewed scripts and dashboards; Trivy matches jq identifiers
+      named key, not credential values.
+  - id: KSV-01010
+    paths:
+      - k8s/bases/infrastructure/github-credentials/runtime/broker/config-map-gate.yaml
+    statement: >-
+      The ConfigMap is the GitHub token broker's Envoy caller-gate configuration; Trivy matches the
+      key segments of the metadata path the gate reads verified token claims from, not credential
+      values. Callers present their own short-lived OIDC tokens per request.
+  - id: KSV-0109
+    paths:
+      - k8s/bases/infrastructure/coroot/components/security-progress/config-map.yaml
+    statement: >-
+      The match is the word pass in an embedded script comment, not secret material.
+
+  # DS-0002 "no non-root USER" on the Coroot node-agent hotfix image. The node agent loads eBPF
+  # programs and reads every host process, so it keeps the upstream image's root identity (the
+  # upstream config User is empty) rather than naming a non-root USER. The Dockerfile carries the
+  # matching resource-scoped checkov skip for CKV_DOCKER_3. The other hotfix images restate their
+  # upstream non-root identity with an explicit USER.
+  - id: DS-0002
+    paths:
+      - k8s/bases/infrastructure/coroot/CorootNodeAgent.Dockerfile
+    statement: >-
+      The eBPF node agent runs as root by design, inheriting the upstream image's identity.

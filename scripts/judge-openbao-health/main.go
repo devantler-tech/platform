@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/platform/internal/strictflag"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
@@ -57,7 +58,22 @@ var canonicalFields = map[string][]string{
 type expectation struct {
 	servers []string
 	version string
+	// previous is the release a declared rolling upgrade moves away from: a
+	// server not in current may still run it. Empty means no upgrade is declared.
+	previous string
+	// current lists the servers the procedure has already replaced; they must
+	// run version.
+	current map[string]bool
 	maxAge  time.Duration
+}
+
+// acceptsRelease reports whether the named server may run release. Outside a
+// declared rolling upgrade only the expected release passes.
+func (want expectation) acceptsRelease(name, release string) bool {
+	if release == want.version {
+		return true
+	}
+	return want.previous != "" && release == want.previous && !want.current[name]
 }
 
 type finding struct {
@@ -189,7 +205,7 @@ func judge(input io.Reader, want expectation, now time.Time) report {
 			result.Findings = append(result.Findings, unknown(name, "server was not observed"))
 			continue
 		}
-		if f, ok := judgeServer(name, server, want.version, window{startedAt, capturedAt}); !ok {
+		if f, ok := judgeServer(name, server, want, window{startedAt, capturedAt}); !ok {
 			result.Findings = append(result.Findings, f)
 			continue
 		}
@@ -236,7 +252,7 @@ func judge(input io.Reader, want expectation, now time.Time) report {
 //
 // Every check that can make the evidence UNKNOWN runs before the check it
 // guards, so incomplete evidence is never reported as a narrower HOLD.
-func judgeServer(name string, server serverCapture, version string, captured window) (finding, bool) {
+func judgeServer(name string, server serverCapture, want expectation, captured window) (finding, bool) {
 	trimmed := bytes.TrimSpace(server.Health)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return unknown(name, "no health evidence"), false
@@ -272,7 +288,7 @@ func judgeServer(name string, server serverCapture, version string, captured win
 	if *server.HealthStatus != 200 {
 		return unknown(name, "health HTTP status disagrees with its body"), false
 	}
-	if *body.Version != version {
+	if !want.acceptsRelease(name, *body.Version) {
 		return hold(name, "server is not on the expected release"), false
 	}
 	return finding{}, true
@@ -297,36 +313,43 @@ func parseExpectation(servers, version string, maxAge time.Duration) (expectatio
 	return want, nil
 }
 
-// onceValue refuses a second Set, so a flag given twice is an error.
-type onceValue struct {
-	flag.Value
-	name string
-	set  bool
-}
-
-// Set assigns the first value and rejects every later assignment to this flag.
-func (v *onceValue) Set(value string) error {
-	if v.set {
-		return fmt.Errorf("--%s was given more than once", v.name)
+// parseRollout adds a declared rolling upgrade to a parsed expectation. Like
+// the servers and release, both values come from the procedure's reviewed
+// inputs, never from the capture. Without previous, nothing changes.
+func parseRollout(want expectation, previous, current string) (expectation, error) {
+	if previous == "" {
+		if current != "" {
+			return want, errors.New("--require-current needs --previous-version")
+		}
+		return want, nil
 	}
-	v.set = true
-	return v.Value.Set(value)
+	if previous == want.version {
+		return want, errors.New("--previous-version must differ from --expect-version")
+	}
+	want.previous = previous
+	if current == "" {
+		return want, nil
+	}
+	expected := map[string]bool{}
+	for _, name := range want.servers {
+		expected[name] = true
+	}
+	want.current = map[string]bool{}
+	for _, name := range strings.Split(current, ",") {
+		if !expected[name] || want.current[name] {
+			return want, errors.New("--require-current must list distinct servers from --expect-servers")
+		}
+		want.current[name] = true
+	}
+	return want, nil
 }
 
 // parseArgs parses args without ever exiting 0 on its own: -h and every parse
 // error become errors, and a flag given twice is refused, so a trailing
 // duplicate cannot quietly narrow the expected servers or swap the release.
-// The refusal happens in the flag values themselves, so it holds wherever the
-// parser assigns a value, including after an argument that is itself "--".
 func parseArgs(set *flag.FlagSet, args []string) error {
 	set.Init(set.Name(), flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	set.VisitAll(func(f *flag.Flag) {
-		if _, wrapped := f.Value.(*onceValue); !wrapped {
-			f.Value = &onceValue{Value: f.Value, name: f.Name}
-		}
-	})
-	if err := set.Parse(args); err != nil {
+	if err := strictflag.Parse(set, args); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
 	return nil
@@ -336,11 +359,25 @@ func main() {
 	input := flag.String("input", "", "captured observation document, or - for stdin")
 	servers := flag.String("expect-servers", "", "comma-separated server names the reviewed render declares")
 	version := flag.String("expect-version", "", "OpenBao release every server must run")
+	previous := flag.String("previous-version", "", "release a declared rolling upgrade moves away from; a server not in --require-current may still run it")
+	current := flag.String("require-current", "", "comma-separated servers already replaced, which must run --expect-version")
 	maxAge := flag.Duration("max-age", 5*time.Minute, "oldest acceptable capture")
 	err := parseArgs(flag.CommandLine, os.Args[1:])
 	var want expectation
 	if err == nil {
 		want, err = parseExpectation(*servers, *version, *maxAge)
+	}
+	// An explicit empty list would read as "nothing replaced yet", so an unset
+	// variable in the procedure could hide a replacement that did not take.
+	if err == nil {
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "require-current" && *current == "" {
+				err = errors.New("--require-current was given no servers")
+			}
+		})
+	}
+	if err == nil {
+		want, err = parseRollout(want, *previous, *current)
 	}
 	if err == nil && (*input == "" || flag.NArg() != 0) {
 		err = errors.New("--input is required and no positional arguments are accepted")

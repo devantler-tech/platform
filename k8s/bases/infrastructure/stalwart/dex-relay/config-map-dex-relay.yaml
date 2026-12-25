@@ -1,0 +1,56 @@
+# Verify the TLS server name in Envoy because Cilium's transparent SNI path
+# stalls on this cluster (#6847). Stalwart still verifies Dex's certificate.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: private-mail-dex-relay
+  namespace: private-mail
+data:
+  envoy.yaml: |
+    overload_manager:
+      resource_monitors:
+        - name: envoy.resource_monitors.global_downstream_max_connections
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.resource_monitors.downstream_connections.v3.DownstreamConnectionsConfig
+            max_active_downstream_connections: 24
+    static_resources:
+      listeners:
+        - name: dex-tls
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8443}
+          per_connection_buffer_limit_bytes: 32768
+          listener_filters_timeout: 5s
+          listener_filters:
+            - name: envoy.filters.listener.tls_inspector
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+          filter_chains:
+            - filter_chain_match:
+                transport_protocol: tls
+                server_names:
+                  - dex.${domain}
+              filters:
+                - name: envoy.filters.network.tcp_proxy
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                    stat_prefix: dex
+                    cluster: dex
+                    idle_timeout: 60s
+      clusters:
+        - name: dex
+          type: LOGICAL_DNS
+          connect_timeout: 5s
+          per_connection_buffer_limit_bytes: 32768
+          dns_lookup_family: V4_ONLY
+          typed_dns_resolver_config:
+            name: envoy.network.dns_resolver.cares
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.network.dns_resolver.cares.v3.CaresDnsResolverConfig
+              dns_resolver_options: {no_default_search_domain: true}
+          load_assignment:
+            cluster_name: dex
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: "dex.${domain}", port_value: 443}

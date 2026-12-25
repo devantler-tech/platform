@@ -1,0 +1,38 @@
+# The umami-db-rotation CronJob (openbao namespace) reads each colour's
+# static-role METADATA (last_vault_rotation, never the password) and rotates
+# the idle colour. No static-creds read.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: umami-db-rotator
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: umami-db-rotator
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: umami-db-rotator
+    policy: |
+      path "database/static-roles/umami-blue" {
+        capabilities = ["read"]
+      }
+      path "database/static-roles/umami-green" {
+        capabilities = ["read"]
+      }
+      path "database/rotate-role/umami-blue" {
+        capabilities = ["update"]
+      }
+      path "database/rotate-role/umami-green" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -15,6 +15,10 @@ func verifyNode(n object, j journal, original bool) (string, error) {
 		value(n, "metadata", "deletionTimestamp") != nil {
 		return "", errors.New("worker hardware or Kubernetes identity changed")
 	}
+	return workerPrivateAddress(n)
+}
+
+func workerPrivateAddress(n object) (string, error) {
 	addresses, _ := value(n, "status", "addresses").([]any)
 	address := ""
 	for _, raw := range addresses {
@@ -35,7 +39,11 @@ func verifyNode(n object, j journal, original bool) (string, error) {
 }
 
 func blockDisks() object {
-	return object{"longhorn-v2": object{"path": "/dev/mapper/luks2-r-longhorn", "diskType": "block", "diskDriver": "aio", "allowScheduling": true, "evictionRequested": false, "storageReserved": float64(4 * 1024 * 1024 * 1024), "tags": []any{}}}
+	return blockDisksFor("r-longhorn")
+}
+
+func blockDisksFor(rawID string) object {
+	return object{"longhorn-v2": object{"path": "/dev/mapper/luks2-" + rawID, "diskType": "block", "diskDriver": "aio", "allowScheduling": true, "evictionRequested": false, "storageReserved": float64(4 * 1024 * 1024 * 1024), "tags": []any{}}}
 }
 
 func verifyDiskDefaults(n object) error {
@@ -53,12 +61,19 @@ func verifyDiskDefaults(n object) error {
 }
 
 func reviewedBlockDisks(raw any) bool {
+	return reviewedBlockDisksFor(raw, "r-longhorn")
+}
+
+func reviewedBlockDisksFor(raw any, rawID string) bool {
 	disks, ok := raw.(map[string]any)
 	if !ok || len(disks) != 1 {
 		return false
 	}
-	d, ok := disks["longhorn-v2"].(map[string]any)
-	expected := blockDisks()["longhorn-v2"].(object)
+	return reviewedBlockDisk(disks["longhorn-v2"], blockDisksFor(rawID)["longhorn-v2"].(object))
+}
+
+func reviewedBlockDisk(raw any, expected object) bool {
+	d, ok := raw.(map[string]any)
 	if !ok || len(d) != len(expected) {
 		return false
 	}

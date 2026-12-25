@@ -4,13 +4,18 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 release="${DESCHEDULER_RELEASE_FILE:-${root_dir}/k8s/providers/hetzner/infrastructure/controllers/descheduler/helm-release.yaml}"
 repository="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/descheduler/helm-repository.yaml"
 scratch="$(mktemp -d)"
 readonly root_dir release repository scratch
 trap 'rm -rf "${scratch}"' EXIT
 
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 for tool in helm jq kubectl kyverno yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
@@ -19,7 +24,8 @@ chart="$(yq -r '.spec.chart.spec.chart' "${release}")"
 version="$(yq -r '.spec.chart.spec.version' "${release}")"
 url="$(yq -r '.spec.url' "${repository}")"
 yq -o=json '.spec.values' "${release}" >"${scratch}/values.json"
-helm template descheduler "${chart}" --repo "${url}" --version "${version}" \
+helm_pull "${chart}" --repo "${url}" --version "${version}" --destination "${scratch}" >/dev/null
+helm template descheduler "${scratch}/${chart}-${version}.tgz" \
   --namespace kube-system --values "${scratch}/values.json" >"${scratch}/resources.yaml"
 
 renderer_count="$(yq '.spec.postRenderers | length' "${release}")"

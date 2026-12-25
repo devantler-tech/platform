@@ -1,3 +1,4 @@
+---
 name: Restore Stranded Prod
 
 # Production can keep an artifact that never reached main (#4186): a heal decided outside
@@ -11,7 +12,7 @@ name: Restore Stranded Prod
 # prod-deploy lock, a DIVERGED prod with an empty merge queue and no unfinished merge-group
 # run can only be stranded, so it redeploys main through the manual CD workflow, which
 # carries every production gate. Any failed read redeploys nothing and fails the run.
-on:
+"on":
   workflow_dispatch:
   schedule:
     - cron: "40 * * * *" # Hourly
@@ -73,7 +74,7 @@ jobs:
           fetch-depth: 0
 
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -107,8 +108,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/report-prod-convergence.sh
 
-      # BEHIND is redeployed by validate-main.yaml on the push that caused it; this only
-      # handles the DIVERGED case that no push will ever answer.
+      # BEHIND is redeployed by validate-main.yaml's observer, which follows every push to
+      # main (scripts/await-idle-merge-queue.sh says when it waits first). This only handles
+      # the DIVERGED case that no push will ever answer.
       - name: 🔁 Redeploy main when prod is stranded
         if: steps.gate.outputs.stranded == 'true' && steps.report.outputs.verdict == 'DIVERGED'
         env:

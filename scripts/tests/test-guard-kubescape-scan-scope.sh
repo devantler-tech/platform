@@ -93,7 +93,10 @@ expect "row without a reason fails" 1 "kube-public is listed without a reason" \
   "${REAL_HR}" "${tmp}/no-reason.tsv"
 
 # A duplicated row.
-{ cat "${REAL_TSV}"; grep '^kubeconfig	' "${REAL_TSV}"; } >"${tmp}/dup.tsv"
+{
+  cat "${REAL_TSV}"
+  grep '^kubeconfig	' "${REAL_TSV}"
+} >"${tmp}/dup.tsv"
 [ "$(grep -c '^kubeconfig	' "${tmp}/dup.tsv")" -eq 2 ] || {
   printf 'FAIL: duplicate fixture did not land\n' >&2
   exit 1
@@ -179,6 +182,27 @@ cat >>"${tmp}/k8s/providers/docker/infrastructure/controllers/kustomization.yaml
 YAML
 landed "${tmp}/k8s/providers/docker/infrastructure/controllers/kustomization.yaml" 'path: /spec/values/excludeNamespaces'
 expect "inline kustomization patch on excludeNamespaces fails" 1 "an inline patch sets excludeNamespaces" \
+  "${REAL_HR}" "${REAL_TSV}" "${tmp}/k8s"
+
+# A valuesFrom append with a regex selector can still affect the Kubescape release.
+fresh_tree
+readonly HZ_KUSTOMIZATION="${tmp}/k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml"
+cat >"${tmp}/inline-values-from.yaml" <<'YAML'
+- target:
+    group: helm.toolkit.fluxcd.io
+    kind: HelmRelease
+    name: kube.*
+  patch: |-
+    - op: add
+      path: /spec/valuesFrom
+      value:
+        - kind: ConfigMap
+          name: scan-scope
+YAML
+INLINE_VALUES_PATCH="${tmp}/inline-values-from.yaml" \
+  yq -i '.patches += load(strenv(INLINE_VALUES_PATCH))' "${HZ_KUSTOMIZATION}"
+landed "${HZ_KUSTOMIZATION}" 'name: kube.*'
+expect "inline valuesFrom with a broad target fails" 1 "an inline valuesFrom patch could select the kubescape HelmRelease" \
   "${REAL_HR}" "${REAL_TSV}" "${tmp}/k8s"
 
 # Kustomize replacements: no override spelling names the field, so only the rendered release

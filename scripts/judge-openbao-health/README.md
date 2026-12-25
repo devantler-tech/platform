@@ -17,7 +17,7 @@ go run ./scripts/judge-openbao-health \
 ```
 
 | Exit | Verdict | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | 0 | `PROVEN` | Every expected server is healthy and the cluster has exactly one active server. |
 | 1 | `HOLD` | A definite finding: a sealed or uninitialized server, the wrong release, split cluster identities, or no active server or more than one. |
 | 2 | `UNKNOWN` | The evidence cannot decide: a server is missing, duplicated or unexpected, the capture is stale, from the future or has no start or completion time, a body was not produced during the capture, or a body is malformed, partial, oversized or ambiguous. Invalid arguments also exit 2, including `-h`, an unknown flag and any flag given twice. |
@@ -36,6 +36,35 @@ judges; neither command proves storage health.
 on purpose, so that the initialization job can reach them during bootstrap. Ready therefore says
 nothing about whether a server can serve. A successful HTTP status is not enough on its own either:
 the body has to parse strictly and agree with it.
+
+## A declared rolling upgrade
+
+The servers are replaced one at a time, so during an upgrade some still run the previous release.
+The procedure declares that window explicitly. The new release stays `--expect-version`, and
+`--previous-version` names the release it replaces: any server may still run that one, except
+the servers `--require-current` lists, which the procedure has already replaced and which must
+run the new release. Both values come from the procedure's reviewed inputs, like the rest.
+
+```sh
+go run ./scripts/judge-openbao-health \
+  --input capture.json \
+  --expect-servers openbao-0,openbao-1,openbao-2 \
+  --expect-version 2.7.2 --previous-version 2.6.3 --require-current openbao-0 \
+  --max-age 5m
+```
+
+Without `--previous-version`, every server must run `--expect-version`, as before. Any third
+release is still a `HOLD`. `--require-current` without `--previous-version`, an explicitly empty
+`--require-current`, a previous release equal to the new one, or a replaced server outside
+`--expect-servers` is invalid (exit 2).
+
+The caller owns three rules the judge cannot check:
+
+- `--previous-version` is the release the reviewed render pinned before the upgrade. Never read it
+  from the capture or the live cluster: then any release a server happens to run would pass.
+- `--require-current` lists every server replaced so far, not only the latest one.
+- Only a run without `--previous-version`, or one that lists every server in `--require-current`,
+  proves the upgrade is complete.
 
 ## Capture format
 

@@ -1,0 +1,21 @@
+# Prod-only: run Dex on the platform's source-built distribution
+# (k8s/bases/infrastructure/controllers/dex/README.md, "Source-built
+# distribution"), pinned by digest. Workload admission and Talos node pulls
+# accept this repository only with the platform's main-branch
+# publish-dex-security-image signature. The tag names the published source
+# revision; the digest is what runs.
+#
+# The image is published for amd64 only, which every production node runs. The
+# local Docker cluster keeps the upstream multi-architecture image so it still
+# starts on arm64 hosts; publishing an arm64 build lets this move to the base.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  values:
+    image:
+      repository: ghcr.io/devantler-tech/platform-dex
+      tag: "v2.46.1-security.1-50f05a5ad2c8b19a3d1cb06ae9472a2fa30ba055@sha256:7217230fda0bd28479b07adcfb738a9bb803c9707ca66505b7e0f024aa4a6c80"
+      pullPolicy: IfNotPresent

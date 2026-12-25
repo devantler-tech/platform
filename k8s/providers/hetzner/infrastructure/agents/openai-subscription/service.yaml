@@ -1,0 +1,14 @@
+# Reached only through Substrate's egress gateway (cilium-network-policy.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: openai-sign-in
+  namespace: kagent-credentials
+spec:
+  selector:
+    app.kubernetes.io/name: openai-sign-in
+  ports:
+    - name: http
+      port: 8080
+      targetPort: webdav
+      protocol: TCP

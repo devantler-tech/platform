@@ -1,0 +1,20 @@
+---
+# Least-privilege RBAC for the healthchecks tenant's ServiceAccount: apply verbs
+# over the provider's one managed-resource kind, Check, in this namespace only.
+# The ProviderConfig and its credential ExternalSecret are applied by the
+# platform's `apps` Kustomization, not by this SA. `delete` is the prune grant:
+# a Check removed from devantler-tech/healthchecks is deleted here, and the
+# provider deletes the check in Healthchecks.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: healthchecks-managed-resources
+  namespace: healthchecks
+  labels:
+    app.kubernetes.io/managed-by: ksail
+rules:
+  - apiGroups:
+      - healthchecks.m.crossplane.io
+    resources:
+      - checks
+    verbs: [get, list, watch, create, update, patch, delete]

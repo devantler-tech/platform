@@ -19,7 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestPinnedOpenBaoPreservesValuesAndVersions verifies CAS and replay on the deployed API version.
+// TestPinnedOpenBaoPreservesValuesAndVersions verifies the read-only custody check on the deployed API version.
 func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 	if os.Getenv("EMAIL_CREDENTIAL_NATIVE_TEST") != "1" {
 		t.Skip("real pinned OpenBao API proof runs in Linux CI")
@@ -27,7 +27,7 @@ func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Fatal("native container proof requires Linux host networking")
 	}
-	manifest, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/vault-config/job.yaml"))
+	manifest, err := os.ReadFile(filepath.Join(repositoryRoot(), "k8s/bases/infrastructure/openbao/config/job.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
 	id, err := command.Output()
 	if err != nil || !regexp.MustCompile(`^[a-f0-9]{64}$`).Match(bytes.TrimSpace(id)) {
-		t.Fatal("isolated native OpenBao container could not start")
+		t.Fatalf("isolated native OpenBao container could not start: %s", nativeStartFailure(err))
 	}
 	t.Cleanup(func() {
 		if err := exec.Command("docker", "rm", "--force", strings.TrimSpace(string(id))).Run(); err != nil {
@@ -127,31 +127,35 @@ func TestPinnedOpenBaoPreservesValuesAndVersions(t *testing.T) {
 			t.Fatal("native synthetic source could not be seeded")
 		}
 	}
-	for _, mode := range []string{"plan", "copy", "copy"} {
-		out, err := runMigrationAt(t, baseURL, mode)
-		if err != nil {
-			t.Fatalf("native preparation or replay failed: %v %s", err, out)
+	out, err := runMigrationAt(t, baseURL, "plan")
+	if err != nil || !strings.Contains(out, "existing=0 copied=0 pending=3 unseeded=0") {
+		t.Fatalf("native verification must report three missing destinations: %v %s", err, out)
+	}
+	for key, data := range current {
+		destination := strings.Replace(key, "apps/private-mail/", "infrastructure/email/", 1)
+		if status, _ := request(http.MethodGet, destination, nil); status != http.StatusNotFound {
+			t.Fatal("native verification created a destination")
 		}
-		for key, data := range current {
-			destination := strings.Replace(key, "apps/private-mail/", "infrastructure/email/", 1)
-			status, result := request(http.MethodGet, destination, nil)
-			if mode == "plan" {
-				if status != http.StatusNotFound {
-					t.Fatal("native plan changed a destination")
-				}
-				continue
-			}
+		status, _ := request(http.MethodPost, destination, map[string]any{"options": map[string]int{"cas": 0}, "data": data})
+		if status != http.StatusOK {
+			t.Fatal("native synthetic destination could not be seeded")
+		}
+	}
+	out, err = runMigrationAt(t, baseURL, "plan")
+	if err != nil || !strings.Contains(out, "existing=3 copied=0 pending=0 unseeded=0") {
+		t.Fatalf("native verification must report three matching destinations: %v %s", err, out)
+	}
+	for key, data := range current {
+		destination := strings.Replace(key, "apps/private-mail/", "infrastructure/email/", 1)
+		for _, path := range []string{key, destination} {
+			status, result := request(http.MethodGet, path, nil)
 			state, _ := result["data"].(map[string]any)
 			metadata, _ := state["metadata"].(map[string]any)
 			if status != http.StatusOK || !reflect.DeepEqual(state["data"], data) || metadata["version"] != float64(1) {
-				t.Fatal("native copy or replay changed fields or created another version")
-			}
-			sourceStatus, source := request(http.MethodGet, key, nil)
-			sourceState, _ := source["data"].(map[string]any)
-			if sourceStatus != http.StatusOK || !reflect.DeepEqual(sourceState["data"], data) {
-				t.Fatal("native copy altered the existing credential")
+				t.Fatal("native verification changed fields or created another version")
 			}
 		}
 	}
 	verifyEmailStoragePolicy(t, baseURL, client)
+	verifyBookkeeperSandboxMailboxPolicies(t, baseURL, client)
 }

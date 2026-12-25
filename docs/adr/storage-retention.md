@@ -36,7 +36,7 @@ What the protection costs:
 - A namespace or release that a failed candidate created stays when `main` is restored. The heal
   job and a daily check report such leftovers (#3502), but nothing removes them.
 - Retiring a claim, a release or a namespace takes two merged revisions and a manual deletion
-  (`AGENTS.md`, "Persistence retirement is always two-stage").
+  ([production lane](../production-lane.md), "Persistence retirement is always two-stage").
 
 One tree already protects itself at the resource layer instead. The UniFi tree prunes, and its
 managed resources are stripped of the `Delete` management policy, so removing one from Git never
@@ -115,7 +115,7 @@ removed. `Retain` lets the deletion succeed.
 
 ### Narrow the annotation to stateful resources — rejected
 
-#3368 kept the annotation on claims and releases and took it off namespaces. A narrower opt-out is
+PR #3368 kept the annotation on claims and releases and took it off namespaces. A narrower opt-out is
 still an opt-out: whatever keeps the annotation is still outside declarative management. Any rule
 that treats stateless tenants differently also needs to know which tenants are stateless, and that
 cannot be read from this repository.

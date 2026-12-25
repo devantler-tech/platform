@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,8 @@ import (
 	kroapi "github.com/kubernetes-sigs/kro/api/v1alpha1"
 	"github.com/kubernetes-sigs/kro/pkg/features"
 	"github.com/kubernetes-sigs/kro/pkg/graph"
-	kroruntime "github.com/kubernetes-sigs/kro/pkg/runtime"
+	crdcompat "github.com/kubernetes-sigs/kro/pkg/graph/crd/compat"
+	gecompiler "github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	appsv1 "k8s.io/api/apps/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -135,10 +137,41 @@ func TestCommittedWebApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The ResourceGraphDefinition controller compiles with the builder above;
+	// the instance controller renders children with this graph-engine compiler.
+	engine, err := gecompiler.NewCompiler(config, httpClient)
+	if err != nil {
+		t.Fatal(err)
+	}
 	compile := func(t *testing.T, input *kroapi.ResourceGraphDefinition) (*graph.Graph, error) {
 		t.Helper()
 		return builder.NewResourceGraphDefinition(input, graph.Config{MaxCollectionDimensionSize: 5})
 	}
+	installedDefinition := readGraph(t, os.Getenv("WEBAPP_BASE_RGD"))
+	if installedDefinition.Name != definition.Name {
+		t.Fatal("expected the installed WebApp graph")
+	}
+	installedDefinition.Name = "installed." + definition.Name
+	if err := apiClient.Create(ctx, installedDefinition, client.DryRunAll); err != nil {
+		t.Fatalf("default the installed WebApp graph: %v", err)
+	}
+	t.Run("installed API accepts the change without breaking existing WebApps", func(t *testing.T) {
+		installed, err := compile(t, installedDefinition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		desired, err := compile(t, definition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := uninstalledAPIChange(installed.CRD, desired.CRD); err != nil {
+			t.Fatal(err)
+		}
+		report, err := crdcompat.CompareVersions(installed.CRD.Spec.Versions, desired.CRD.Spec.Versions)
+		if err != nil || !report.IsCompatible() {
+			t.Fatalf("the controller would refuse the WebApp API update: %v\n%+v", err, report)
+		}
+	})
 	t.Run("committed graph includes all three children and namespaced schema", func(t *testing.T) {
 		got, err := compile(t, definition)
 		if err != nil {
@@ -189,6 +222,9 @@ func TestCommittedWebApp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if source := os.Getenv("WEBAPP_ADMISSION_INPUT"); source != "" {
+			renderWebAppAdmissionChildren(ctx, t, apiClient, engine, definition, source, os.Getenv("WEBAPP_ADMISSION_OUTPUT"))
+		}
 		instance := &unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "kro.run/v1alpha1", "kind": "WebApp",
 			"metadata": map[string]interface{}{"name": "runtime-fixture", "namespace": "default"},
@@ -206,8 +242,22 @@ func TestCommittedWebApp(t *testing.T) {
 		if err := apiClient.Create(ctx, instance, &client.CreateOptions{FieldValidation: "Strict"}); err != nil {
 			t.Fatal(err)
 		}
-		deployment := desiredDeployment(t, compiled, instance)
+		t.Run("exports the admitted workload with controller ownership", func(t *testing.T) {
+			input := instance.DeepCopy()
+			input.Object["metadata"] = map[string]any{"name": "admission-fixture", "namespace": "admission-fixture"}
+			if err := unstructured.SetNestedField(input.Object, "admission-fixture", "spec", "name"); err != nil {
+				t.Fatal(err)
+			}
+			verifyWebAppAdmissionExport(ctx, t, apiClient, engine, definition, input)
+		})
+		deployment := desiredDeployment(t, engine, definition, instance)
 		writeDesiredFixture(t, "enabled", deployment)
+		if deployment.Annotations["reloader.stakater.com/auto"] != "true" {
+			t.Fatal("startup file inputs must trigger a rollout when their Secret changes")
+		}
+		if deployment.Spec.Template.Annotations["platform.devantler.tech/input-reloader"] != "v1" {
+			t.Fatal("installing the input watcher must also roll existing input consumers")
+		}
 		pod := deployment.Spec.Template.Spec
 		if pod.SecurityContext == nil || pod.SecurityContext.RunAsUser == nil || *pod.SecurityContext.RunAsUser != 65532 ||
 			pod.SecurityContext.RunAsGroup == nil || *pod.SecurityContext.RunAsGroup != 65532 ||
@@ -240,6 +290,36 @@ func TestCommittedWebApp(t *testing.T) {
 		admit := func(input *unstructured.Unstructured) error {
 			return apiClient.Create(ctx, input, &client.CreateOptions{FieldValidation: "Strict", DryRun: []string{metav1.DryRunAll}})
 		}
+		t.Run("the reserved Business Site preview omits the tenant route", func(t *testing.T) {
+			regular := candidate()
+			if err := admit(regular); err != nil {
+				t.Fatal(err)
+			}
+			regularChildren, ignored := resolveChildren(t, engine, definition, regular)
+			if len(ignored) != 0 || regularChildren["httpRoute"] == nil {
+				t.Fatal("an existing WebApp must keep its HTTPRoute")
+			}
+			previousChildren, _ := resolveChildren(t, engine, installedDefinition, regular)
+			if !reflect.DeepEqual(previousChildren, regularChildren) {
+				t.Fatal("the upgraded graph changed resources for an existing WebApp")
+			}
+
+			preview := candidate()
+			preview.SetName("business-site-dev")
+			preview.SetNamespace("business-site-dev")
+			spec := preview.Object["spec"].(map[string]interface{})
+			spec["name"] = "business-site-dev"
+			spec["host"] = "dev.devantler.tech"
+			previewChildren, ignored := resolveChildren(t, engine, definition, preview)
+			if !slices.Equal(ignored, []string{"httpRoute"}) || previewChildren["httpRoute"] != nil {
+				t.Fatal("the reserved preview must never generate a tenant HTTPRoute")
+			}
+			previousPreview, _ := resolveChildren(t, engine, installedDefinition, preview)
+			delete(previousPreview, "httpRoute")
+			if !reflect.DeepEqual(previewChildren, previousPreview) {
+				t.Fatal("omitting the preview route changed the deployment or service")
+			}
+		})
 		refused := func(t *testing.T, input *unstructured.Unstructured) {
 			t.Helper()
 			err := admit(input)
@@ -247,6 +327,53 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatalf("expected actual API validation refusal, not success or an operational error: %v", err)
 			}
 		}
+		t.Run("admits the extra company test credential, invoice key and live card files only for the runtime projection", func(t *testing.T) {
+			keys := []string{"disclosure", "portal-settings", "portal-client-secret", "portal-database-ca",
+				"smtp-username", "smtp-password", "portal-zitadel-token", "portal-stalwart-booking",
+				"portal-company-stripe-key", "portal-company-stripe-webhook-secret"}
+			items := make([]interface{}, len(keys))
+			for i, key := range keys {
+				items[i] = map[string]interface{}{"key": key, "path": key}
+			}
+			withProjection := func(secret string, selected []interface{}) *unstructured.Unstructured {
+				input := candidate()
+				projection := map[string]interface{}{"secretName": secret, "items": selected}
+				input.Object["spec"].(map[string]interface{})["secretProjections"] = []interface{}{projection}
+				return input
+			}
+			if err := admit(withProjection("business-site-runtime", items)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", items))
+			refused(t, withProjection("business-site-runtime", items[:9]))
+			invoicing := append(slices.Clone(items), map[string]interface{}{"key": "numina-api-key", "path": "numina-api-key"})
+			if err := admit(withProjection("business-site-runtime", invoicing)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", invoicing))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "another-key", "path": "another-key"})))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), map[string]interface{}{"key": "numina-api-key", "path": "another-path"})))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), map[string]interface{}{"key": "another-key", "path": "another-key"})))
+			cardKey := map[string]interface{}{"key": "stripe-api-key", "path": "stripe-api-key"}
+			cardSecret := map[string]interface{}{"key": "stripe-webhook-secret", "path": "stripe-webhook-secret"}
+			another := map[string]interface{}{"key": "another-key", "path": "another-key"}
+			cards := append(slices.Clone(invoicing), cardKey, cardSecret)
+			if err := admit(withProjection("business-site-runtime", cards)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", cards))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey, another)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items), another, cardKey, cardSecret)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(cards), another)))
+			refused(t, withProjection("business-site-runtime", []interface{}{cardKey}))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(items[1:]), cardSecret)))
+			if err := admit(withProjection("another-secret", []interface{}{cardKey, cardSecret})); err != nil {
+				t.Fatal(err)
+			}
+			items[8].(map[string]interface{})["path"] = "another-path"
+			refused(t, withProjection("business-site-runtime", items))
+		})
 		t.Run("omitted inputs keep effective defaults and no projection", func(t *testing.T) {
 			input := candidate()
 			spec := input.Object["spec"].(map[string]interface{})
@@ -256,8 +383,11 @@ func TestCommittedWebApp(t *testing.T) {
 			if err := admit(input); err != nil {
 				t.Fatal(err)
 			}
-			defaultDeployment := desiredDeployment(t, compiled, input)
+			defaultDeployment := desiredDeployment(t, engine, definition, input)
 			writeDesiredFixture(t, "omitted", defaultDeployment)
+			if defaultDeployment.Annotations["reloader.stakater.com/auto"] != "false" || len(defaultDeployment.Spec.Template.Annotations) != 0 {
+				t.Fatal("workloads without projected inputs must not opt into input rollouts")
+			}
 			got := defaultDeployment.Spec.Template.Spec
 			if len(got.Containers) != 1 || len(got.Containers[0].Args) != 0 || len(got.Containers[0].VolumeMounts) != 0 || len(got.Volumes) != 0 ||
 				got.SecurityContext == nil || got.SecurityContext.RunAsUser == nil || *got.SecurityContext.RunAsUser != 1000 ||
@@ -320,7 +450,7 @@ func TestCommittedWebApp(t *testing.T) {
 			if err := admit(input); err != nil {
 				t.Fatal(err)
 			}
-			got := desiredDeployment(t, compiled, input)
+			got := desiredDeployment(t, engine, definition, input)
 			if !slices.Equal(got.Spec.Template.Spec.Containers[0].Args, []string{value, value}) {
 				t.Fatal("admission or expression evaluation changed literal ordered repeated arguments")
 			}
@@ -527,40 +657,31 @@ func TestFailedStartupStopsControlPlane(t *testing.T) {
 	}
 }
 
-// desiredDeployment evaluates every actual child in dependency order. Seeding
-// observations from those desired objects proves expressions, not reconciliation.
-func desiredDeployment(t *testing.T, compiled *graph.Graph, instance *unstructured.Unstructured) *appsv1.Deployment {
+// desiredDeployment evaluates every actual child in dependency order through the
+// controller's instance runtime. Seeding observations from those desired objects
+// proves expressions, not reconciliation.
+func desiredDeployment(t *testing.T, engine *gecompiler.Compiler, definition *kroapi.ResourceGraphDefinition, instance *unstructured.Unstructured) *appsv1.Deployment {
 	t.Helper()
-	resolved, err := kroruntime.FromGraph(compiled, graph.Config{MaxCollectionDimensionSize: 5}, kroruntime.WithInstance(instance))
+	objects, ignored := resolveChildren(t, engine, definition, instance)
+	if len(ignored) != 0 {
+		t.Fatalf("required graph children were ignored: %v", ignored)
+	}
+	if len(objects) != 3 {
+		t.Fatalf("expected the three WebApp children, resolved %d", len(objects))
+	}
+	object, found := objects["deployment"]
+	if !found {
+		t.Fatal("actual Deployment was not resolved")
+	}
+	data, err := json.Marshal(object.Object)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var deployment *appsv1.Deployment
-	for _, node := range resolved.Nodes() {
-		ignored, err := node.IsIgnored()
-		if err != nil || ignored {
-			t.Fatalf("required graph child was ignored: %v", err)
-		}
-		objects, err := node.GetDesired()
-		if err != nil || len(objects) != 1 {
-			t.Fatalf("resolve actual child %s: count=%d error=%v", node.Spec.Meta.ID, len(objects), err)
-		}
-		if node.Spec.Meta.ID == "deployment" {
-			data, err := json.Marshal(objects[0].Object)
-			if err != nil {
-				t.Fatal(err)
-			}
-			deployment = &appsv1.Deployment{}
-			decoder := json.NewDecoder(bytes.NewReader(data))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(deployment); err != nil {
-				t.Fatalf("strict Deployment decoding: %v", err)
-			}
-		}
-		node.SetObserved(objects)
-	}
-	if deployment == nil {
-		t.Fatal("actual Deployment was not resolved")
+	deployment := &appsv1.Deployment{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(deployment); err != nil {
+		t.Fatalf("strict Deployment decoding: %v", err)
 	}
 	return deployment
 }

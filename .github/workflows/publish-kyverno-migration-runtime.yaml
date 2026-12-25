@@ -1,6 +1,7 @@
+---
 name: Publish Kyverno Migration Runtime
 
-on:
+"on":
   pull_request:
     branches: [main]
     paths:
@@ -23,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: a21cf56e1e85e371753d0a6d4ca3e0a65e235dd2
+  PATCHED_SOURCE_TREE: 8b96a6374926d7b9ab99d8760fdacb663bbb5884
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-migrate
   IMAGE_TAG: v1.19.2-migration.1-${{ github.sha }}
 
@@ -36,7 +37,7 @@ jobs:
       contents: read # checkout the reviewed sources
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -106,7 +107,7 @@ jobs:
       id-token: write # keyless signing through the protected workflow identity
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -148,7 +149,7 @@ jobs:
           driver: docker-container
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

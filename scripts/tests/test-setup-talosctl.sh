@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The real script pins one version and one digest, so its constants cannot match
-# a fixture. Each case runs the SHIPPED logic with those two constants
-# substituted, and asserts the substitution actually fired — a silently failed
-# rewrite would otherwise leave every case exercising the production pin against
-# a fixture and "passing" for the wrong reason.
+# Run the shipped logic against fixture releases. Assert that the version
+# and architecture-specific digest substitutions actually took effect.
 
 repo_root=$(git rev-parse --show-toplevel)
 script_under_test="${repo_root}/.github/scripts/setup-talosctl.sh"
@@ -31,19 +28,22 @@ set -euo pipefail
 output=''
 url=''
 retry=0
+write_out=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -o) output=$2; shift 2 ;;
+    -o | --output) output=$2; shift 2 ;;
     --retry) retry=$2; shift 2 ;;
-    --retry-delay | --retry-max-time) shift 2 ;;
+    --retry-delay | --retry-max-time | --proto | --proto-redir) shift 2 ;;
+    --write-out) write_out=$2; shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
 done
 printf '%s %s\n' "${retry}" "${url}" >>"${TEST_RETRY_LOG}"
 case "${url}" in
-  */talosctl-linux-amd64)
+  */talosctl-linux-amd64 | */talosctl-linux-arm64)
     cp "${TEST_FIXTURE_DIR}/talosctl" "${output}"
+    [ -z "${write_out}" ] || printf 200
     ;;
   */sha256sum.txt)
     if [ "${TEST_MANIFEST_REACHABLE}" != '1' ]; then
@@ -73,18 +73,28 @@ cat >"${fake_bin}/talosctl" <<'FAKE_TALOSCTL'
 exit 0
 FAKE_TALOSCTL
 
-chmod +x "${fake_bin}/curl" "${fake_bin}/sudo" "${fake_bin}/talosctl"
+cat >"${fake_bin}/uname" <<'FAKE_UNAME'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" == 1 && "$1" == -m ]]
+printf '%s\n' "${TEST_MACHINE_ARCH}"
+FAKE_UNAME
 
-# Build a copy of the shipped script with the two pinned constants replaced.
+chmod +x "${fake_bin}/curl" "${fake_bin}/sudo" "${fake_bin}/talosctl" "${fake_bin}/uname"
+
 make_variant() {
   pinned_digest=$1
+  pinned_arm_digest=${2:-"${absent_digest}"}
   variant="${test_root}/setup-talosctl-variant.sh"
+  # The installer sources its download function from beside itself.
+  cp "${repo_root}/.github/scripts/release-asset-download.shlib" "${test_root}/"
   sed \
     -e "s|^TALOS_VERSION=.*|TALOS_VERSION=\"${test_version}\"|" \
     -e "s|^TALOSCTL_SHA256=.*|TALOSCTL_SHA256=\"${pinned_digest}\"|" \
+    -e "s|^TALOSCTL_ARM64_SHA256=.*|TALOSCTL_ARM64_SHA256=\"${pinned_arm_digest}\"|" \
     "${script_under_test}" >"${variant}"
   chmod +x "${variant}"
-  # Assert the substitution fired in BOTH places, or every case below is vacuous.
+  # Assert each replacement before exercising the installer.
   grep -qx "TALOS_VERSION=\"${test_version}\"" "${variant}" ||
     {
       printf 'version substitution did not fire\n' >&2
@@ -95,19 +105,29 @@ make_variant() {
       printf 'digest substitution did not fire\n' >&2
       exit 1
     }
+  grep -qx "TALOSCTL_ARM64_SHA256=\"${pinned_arm_digest}\"" "${variant}" ||
+    {
+      printf 'Arm64 digest substitution did not fire\n' >&2
+      exit 1
+    }
 }
 
 run_installer() {
+  local machine_arch="${1:-x86_64}"
+  if [ "$#" -gt 0 ]; then
+    shift
+  fi
   rm -f "${test_root}/installed"
   if output=$(
     cd "${repo_root}" &&
       PATH="${fake_bin}:${PATH}" \
         RUNNER_TEMP="${runner_temp}" \
+        GITHUB_TOKEN="" \
         TEST_FIXTURE_DIR="${fixture_dir}" \
         TEST_INSTALL_MARKER="${test_root}/installed" \
         TEST_MANIFEST_REACHABLE="${manifest_reachable:-1}" \
         TEST_RETRY_LOG="${test_root}/retries" \
-        "${test_root}/setup-talosctl-variant.sh" 2>&1
+        TEST_MACHINE_ARCH="${machine_arch}" "${test_root}/setup-talosctl-variant.sh" "$@" 2>&1
   ); then
     status=0
   else
@@ -205,7 +225,7 @@ extract_setup_step() {
 #      untouched setup step, satisfies every step-scoped check -- and that is
 #      precisely the shape this assertion exists to stop.
 #
-# Only `talosctl-linux-amd64` is checked whole-file. `curl` cannot be -- these
+# Both Linux assets are checked whole-file. `curl` cannot be -- these
 # workflows use it legitimately elsewhere -- so it stays inside the step, where
 # any curl at all is wrong.
 #
@@ -229,21 +249,19 @@ assert_callsite() {
       ;;
   esac
   case "${step}" in
-    *"curl"* | *"talosctl-linux-amd64"*)
+    *"curl"* | *"talosctl-linux-amd64"* | *"talosctl-linux-arm64"*)
       printf 'Setup talosctl step still downloads talosctl directly: %s\n' "${callsite_label}" >&2
       return 1
       ;;
   esac
-  if grep -q 'talosctl-linux-amd64' "${callsite_path}"; then
+  if grep -Eq 'talosctl-linux-(amd64|arm64)' "${callsite_path}"; then
     printf 'call site downloads talosctl directly outside its setup step: %s\n' "${callsite_label}" >&2
     return 1
   fi
 }
 
 for callsite in \
-  .github/actions/deploy-prod/action.yml \
   .github/workflows/ci.yaml \
-  .github/workflows/dr-rebuild.yaml \
   .github/workflows/probe-image-signature-enforcement.yaml \
   .github/workflows/validate-image-verifier-liveness.yaml; do
   assert_callsite "${repo_root}/${callsite}" "${callsite}" || exit 1
@@ -288,6 +306,34 @@ if assert_callsite "${callsite_fixture}" 'fixture(smuggled)' 2>/dev/null; then
   printf 'a raw talosctl install in a NON-setup step must be rejected\n' >&2
   exit 1
 fi
+sed 's/talosctl-linux-amd64/talosctl-linux-arm64/' "${callsite_fixture}" >"${test_root}/callsite-arm64.yaml"
+if assert_callsite "${test_root}/callsite-arm64.yaml" 'fixture(raw-arm64)' 2>/dev/null; then
+  printf 'a direct Arm64 download outside the setup step must be rejected\n' >&2
+  exit 1
+fi
+
+make_variant "${absent_digest}" "${served_digest}"
+run_installer aarch64
+assert_installed
+run_installer aarch64 --verify-amd64
+assert_rejected_before_install 'talosctl digest mismatch'
+
+make_variant "${served_digest}" "${absent_digest}"
+run_installer aarch64 --verify-amd64
+if [ "${status}" -ne 0 ] || [ -e "${test_root}/installed" ] ||
+  [[ "${output}" != *'Verified talosctl-linux-amd64'* ]]; then
+  printf 'the Arm64 runner did not verify the x64 archive without installing it:\n%s\n' "${output}" >&2
+  exit 1
+fi
+printf '%s  talosctl-linux-arm64\n' "${served_digest}" >"${fixture_dir}/sha256sum.txt"
+run_installer aarch64
+assert_rejected_before_install "Set TALOSCTL_ARM64_SHA256 to ${served_digest}"
+
+run_installer riscv64
+assert_rejected_before_install 'unsupported talosctl runner architecture: riscv64'
+
+talos_setup=$(extract_setup_step "${repo_root}/.github/workflows/ci.yaml")
+grep -qF '.github/scripts/setup-talosctl.sh --verify-amd64' <<<"${talos_setup}"
 
 # --- Case 8: one momentary error from the release host must not fail the job
 # (#4549). Every request for the binary across the cases above asked curl to

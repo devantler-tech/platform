@@ -1,0 +1,16 @@
+# The lane writes its refreshed ChatGPT sign-in back to this claim.
+# Keep it out of backups. Jobs that mount it also exclude the mounted files.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sign-in-v2
+  namespace: codex-engineer
+  labels:
+    velero.io/exclude-from-backup: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: longhorn-v2

@@ -4,5 +4,4 @@ kind: Kustomization
 resources:
   - helm-repository.yaml
   - helm-release.yaml
-  - secret.yaml
   - cilium-network-policy.yaml

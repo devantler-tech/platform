@@ -1,0 +1,36 @@
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: testkube-db
+  namespace: testkube
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
+  instances: 1
+  bootstrap:
+    initdb:
+      database: testkube
+      owner: testkube
+  storage:
+    size: 2Gi
+  inheritedMetadata:
+    annotations:
+      coroot.com/postgres-scrape: "true"
+      coroot.com/postgres-scrape-port: "5432"
+      coroot.com/postgres-scrape-credentials-secret-name: testkube-db-coroot-monitor
+      coroot.com/postgres-scrape-credentials-secret-username-key: username
+      coroot.com/postgres-scrape-credentials-secret-password-key: password
+      coroot.com/postgres-scrape-param-sslmode: require
+  postgresql:
+    parameters:
+      pg_stat_statements.track: all
+  managed:
+    roles:
+      - name: coroot_monitor
+        ensure: present
+        login: true
+        inRoles: [pg_monitor]
+        passwordSecret:
+          name: testkube-db-coroot-monitor

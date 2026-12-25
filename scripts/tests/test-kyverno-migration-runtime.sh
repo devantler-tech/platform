@@ -4,20 +4,23 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 workflow="$root/.github/workflows/publish-kyverno-migration-runtime.yaml"
 dockerfile="$root/k8s/bases/infrastructure/controllers/kyverno/MigrationRuntime.Dockerfile"
 patch="$root/k8s/bases/infrastructure/controllers/kyverno/migration-v1.19.2-runtime.patch"
-fail() { printf 'FAIL: migration runtime: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: migration runtime: %s\n' "$1" >&2
+  exit 1
+}
 [[ -f "$workflow" && -f "$dockerfile" && -f "$patch" ]] || fail 'publisher inputs missing'
 [[ "$(yq -r '.permissions|length' "$workflow")" == 0 ]] || fail 'deny permissions by default'
 [[ "$(yq -r '.jobs.verify.permissions|length' "$workflow")" == 1 &&
-   "$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
+"$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
 [[ "$(yq -r '.jobs.publish.permissions|length' "$workflow")" == 3 &&
-   "$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
-   "$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
-   "$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
+"$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
+"$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
+"$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
 [[ "$(yq -r '.jobs.publish.if' "$workflow")" == "github.event_name == 'push' && github.ref == 'refs/heads/main'" &&
-   "$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
+"$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
 [[ "$(yq -r '.env.SOURCE_COMMIT' "$workflow")" == e63308f1e16c05cd009ac4864be6ec25c66b49be &&
-   "$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == a21cf56e1e85e371753d0a6d4ca3e0a65e235dd2 &&
-   "$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-migrate ]] || fail 'source or destination changed'
+"$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 8b96a6374926d7b9ab99d8760fdacb663bbb5884 &&
+"$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-migrate ]] || fail 'source or destination changed'
 # shellcheck disable=SC2016
 [[ "$(yq -r '.env.IMAGE_TAG' "$workflow")" == 'v1.19.2-migration.1-${{ github.sha }}' ]] || fail 'immutable image tag missing'
 while IFS= read -r action; do
@@ -48,7 +51,7 @@ diff --git a/cmd/platform-migrate/main_test.go b/cmd/platform-migrate/main_test.
 diff --git a/go.mod b/go.mod
 diff --git a/go.sum b/go.sum'
 [[ "$(grep '^diff --git ' "$patch")" == "$expected_headers" ]] || fail 'patch changes more than the scoped entry point and dependencies'
-grep -Fxq 'FROM docker.io/library/golang:1.26.10-bookworm@sha256:23ce71337b726608afb1bc00986e630a05034a87a87ea1fc2cd1ae5cf33387eb AS builder' "$dockerfile" || fail 'patched compiler pin changed'
+grep -Fxq 'FROM docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder' "$dockerfile" || fail 'patched compiler pin changed'
 grep -Fxq 'ENV GOTOOLCHAIN=local' "$dockerfile" || fail 'implicit compiler switching enabled'
 grep -Fq 'go list -mod=readonly -deps ./cmd/platform-migrate > /tmp/migration-packages' "$dockerfile" || fail 'actual dependency scope not observed'
 grep -Fq "github.com/kyverno/kyverno/pkg/engine/|golang.org/x/crypto/openpgp|github.com/chrismellard/docker-credential-acr-env|go.etcd.io/etcd/client/" "$dockerfile" || fail 'unrelated capability boundary missing'
@@ -60,9 +63,9 @@ grep -Fq "grep -Eq '\"scan_level\": *\"symbol\"' /tmp/binary-scan.json" "$docker
 grep -Fq 'timeout 120s govulncheck -mode=extract /out/kubectl-kyverno > /tmp/binary-extract.json' "$dockerfile" || fail 'symbol extraction proof missing'
 grep -Fq "grep -Eq '\"pkgSymbols\": *\\[[^]]+\\]' /tmp/binary-extract.json" "$dockerfile" || fail 'non-empty symbol proof missing'
 # shellcheck disable=SC2016
-grep -Fq "test \"\$(tr '\\n' ' ' < /tmp/binary-findings)\" = 'GO-2025-3615 GO-2026-5337 GO-2026-5594 '" "$dockerfile" || fail 'accepted advisories changed'
+grep -Fq "test \"\$(tr '\\n' ' ' < /tmp/binary-findings)\" = 'GO-2025-3615 '" "$dockerfile" || fail 'accepted advisories changed'
 # shellcheck disable=SC2016
-grep -Fq 'test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.10"' "$dockerfile" || fail 'actual compiler proof missing'
+grep -Fq 'test "$(go version /out/kubectl-kyverno)" = "/out/kubectl-kyverno: go1.26.12"' "$dockerfile" || fail 'actual compiler proof missing'
 # shellcheck disable=SC2016
 grep -Fq 'test "$(/out/kubectl-kyverno --version)" = "kubectl-kyverno version ${VERSION}"' "$dockerfile" || fail 'actual immutable executable identity missing'
 grep -Fq 'unknown command "apply"' "$dockerfile" || fail 'unsupported-command refusal missing'

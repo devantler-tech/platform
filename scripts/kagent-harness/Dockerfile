@@ -1,0 +1,251 @@
+# Native kagent harnesses with the shared portfolio toolchain used by
+# Agentic Engineer and Agent Improver:
+#
+# - gh for the GitHub API, jq and yq for JSON and YAML, and curl.
+# - GNU coreutils in place of BusyBox's: the engineer's pre-flight scripts use
+#   GNU `timeout` and `date` options.
+# - Perl, which some of the monorepo's script tests run, and Node.js with npm
+#   for the products and checks written in JavaScript.
+# - Go, from an upstream release: the pre-flight scripts build Go guards whose
+#   go.mod needs a newer Go than Alpine packages, and a run cannot download a
+#   toolchain.
+# - ksail and the Flux CLI, copied from their own release images, for the
+#   products and checks that drive clusters and GitOps sources with them.
+# - kubectl for the lane's read-only cluster view.
+#
+# The final stages supply the runtime-specific settings. The rebuilt adapters
+# preserve the scheduler contract and run with the shared role tooling.
+# Coding CLIs stay at their pinned versions.
+
+# The Claude Code release the Claude harness installs. kagent's Claude adapter
+# refuses to start unless Claude Code reports the release it was built for, so
+# the adapter build and the install below both read this one value.
+ARG CLAUDE_CODE_VERSION=2.1.354
+
+# kubectl, from the image the platform's own jobs and the cluster-reader proxy
+# run, pinned by digest.
+FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
+
+# Go's own release, pinned by digest; Renovate moves it. It must be at least
+# the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
+FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS go-toolchain
+
+FROM go-toolchain AS portfolio-memory-build
+WORKDIR /src
+COPY runtime-services/go.mod runtime-services/go.sum ./
+RUN go mod download
+COPY runtime-services/cmd/ ./cmd/
+COPY runtime-services/internal/ ./internal/
+RUN CGO_ENABLED=0 go test -mod=readonly ./... && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-portfolio-memory ./cmd/portfolio-memory
+
+FROM scratch AS portfolio-memory
+COPY --from=portfolio-memory-build /kagent-portfolio-memory /usr/local/bin/kagent-portfolio-memory
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kagent-portfolio-memory"]
+HEALTHCHECK NONE
+
+FROM go-toolchain AS go
+
+WORKDIR /src
+COPY cmd/lane-state/ ./lane-state/
+RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
+    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
+    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
+
+FROM go AS kagent-source
+
+# Use the controller publisher's source revision so the binaries agree with it on
+# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources
+# match, and the native harness is the one the 1.0.1 golang-adk image runs.
+ARG KAGENT_SOURCE_REVISION=558e3d761d8ed2b0d23bfef1867a9d1915210121
+# hadolint ignore=DL3018
+RUN apk add --no-cache git
+RUN git init -q /upstream && \
+    git -C /upstream fetch -q --depth 1 https://github.com/kagent-dev/kagent.git "${KAGENT_SOURCE_REVISION}" && \
+    git -C /upstream checkout -q FETCH_HEAD && \
+    test "$(git -C /upstream rev-parse HEAD)" = "${KAGENT_SOURCE_REVISION}"
+WORKDIR /upstream/go
+
+FROM kagent-source AS native-claude
+COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
+# The adapter exits at start unless Claude Code reports the release named in
+# the config the kagent controller sends it, and the controller names the one
+# upstream's own image ships (2.1.285). That release cannot serve the lane's
+# model, so the adapter checks for the release this image installs instead of
+# the one the controller names. The telemetry gate the pin guards only delays
+# a prompt and sends it anyway when it times out.
+ARG CLAUDE_CODE_VERSION
+RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
+    sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
+    grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
+    sed -i "s/ExpectedVersion: cfg\.ExpectedClaudeVersion,/ExpectedVersion: config.PinnedClaudeVersion,/" harness/claude/internal/adapter/adapter.go && \
+    grep -q "ExpectedVersion: config.PinnedClaudeVersion," harness/claude/internal/adapter/adapter.go && \
+    CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
+
+FROM kagent-source AS native-codex
+COPY codex-terminal-frame.patch /tmp/codex-terminal-frame.patch
+RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/codex-terminal-frame.patch && \
+    CGO_ENABLED=0 go test -mod=readonly ./harness/codex/internal/driver && \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-codex ./harness/codex/cmd
+
+# The native harness, rebuilt so an Agent bound to a role store runs as its role
+# with the role's memory held for each turn. The lane package is copied into
+# kagent's module, so it builds with the A2A SDK kagent pins.
+FROM kagent-source AS native-lane
+COPY native-lane.patch /tmp/native-lane.patch
+COPY lane/ ./adk/internal/lane/
+RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
+    CGO_ENABLED=0 go build -trimpath -o /kagent-native ./adk/cmd
+
+# ksail and the Flux CLI from their own release images, pinned by digest;
+# Renovate moves them. Both binaries are static, so they run on Alpine.
+FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3e460d87977a3808927f069fccb58cb18f1 AS ksail
+FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
+
+# The plugin, fetched by its exact commit. Renovate moves the commit to the
+# head of agent-plugins' main (.github/renovate.json), which only reviewed pull
+# requests reach.
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
+ARG AGENT_PLUGINS_COMMIT=52a6eabc22b2efd5c5a6ebf55908c8a5202c34e3
+COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
+USER 0
+# hadolint ignore=DL3018
+RUN apk add --no-cache yq-go
+USER 65532:65532
+# The base image's unprivileged user fetches into /tmp, which it can write.
+# The two package roots use the same reviewed files. Claude loads its original
+# manifest. The other kagent harnesses load the Agent Plugins manifest and select
+# the skills listed by their AgentTemplate.
+RUN git init -q /tmp/src && \
+    git -C /tmp/src fetch -q --depth 1 https://github.com/devantler-tech/agent-plugins.git "${AGENT_PLUGINS_COMMIT}" && \
+    git -C /tmp/src checkout -q FETCH_HEAD && \
+    test "$(git -C /tmp/src rev-parse HEAD)" = "${AGENT_PLUGINS_COMMIT}" && \
+    source=/tmp/src/plugins/agentic-engineering && \
+    native=/tmp/agent-plugins/agentic-engineering-native && \
+    test -f "${source}/.claude-plugin/plugin.json" && \
+    mkdir -p "${native}" && \
+    cp -al "${source}" /tmp/agent-plugins/agentic-engineering && \
+    cp -al "${source}/agents" "${source}/scripts" "${source}/skills" "${native}/" && \
+    cp /tmp/agent-plugin.json "${native}/plugin.json" && \
+    for role in agentic-engineer agent-improver; do \
+        skill="${native}/skills/${role}" && \
+        mkdir "${skill}" && \
+        yq --front-matter=process 'pick(["name", "description"])' \
+            "${native}/agents/${role}.agent.md" > "${skill}/SKILL.md" && \
+        SKILL_ROLE="${role}" yq --front-matter=extract -e \
+            '(.name == strenv(SKILL_ROLE)) and ((.description | length) >= 1) and ((.description | length) <= 1024)' \
+            "${skill}/SKILL.md" >/dev/null || exit 1; \
+    done
+
+# Substrate mounts the package's files. The artifact has no runtime.
+FROM scratch AS agent-plugin
+COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+
+FROM scratch AS tools
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+COPY --from=ksail /ksail /usr/local/bin/ksail
+COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
+COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
+
+# Match the built-in kagent image in the 1.0.1 chart's harness catalog.
+FROM ghcr.io/kagent-dev/kagent/golang-adk@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
+
+USER 0
+# The rebuilt harness takes the base image's place at its entrypoint, and runs
+# lane-state for each turn of an Agent bound to a role store.
+COPY --from=native-lane /kagent-native /app
+COPY --from=native-lane /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 NATIVE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
+COPY --from=tools /usr/local/ /usr/local/
+RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+COPY --from=go /lane-state /usr/local/bin/lane-state
+# The read-only cluster view, as in the Claude image. The file holds no credential:
+# a run reaches the view only when its egress policy names it.
+RUN install -d -m 0755 /opt/kagent-lane
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
+USER 65532:65532
+HEALTHCHECK NONE
+
+FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
+
+USER 0
+COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex
+COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
+COPY --from=tools /usr/local/ /usr/local/
+RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+RUN install -d -m 0755 /etc/codex /opt/kagent-lane
+COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
+# Codex reads its requirements, the layer above the provider kagent names for
+# each thread, only from this path. lane-state writes the file for a run that
+# signs in with a ChatGPT plan and removes it for every other run, and Codex
+# reads a missing file as no requirements.
+RUN ln -s /tmp/codex-requirements.toml /etc/codex/requirements.toml
+COPY --from=go /lane-state /usr/local/bin/lane-state
+COPY --chmod=0755 codex /usr/local/sbin/codex
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
+RUN install -d -m 0755 /opt/agent-plugins && \
+    ln -s /data/kagent/agentic-engineering /opt/agent-plugins/agentic-engineering
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
+USER 65532:65532
+RUN codex --version
+HEALTHCHECK NONE
+
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude
+
+USER 0
+COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
+COPY --from=native-claude /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
+COPY --chmod=0644 CLAUDE-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
+COPY --from=tools /usr/local/ /usr/local/
+RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# A COPY --chmod gives the folder it creates the file's mode too, so the folder comes first.
+RUN install -d -m 0755 /opt/kagent-lane
+COPY --chmod=0644 kubeconfig /opt/kagent-lane/kubeconfig
+ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
+RUN test "$(kubectl config view -o jsonpath='{.contexts[0].context.cluster}')" = prod
+
+COPY --from=plugin /tmp/agent-plugins/ /opt/agent-plugins/
+# The base image ships Claude Code 2.1.285, which is too old for the lane's
+# models: a model it does not support is refused, so every run falls to the
+# fallback model. Claude Opus 5.6 needs 2.1.354 or later, the release installed
+# here, from the place the base image takes its own, and checked against the
+# release's published checksum.
+ARG CLAUDE_CODE_VERSION
+ARG CLAUDE_CODE_AMD64_SHA256=2bc73f664d12b392fbe6d492e6b947734dc0b23d8b957749bef34c728a02b092
+ARG CLAUDE_CODE_ARM64_SHA256=d2d5cae70e2ccbcf85a6fa04b40b302c92d4aa22b26926f2162a3ddf9a72bc93
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+        amd64) platform="linux-x64-musl"; checksum="${CLAUDE_CODE_AMD64_SHA256}" ;; \
+        arm64) platform="linux-arm64-musl"; checksum="${CLAUDE_CODE_ARM64_SHA256}" ;; \
+        *) echo "unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 --max-time 300 -o /usr/local/bin/claude \
+        "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${platform}/claude" && \
+    printf '%s  %s\n' "${checksum}" /usr/local/bin/claude >/tmp/claude.sha256 && \
+    sha256sum -c /tmp/claude.sha256 && rm /tmp/claude.sha256 && \
+    chmod 0755 /usr/local/bin/claude && \
+    case "$(/usr/local/bin/claude --version)" in \
+        "${CLAUDE_CODE_VERSION} "*) ;; \
+        *) echo "Claude Code is not ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;; \
+    esac
+# The wrapper takes Claude Code's place on PATH, where the harness looks for it.
+RUN mkdir -p /usr/local/libexec/claude-code && \
+    mv /usr/local/bin/claude /usr/local/libexec/claude-code/claude
+COPY --chmod=0755 claude /usr/local/bin/claude
+COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
+COPY --from=go /lane-state /usr/local/bin/lane-state
+COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
+# The wrapper clones the monorepo with git and edits the plugin registry with jq.
+RUN claude --version && git --version && jq --version && \
+    test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json && \
+    jq -e '."$schema" == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" and .name == "agentic-engineering"' \
+        /opt/agent-plugins/agentic-engineering-native/plugin.json
+
+# The base image's kagent user, home and entrypoint.
+USER 65532:65532
+HEALTHCHECK NONE

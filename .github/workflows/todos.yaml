@@ -1,5 +1,6 @@
+---
 name: "TODOs"
-on:
+"on":
   workflow_dispatch:
   push:
     branches: [main]
@@ -7,9 +8,8 @@ on:
 permissions:
   contents: read
   issues: write
+  id-token: write # lets the shared to-do scanner prove its identity to the GitHub token broker (ADR 0020)
 
 jobs:
   todos:
-    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@73f7223c6954df8b7610e69cd42bb50ff1b73cf3 # v17.0.3
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+    uses: devantler-tech/.github/.github/workflows/scan-for-todo-comments.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0

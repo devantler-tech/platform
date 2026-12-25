@@ -28,13 +28,13 @@ resources:
   - ../../../../bases/infrastructure/controllers/external-secrets/
   - ../../../../bases/infrastructure/controllers/dex/
   - ../../../../bases/infrastructure/controllers/oauth2-proxy/
+  - ../../../../bases/infrastructure/controllers/oauth2-proxy/release/
   - ../../../../bases/infrastructure/controllers/auth-proxy/
   # --- Core: data ---------------------------------------------------------
   - ../../../../bases/infrastructure/controllers/cloudnative-pg/
   # --- Core: docker-provider-local ----------------------------------------
   - coredns/
-  # flux-instance/ is applied by its own Flux Kustomization (flux-instance),
-  # ahead of this layer: see k8s/clusters/base/flux-kustomization-flux-instance.yaml.
+  # The cluster bootstrap overlay applies flux-instance before this layer.
   - namespace.yaml
   - cilium-network-policy.yaml
   #
@@ -52,16 +52,12 @@ resources:
   # Runtime security (add the matching patch below):
   #   - ../../../../bases/infrastructure/controllers/kubescape/   # also infrastructure/cluster-security-exceptions/
   #   - ../../../../bases/infrastructure/controllers/tetragon/    # also infrastructure/tracing-policies/
-  # Backup (Velero + the local R2 stand-in; enables infrastructure/vault-backup/):
+  # Backup (Velero + the local R2 stand-in; also enable infrastructure/velero/
+  # and infrastructure/openbao/backup/):
   #   - ../../../../bases/infrastructure/controllers/velero/
   #   - minio/
   # CloudNativePG cloud backups (Barman plugin):
   #   - ../../../../bases/infrastructure/controllers/plugin-barman-cloud/
-  # VM stack (local/CI-only; add the kubevirt CR patch below):
-  #   - ../../../../bases/infrastructure/controllers/cdi/
-  #   - ../../../../bases/infrastructure/controllers/kubevirt/
-  # Chaos engineering (game-day fault injection; see docs/chaos-engineering.md):
-  #   - ../../../../bases/infrastructure/controllers/chaos-mesh/
   # Utilities:
   #   - ../../../../bases/infrastructure/controllers/reloader/
   # KSail prerequisites (pair with infrastructure/ksail-operator release):
@@ -72,7 +68,10 @@ resources:
 components:
   # Enable only with BOTH the Coroot and Velero controller bases above:
   # - ../../../../bases/components/coroot-velero-maintenance-oom-alert
-  # Enable only with the Coroot controller base and the Umami namespace:
+  # - ../../../../bases/components/coroot-velero-backup-result-alert
+  # Enable only with the Coroot controller base and every CronJob its WATCH list
+  # names (Umami, Kubescape, the stranded-node alerter and private mail); a
+  # missing one alerts as not existing:
   # - ../../../../bases/components/coroot-cronjob-failure-alert
   # Platform-wide HelmRelease drift detection (mode: enabled) — see
   # bases/components/helmrelease-drift-detection.
@@ -88,4 +87,3 @@ patches:
   # Opt-in patches — uncomment alongside the matching controller above:
   #   - path: kubescape/patches/disable-heavy-capabilities.yaml
   #   - path: tetragon/patches/disable-helm-wait.yaml
-  #   - path: kubevirt/patches/enable-software-emulation.yaml

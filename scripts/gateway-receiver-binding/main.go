@@ -1,3 +1,5 @@
+// Command gateway-receiver-binding restores, applies and verifies the
+// reviewed Gateway receiver state during production deployment.
 package main
 
 import (
@@ -6,17 +8,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/devantler-tech/platform/internal/recipient"
+	"gopkg.in/yaml.v3"
 )
 
 const destination = "k8s/clusters/prod/bootstrap/secret-variables-gateway-receiver.enc.yaml"
-const recipient = "age1rk6fs67kly3h4zux5za429z3grjtvs8vcunav4sa28pxk738najsk8wgs6"
 
 func read(ctx context.Context, kubeContext, kind, name string) ([]byte, error) {
 	return readNamespace(ctx, kubeContext, "kube-system", kind, name)
@@ -75,7 +78,7 @@ func encrypted(raw []byte, b binding) bool {
 	if decoder.Decode(&extra) != io.EOF {
 		return false
 	}
-	if o.APIVersion != "v1" || o.Kind != "Secret" || o.Type != "Opaque" || o.Metadata.Name != "variables-gateway-receiver" || o.Metadata.Namespace != "flux-system" || len(o.StringData) != 3 || len(o.Sops.Age) != 1 || o.Sops.Age[0].Recipient != recipient || !strings.HasPrefix(o.Sops.Mac, "ENC[AES256_GCM,") {
+	if o.APIVersion != "v1" || o.Kind != "Secret" || o.Type != "Opaque" || o.Metadata.Name != "variables-gateway-receiver" || o.Metadata.Namespace != "flux-system" || len(o.StringData) != 3 || len(o.Sops.Age) != 1 || !recipient.MatchesProduction(o.Sops.Age[0].Recipient) || !strings.HasPrefix(o.Sops.Mac, "ENC[AES256_GCM,") {
 		return false
 	}
 	for _, key := range []string{"gateway_receiver_source_cidr", "gateway_receiver_service_uid", "gateway_receiver_gateway_uid"} {
@@ -225,7 +228,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "GATEWAY_RECEIVER_SOURCE=UNVERIFIED stage=%s\n", err.Error())
 			os.Exit(2)
 		}
-		fmt.Printf("GATEWAY_RECEIVER_SOURCE=VERIFIED public_probes=4 fence_selected=%t\n", profile.Fence)
+		fmt.Printf("GATEWAY_RECEIVER_SOURCE=VERIFIED public_probes=4 fence_selected=%t proxy_protocol=%t\n", profile.Fence, profile.Proxy)
 		return
 	}
 	if err := prepare(ctx, kubeContext, outputPath); err != nil {

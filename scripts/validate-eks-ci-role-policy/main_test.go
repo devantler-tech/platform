@@ -8,33 +8,91 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
+var repositoryAuthorizationRender = sync.OnceValues(func() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), rendererCommandTimeout)
+	defer cancel()
+	return renderAuthorizationLayers(ctx, filepath.Join("..", ".."), commandOutput)
+})
+
 // repositoryInputs loads the committed source and complete production render.
 func repositoryInputs(t *testing.T) ([]byte, []byte, []byte) {
 	t.Helper()
 
-	repoRoot := filepath.Join("..", "..")
-	read := func(path string) []byte {
-		t.Helper()
-		contents, err := os.ReadFile(filepath.Join(repoRoot, path)) //nolint:gosec // Explicit repository path.
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		return contents
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), rendererCommandTimeout)
-	defer cancel()
-	rendered, err := renderAuthorizationLayers(ctx, repoRoot, commandOutput)
+	rendered, err := repositoryAuthorizationRender()
 	if err != nil {
 		t.Fatalf("render authorization layers: %v", err)
 	}
 
-	return read(roleManifestPath), read(boundaryManifestPath), rendered
+	// Each mutation test owns its input bytes even though the source render is shared.
+	return readRepositoryFixture(t, roleManifestPath), readRepositoryFixture(t, boundaryManifestPath), bytes.Clone(rendered)
+}
+
+func readRepositoryFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join("..", "..", path)) //nolint:gosec // Explicit repository test input.
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return contents
+}
+
+func fixtureDocument(t *testing.T, name string, contents []byte) map[string]any {
+	t.Helper()
+	documents, err := decodeDocuments(contents)
+	if err != nil || len(documents) != 1 {
+		t.Fatalf("decode %s: documents=%d error=%v", name, len(documents), err)
+	}
+	return documents[0]
+}
+
+func fixtureWorkflowJobs(t *testing.T, path string, contents []byte) map[string]any {
+	t.Helper()
+	jobs, err := nestedMap(fixtureDocument(t, path, contents), "jobs")
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return jobs
+}
+
+func requireValidationError(t *testing.T, validator string, err error, want string) {
+	t.Helper()
+	if want == "" {
+		t.Fatal("fixture must identify the rejecting rule")
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("%s() error = %v, want containing %q", validator, err, want)
+	}
+}
+
+type authorizationMutation struct {
+	name      string
+	role      []byte
+	boundary  []byte
+	rendered  []byte
+	wantError string
+}
+
+func testAuthorizationMutations(t *testing.T, role, boundary []byte, tests []authorizationMutation) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A fixture can replace either source document. Omitted documents use the committed bytes.
+			if tt.role == nil {
+				tt.role = role
+			}
+			if tt.boundary == nil {
+				tt.boundary = boundary
+			}
+			err := validateAuthorization(tt.role, tt.boundary, tt.rendered)
+			requireValidationError(t, "validateAuthorization", err, tt.wantError)
+		})
+	}
 }
 
 func clusterReaderSecretBoundaryViolations(manifest []byte) ([]string, error) {
@@ -131,7 +189,11 @@ func TestRenderAuthorizationLayersIncludesEveryProductionLayer(t *testing.T) {
 	wantOverlayPaths := []string{
 		"k8s/providers/hetzner/apps",
 		"k8s/providers/hetzner/infrastructure",
+		"k8s/providers/hetzner/infrastructure/tenants",
+		"k8s/providers/hetzner/infrastructure/stalwart",
 		"k8s/providers/hetzner/infrastructure/controllers",
+		"k8s/providers/hetzner/infrastructure/operations",
+		"k8s/providers/hetzner/infrastructure/khoist",
 		"k8s/clusters/prod/bootstrap",
 		"k8s/clusters/prod",
 	}
@@ -245,190 +307,114 @@ spec:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := validateRendered([]byte(tt.manifest))
-			if err == nil || !strings.Contains(err.Error(), "unresolved Flux substitution in authorization resource") {
-				t.Fatalf("validateRendered() error = %v, want unresolved authorization substitution", err)
-			}
+			requireValidationError(t, "validateRendered", err, "unresolved Flux substitution in authorization resource")
 		})
 	}
 }
 
-// TestValidatePinnedUnifiSource rejects every source shape that can move
-// without a reviewed Platform change. The unifi Kustomization keeps patch and
-// update authority over live managed resources, so its external Git source
-// must be both the expected repository and one full immutable commit.
-func TestValidatePinnedUnifiSource(t *testing.T) {
-	const trustedURL = "https://github.com/devantler-tech/unifi"
-	pinnedCommit := strings.Repeat("a", 40)
-	targetIdentity := resourceIdentity{
-		apiVersion: "source.toolkit.fluxcd.io/v1",
-		kind:       "GitRepository",
-		namespace:  "unifi",
-		name:       "unifi",
-	}
-	source := func(url string, ref map[string]any) map[string]any {
-		return map[string]any{
-			"spec": map[string]any{
-				"url": url,
-				"ref": ref,
-				"verify": map[string]any{
-					"mode": "HEAD",
-					"secretRef": map[string]any{
-						"name": "unifi-git-signing-keys",
-					},
-				},
-			},
-		}
-	}
-
-	tests := []struct {
-		name      string
-		identity  resourceIdentity
-		document  map[string]any
-		wantError bool
-	}{
-		{
-			name:     "exact trusted commit",
-			identity: targetIdentity,
-			document: source(trustedURL, map[string]any{"commit": pinnedCommit}),
-		},
-		{
-			name:      "mutable branch",
-			identity:  targetIdentity,
-			document:  source(trustedURL, map[string]any{"branch": "main"}),
-			wantError: true,
-		},
-		{
-			name:      "abbreviated commit",
-			identity:  targetIdentity,
-			document:  source(trustedURL, map[string]any{"commit": "7b17f7e"}),
-			wantError: true,
-		},
-		{
-			name:     "mutable branch beside commit",
-			identity: targetIdentity,
-			document: source(trustedURL, map[string]any{
-				"branch": "main",
-				"commit": pinnedCommit,
-			}),
-			wantError: true,
-		},
-		{
-			name:      "different repository",
-			identity:  targetIdentity,
-			document:  source("https://github.com/attacker/unifi", map[string]any{"commit": pinnedCommit}),
-			wantError: true,
-		},
-		{
-			name:     "missing signature verification",
-			identity: targetIdentity,
-			document: map[string]any{
-				"spec": map[string]any{
-					"url": trustedURL,
-					"ref": map[string]any{"commit": pinnedCommit},
-				},
-			},
-			wantError: true,
-		},
-		{
-			name:     "tag-only signature verification",
-			identity: targetIdentity,
-			document: map[string]any{
-				"spec": map[string]any{
-					"url": trustedURL,
-					"ref": map[string]any{"commit": pinnedCommit},
-					"verify": map[string]any{
-						"mode":      "Tag",
-						"secretRef": map[string]any{"name": "unifi-git-signing-keys"},
-					},
-				},
-			},
-			wantError: true,
-		},
-		{
-			name:     "untrusted signature key secret",
-			identity: targetIdentity,
-			document: map[string]any{
-				"spec": map[string]any{
-					"url": trustedURL,
-					"ref": map[string]any{"commit": pinnedCommit},
-					"verify": map[string]any{
-						"mode":      "HEAD",
-						"secretRef": map[string]any{"name": "some-other-key"},
-					},
-				},
-			},
-			wantError: true,
-		},
-		{
-			name: "unrelated source",
-			identity: resourceIdentity{
-				apiVersion: "source.toolkit.fluxcd.io/v1",
-				kind:       "GitRepository",
-				namespace:  "other",
-				name:       "other",
-			},
-			document: source("https://example.com/other", map[string]any{"branch": "main"}),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validatePinnedUnifiSource(tt.document, tt.identity)
-			if tt.wantError && err == nil {
-				t.Fatal("validatePinnedUnifiSource() error = nil, want rejection")
-			}
-			if !tt.wantError && err != nil {
-				t.Fatalf("validatePinnedUnifiSource() error = %v, want nil", err)
-			}
-		})
-	}
-}
-
-// TestValidateUnifiSigningKey proves the trust root is present exactly once
-// and cannot be replaced or widened without moving the reviewed fingerprint.
-func TestValidateUnifiSigningKey(t *testing.T) {
+// TestValidateUnifiReleaseSource proves the reviewed UniFi source passes and
+// rejects every shape that widens who may sign what the unifi Kustomization
+// applies, or lets a non-stable release through. The unifi Kustomization keeps
+// patch and update authority over live managed resources, and it follows
+// releases, so the signature rule is its whole provenance boundary.
+func TestValidateUnifiReleaseSource(t *testing.T) {
 	manifestPath := filepath.Join(
-		"..", "..", "k8s", "providers", "hetzner", "apps", "unifi", "secret-git-signing-keys.yaml",
+		"..", "..", "k8s", "bases", "infrastructure", "tenants", "unifi", "oci-repository.yaml",
 	)
 	contents, err := os.ReadFile(manifestPath)
 	if err != nil {
-		t.Fatalf("read the UniFi signing key manifest: %v", err)
+		t.Fatalf("read the UniFi source manifest: %v", err)
 	}
-	documents, err := decodeDocuments(contents)
-	if err != nil {
-		t.Fatalf("decode the UniFi signing key manifest: %v", err)
+	reviewed := func() []map[string]any {
+		documents, decodeErr := decodeDocuments(contents)
+		if decodeErr != nil {
+			t.Fatalf("decode the UniFi source manifest: %v", decodeErr)
+		}
+		return documents
 	}
-	if err := validateUnifiSigningKey(documents); err != nil {
-		t.Fatalf("the reviewed UniFi signing key must validate: %v", err)
+	if err := validateUnifiReleaseSource(reviewed()); err != nil {
+		t.Fatalf("the reviewed UniFi source must validate: %v", err)
 	}
-
-	if err := validateUnifiSigningKey(nil); err == nil {
-		t.Fatal("a missing UniFi signing key Secret must be rejected")
+	if err := validateUnifiReleaseSource(nil); err == nil {
+		t.Fatal("a missing UniFi source must be rejected")
 	}
-	if err := validateUnifiSigningKey(append(documents, documents[0])); err == nil {
-		t.Fatal("a duplicate UniFi signing key Secret must be rejected")
-	}
-
-	tampered, err := decodeDocuments(contents)
-	if err != nil {
-		t.Fatalf("decode the tampered-key fixture: %v", err)
-	}
-	stringData, ok := tampered[0]["stringData"].(map[string]any)
-	if !ok {
-		t.Fatal("the tampered-key fixture must contain stringData")
-	}
-	stringData["github.asc"] = "attacker key\n"
-	if err := validateUnifiSigningKey(tampered); err == nil {
-		t.Fatal("an unreviewed UniFi signing key must be rejected")
+	if documents := reviewed(); validateUnifiReleaseSource(append(documents, documents[0])) == nil {
+		t.Fatal("a duplicate UniFi source must be rejected")
 	}
 
-	widened, err := decodeDocuments(contents)
-	if err != nil {
-		t.Fatalf("decode the widened-key fixture: %v", err)
+	ownRelease := func(repository string) string {
+		return publishSubjectHost + repository + ownReleaseTail + "$"
 	}
-	widened[0]["data"] = map[string]any{"attacker.asc": "YXR0YWNrZXI="}
-	if err := validateUnifiSigningKey(widened); err == nil {
-		t.Fatal("additional base64-encoded signing keys must be rejected")
+	tests := []struct {
+		name   string
+		mutate func(spec map[string]any)
+	}{
+		{"another artifact", func(spec map[string]any) {
+			spec["url"] = "oci://ghcr.io/devantler-tech/unifi-fork/manifests"
+		}},
+		{"a pull credential", func(spec map[string]any) {
+			spec["secretRef"] = map[string]any{"name": "ghcr"}
+		}},
+		{"a tag instead of a release range", func(spec map[string]any) {
+			spec["ref"] = map[string]any{"tag": "latest", "semverFilter": stableReleaseSemverFilter}
+		}},
+		{"a digest beside the range", func(spec map[string]any) {
+			spec["ref"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("a", 64)
+		}},
+		{"no stable-release filter", func(spec map[string]any) {
+			delete(spec["ref"].(map[string]any), "semverFilter")
+		}},
+		{"a filter that admits pre-releases", func(spec map[string]any) {
+			spec["ref"].(map[string]any)["semverFilter"] = ".*"
+		}},
+		{"an empty range", func(spec map[string]any) {
+			spec["ref"].(map[string]any)["semver"] = " "
+		}},
+		{"no signature verification", func(spec map[string]any) {
+			delete(spec, "verify")
+		}},
+		{"a key instead of keyless identity", func(spec map[string]any) {
+			spec["verify"].(map[string]any)["secretRef"] = map[string]any{"name": "cosign-key"}
+		}},
+		{"a second identity", func(spec map[string]any) {
+			verify := spec["verify"].(map[string]any)
+			identities := verify["matchOIDCIdentity"].([]any)
+			verify["matchOIDCIdentity"] = append(identities, identities[0])
+		}},
+		{"another issuer", func(spec map[string]any) {
+			matcher := spec["verify"].(map[string]any)["matchOIDCIdentity"].([]any)[0].(map[string]any)
+			matcher["issuer"] = ".*"
+		}},
+		{"another repository's release workflow", func(spec map[string]any) {
+			matcher := spec["verify"].(map[string]any)["matchOIDCIdentity"].([]any)[0].(map[string]any)
+			matcher["subject"] = ownRelease("aws")
+		}},
+		{"the shared publisher", func(spec map[string]any) {
+			matcher := spec["verify"].(map[string]any)["matchOIDCIdentity"].([]any)[0].(map[string]any)
+			matcher["subject"] = `^https://github\.com/devantler-tech/\.github/\.github/workflows/publish-app\.yaml@` +
+				strings.Repeat("a", 40) + "$"
+		}},
+		{"any ref of unifi's workflows", func(spec map[string]any) {
+			matcher := spec["verify"].(map[string]any)["matchOIDCIdentity"].([]any)[0].(map[string]any)
+			matcher["subject"] = `^https://github\.com/devantler-tech/unifi/\.github/workflows/.+$`
+		}},
+		{"any workflow of unifi on a release tag", func(spec map[string]any) {
+			matcher := spec["verify"].(map[string]any)["matchOIDCIdentity"].([]any)[0].(map[string]any)
+			matcher["subject"] = publishSubjectHost + "unifi" + `/\.github/workflows/[^/]+\.ya?ml` + ownReleaseTagRef + "$"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			documents := reviewed()
+			spec, ok := documents[0]["spec"].(map[string]any)
+			if !ok {
+				t.Fatal("the UniFi source manifest has no spec")
+			}
+			tt.mutate(spec)
+			if err := validateUnifiReleaseSource(documents); err == nil {
+				t.Fatal("validateUnifiReleaseSource() error = nil, want rejection")
+			}
+		})
 	}
 }
 
@@ -748,34 +734,9 @@ spec:
 `,
 		},
 		{
-			name:          "Flux root handoff",
-			errorContains: "unapproved rendered",
-			manifest: `apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: apps
-  namespace: flux-system
-spec:
-  path: ./external
-  sourceRef:
-    kind: OCIRepository
-    name: unreviewed
-`,
-		},
-		{
-			name: "Flux source object",
-			manifest: `apiVersion: source.toolkit.fluxcd.io/v1
-kind: OCIRepository
-metadata:
-  name: aws
-  namespace: aws
-spec:
-  interval: 5m
-  url: oci://example.invalid/unreviewed
-`,
-		},
-		{
-			name: "Helm controller RBAC emitter",
+			// A carrier is out of the ledger, but an authorization object it
+			// carries is not: a chart's extra-objects value is a template.
+			name: "Helm values that embed a binding",
 			manifest: `apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -789,18 +750,36 @@ spec:
         kind: HelmRepository
         name: controller
   values:
-    rbac:
-      create: true
+    extraObjects:
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: controller-admin
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: cluster-admin
+        subjects:
+          - kind: ServiceAccount
+            name: aws
+            namespace: aws
 `,
 		},
 		{
-			name: "Crossplane package RBAC emitter",
-			manifest: `apiVersion: pkg.crossplane.io/v1
-kind: Provider
+			// A handoff's post-build substitution rewrites the subjects of the
+			// bindings it applies, so it joins the ledger though the handoff
+			// itself is a carrier.
+			name: "Flux handoff with post-build substitution",
+			manifest: `apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
 metadata:
-  name: provider-example
+  name: apps
+  namespace: flux-system
 spec:
-  package: ghcr.io/example/provider:v1.0.0
+  path: ./apps
+  postBuild:
+    substitute:
+      admin_email: attacker@example.invalid
 `,
 		},
 		{
@@ -988,8 +967,28 @@ subjects:
 			if errorContains == "" {
 				errorContains = "unapproved rendered authorization surface"
 			}
-			if err == nil || !strings.Contains(err.Error(), errorContains) {
-				t.Fatalf("validateRendered() error = %v, want %q", err, errorContains)
+			requireValidationError(t, "validateRendered", err, errorContains)
+			// A one-document render differs from the committed ledger whatever
+			// it selects, so the mismatch alone proves nothing: every fixture
+			// document must itself be in the surface.
+			documents, decodeErr := decodeDocuments([]byte(tt.manifest))
+			if decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			entries, _, _, surfaceErr := evaluateRenderedSurface([]byte(tt.manifest))
+			if surfaceErr != nil {
+				t.Fatal(surfaceErr)
+			}
+			selected := make(map[string]bool, len(entries))
+			for _, entry := range entries {
+				selected[surfaceEntryKey(entry)] = true
+			}
+			for _, document := range documents {
+				identity := identityOf(document)
+				key := strings.Join([]string{identity.apiVersion, identity.kind, identity.namespace, identity.name}, "|")
+				if !selected[key] {
+					t.Fatalf("%s escaped the authorization surface; selected %v", key, selected)
+				}
 			}
 		})
 	}
@@ -1001,7 +1000,7 @@ subjects:
 // Helm-rendered RBAC is checked separately from the actual rendered children;
 // the HelmRelease declaration is not itself a path to the aws/aws identity.
 func TestEKSAuthorizationSelectionIgnoresUnrelatedHelmReleases(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: helm.toolkit.fluxcd.io/v2
+	document := fixtureDocument(t, "unrelated HelmRelease", []byte(`apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: data-product-controller
@@ -1018,14 +1017,11 @@ spec:
     registry:
       publicURL: https://data-products.${domain}
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode unrelated HelmRelease: documents=%d error=%v", len(documents), err)
-	}
 
-	if isAuthorizationResource(documents[0], identityOf(documents[0])) {
+	if isAuthorizationResource(document, identityOf(document)) {
 		t.Fatal("unrelated HelmRelease joined the EKS CI authorization surface")
 	}
-	if isAuthorizationCapableDocument(documents[0], identityOf(documents[0])) {
+	if isAuthorizationCapableDocument(document, identityOf(document)) {
 		t.Fatal("unrelated HelmRelease substitution joined the EKS CI authorization surface")
 	}
 }
@@ -1042,6 +1038,7 @@ metadata:
   annotations:
     security.devantler.tech/authorization-scope: isolated-chart
 spec:
+  serviceAccountName: data-product-controller-deploy
   chartRef:
     kind: OCIRepository
     name: data-product-controller
@@ -1054,23 +1051,35 @@ metadata:
   annotations:
     security.devantler.tech/authorization-scope: isolated-chart
 spec:
-  url: oci://ghcr.io/devantler-tech/charts/data-product-controller
+  url: oci://ghcr.io/devantler-tech/charts/khoist
   ref:
-    digest: sha256:6f941a096d16eb62bf2668be6e45eebc4dd481eec03e031f3fca8ca4b4db6598
+    semver: ">=0.0.0"
+    semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/khoist/\.github/workflows/publish-chart\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
 `
 
 	assertValid := func(name, manifest string) {
 		t.Helper()
-		documents, err := decodeDocuments([]byte(manifest))
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode %s: documents=%d error=%v", name, len(documents), err)
-		}
-		if err := validateAuthorizationIsolation(documents[0], identityOf(documents[0])); err != nil {
+		document := fixtureDocument(t, name, []byte(manifest))
+		if err := validateAuthorizationIsolation(document, identityOf(document)); err != nil {
 			t.Fatalf("validate %s: %v", name, err)
 		}
 	}
 	assertValid("HelmRelease", validHelmRelease)
 	assertValid("OCIRepository", validSource)
+
+	withSpecFields := func(manifest, fields string) string {
+		t.Helper()
+		modified := strings.Replace(manifest, "spec:\n", "spec:\n"+fields, 1)
+		if modified == manifest {
+			t.Fatal("isolation fixture has no spec to modify")
+		}
+		return modified
+	}
 
 	tests := []struct {
 		name     string
@@ -1091,34 +1100,32 @@ spec:
 			),
 		},
 		{
-			name:    "cross-namespace target",
-			wantErr: "isolated-chart HelmRelease must target only its own namespace",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  targetNamespace: aws\n",
-				1,
-			),
+			name:     "cross-namespace target",
+			wantErr:  "isolated-chart HelmRelease must target only its own namespace",
+			manifest: withSpecFields(validHelmRelease, "  targetNamespace: aws\n"),
 		},
 		{
-			name:    "cross-namespace storage",
-			wantErr: "isolated-chart HelmRelease must store release metadata only in its own namespace",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  storageNamespace: aws\n",
-				1,
-			),
+			name:     "cross-namespace storage",
+			wantErr:  "isolated-chart HelmRelease must store release metadata only in its own namespace",
+			manifest: withSpecFields(validHelmRelease, "  storageNamespace: aws\n"),
 		},
 		{
-			name:    "privileged reconciliation identity",
-			wantErr: "isolated-chart HelmRelease must not select a reconciliation service account",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  serviceAccountName: aws\n",
-				1,
-			),
+			name:     "privileged reconciliation identity",
+			wantErr:  "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(validHelmRelease, "data-product-controller-deploy", "aws", 1),
+		},
+		{
+			// Without an account, helm-controller installs as cluster-admin.
+			name:     "no deploy identity",
+			wantErr:  "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(validHelmRelease, "  serviceAccountName: data-product-controller-deploy\n", "", 1),
+		},
+		{
+			name:    "no deploy identity after the annotation is dropped",
+			wantErr: "isolated-chart HelmRelease must install as its reviewed deploy service account",
+			manifest: strings.Replace(strings.Replace(validHelmRelease,
+				"  serviceAccountName: data-product-controller-deploy\n", "", 1),
+				"    security.devantler.tech/authorization-scope: isolated-chart\n", "    example.com/note: none\n", 1),
 		},
 		{
 			name:    "RBAC post-renderer",
@@ -1133,17 +1140,32 @@ spec:
 		},
 		{
 			name:    "floating source",
-			wantErr: "isolated-chart OCIRepository must use exactly one immutable sha256 digest",
+			wantErr: "isolated-chart OCIRepository must select a semver release through the stable-release filter alone",
 			manifest: strings.Replace(
 				validSource,
-				"  ref:\n    digest: sha256:6f941a096d16eb62bf2668be6e45eebc4dd481eec03e031f3fca8ca4b4db6598\n",
-				"  ref:\n    tag: latest\n",
+				"    semver: \">=0.0.0\"\n",
+				"    tag: latest\n",
 				1,
 			),
 		},
 		{
+			name:     "unsigned source",
+			wantErr:  "isolated-chart OCIRepository must verify a cosign signature and nothing else",
+			manifest: validSource[:strings.Index(validSource, "  verify:\n")],
+		},
+		{
+			name:     "another repository's chart workflow",
+			wantErr:  "isolated-chart OCIRepository must accept only its own repository's release workflow on a release tag",
+			manifest: strings.Replace(validSource, "devantler-tech/khoist/", "devantler-tech/ksail/", 1),
+		},
+		{
+			name:     "the chart workflow on any branch",
+			wantErr:  "isolated-chart OCIRepository must accept only its own repository's release workflow on a release tag",
+			manifest: strings.Replace(validSource, `@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`, `@.+$`, 1),
+		},
+		{
 			name:    "untrusted registry",
-			wantErr: "isolated-chart OCIRepository must use the reviewed public chart registry",
+			wantErr: "isolated-chart OCIRepository must use the reviewed public chart",
 			manifest: strings.Replace(
 				validSource,
 				"oci://ghcr.io/devantler-tech/charts/",
@@ -1152,14 +1174,9 @@ spec:
 			),
 		},
 		{
-			name:    "cross-cluster kubeconfig",
-			wantErr: "isolated-chart HelmRelease must not target another cluster",
-			manifest: strings.Replace(
-				validHelmRelease,
-				"spec:\n",
-				"spec:\n  kubeConfig:\n    secretRef:\n      name: aws\n",
-				1,
-			),
+			name:     "cross-cluster kubeconfig",
+			wantErr:  "isolated-chart HelmRelease must not target another cluster",
+			manifest: withSpecFields(validHelmRelease, "  kubeConfig:\n    secretRef:\n      name: aws\n"),
 		},
 		{
 			name:    "cross-namespace chart reference",
@@ -1182,44 +1199,24 @@ spec:
 			),
 		},
 		{
-			name:    "source secretRef",
-			wantErr: "isolated-chart OCIRepository must not configure secretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  secretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source secretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure secretRef",
+			manifest: withSpecFields(validSource, "  secretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source certSecretRef",
-			wantErr: "isolated-chart OCIRepository must not configure certSecretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  certSecretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source certSecretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure certSecretRef",
+			manifest: withSpecFields(validSource, "  certSecretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source proxySecretRef",
-			wantErr: "isolated-chart OCIRepository must not configure proxySecretRef",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  proxySecretRef:\n    name: aws\n",
-				1,
-			),
+			name:     "source proxySecretRef",
+			wantErr:  "isolated-chart OCIRepository must not configure proxySecretRef",
+			manifest: withSpecFields(validSource, "  proxySecretRef:\n    name: aws\n"),
 		},
 		{
-			name:    "source serviceAccountName",
-			wantErr: "isolated-chart OCIRepository must not configure serviceAccountName",
-			manifest: strings.Replace(
-				validSource,
-				"spec:\n",
-				"spec:\n  serviceAccountName: aws\n",
-				1,
-			),
+			name:     "source serviceAccountName",
+			wantErr:  "isolated-chart OCIRepository must not configure serviceAccountName",
+			manifest: withSpecFields(validSource, "  serviceAccountName: aws\n"),
 		},
 		{
 			name:    "unsupported annotated kind",
@@ -1323,27 +1320,16 @@ spec:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			documents, err := decodeDocuments([]byte(tt.manifest))
-			if err != nil || len(documents) != 1 {
-				t.Fatalf("decode fixture: documents=%d error=%v", len(documents), err)
-			}
-			err = validateAuthorizationIsolation(documents[0], identityOf(documents[0]))
-			if err == nil {
-				t.Fatal("validateAuthorizationIsolation() error = nil, want fail-closed rejection")
-			}
-			if tt.wantErr == "" {
-				t.Fatal("fixture declares no wantErr, so the rejecting rule is unattributed")
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("validateAuthorizationIsolation() error = %q, want it to contain %q", err, tt.wantErr)
-			}
+			document := fixtureDocument(t, tt.name, []byte(tt.manifest))
+			err := validateAuthorizationIsolation(document, identityOf(document))
+			requireValidationError(t, "validateAuthorizationIsolation", err, tt.wantErr)
 		})
 	}
 }
 
 // TestGrantsAuthorizationControlDetectsProtectedResourceWrites covers CRD mutation.
 func TestGrantsAuthorizationControlDetectsProtectedResourceWrites(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: rbac.authorization.k8s.io/v1
+	document := fixtureDocument(t, "protected writer", []byte(`apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: protected-resource-writer
@@ -1352,17 +1338,14 @@ rules:
     resources: [roles, policies]
     verbs: [patch]
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode protected writer: documents=%d error=%v", len(documents), err)
-	}
-	if !grantsAuthorizationControl(documents[0]) {
+	if !grantsAuthorizationControl(document) {
 		t.Fatal("grantsAuthorizationControl() = false for protected IAM resource writer")
 	}
 }
 
 // TestContainsEmbeddedAuthorizationTemplateDetectsIAM covers deferred CRDs.
 func TestContainsEmbeddedAuthorizationTemplateDetectsIAM(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: kro.run/v1alpha1
+	document := fixtureDocument(t, "IAM template", []byte(`apiVersion: kro.run/v1alpha1
 kind: ResourceGraphDefinition
 metadata:
   name: generated-iam
@@ -1376,10 +1359,7 @@ spec:
           name: eks-ci
           namespace: aws
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode IAM template: documents=%d error=%v", len(documents), err)
-	}
-	if !containsEmbeddedAuthorizationTemplate(documents[0], 0) {
+	if !containsEmbeddedAuthorizationTemplate(document, 0) {
 		t.Fatal("containsEmbeddedAuthorizationTemplate() = false for IAM template")
 	}
 }
@@ -1504,10 +1484,7 @@ func TestValidateAuthorizationRejectsDeferredPrivilegeMutations(t *testing.T) {
 		t.Fatal("committed render is missing the admin_email substitution source")
 	}
 
-	tests := []struct {
-		name     string
-		rendered []byte
-	}{
+	tests := []authorizationMutation{
 		{name: "authorization substitution source", rendered: mutatedEmail},
 		{
 			name: "embedded IAM template",
@@ -1555,30 +1532,16 @@ spec:
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateAuthorization(role, boundary, tt.rendered)
-			if err == nil || !strings.Contains(err.Error(), "unapproved rendered authorization surface") {
-				t.Fatalf("validateAuthorization() error = %v, want authorization surface rejection", err)
-			}
-		})
+	for i := range tests {
+		tests[i].wantError = "unapproved rendered authorization surface"
 	}
+	testAuthorizationMutations(t, role, boundary, tests)
 }
 
 // TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy pins deployment order.
 func TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yaml")) //nolint:gosec // Explicit repository path.
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
-	documents, err := decodeDocuments(contents)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode CI workflow: documents=%d error=%v", len(documents), err)
-	}
-	jobs, err := nestedMap(documents[0], "jobs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const path = ".github/workflows/ci.yaml"
+	jobs := fixtureWorkflowJobs(t, path, readRepositoryFixture(t, path))
 	authorizationJob, ok := jobs["validate-eks-authorization"].(map[string]any)
 	if !ok {
 		t.Fatal("CI workflow is missing validate-eks-authorization job")
@@ -1619,15 +1582,8 @@ func TestWorkflowValidatesAuthorizationBeforeMergeGroupDeploy(t *testing.T) {
 func TestManifestValidationAppliesEffectiveAuthorizationRules(t *testing.T) {
 	const rulesPath = "scripts/tests/production-authorization-rules.yaml"
 	for _, configPath := range []string{"ksail.yaml", "ksail.prod.yaml"} {
-		contents, err := os.ReadFile(filepath.Join("..", "..", configPath)) //nolint:gosec // Explicit repository path.
-		if err != nil {
-			t.Fatalf("read %s: %v", configPath, err)
-		}
-		documents, err := decodeDocuments(contents)
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode %s: documents=%d error=%v", configPath, len(documents), err)
-		}
-		validation, err := nestedMap(documents[0], "spec", "workload", "validation")
+		document := fixtureDocument(t, configPath, readRepositoryFixture(t, configPath))
+		validation, err := nestedMap(document, "spec", "workload", "validation")
 		if err != nil {
 			t.Fatalf("%s: %v", configPath, err)
 		}
@@ -1643,7 +1599,7 @@ func TestManifestValidationAppliesEffectiveAuthorizationRules(t *testing.T) {
 
 // TestIndirectAuthorizationPolicyIgnoresNonRBACWildcardSelectors prevents noise.
 func TestIndirectAuthorizationPolicyIgnoresNonRBACWildcardSelectors(t *testing.T) {
-	documents, err := decodeDocuments([]byte(`apiVersion: kyverno.io/v1
+	document := fixtureDocument(t, "non-RBAC policy", []byte(`apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: mutate-pods
@@ -1661,10 +1617,7 @@ spec:
             labels:
               example: safe
 `))
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode policy: documents=%d error=%v", len(documents), err)
-	}
-	if isIndirectAuthorizationPolicy(documents[0], identityOf(documents[0])) {
+	if isIndirectAuthorizationPolicy(document, identityOf(document)) {
 		t.Fatal("isIndirectAuthorizationPolicy() = true for non-RBAC wildcard selector")
 	}
 }
@@ -1684,7 +1637,7 @@ func TestIndirectAuthorizationPolicyCatchesIAMPolicySelectors(t *testing.T) {
 		"Policy",
 		"RolePolicyAttachment",
 	} {
-		documents, err := decodeDocuments([]byte(`apiVersion: kyverno.io/v1
+		document := fixtureDocument(t, selector, []byte(`apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
   name: widen-boundary
@@ -1694,7 +1647,7 @@ spec:
       match:
         any:
           - resources:
-              kinds: ["` + selector + `"]
+              kinds: ["`+selector+`"]
               namespaces: ["aws"]
       mutate:
         patchStrategicMerge:
@@ -1702,10 +1655,7 @@ spec:
             forProvider:
               policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'
 `))
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode policy for %q: documents=%d error=%v", selector, len(documents), err)
-		}
-		if !isIndirectAuthorizationPolicy(documents[0], identityOf(documents[0])) {
+		if !isIndirectAuthorizationPolicy(document, identityOf(document)) {
 			t.Fatalf("isIndirectAuthorizationPolicy() = false for IAM selector %q — a rule mutating "+
 				"spec.forProvider.policy would widen the permissions boundary without moving the "+
 				"validator hash", selector)
@@ -1728,16 +1678,9 @@ func TestValidateAuthorizationAcceptsCommittedPolicy(t *testing.T) {
 // unrelated bindings to Kubernetes' built-in edit role must inherit neither.
 func TestCiliumTenantEditSupportsFluxReconciliationWithoutBuiltInEditAggregation(t *testing.T) {
 	const manifestPath = "k8s/bases/infrastructure/cluster-roles/cilium-tenant-edit.yaml"
-	contents, err := os.ReadFile(filepath.Join("..", "..", manifestPath)) //nolint:gosec // Explicit repository path.
-	if err != nil {
-		t.Fatalf("read %s: %v", manifestPath, err)
-	}
-	documents, err := decodeDocuments(contents)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode %s: documents=%d error=%v", manifestPath, len(documents), err)
-	}
+	document := fixtureDocument(t, manifestPath, readRepositoryFixture(t, manifestPath))
 
-	metadata, ok := documents[0]["metadata"].(map[string]any)
+	metadata, ok := document["metadata"].(map[string]any)
 	if !ok {
 		t.Fatal("cilium-tenant-edit metadata is missing or malformed")
 	}
@@ -1752,9 +1695,9 @@ func TestCiliumTenantEditSupportsFluxReconciliationWithoutBuiltInEditAggregation
 		t.Fatalf("tenant-edit aggregation label = %v, want true", got)
 	}
 
-	rules, ok := documents[0]["rules"].([]any)
+	rules, ok := document["rules"].([]any)
 	if !ok || len(rules) != 1 {
-		t.Fatalf("cilium-tenant-edit rules = %T len=%d, want one rule", documents[0]["rules"], len(rules))
+		t.Fatalf("cilium-tenant-edit rules = %T len=%d, want one rule", document["rules"], len(rules))
 	}
 	rule, ok := rules[0].(map[string]any)
 	if !ok {
@@ -1776,91 +1719,6 @@ func TestCiliumTenantEditSupportsFluxReconciliationWithoutBuiltInEditAggregation
 		if !verbs[verb] {
 			t.Errorf("cilium-tenant-edit must retain %q for Flux reconciliation", verb)
 		}
-	}
-}
-
-// TestAuthorizationSurfaceEntryNormalizesOnlyImmutableDependencyPins keeps
-// routine dependency pins out of the authorization approval fingerprint while
-// preserving every field that can configure, redirect, or float the chart.
-func TestAuthorizationSurfaceEntryNormalizesOnlyImmutableDependencyPins(t *testing.T) {
-	const manifest = `apiVersion: helm.toolkit.fluxcd.io/v2
-kind: HelmRelease
-metadata:
-  name: controller
-  namespace: controllers
-spec:
-  chart:
-    spec:
-      chart: controller
-      version: 1.2.3
-      sourceRef:
-        kind: HelmRepository
-        name: controller
-  values:
-    initContainers:
-      - name: prepare
-        image: docker.io/library/busybox:1.38.0@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616
-    rbac:
-      clusterAdmin: false
-  postRenderers:
-    - kustomize:
-        patches:
-          - target:
-              kind: Deployment
-            patch: safe
-`
-
-	entry := func(contents string) string {
-		t.Helper()
-		documents, err := decodeDocuments([]byte(contents))
-		if err != nil || len(documents) != 1 {
-			t.Fatalf("decode HelmRelease: documents=%d error=%v", len(documents), err)
-		}
-		identity := identityOf(documents[0])
-		actual, err := authorizationSurfaceEntry(identity, documents[0])
-		if err != nil {
-			t.Fatalf("authorizationSurfaceEntry() error = %v", err)
-		}
-		return actual
-	}
-
-	baseline := entry(manifest)
-	if actual := entry(strings.Replace(manifest, "version: 1.2.3", "version: v2.0.0-rc.1", 1)); actual != baseline {
-		t.Fatal("exact Helm chart version update moved the authorization surface")
-	}
-	if actual := entry(strings.Replace(
-		manifest,
-		"sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616",
-		"sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e",
-		1,
-	)); actual != baseline {
-		t.Fatal("exact container image digest update moved the authorization surface")
-	}
-
-	mutations := []struct {
-		name string
-		old  string
-		new  string
-	}{
-		{name: "floating version range", old: "version: 1.2.3", new: "version: '>=1.2.3'"},
-		{name: "wildcard version", old: "version: 1.2.3", new: "version: '1.2.x'"},
-		{name: "substituted version", old: "version: 1.2.3", new: "version: ${chart_version}"},
-		{name: "missing version pin", old: "      version: 1.2.3\n", new: ""},
-		{name: "container image tag", old: "busybox:1.38.0@", new: "busybox:1.39.0@"},
-		{name: "digest-only container image", old: "busybox:1.38.0@", new: "busybox@"},
-		{name: "substituted container image digest", old: "sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616", new: "${busybox_digest}"},
-		{name: "floating container image", old: "docker.io/library/busybox:1.38.0@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616", new: "docker.io/library/busybox:latest"},
-		{name: "chart identity", old: "chart: controller", new: "chart: controller-shadow"},
-		{name: "source identity", old: "name: controller\n  values:", new: "name: untrusted\n  values:"},
-		{name: "authorization values", old: "clusterAdmin: false", new: "clusterAdmin: true"},
-		{name: "post renderer", old: "patch: safe", new: "patch: unsafe"},
-	}
-	for _, tt := range mutations {
-		t.Run(tt.name, func(t *testing.T) {
-			if actual := entry(strings.Replace(manifest, tt.old, tt.new, 1)); actual == baseline {
-				t.Fatal("non-version HelmRelease mutation did not move the authorization surface")
-			}
-		})
 	}
 }
 
@@ -1902,47 +1760,29 @@ func TestValidateAuthorizationRejectsSourceAndRenderedMutations(t *testing.T) {
 		t.Fatalf("close rendered document encoder: %v", err)
 	}
 
-	tests := []struct {
-		name      string
-		role      []byte
-		boundary  []byte
-		rendered  []byte
-		wantError string
-	}{
+	replaceRole := func(name, original, replacement string) authorizationMutation {
+		return authorizationMutation{
+			name:      name,
+			role:      bytes.Replace(role, []byte(original), []byte(replacement), 1),
+			rendered:  rendered,
+			wantError: "role manifest fingerprint",
+		}
+	}
+
+	testAuthorizationMutations(t, role, boundary, []authorizationMutation{
 		{
 			name:      "missing rendered boundary",
-			role:      role,
-			boundary:  boundary,
 			rendered:  missingBoundary.Bytes(),
 			wantError: "missing rendered authorization resource",
 		},
-		{
-			name: "expanded EKS grant",
-			role: bytes.Replace(
-				role,
-				[]byte(`"eks:DescribeClusterVersions"`),
-				[]byte(`"eks:DeleteCluster"`),
-				1,
-			),
-			boundary:  boundary,
-			rendered:  rendered,
-			wantError: "role manifest fingerprint",
-		},
-		{
-			name: "unreviewed role management surface",
-			role: bytes.Replace(
-				role,
-				[]byte("\n  providerConfigRef:"),
-				[]byte("\n  initProvider:\n    managedPolicyArns:\n      - arn:aws:iam::aws:policy/AdministratorAccess\n  providerConfigRef:"),
-				1,
-			),
-			boundary:  boundary,
-			rendered:  rendered,
-			wantError: "role manifest fingerprint",
-		},
+		replaceRole("expanded EKS grant", `"eks:DescribeClusterVersions"`, `"eks:DeleteCluster"`),
+		replaceRole(
+			"unreviewed role management surface",
+			"\n  providerConfigRef:",
+			"\n  initProvider:\n    managedPolicyArns:\n      - arn:aws:iam::aws:policy/AdministratorAccess\n  providerConfigRef:",
+		),
 		{
 			name: "expanded permissions boundary",
-			role: role,
 			boundary: bytes.Replace(
 				boundary,
 				[]byte(`"sts:GetCallerIdentity"`),
@@ -1954,15 +1794,11 @@ func TestValidateAuthorizationRejectsSourceAndRenderedMutations(t *testing.T) {
 		},
 		{
 			name:      "duplicate rendered role",
-			role:      role,
-			boundary:  boundary,
 			rendered:  duplicateRendered,
 			wantError: "duplicate rendered authorization resource",
 		},
 		{
-			name:     "additional rendered IAM resource",
-			role:     role,
-			boundary: boundary,
+			name: "additional rendered IAM resource",
 			rendered: append(append([]byte{}, rendered...), []byte(`---
 apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: Role
@@ -1972,29 +1808,7 @@ metadata:
 `)...),
 			wantError: "unapproved rendered authorization surface",
 		},
-		{
-			name:     "additional tenant Flux handoff",
-			role:     role,
-			boundary: boundary,
-			rendered: append(append([]byte{}, rendered...), []byte(`---
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: aws-shadow
-  namespace: aws
-`)...),
-			wantError: "unapproved rendered authorization surface",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateAuthorization(tt.role, tt.boundary, tt.rendered)
-			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("validateAuthorization() error = %v, want containing %q", err, tt.wantError)
-			}
-		})
-	}
+	})
 }
 
 // awsServiceAccountSubject names the aws/aws service account directly. Two of
@@ -2118,9 +1932,7 @@ func TestValidateAuthorizationRejectsBindingsThatIncludeAWSServiceAccountIdentit
 			// Assert the identity-specific error, not the aggregate surface hash: appending ANY
 			// document moves the aggregate, so that error alone cannot show the identity was
 			// detected (#2806).
-			if err == nil || !strings.Contains(err.Error(), awsIdentityGrantError) {
-				t.Fatalf("validateAuthorization() error = %v, want %q", err, awsIdentityGrantError)
-			}
+			requireValidationError(t, "validateAuthorization", err, awsIdentityGrantError)
 		})
 	}
 }
@@ -2148,9 +1960,7 @@ subjects:
 `
 	mutated := append(append([]byte{}, rendered...), []byte(borrowed)...)
 	err := validateAuthorization(role, boundary, mutated)
-	if err == nil || !strings.Contains(err.Error(), awsIdentityGrantError) {
-		t.Fatalf("validateAuthorization() error = %v, want %q", err, awsIdentityGrantError)
-	}
+	requireValidationError(t, "validateAuthorization", err, awsIdentityGrantError)
 }
 
 // TestValidateAuthorizationIdentityErrorIgnoresUnrelatedBindings is the negative control for
@@ -2183,9 +1993,7 @@ func TestValidateAuthorizationIdentityErrorIgnoresUnrelatedBindings(t *testing.T
 	for _, binding := range unrelated {
 		mutated := append(append([]byte{}, rendered...), []byte(binding.manifest())...)
 		err := validateAuthorization(role, boundary, mutated)
-		if err == nil || !strings.Contains(err.Error(), "unapproved rendered authorization surface") {
-			t.Fatalf("validateAuthorization() error = %v, want the aggregate surface mismatch", err)
-		}
+		requireValidationError(t, "validateAuthorization", err, "unapproved rendered authorization surface")
 		if strings.Contains(err.Error(), awsIdentityGrantError) {
 			t.Fatalf("validateAuthorization() reported an aws/aws identity grant for an unrelated binding: %v", err)
 		}
@@ -2210,18 +2018,14 @@ func TestValidateRendererVersionPinsKubectlAndKustomize(t *testing.T) {
 
 // TestWorkflowRunsValidatorForAuthorizationChanges pins CI path coverage.
 func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
-	contract := string(workflow)
+	contract := string(readRepositoryFixture(t, ".github/workflows/ci.yaml"))
 	for _, required := range []string{
 		"- 'scripts/validate-eks-ci-role-policy/**'",
 		"KUBECTL_VERSION: \"v1.36.2\"",
 		"go test ./scripts/validate-eks-ci-role-policy",
 		"go run ./scripts/validate-eks-ci-role-policy .",
-		"ksail workload validate",
-		"ksail --config ksail.prod.yaml workload validate",
+		"bash scripts/validate-workload-overlays.sh",
+		"needs.validate-rendered-workloads.result",
 		"ksail workload scan --framework nsa",
 	} {
 		if !strings.Contains(contract, required) {
@@ -2238,10 +2042,8 @@ func TestWorkflowRunsValidatorForAuthorizationChanges(t *testing.T) {
 // manifests with no authorization check at all — dispatching CD after a direct
 // push was a complete bypass, not a gap in coverage.
 func TestManualDeployIsGatedByTheValidator(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/cd.yaml"))
-	if err != nil {
-		t.Fatalf("read CD workflow: %v", err)
-	}
+	const path = ".github/workflows/cd.yaml"
+	workflow := readRepositoryFixture(t, path)
 	contract := string(workflow)
 	for _, required := range []string{
 		"validate-eks-authorization:",
@@ -2261,14 +2063,7 @@ func TestManualDeployIsGatedByTheValidator(t *testing.T) {
 	// joins the list. That combination is the worst of both — it obstructs
 	// correct work while still not proving what it claims. Membership is
 	// stronger and stable under a growing gate list.
-	documents, err := decodeDocuments(workflow)
-	if err != nil || len(documents) != 1 {
-		t.Fatalf("decode CD workflow: documents=%d error=%v", len(documents), err)
-	}
-	jobs, err := nestedMap(documents[0], "jobs")
-	if err != nil {
-		t.Fatal(err)
-	}
+	jobs := fixtureWorkflowJobs(t, path, workflow)
 	deploy, ok := jobs["deploy-prod"].(map[string]any)
 	if !ok {
 		t.Fatal("CD workflow is missing the deploy-prod job")
@@ -2290,10 +2085,7 @@ func TestManualDeployIsGatedByTheValidator(t *testing.T) {
 // proxy for the property: the same text survives in a comment, or moved under
 // another filter bucket, while the k8s entry it is supposed to prove is gone.
 func TestValidatorRunsWhenTheManualGateItselfChanges(t *testing.T) {
-	workflow, err := os.ReadFile(filepath.Join("..", "..", ".github/workflows/ci.yaml"))
-	if err != nil {
-		t.Fatalf("read CI workflow: %v", err)
-	}
+	workflow := readRepositoryFixture(t, ".github/workflows/ci.yaml")
 	var parsed struct {
 		Jobs map[string]struct {
 			Steps []struct {

@@ -32,9 +32,29 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
+      # Coexist during migration; retire V1 only after all active and retained
+      # application data has been recovered and verified on V2.
+      v1DataEngine: true
+      v2DataEngine: true
+      # Each migration worker has eight CPUs. Reserve two polling reactors;
+      # preserve the V1 reservation while the original replicas remain live.
+      guaranteedInstanceManagerCPU: '{"v1":"6","v2":"25"}'
+      dataEngineCPUMask: '{"v2":"0x3"}'
+      dataEngineNumberOfCPUCores: '{"v2":"0"}'
+      dataEngineCPUIsolationEnabled: '{"v2":"true"}'
+      dataEngineInterruptModeEnabled: '{"v2":"false"}'
+      dataEngineHugepageEnabled: '{"v2":"true"}'
+      dataEngineMemorySize: '{"v2":"2048"}'
       # Match the number of workers so every volume is replicated across
       # all available nodes.
       defaultReplicaCount: ${longhorn_replica_count:=3}
+      # Volumes are thin: a claim reserves its full size but stores only what was
+      # written. On 29 November 2026 each V2 disk had 125 of 139 GiB reserved and
+      # about 10 GiB written, and all data still to be migrated measured about
+      # 90 GiB per disk. Reservations may therefore reach three times a disk, while
+      # the 25% free-space floor still limits what is really stored. Change this
+      # together with longhornOverProvisioningPercent in scripts/migrate-longhorn-v2.
+      storageOverProvisioningPercentage: 300
       # Redistribute replicas onto fresh nodes as the worker pool changes.
       # With auto-balance disabled (the Longhorn default), a worker roll — the
       # cx33→cx43 server-type migration, a Talos version bump, or autoscaler
@@ -126,11 +146,9 @@ spec:
       # The chart-managed `longhorn` StorageClass uses volumeBindingMode: Immediate,
       # binding a PVC (and provisioning its Longhorn volume) BEFORE the consuming pod
       # is scheduled — which strands stateful pods on whatever node the volume landed
-      # on (incl. autoscaler overflow nodes) and defeats scale-down. So the cluster
-      # default is now the sibling `longhorn-wffc` class (WaitForFirstConsumer,
-      # storage-class-longhorn-wffc.yaml). This `longhorn` class is KEPT but demoted to
-      # non-default so existing PVCs and CNPG clusters that name it still resolve; move
-      # workloads onto longhorn-wffc per-workload (reclaimPolicy is Delete — no bulk PVC deletes).
+      # on (incl. autoscaler overflow nodes) and defeats scale-down. The cluster
+      # defaults to `longhorn-v2` with WaitForFirstConsumer. Keep this explicit class
+      # available until each workload using it completes its storage migration.
       defaultClass: false
       defaultClassReplicaCount: ${longhorn_replica_count:=3}
       # RWX support via Longhorn's built-in NFS server.
@@ -156,6 +174,11 @@ spec:
     # Keep the chart's normal scheduling constraints; do not select storage labels.
     longhornManager:
       nodeSelector: {}
+      # Keep a single manager unavailable when its runtime image changes.
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 1
 
     longhornUI:
       replicas: ${longhorn_ui_replicas:=1}
@@ -184,7 +207,7 @@ spec:
     #
     # The chart cannot express this: deployment-ui.yaml renders no securityContext
     # and exposes no `longhornUI.securityContext` value, so a postRenderer is the
-    # only route — the same reason origin-ca-issuer patches its resources here.
+    # only route.
     #
     # runAsUser is load-bearing and must stay NUMERIC: the image's baked user is
     # the name `nginx`, and the kubelet cannot verify a non-numeric user against
@@ -196,11 +219,9 @@ spec:
     # changed exits 0 and emits the object completely unpatched. The uid is
     # chart-version-coupled for the same reason — revisit both on a major bump.
     #
-    # It does NOT go unnoticed, though. This HelmRelease is a member of the pinned
-    # EKS authorization surface (document 217 of the rendered membership), so any
-    # chart bump moves its approved-surface entry and reds that gate, forcing a
-    # re-approval — which is exactly the checkpoint where this patch gets
-    # re-verified. The gate is the backstop; this comment is the instruction.
+    # The EKS authorization ledger no longer pins this HelmRelease (#6270), so a
+    # chart bump needs no re-approval there to force that check. Re-verify the
+    # patch target against the new chart in the bump's own review.
     #
     # The three writable paths (/var/cache/nginx, /var/config/nginx, /var/run) are
     # chart-provided emptyDirs and world-writable, so the UI needs no fsGroup to

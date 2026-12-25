@@ -1,0 +1,121 @@
+# Production inputs: every path a production deploy can read.
+#
+# One repository path per line. A directory ends in "/". No patterns.
+#
+# Every production deploy runs from a working tree that holds only these paths,
+# so a file that is not listed cannot influence one. A queued change alters
+# production only when it changes a listed path.
+#
+# Add a path in the same change that makes the deploy read it. The tests beside
+# this file fail when the list misses a script, sourced library, Go package or
+# imported module the deploy can reach, or a file a root configuration names. A
+# missing file they cannot see fails the first deploy that reads it.
+# Decision: docs/adr/delivery-lane-throughput.md.
+
+# What production is built from. .gitignore is listed because a packaging tool
+# may apply it to the manifests it publishes.
+k8s/
+talos/
+ksail.prod.yaml
+.sops.yaml
+.gitignore
+
+# KSail loads ksail.yaml from the working directory on every command, including
+# the ones the deploy runs with no --config. It names the local cluster's Talos
+# patches as its distribution configuration.
+ksail.yaml
+talos-local/
+
+# What both KSail configurations name for validation: the schemas here, and the
+# admission rules further down.
+schemas/
+
+# The deploy job, the actions it calls and their setup scripts. Every workflow
+# is listed: the deploy job is defined in one, and the signer check reads them.
+.github/workflows/
+.github/actions/
+.github/scripts/
+
+# Kubescape replay verifies the reviewed publisher patch against its signed source.
+.github/kubescape/storage-replay.patch
+
+# The Go toolchain pin, the module graph and the shared package the programs
+# below import.
+go.mod
+go.sum
+internal/hubblepolicy/
+internal/longhornmigration/
+internal/longhorninventory/
+internal/namespaceinventory/
+internal/productioninputs/
+internal/recipient/production.go
+internal/strictflag/
+internal/strictjson/
+
+# Programs the deploy runs.
+scripts/capture-openbao-replacement/
+scripts/gateway-receiver-binding/
+scripts/guard-arc-recovery/
+scripts/judge-openbao-health/
+scripts/judge-openbao-quorum/
+scripts/migrate-longhorn-v2/
+scripts/production-inputs/
+scripts/recover-private-mail-probes/
+scripts/restore-umami-rebuild/
+scripts/retire-arc-pool/
+scripts/validate-flux-force-safety/
+scripts/validate-matcher-efficacy/
+scripts/verify-merge-group-queued/
+scripts/validate-eks-ci-role-policy/approved-surface.txt
+
+# Scripts the deploy runs, the libraries they source and the data they read.
+scripts/admit-coroot-baseline-context.sh
+scripts/check-flux-orphaned-objects.sh
+scripts/check-flux-prune-failures.sh
+scripts/cosign-failure-lib.shlib
+scripts/detach-flux-root-pull-secret.sh
+scripts/dr-rebuild-context.shlib
+scripts/dr-rebuild-flux.sh
+scripts/dr-restore-stalwart.sh
+scripts/dr-restore-umami.sh
+scripts/guard-cilium-homogeneous-device-rollout.sh
+scripts/guard-coroot-baseline-context.sh
+scripts/guard-github-bootstrap-isolation.sh
+scripts/guard-longhorn-ui-baseline-context.sh
+scripts/judge-openbao-replacement.shlib
+scripts/lock-openbao-unseal-key.sh
+scripts/open-openbao-unseal-copy.sh
+scripts/reassert-flux-root-verify.sh
+scripts/reconcile-flux-workloads.sh
+scripts/register-talos-factory-schematic.sh
+scripts/rehearsal-session-handoff.shlib
+scripts/report-cilium-rollout-gate-suppression.sh
+scripts/restart-uncapped-talos-coredns.sh
+scripts/resync-velero-external-secrets.sh
+scripts/retire-arc-pool.sh
+scripts/run-ksail-prod.sh
+scripts/run-production-data-product-test.sh
+scripts/seed-openbao-recovery-credential.sh
+scripts/select-stalwart-rebuild-snapshot.jq
+scripts/select-velero-rebuild-backups.jq
+scripts/stage-recovery-session.sh
+scripts/tests/kyverno-api-responses.yaml
+scripts/tests/production-authorization-rules.yaml
+scripts/tests/test-flux-force-safety.sh
+scripts/tests/test-pvc-prune-safety.sh
+scripts/use-prod-stable-api-endpoint.sh
+scripts/verify-flux-handoff-phase.sh
+scripts/verify-flux-handoff.sh
+scripts/verify-gateway-routes-applied.sh
+scripts/verify-kubelet-config-readback.sh
+scripts/verify-longhorn-csi-registration.sh
+scripts/verify-matcher-accepts-digest.sh
+scripts/verify-prod-recovery-source.sh
+scripts/verify-published-evidence.sh
+scripts/verify-talos-schematic-readback.sh
+scripts/verify-wedding-backup-staging.mjs
+scripts/wait-for-dr-flux-ready.sh
+scripts/wait-for-platform-flux-revision.sh
+scripts/wait-for-prod-api-stability.sh
+scripts/wedding-backup-io.mjs
+scripts/wedding-backup-projection.mjs

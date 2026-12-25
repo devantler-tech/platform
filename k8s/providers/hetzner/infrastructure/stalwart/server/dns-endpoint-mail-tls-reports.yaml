@@ -1,0 +1,18 @@
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: mail-tls-reports
+  namespace: private-mail
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  endpoints:
+    - dnsName: _smtp._tls.devantler.tech
+      recordTTL: 300
+      recordType: TXT
+      targets:
+        - v=TLSRPTv1;rua=mailto:postmaster@devantler.tech
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"

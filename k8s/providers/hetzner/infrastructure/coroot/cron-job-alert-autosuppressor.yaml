@@ -171,7 +171,7 @@
 #      representative shape, and the same five-minute quiet period. A recurrence
 #      or changed representative is automatically visible (or reopened).
 #
-# PROD-ONLY: Coroot alerting (the Slack webhook) is wired only in the hetzner
+# PROD-ONLY: Coroot's platform project and its alerting are wired only in the hetzner
 # overlay, so this lives here, not in the base.
 apiVersion: batch/v1
 kind: CronJob
@@ -218,8 +218,7 @@ spec:
           containers:
             - name: autosuppressor
               # curl + jq, digest-pinned (same image as custom-cloud-pricing).
-              # observability is exempt from disallow-latest-tag.
-              image: docker.io/badouralix/curl-jq:latest@sha256:1e7c0284e24572ace7170df9fc91f15fd3b79ebf056d4dde17244d5d74bbfabc
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
               securityContext:
                 allowPrivilegeEscalation: false

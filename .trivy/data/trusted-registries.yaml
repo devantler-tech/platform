@@ -1,3 +1,4 @@
+---
 # Registries this repository is allowed to pull container images from.
 #
 # WHY THIS FILE EXISTS
@@ -24,7 +25,7 @@
 # publishes to or consumes from, added in its own reviewed pull request.
 ksv0125:
   trusted_registries:
-    # Upstream project images (cert-manager, kubevirt, cdi, coroot, minio, openbao, …).
+    # Upstream project images (cert-manager, coroot, minio, openbao, …).
     - quay.io
     # Docker Hub — alpine/k8s, minio/mc, traefik and other upstream images.
     - docker.io

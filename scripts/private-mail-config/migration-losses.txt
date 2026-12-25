@@ -1,0 +1,61 @@
+Account permissions/enabledPermissions/jmapPrincipalCreate: dropped (no equivalent in the target version)
+Account permissions/enabledPermissions/jmapPrincipalDestroy: dropped (no equivalent in the target version)
+Account permissions/enabledPermissions/jmapPrincipalUpdate: dropped (no equivalent in the target version)
+Account permissions/enabledPermissions/sysArchivedItemCreate: dropped (no equivalent in the target version)
+Account permissions/enabledPermissions/sysSpamTrainingSampleUpdate: dropped (no equivalent in the target version)
+Application resourceUrl: webui_custom_bundle: custom application bundle URL kept; if it is a WebUI build, v1 only loads WebUI major version 2 and does not serve an older one
+DmarcReportSettings aggregateSubject: dropped (no equivalent in the target version), was {"else":"'DMARC Aggregate Report'","match":{}}
+OidcProvider anonymousClientRegistration: dropped (no equivalent in the target version), was true
+OidcProvider authCodeMaxAttempts: dropped (no equivalent in the target version), was 3
+OidcProvider refreshTokenRenewal: dropped (no equivalent in the target version), was 345600000
+OidcProvider requireClientRegistration: dropped (no equivalent in the target version), was false
+Role enabledPermissions/jmapPrincipalCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/jmapPrincipalDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/jmapPrincipalUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/oAuthClientOverride: dropped (no equivalent in the target version)
+Role enabledPermissions/oAuthClientRegistration: dropped (no equivalent in the target version)
+Role enabledPermissions/sysActionDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/sysActionGet: dropped (no equivalent in the target version)
+Role enabledPermissions/sysActionQuery: dropped (no equivalent in the target version)
+Role enabledPermissions/sysActionUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysArchivedItemCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysArfExternalReportCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysArfExternalReportUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysClusterNodeCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysClusterNodeDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/sysClusterNodeUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysDmarcExternalReportCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysDmarcExternalReportUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysDmarcInternalReportCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysLogCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysLogDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/sysLogUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysMetricCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysMetricDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/sysMetricUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysQueuedMessageCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysSpamTrainingSampleUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTlsExternalReportCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTlsExternalReportUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTlsInternalReportCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTraceCreate: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTraceDestroy: dropped (no equivalent in the target version)
+Role enabledPermissions/sysTraceUpdate: dropped (no equivalent in the target version)
+Role enabledPermissions/taskIndexDocument: dropped (no equivalent in the target version)
+Role enabledPermissions/taskIndexTrace: dropped (no equivalent in the target version)
+Role enabledPermissions/taskUnindexDocument: dropped (no equivalent in the target version)
+SieveSystemInterpreter duplicateExpiry: dropped (no equivalent in the target version), was 604800000
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":-0.5,"tag":"LLM_LEGITIMATE_LOW"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":-2.0,"tag":"LLM_LEGITIMATE_MEDIUM"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":-3.0,"tag":"LLM_LEGITIMATE_HIGH"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":0.5,"tag":"LLM_COMMERCIAL_LOW"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":0.5,"tag":"LLM_HARMFUL_LOW"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":0.5,"tag":"LLM_UNSOLICITED_LOW"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":2.0,"tag":"LLM_COMMERCIAL_MEDIUM"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":2.0,"tag":"LLM_HARMFUL_MEDIUM"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":2.0,"tag":"LLM_UNSOLICITED_MEDIUM"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":3.0,"tag":"LLM_COMMERCIAL_HIGH"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":3.0,"tag":"LLM_HARMFUL_HIGH"}
+SpamTag: dropped (no equivalent in the target version), was {"@type":"Score","score":3.0,"tag":"LLM_UNSOLICITED_HIGH"}
+SystemSettings threadPoolSize: dropped (no equivalent in the target version)
+TlsReportSettings subject: dropped (no equivalent in the target version), was {"else":"'TLS Aggregate Report'","match":{}}

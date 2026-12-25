@@ -11,7 +11,6 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly script="${root_dir}/scripts/reassert-flux-root-verify.sh"
-readonly declared_file="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml"
 readonly deploy_action="${root_dir}/.github/actions/deploy-prod/action.yml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
 readonly cd_workflow="${root_dir}/.github/workflows/cd.yaml"
@@ -27,6 +26,8 @@ tmp_dir="$(mktemp -d)"
 readonly tmp_dir
 cleanup() { rm -rf "${tmp_dir}"; }
 trap cleanup EXIT
+readonly declared_file="${tmp_dir}/declared-flux-instance.yaml"
+kubectl kustomize "${root_dir}/k8s/clusters/prod/bootstrap/flux-instance" >"${declared_file}"
 
 # The fake models flux-operator: annotating the FluxInstance re-renders the source's
 # spec.verify from whatever OCIRepository patch the FluxInstance carries AT THAT
@@ -168,7 +169,7 @@ grep -qF 'annotate ocirepository flux-system' "${case_dir}/calls" ||
   fail 'incident: the source must be asked to fetch after it is re-rendered'
 grep -qF 'REPAIRED' "${case_dir}/summary" || fail 'incident: must record REPAIRED in the step summary'
 # The only repair is the FluxInstance: the source has a single writer, flux-operator.
-if grep -E ' (patch|apply|replace|edit) ocirepository' "${case_dir}/calls" | grep -q .; then
+if grep -qE ' (patch|apply|replace|edit) ocirepository' "${case_dir}/calls"; then
   fail 'incident: the source must never be written directly'
 fi
 # Order: FluxInstance repaired, then re-rendered, then the source fetches.
@@ -177,10 +178,10 @@ awk '/ patch fluxinstance /{p=NR} / annotate fluxinstance /{a=NR} / annotate oci
   fail "incident: expected patch → reconcile request → fetch request, got: $(cat "${case_dir}/calls")"
 
 # 3. Every call is pinned to the prod context and the flux-system namespace.
-if grep -v -- '^--context admin@prod -n flux-system ' "${case_dir}/calls" | grep -q .; then
+if grep -qv -- '^--context admin@prod -n flux-system ' "${case_dir}/calls"; then
   fail 'every kubectl call must pass --context admin@prod -n flux-system'
 fi
-if grep -v -- '--request-timeout=10s' "${case_dir}/calls" | grep -q .; then
+if grep -qv -- '--request-timeout=10s' "${case_dir}/calls"; then
   fail 'every production kubectl request must have a bounded timeout'
 fi
 
@@ -299,9 +300,20 @@ run_case declared_nested "${bad_fi}" "$(src_with "${bad_verify}")" FLUX_INSTANCE
 expect_status declared_nested 2
 expect_no_write declared_nested
 
+mkdir "${tmp_dir}/render-fails"
+cat >"${tmp_dir}/render-fails/kubectl" <<'FAILED_RENDER'
+#!/usr/bin/env bash
+printf 'invalid FluxInstance overlay\n' >&2
+exit 2
+FAILED_RENDER
+chmod +x "${tmp_dir}/render-fails/kubectl"
+run_case overlay_unreadable "${bad_fi}" "$(src_with "${bad_verify}")" PATH="${tmp_dir}/render-fails:${PATH}"
+expect_status overlay_unreadable 2
+[[ ! -s "${case_dir}/calls" ]] || fail 'an unreadable overlay must stop before any production requests'
+
 # 13. Wiring: the deploy runs it after publishing and before reconciling, on every deploy.
 #     No `if:`, so a green deploy cannot have skipped it without the step itself failing.
-awk '/- name: 🔎 Verify Flux GHCR pull credential after publish/ { published = 1; next }
+awk '/- name: 📦 Publish evidenced manifests to GHCR/ { published = 1; next }
   published && /- name: 🛡️ Reassert the root source verification/ { in_step = 1; seen = 1; next }
   /- name: 🔁 Trigger Flux reconciliation/ { if (!seen) bad = 1; exit }
   in_step && /- name:/ { in_step = 0 }
@@ -321,10 +333,7 @@ grep -qF -- 'run: bash scripts/tests/test-reassert-flux-root-verify.sh' "${ci_wo
 ci_jobs="$(yq -o=json -I=0 '.jobs' "${ci_workflow}")"
 readonly ci_jobs
 
-# A failing speculative deploy heals from the CURRENT main checkout. During this
-# PR's own merge-group run, that checkout predates the repair script and its test;
-# the compatibility branch must therefore let the legacy heal continue, while a
-# revision that carries the test must still run it and propagate its failure.
+# Recovery must stop if its main checkout lacks the repair test or the test fails.
 heal_root_step="$(jq -r '
   .["heal-prod-on-failure"].steps[]
   | select(.name == "🛡️ Validate the root source repair on main")
@@ -332,17 +341,14 @@ heal_root_step="$(jq -r '
 ' <<<"${ci_jobs}")"
 [[ -n "${heal_root_step}" ]] || fail 'heal must declare the root-source repair validation step'
 
-legacy_checkout="${tmp_dir}/legacy-heal-checkout"
-mkdir -p "${legacy_checkout}"
-legacy_status=0
-legacy_output="$(
-  cd "${legacy_checkout}"
-  GITHUB_STEP_SUMMARY="${legacy_checkout}/summary" bash -euo pipefail -c "${heal_root_step}" 2>&1
-)" || legacy_status=$?
-[[ "${legacy_status}" -eq 0 ]] ||
-  fail "legacy heal checkout: missing repair test must not abort recovery (exit ${legacy_status}): ${legacy_output}"
-grep -qF 'predates the root-source repair' "${legacy_checkout}/summary" ||
-  fail 'legacy heal checkout: the skipped repair test must be visible in the job summary'
+missing_checkout="${tmp_dir}/missing-repair-test"
+mkdir -p "${missing_checkout}"
+if (
+  cd "${missing_checkout}"
+  bash -euo pipefail -c "${heal_root_step}"
+) >"${missing_checkout}/output" 2>&1; then
+  fail 'missing repair test must abort recovery'
+fi
 
 current_checkout="${tmp_dir}/current-heal-checkout"
 mkdir -p "${current_checkout}/scripts/tests"
@@ -351,7 +357,7 @@ printf 'printf ran >%q\nexit 23\n' "${current_checkout}/repair-test-ran" \
 current_status=0
 current_output="$(
   cd "${current_checkout}"
-  GITHUB_STEP_SUMMARY="${current_checkout}/summary" bash -euo pipefail -c "${heal_root_step}" 2>&1
+  bash -euo pipefail -c "${heal_root_step}" 2>&1
 )" || current_status=$?
 [[ -f "${current_checkout}/repair-test-ran" ]] ||
   fail 'current heal checkout: the present repair test was not executed'
@@ -388,7 +394,7 @@ jq -e '
     and $checkout < $test and $test < $deploy
     and $steps[$checkout].with.ref == "main"
     and $steps[$test].shell == "bash"
-    and ($steps[$test].run | contains("bash scripts/tests/test-reassert-flux-root-verify.sh"))
+    and $steps[$test].run == "bash scripts/tests/test-reassert-flux-root-verify.sh"
     and ($steps[$test] | has("if") | not)
     and (($steps[$test]["continue-on-error"] // false) == false)
 ' <<<"${ci_jobs}" >/dev/null ||
@@ -402,10 +408,8 @@ jq -e '
   and (($gate["continue-on-error"] // false) == false)
   and any($gate.steps[];
       (.run // "") | contains("bash scripts/tests/test-reassert-flux-root-verify.sh"))
-  and ((.["validate-ghcr-fanout-component-gate"].needs | if type == "array" then . else [.] end)
-      | index("validate-root-verify") != null)
   and ((.["deploy-prod"].needs | if type == "array" then . else [.] end)
-      | index("validate-ghcr-fanout-component-gate") != null)
+      | index("validate-root-verify") != null)
 ' <<<"${cd_jobs}" >/dev/null ||
   fail 'manual CD deploy must wait for the root-source repair test'
 

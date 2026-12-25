@@ -24,8 +24,8 @@ version production runs, with Flux 2.9) and on its `main` branch on 2026-10-07:
 ## What tells you
 
 | Signal | Lasts | Where |
-|---|---|---|
-| The Flux reconciliation alert | One message, at the moment of the failure | Slack, from [`alert.yaml`](../../k8s/providers/hetzner/infrastructure/flux-notifications/alert.yaml); it carried the full error text on 2026-09-04 |
+| --- | --- | --- |
+| The Flux reconciliation alert | The alert ends about an hour after the last failure event. The GitHub issue stays open until someone closes it; the publisher adds a fixed recovery note once no Flux alert is active | The `flux-reconciliation` GitHub issue in this repository, from [`alert.yaml`](../../k8s/providers/hetzner/infrastructure/flux-notifications/alert.yaml) through Alertmanager. The issue carries a fixed message; the error text stays in the Alertmanager alert and the controller log |
 | A Warning `UpgradeFailed` event on the release | As long as the API server keeps events, about an hour | `kubectl get events --namespace <the release's namespace>`; events are namespaced, so the bare command reads the wrong place |
 | The release's own failure count | Until its chart version, values or generation next change | `status.failures` (`status.upgradeFailures` stays at zero, because the failed attempt stored no release) |
 | The helm-controller log | Until the pod restarts | `flux-system/helm-controller` |
@@ -88,8 +88,9 @@ configuration deployed. A release the check does not name is not proven healthy.
 
 ## Repair
 
-1. Read the error: the Slack alert, or `kubectl -n flux-system logs deploy/helm-controller`
-   filtered on the release name. It says which of the two inputs failed.
+1. Read the error: `kubectl -n flux-system logs deploy/helm-controller` filtered on the release
+   name, or the alert's `message` annotation in the in-cluster Alertmanager. It says which of the
+   two inputs failed.
 2. Fix that input. For a post-renderer, make it apply to the chart's rendered output and run the
    check in [Validation Scenarios](../../AGENTS.md#validation-scenarios) (item 4) locally. For
    `commonMetadata`, correct the labels or annotations it sets; no local check renders them.

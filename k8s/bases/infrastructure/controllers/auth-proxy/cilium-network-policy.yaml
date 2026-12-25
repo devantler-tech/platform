@@ -9,14 +9,24 @@ spec:
     matchLabels:
       app: auth-proxy
   ingress:
-    # Authenticated traffic from oauth2-proxy
+    # Keep the dashboards and mail browsers on separate proxy ingress ports.
     - fromEndpoints:
         - matchLabels:
             app: oauth2-proxy
+            k8s:app.kubernetes.io/instance: oauth2-proxy
             k8s:io.kubernetes.pod.namespace: oauth2-proxy
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app: oauth2-proxy-mail
+            k8s:app.kubernetes.io/instance: oauth2-proxy-mail
+            k8s:io.kubernetes.pod.namespace: oauth2-proxy
+      toPorts:
+        - ports:
+            - port: "8081"
               protocol: TCP
   egress:
     # Longhorn UI and API: authenticated read traffic only. The path includes
@@ -173,6 +183,28 @@ spec:
         - ports:
             - port: "8082"
               protocol: TCP
+    # Bulwark upstream, the company webmail (Service bulwark :80 -> pod :3000).
+    # Requests here have passed the mail sign-in.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bulwark
+            k8s:app.kubernetes.io/name: bulwark
+            k8s:app.kubernetes.io/instance: bulwark
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    # The mail server's own pages (Service private-mail :8080 -> its client proxy
+    # :8081). Requests here have passed the mail sign-in. Prod-only;
+    # inert on local/CI where the private-mail namespace has no pods.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app: private-mail
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
     # Actual Budget upstream (personal finance app; Service actual-budget-actualbudget :5006).
     - toEndpoints:
         - matchLabels:
@@ -219,6 +251,18 @@ spec:
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: policy-reporter
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # kagent UI upstream (kagent-ui Service :8080). Only the UI pod: the
+    # controller's API stays inside the kagent namespace. Prod-only; inert on
+    # local/CI where the kagent namespace does not exist.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/name: kagent
+            app.kubernetes.io/component: ui
       toPorts:
         - ports:
             - port: "8080"

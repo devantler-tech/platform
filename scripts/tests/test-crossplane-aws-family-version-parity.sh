@@ -59,10 +59,14 @@ provider() {
 
 # --- Self-test: each verdict on a fixture, so a check that stopped matching
 # cannot pass the real render vacuously.
-{ provider upbound-provider-family-aws "${family}:v2.8.1"
-  provider provider-aws-iam "${member_prefix}iam:v2.8.1"; } >"${workdir}/equal.yaml"
-{ provider upbound-provider-family-aws "${family}:v2.8.1"
-  provider provider-aws-iam "${member_prefix}iam:v2.8.0"; } >"${workdir}/skewed.yaml"
+{
+  provider upbound-provider-family-aws "${family}:v2.8.1"
+  provider provider-aws-iam "${member_prefix}iam:v2.8.1"
+} >"${workdir}/equal.yaml"
+{
+  provider upbound-provider-family-aws "${family}:v2.8.1"
+  provider provider-aws-iam "${member_prefix}iam:v2.8.0"
+} >"${workdir}/skewed.yaml"
 provider provider-aws-iam "${member_prefix}iam:v2.8.1" >"${workdir}/no-family.yaml"
 provider upbound-provider-family-aws "${family}:v2.8.1" >"${workdir}/no-member.yaml"
 
@@ -79,6 +83,6 @@ kubectl kustomize "${overlay}" >"${workdir}/render.yaml" 2>"${workdir}/render.er
   fail "k8s/providers/hetzner/infrastructure failed to build: $(tail -5 "${workdir}/render.err")"
 
 if ! verdict="$(check "${workdir}/render.yaml")"; then
-  fail "${verdict}. Pin every provider-aws-* Provider to the same tag as provider-family-aws in k8s/providers/hetzner/infrastructure/crossplane/"
+  fail "${verdict}. Pin every provider-aws-* Provider to the same tag as provider-family-aws in k8s/bases/infrastructure/crossplane/"
 fi
 printf 'PASS: %s\n' "${verdict}"

@@ -1,22 +1,20 @@
 // Command validate-merge-group-heal checks that the prod-healing job in a
 // workflow can still do its job.
 //
-// The heal job restores main after a merge-group deploy fails, and it needs
-// five things to be true to work at all: it must fire on a failed or cancelled
+// The heal job restores main after a merge-group deploy fails. It must fire on a failed or cancelled
 // merge-group deploy that actually touched k8s, or on a successful one whose
 // PR had already left the queue (#3091), and on nothing else — not even a
 // failed deploy whose queue preflight refused the entry before production was
 // touched, which a pinned outcome step reports (#4937); it must
 // hold the shared prod-deploy lock; that lock must not be preemptible, or the
 // heal is cancelled by the next deploy midway through; it must check out
-// main, or it restores the wrong revision; it must opt in to orphaned-fence
-// recovery, or it cannot clear the GHCR Lease a dead deploy left held; and it
-// must then check for objects the failed deploy left outside every Flux
+// main, or it restores the wrong revision; it must re-deploy through the
+// shared deploy composite; and it must then check for objects the failed deploy left outside every Flux
 // inventory, or its success does not mean prod matches main (#3502).
 //
 // Each is a line or a step of workflow YAML, and none of them fails loudly when
 // it is wrong — the damage shows up later, during an incident, when the heal
-// either does not run or restores the wrong thing. Pinning all six here turns
+// either does not run or restores the wrong thing. Pinning all of them here turns
 // that into a CI failure on the pull request that breaks one.
 package main
 
@@ -24,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,16 +33,14 @@ import (
 const expectedHealCondition = "always() && " +
 	"github.event_name == 'merge_group' && " +
 	"needs.changes.outputs.k8s == 'true' && " +
+	"needs.changes.outputs.production != 'false' && " +
 	"needs.deploy-prod.outputs.stopped_before_production != 'true' && " +
 	"(needs.deploy-prod.result == 'failure' || " +
-	"needs.deploy-prod.result == 'cancelled' || " +
+	"(needs.deploy-prod.result == 'cancelled' && " +
+	"(github.run_attempt != 1 || needs.classify-cancelled-deploy.result != 'success' || " +
+	"needs.classify-cancelled-deploy.outputs.never_started != 'true')) || " +
 	"(needs.deploy-prod.result == 'success' && " +
 	"needs.merge-group-queue-membership.outputs.evicted == 'true'))"
-
-// The deploy-prod composite recovers an orphaned GHCR fence only when a call
-// site opts in — the input is default-off. This exact line is what makes that
-// step reachable, so it is pinned rather than left to a reviewer to notice.
-const recoveryOptIn = `          recover-orphaned-fence: "true"`
 
 // The shared composite both prod-deploy paths call.
 const deployCompositePath = "./.github/actions/deploy-prod"
@@ -62,16 +60,10 @@ const (
             rev-parse --verify 'HEAD^{commit}')"
           [[ "${recovery_sha}" =~ ^[0-9a-f]{40}$ ]]
           printf 'sha=%s\n' "${recovery_sha}" >>"${GITHUB_OUTPUT}"`
-	// The whole script of the step. Its only early exit is the legacy branch for
-	// a main that predates the check, which the repository guards keep unreachable
-	// once the check is on main: it fails when the check's script is missing.
-	// Pinning the script whole stops any other early exit, and a missing
-	// boundary from silently failing every older orphan.
+	// The whole script of the step. Pinning it stops an early exit, which would
+	// skip the check in a heal that reports success, and a missing boundary from
+	// silently failing every older orphan. A missing check script fails the step.
 	orphanCheckRun = `        run: |
-          if [[ ! -f scripts/check-flux-orphaned-objects.sh ]]; then
-            echo '- Flux orphaned objects: main predates the check; not run.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
           : "${FLUX_ORPHANS_SINCE:?the merge group creation time is required}"
           ./scripts/check-flux-orphaned-objects.sh`
 )
@@ -83,13 +75,14 @@ func validateWorkflowContract(workflow string) error {
 		return errors.New("missing heal-prod-on-failure job")
 	}
 	// Dependency order and flow/block formatting do not change GitHub's wait
-	// graph. Require the exact four distinct dependencies from parsed YAML.
+	// graph. Require the exact distinct dependencies from parsed YAML.
 	var parsed struct {
 		Needs []string `yaml:"needs"`
 	}
 	expected := map[string]bool{
 		"changes": true, "deploy-prod": true,
 		"validate-publication-contract": true, "merge-group-queue-membership": true,
+		"classify-cancelled-deploy": true,
 	}
 	if err := yaml.Unmarshal([]byte(healJob), &parsed); err != nil {
 		return fmt.Errorf("heal job has invalid YAML: %w", err)
@@ -137,18 +130,17 @@ func validateWorkflowContract(workflow string) error {
 	if err := validateMembershipJob(workflow); err != nil {
 		return err
 	}
+	if err := validateCancellationJob(workflow); err != nil {
+		return err
+	}
 
-	// Both jobs reach the same composite, and the opt-in is checked against the
-	// STEP rather than the job: a line accepted anywhere in the job would still
-	// pass after an edit moved it onto an unrelated step, leaving the composite
-	// on its default "false". The validator would then vouch for precisely the
-	// state it exists to catch. The heal job is the last line of defence; the
-	// deploy job reaching the composite is what stops the wedge arising at all.
+	// Both jobs must reach the same shared composite: the heal is only a heal
+	// if it re-deploys main through the path the failed deploy took.
 	for _, target := range []struct{ key, label string }{
 		{"deploy-prod", "deploy"},
 		{"heal-prod-on-failure", "heal"},
 	} {
-		if err := validateDeployRecovery(workflow, target.key, target.label); err != nil {
+		if err := validateReachesDeploy(workflow, target.key, target.label); err != nil {
 			return err
 		}
 	}
@@ -158,6 +150,60 @@ func validateWorkflowContract(workflow string) error {
 	}
 
 	return validateOrphanCheck(healJob)
+}
+
+const cancellationJobKey = "classify-cancelled-deploy"
+
+const expectedCancellationCondition = "always() && github.event_name == 'merge_group' && " +
+	"github.run_attempt == 1 && needs.changes.outputs.k8s == 'true' && " +
+	"needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'cancelled'"
+
+// Reject keys such as environment, concurrency, and continue-on-error. The
+// receipt job must be isolated from production credentials and the shared lock.
+type cancellationReceiptJob struct {
+	Name        string            `yaml:"name"`
+	Needs       []string          `yaml:"needs"`
+	If          string            `yaml:"if"`
+	RunsOn      string            `yaml:"runs-on"`
+	Timeout     int               `yaml:"timeout-minutes"`
+	Permissions map[string]string `yaml:"permissions"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Steps       []struct {
+		Name  string            `yaml:"name"`
+		ID    string            `yaml:"id"`
+		Shell string            `yaml:"shell"`
+		Env   map[string]string `yaml:"env"`
+		Run   string            `yaml:"run"`
+	} `yaml:"steps"`
+}
+
+func validateCancellationJob(workflow string) error {
+	job, ok := extractJob(workflow, cancellationJobKey)
+	if !ok {
+		return errors.New("missing cancellation receipt job")
+	}
+	var parsed cancellationReceiptJob
+	decoder := yaml.NewDecoder(strings.NewReader(job))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&parsed); err != nil {
+		return fmt.Errorf("cancellation receipt must use an isolated read-only job: %w", err)
+	}
+	if !slices.Equal(parsed.Needs, []string{"changes", "deploy-prod"}) ||
+		strings.Join(strings.Fields(parsed.If), " ") != expectedCancellationCondition ||
+		parsed.RunsOn != "ubuntu-24.04-arm" || parsed.Timeout != 2 ||
+		!maps.Equal(parsed.Permissions, map[string]string{"actions": "read"}) {
+		return errors.New("cancellation receipt must run a bounded job with Actions read access after the first cancelled deploy")
+	}
+	if !maps.Equal(parsed.Outputs, map[string]string{"never_started": "${{ steps.receipt.outputs.never_started }}"}) ||
+		len(parsed.Steps) != 1 {
+		return errors.New("cancellation receipt must come from the single receipt step")
+	}
+	step := parsed.Steps[0]
+	if step.ID != "receipt" || step.Shell != "bash" || strings.TrimSpace(step.Run) == "" ||
+		!maps.Equal(step.Env, map[string]string{"GH_TOKEN": "${{ github.token }}"}) {
+		return errors.New("cancellation receipt step must run in Bash with only the Actions token")
+	}
+	return nil
 }
 
 // validateOrphanCheck pins the step that fails the heal when an object the
@@ -212,19 +258,15 @@ func validateOrphanCheck(healJob string) error {
 	return nil
 }
 
-// CD reaches the same default-off recovery input, but has no merge-group heal
-// or membership jobs. Check only its deploy step with the same contract as CI.
-func validateDeployRecovery(workflow, jobKey, label string) error {
+// CD reaches the same composite, but has no merge-group heal or membership
+// jobs. Check only that its deploy job reaches it, with the same contract as CI.
+func validateReachesDeploy(workflow, jobKey, label string) error {
 	job, ok := extractJob(workflow, jobKey)
 	if !ok {
 		return fmt.Errorf("missing %s job", jobKey)
 	}
-	step, ok := extractDeployStep(job)
-	if !ok {
+	if _, ok := extractDeployStep(job); !ok {
 		return fmt.Errorf("%s job does not reach the shared deploy composite", label)
-	}
-	if !containsExactLine(step, recoveryOptIn) {
-		return fmt.Errorf("%s job is missing orphaned-fence recovery", label)
 	}
 	return nil
 }
@@ -250,7 +292,7 @@ func validateMembershipJob(workflow string) error {
 		},
 		{
 			line: "    if: github.event_name == 'merge_group' && " +
-				"needs.changes.outputs.k8s == 'true' && needs.deploy-prod.result == 'success'",
+				"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'",
 			description: "successful-deploy condition",
 		},
 		{line: "      pull-requests: read # read the PR's merge-queue state", description: "pull-request read permission"},
@@ -459,47 +501,18 @@ func runCLI(args []string, stdout io.Writer, stderr io.Writer) int {
 	return run(args[0], stdout, stderr)
 }
 
-// runDeployOnly validates the CD workflow's recovery input without requiring CI-only jobs.
+// runDeployOnly validates the CD workflow's deploy job without requiring CI-only jobs.
 func runDeployOnly(workflowPath string, stdout, stderr io.Writer) int {
 	workflow, err := os.ReadFile(workflowPath) //nolint:gosec // Explicit validator input.
 	if err == nil {
-		err = validateDeployRecovery(string(workflow), "deploy-prod", "deploy")
-	}
-	if err == nil {
-		err = validateCDRecoveryInput(workflow)
+		err = validateReachesDeploy(string(workflow), "deploy-prod", "deploy")
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "deploy recovery contract (%s): %v\n", workflowPath, err)
+		_, _ = fmt.Fprintf(stderr, "deploy workflow contract (%s): %v\n", workflowPath, err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "Deploy recovery workflow contract passed (%s).\n", workflowPath)
+	_, _ = fmt.Fprintf(stdout, "Deploy workflow contract passed (%s).\n", workflowPath)
 	return 0
-}
-
-// A lookalike environment variable does not opt the action in. The pinned
-// input must be in the deploy step's with mapping, not elsewhere in that step.
-func validateCDRecoveryInput(workflow []byte) error {
-	var parsed struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string         `yaml:"uses"`
-				With map[string]any `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
-		return fmt.Errorf("invalid CD workflow: %w", err)
-	}
-	for _, step := range parsed.Jobs["deploy-prod"].Steps {
-		if step.Uses != deployCompositePath {
-			continue
-		}
-		if value, ok := step.With["recover-orphaned-fence"].(string); ok && value == "true" {
-			return nil
-		}
-		break
-	}
-	return errors.New("deploy job is missing orphaned-fence recovery in the composite inputs")
 }
 
 // main selects the CI or CD validation mode and preserves its exit status.

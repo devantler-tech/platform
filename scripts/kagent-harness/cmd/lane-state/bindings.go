@@ -1,0 +1,126 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"strings"
+)
+
+// One harness can serve two providers, each with an Agent per role.
+const maxRoleStoreBindings = 4
+
+type roleStoreBinding struct {
+	Agent  string `json:"agent"`
+	Role   string `json:"role"`
+	Origin string `json:"origin"`
+	// SignIn names the store of the sign-in a Codex run uses when its provider
+	// signs in with a ChatGPT plan instead of an API key. Every Agent of that
+	// provider names the same store, so one run at a time holds the sign-in.
+	SignIn string `json:"signIn,omitempty"`
+}
+
+// compiledAgentID is the Agent's identity, namespace/name, which both native
+// kagent adapters stamp on the child.
+func compiledAgentID(attributes string) (string, error) {
+	var agentID string
+	for field := range strings.SplitSeq(attributes, ",") {
+		key, value, _ := strings.Cut(strings.TrimSpace(field), "=")
+		if key != "gen_ai.main_agent.id" {
+			continue
+		}
+		decoded, err := url.PathUnescape(value)
+		if err != nil || decoded == "" || agentID != "" {
+			return "", errors.New("invalid or ambiguous compiled agent identity")
+		}
+		agentID = decoded
+	}
+	if agentID == "" {
+		return "", errors.New("compiled agent identity is missing")
+	}
+	return agentID, nil
+}
+
+func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error) {
+	// The identity selects a destination. The Agent's egress policy grants access.
+	agentID, err := compiledAgentID(attributes)
+	if err != nil {
+		return roleStoreBinding{}, err
+	}
+
+	// A misspelt field would drop a sign-in silently, so the table has no
+	// field it does not know.
+	var bindings []roleStoreBinding
+	decoder := json.NewDecoder(strings.NewReader(configuration))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&bindings); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF ||
+		len(bindings) == 0 || len(bindings) > maxRoleStoreBindings {
+		return roleStoreBinding{}, errors.New("invalid role store bindings")
+	}
+	// Every provider's Agent of a role shares the role's store, and no two
+	// roles share one. A sign-in store is never a role's store.
+	agents := make(map[string]bool, len(bindings))
+	roleStores := make(map[string]string, 2)
+	storeRoles := make(map[string]string, 2)
+	signIns := make(map[string]bool, 1)
+	var selected roleStoreBinding
+	for _, binding := range bindings {
+		namespace, name, qualified := strings.Cut(binding.Agent, "/")
+		if !qualified || namespace == "" || name == "" || strings.Contains(name, "/") ||
+			(binding.Role != "agentic-engineer" && binding.Role != "agent-improver") {
+			return roleStoreBinding{}, errors.New("role store binding requires a qualified agent and a known role")
+		}
+		store, err := storeKey(binding.Origin)
+		if err != nil {
+			return roleStoreBinding{}, errors.New("role store binding requires a valid origin with an explicit port")
+		}
+		if agents[binding.Agent] {
+			return roleStoreBinding{}, errors.New("role store bindings must use distinct identities")
+		}
+		if role, known := storeRoles[store]; known && role != binding.Role {
+			return roleStoreBinding{}, errors.New("role store bindings must give each role its own store")
+		}
+		if known, bound := roleStores[binding.Role]; bound && known != store {
+			return roleStoreBinding{}, errors.New("role store bindings must give a role one store")
+		}
+		agents[binding.Agent], roleStores[binding.Role], storeRoles[store] = true, store, binding.Role
+		if binding.SignIn != "" {
+			signIn, err := storeKey(binding.SignIn)
+			if err != nil {
+				return roleStoreBinding{}, errors.New("a sign-in store requires a valid origin with an explicit port")
+			}
+			signIns[signIn] = true
+		}
+		if binding.Agent == agentID {
+			selected = binding
+		}
+	}
+	for signIn := range signIns {
+		if _, isRoleStore := storeRoles[signIn]; isRoleStore {
+			return roleStoreBinding{}, errors.New("a sign-in store must not be a role's store")
+		}
+	}
+	if selected.Agent == "" {
+		return roleStoreBinding{}, errors.New("compiled agent has no role store binding")
+	}
+	return selected, nil
+}
+
+// storeKey treats a trailing slash and the host's case as the same origin.
+func storeKey(address string) (string, error) {
+	origin, err := parseStoreOrigin(address)
+	if err != nil || origin.Port() == "" {
+		return "", errors.New("invalid store origin")
+	}
+	return origin.Scheme + "://" + strings.ToLower(origin.Host), nil
+}
+
+// resolvedBinding is what --resolve-binding prints for the harness wrappers:
+// the role and its store, then the sign-in store when the binding names one.
+func resolvedBinding(binding roleStoreBinding) string {
+	if binding.SignIn == "" {
+		return binding.Role + " " + binding.Origin
+	}
+	return binding.Role + " " + binding.Origin + " " + binding.SignIn
+}

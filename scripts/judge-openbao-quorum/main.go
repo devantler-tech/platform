@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/platform/internal/strictflag"
 	"github.com/devantler-tech/platform/internal/strictjson"
 )
 
@@ -54,9 +55,10 @@ var canonicalFields = map[string][]string{
 }
 
 type expectation struct {
-	servers []string
-	replace string
-	maxAge  time.Duration
+	servers         []string
+	replace         string
+	maxAge          time.Duration
+	requireFollower bool
 }
 
 type finding struct {
@@ -173,6 +175,9 @@ func judge(input io.Reader, want expectation, now time.Time) report {
 	// Taking a voter out leaves voters-1 of the configured voters available;
 	// the cluster stays writable only while those are still a majority.
 	if target, ok := byName[want.replace]; ok && *target.Voter {
+		if want.requireFollower && *target.Leader {
+			result.Findings = append(result.Findings, hold(want.replace, "server is the Raft leader"))
+		}
 		quorum := voters/2 + 1
 		if voters-1 < quorum {
 			result.Findings = append(result.Findings, hold(want.replace, fmt.Sprintf("replacing it leaves %d of %d voters, below quorum %d", voters-1, voters, quorum)))
@@ -269,35 +274,12 @@ func parseExpectation(servers, replace string, maxAge time.Duration) (expectatio
 	return want, nil
 }
 
-// onceValue refuses a second Set, so a flag given twice is an error.
-type onceValue struct {
-	flag.Value
-	name string
-	set  bool
-}
-
-func (v *onceValue) Set(value string) error {
-	if v.set {
-		return fmt.Errorf("--%s was given more than once", v.name)
-	}
-	v.set = true
-	return v.Value.Set(value)
-}
-
 // parseArgs parses args without ever exiting 0 on its own: -h and every parse
 // error become errors, and a flag given twice is refused, so a trailing
 // duplicate cannot quietly narrow the expected servers or swap the target.
-// The refusal happens in the flag values themselves, so it holds wherever the
-// parser assigns a value, including after an argument that is itself "--".
 func parseArgs(set *flag.FlagSet, args []string) error {
 	set.Init(set.Name(), flag.ContinueOnError)
-	set.SetOutput(io.Discard)
-	set.VisitAll(func(f *flag.Flag) {
-		if _, wrapped := f.Value.(*onceValue); !wrapped {
-			f.Value = &onceValue{Value: f.Value, name: f.Name}
-		}
-	})
-	if err := set.Parse(args); err != nil {
+	if err := strictflag.Parse(set, args); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
 	return nil
@@ -307,11 +289,13 @@ func main() {
 	input := flag.String("input", "", "captured configuration document, or - for stdin")
 	servers := flag.String("expect-servers", "", "comma-separated server names the reviewed render declares")
 	replace := flag.String("replace", "", "the one expected server the next step would replace")
+	requireFollower := flag.Bool("require-follower", false, "require the replacement target to be a Raft follower")
 	maxAge := flag.Duration("max-age", 5*time.Minute, "oldest acceptable capture")
 	err := parseArgs(flag.CommandLine, os.Args[1:])
 	var want expectation
 	if err == nil {
 		want, err = parseExpectation(*servers, *replace, *maxAge)
+		want.requireFollower = *requireFollower
 	}
 	if err == nil && (*input == "" || flag.NArg() != 0) {
 		err = errors.New("--input is required and no positional arguments are accepted")

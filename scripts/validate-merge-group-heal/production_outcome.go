@@ -21,9 +21,11 @@ import (
 const (
 	productionOutcomeStepID = "production-outcome"
 	productionDeployStepID  = "production-deploy"
-	productionOutcomeOutput = "${{ steps.production-outcome.outputs.stopped_before_production }}"
-	queuePreflightCommand   = "go run ./scripts/verify-merge-group-queued check"
-	productionOutcomeScript = `if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+	// A change that alters no production input skips the composite (#5077).
+	productionDeployCondition = "needs.changes.outputs.production != 'false'"
+	productionOutcomeOutput   = "${{ steps.production-outcome.outputs.stopped_before_production }}"
+	queuePreflightCommand     = "go run ./scripts/verify-merge-group-queued check"
+	productionOutcomeScript   = `if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
   printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
 fi`
 )
@@ -73,6 +75,9 @@ func validateProductionOutcome(workflow string) error {
 	}
 	if composite.Uses != deployCompositePath || composite.ID != productionDeployStepID {
 		return errors.New("the production-outcome step must directly follow the identified production composite")
+	}
+	if condition, ok := composite.If.(string); !ok || condition != productionDeployCondition {
+		return errors.New("only an explicit production=false may skip the production composite")
 	}
 	if err := validateOutcomePreflight(workflow); err != nil {
 		return err

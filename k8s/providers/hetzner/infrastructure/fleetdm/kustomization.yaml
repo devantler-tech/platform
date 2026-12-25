@@ -1,0 +1,43 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../bases/infrastructure/fleetdm/
+  - role-port-forward.yaml
+  - role-binding-port-forward.yaml
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: fleetdm
+      namespace: fleetdm
+    patch: |
+      - op: add
+        path: /spec/values/mysql/primary/persistence/storageClass
+        value: longhorn-v2
+      # Keep MySQL's current placement through the storage cutover. A Pod
+      # pinned to the baseline workers also needs the hcloud-volume-workload
+      # tier. Without it, it cannot preempt the stateless Pods that fill
+      # them, and any Pod in that tier can preempt it. The longhorn-v2 claim
+      # no longer matches prioritise-hcloud-volume-pods, and Fleet's MySQL
+      # chart has no priority value, so this post-render patch sets it
+      # (#7922). scripts/tests/test-hcloud-volume-priority.sh renders the
+      # real chart.
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            kind: StatefulSet
+            name: fleetdm-mysql
+          patch: |
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: fleetdm-mysql
+            spec:
+              template:
+                spec:
+                  priorityClassName: hcloud-volume-workload
+                  nodeSelector:
+                    platform.devantler.tech/baseline-worker: "true"

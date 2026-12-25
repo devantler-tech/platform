@@ -24,7 +24,7 @@ func TestFreshMailboxDoesNotDependOnNativeRoleObjects(t *testing.T) {
 		t.Fatal("fresh mailbox still depends on generated role objects")
 	}
 	enabled, ok := permissions["enabledPermissions"].(map[string]any)
-	if !ok || len(enabled) != 244 {
+	if !ok || len(enabled) != 242 {
 		t.Fatal("fresh mailbox has no complete bounded permission profile")
 	}
 	for _, name := range []string{"authenticate", "imapAuthenticate", "emailSend", "emailReceive", "jmapMailboxGet", "sysAppPasswordCreate"} {
@@ -32,7 +32,7 @@ func TestFreshMailboxDoesNotDependOnNativeRoleObjects(t *testing.T) {
 			t.Fatalf("fresh mailbox cannot use %s", name)
 		}
 	}
-	for _, name := range []string{"sysAccountUpdate", "sysRoleUpdate", "impersonate", "unlimitedRequests", "liveTracing"} {
+	for _, name := range []string{"sysAccountUpdate", "sysAppPasswordUpdate", "sysApiKeyUpdate", "sysRoleUpdate", "impersonate", "unlimitedRequests", "liveTracing"} {
 		if _, present := enabled[name]; present {
 			t.Fatalf("ordinary mailbox received %s", name)
 		}

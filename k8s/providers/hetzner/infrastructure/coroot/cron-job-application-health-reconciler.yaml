@@ -152,7 +152,7 @@ spec:
             fsGroupChangePolicy: OnRootMismatch
           containers:
             - name: reconcile
-              image: docker.io/badouralix/curl-jq:latest@sha256:1e7c0284e24572ace7170df9fc91f15fd3b79ebf056d4dde17244d5d74bbfabc
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
               securityContext:
                 allowPrivilegeEscalation: false
@@ -168,8 +168,10 @@ spec:
                 requests:
                   cpu: 10m
                   memory: 32Mi
+                # A run needs about 5 CPU seconds and must end within 55. At 100m a
+                # quarter of the runs were stopped at the deadline.
                 limits:
-                  cpu: 100m
+                  cpu: 500m
                   memory: 128Mi
               command:
                 - /bin/sh
@@ -665,8 +667,8 @@ spec:
                           . as $all |
                           [$all[] | .message as $s | select(
                             ($s | test("^time=\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z\" level=error msg=\"error encountered while scanning stdout\" ")) and
-                            ((($s | contains(" backup-storage-location=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location "))) or
-                             (($s | contains(" backupLocation=velero/default cmd=/plugins/velero-plugin-for-aws controller=backup-sync ")))) and
+                            ((($s | test(" backup-storage-location=velero/(default|previous) cmd=/plugins/velero-plugin-for-aws controller=backup-storage-location "))) or
+                             (($s | test(" backupLocation=velero/(default|previous) cmd=/plugins/velero-plugin-for-aws controller=backup-sync ")))) and
                             ($s | endswith("error=\"read |0: file already closed\" logSource=\"pkg/plugin/clientmgmt/process/logrus_adapter.go:90\""))
                           )] as $ok | "\($all|length):\($ok|length)"
                         ')

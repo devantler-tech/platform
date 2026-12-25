@@ -3,6 +3,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
 readonly network_policy="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/cilium-network-policy.yaml"
@@ -16,21 +18,8 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required to inspect the Kubescap
 command -v helm >/dev/null 2>&1 || fail 'helm is required to render the pinned Kubescape chart'
 command -v kubectl >/dev/null 2>&1 || fail 'kubectl is required to exercise the Flux Helm post-renderer'
 
-scanner_tag="$(yq -er '.spec.values.kubescape.image.tag | select(tag == "!!str")' "${helm_release}")" ||
-  fail 'the Kubescape scanner image tag is missing or is not a string'
-readonly scanner_tag
-
-[[ "${scanner_tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-  fail "Kubescape scanner tag ${scanner_tag} is not an exact vMAJOR.MINOR.PATCH release"
-readonly major="${BASH_REMATCH[1]}"
-readonly minor="${BASH_REMATCH[2]}"
-readonly patch="${BASH_REMATCH[3]}"
-
-# The tag regex admits components of any length, but Bash arithmetic wraps past
-# 2^63-1, so a tag like v4.0.9223372036854775808 would evaluate to a negative
-# patch and be rejected as older than every minimum below. Compare components as
-# decimal strings instead: the regex forbids leading zeros, so a longer component
-# is always the larger one, and equal-length components order lexically.
+# Compare decimal strings because Bash arithmetic can overflow on a version
+# component. Canonical decimal components compare by length, then lexically.
 component_lt() {
   local left="$1" right="$2"
   if [[ ${#left} -ne ${#right} ]]; then
@@ -53,36 +42,14 @@ scanner_predates() {
   component_lt "${patch}" "${want_patch}"
 }
 
-# Kubescape <=4.0.11 can override an explicit local-only request, enter SaaS
-# submission with no backend configured, and abort on account-ID chmod before
-# its in-cluster report receiver persists WorkloadConfigurationScan objects.
-# Upstream kubescape#2556 fixes all three links and first ships in v4.0.12.
-if scanner_predates 4 0 12; then
-  fail "Kubescape scanner ${scanner_tag} predates v4.0.12 and can silently drop self-hosted posture results"
-fi
-
-# Kubescape v4.0.12 ships CEL admission support with the v0.13 policy bundle,
-# which does not contain the ValidatingAdmissionPolicy for control C-0262. A
-# full scheduled scan therefore aborts after discovery with "no
-# ValidatingAdmissionPolicy for control C-0262" and persists no posture data.
-# v4.0.13 bumps the embedded library to v0.14 and includes that policy.
-if scanner_predates 4 0 13; then
-  fail "Kubescape scanner ${scanner_tag} predates v4.0.13 and can abort on the incomplete embedded CEL policy bundle"
-fi
-
-# v4.0.13 still races on concurrent CEL parameter lookups during a scan; v4.0.14
-# is the first scanner carrying that fix. No cluster-level test exercises the
-# race, so this guard is what stops a downgrade from reintroducing it.
-if scanner_predates 4 0 14; then
-  fail "Kubescape scanner ${scanner_tag} predates v4.0.14 and can race on concurrent CEL parameter lookups"
-fi
-
 # kubevuln v0.3.159 swallows an exhausted conflict retry while updating a
 # VulnerabilityManifestSummary: it logs the original AlreadyExists result and
 # returns success. kubescape/kubevuln#745 fixed both error reporting and
-# propagation, first released in v0.3.404. Chart 1.40.5 selects v0.3.430;
-# verify the rendered image below so a later chart cannot regress silently.
-readonly kubevuln_tag='v0.3.430'
+# propagation, first released in v0.3.404. Chart 1.42.0 selects v0.3.578,
+# which lacks published dependency advisory fixes, so the HelmRelease pins the
+# audited, signed v0.3.585 digest (#5553). Verify the rendered images below so
+# neither a later chart nor a dropped override can regress silently.
+readonly kubevuln_tag='v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee'
 
 keep_local="$(yq -er '
   .spec.values.kubescapeScheduler.requestBody.commands[] |
@@ -102,7 +69,7 @@ readonly offline
 
 # The scanner's API-server persistence handler stores detailed
 # WorkloadConfigurationScan objects only when clusterData.continuousPostureScan
-# is true. Chart 1.40.5 derives that flag from this capability.
+# is true. Chart 1.41.0 derives that flag from this capability.
 continuous_scan="$(yq -er '.spec.values.capabilities.continuousScan' "${helm_release}")" ||
   fail 'capabilities.continuousScan is missing'
 readonly continuous_scan
@@ -145,12 +112,12 @@ readonly scanner_cpu_request
 scanner_cpu_limit="$(yq -er '.spec.values.kubescape.resources.limits.cpu' "${helm_release}")" ||
   fail 'the Kubescape scanner CPU limit is missing'
 readonly scanner_cpu_limit
-[[ "${scanner_cpu_limit}" == "2" ]] ||
-  fail 'the Kubescape scanner must retain the reviewed 8:1 CPU burst ratio'
+[[ "${scanner_cpu_limit}" == "4" ]] ||
+  fail 'the Kubescape scanner must retain the reviewed 16:1 CPU burst ratio'
 
 # Vulnerability scans need a separate burst envelope from posture scans. Keep
-# the idle request unchanged: VPA preserves this 20:1 ratio, giving kubevuln
-# one core at the 50m floor instead of squeezing bursts into half a core.
+# the idle request unchanged: VPA preserves this 40:1 ratio, giving kubevuln
+# one core at a 25m request instead of squeezing bursts into half a core.
 kubevuln_cpu_request="$(yq -er '.spec.values.kubevuln.resources.requests.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU request is missing'
 readonly kubevuln_cpu_request
@@ -160,22 +127,25 @@ readonly kubevuln_cpu_request
 kubevuln_cpu_limit="$(yq -er '.spec.values.kubevuln.resources.limits.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU limit is missing'
 readonly kubevuln_cpu_limit
-[[ "${kubevuln_cpu_limit}" == "1" ]] ||
-  fail 'kubevuln must retain the reviewed 20:1 CPU burst ratio'
+[[ "${kubevuln_cpu_limit}" == "2" ]] ||
+  fail 'kubevuln must retain the reviewed 40:1 CPU burst ratio'
 
 # The chart hashes one shared cluster seed for both default schedules, so its
 # nominally different posture/vulnerability defaults render to the same cron
 # instant. Both scans are high-volume writers to one SQLite-backed storage API;
 # keep their authored windows separated so detailed posture writes do not lose
 # the single-writer lock to vulnerability results. These value paths and their
-# CronJob mapping were verified against immutable chart 1.40.5; fail on a chart
+# CronJob mapping were verified against immutable chart 1.42.0; fail on a chart
 # bump so the new chart must be rendered and this contract deliberately renewed.
+# Chart 1.42.0 keeps both value paths and CronJob names; its schedulers run
+# kubescape-ops-tool create-operator-command (kubectl until 1.41.0) to create
+# OperatorCommand objects from the same request body (kubescape/helm-charts#964).
 chart_version="$(yq -er '
   .spec.chart.spec.version |
   select(tag == "!!str" and length > 0)
 ' "${helm_release}")" || fail 'the Kubescape chart version must be an exact string'
 readonly chart_version
-[[ "${chart_version}" == "1.40.5" ]] ||
+[[ "${chart_version}" == "1.42.0" ]] ||
   fail 'the Kubescape chart changed; revalidate both rendered scheduler CronJobs before updating this guard'
 
 posture_schedule="$(yq -er '
@@ -202,7 +172,7 @@ readonly vulnerability_schedule
 # render additionally proves that the reviewed chart maps each authored value to
 # the intended CronJob. Pin the archive bytes so a republished tag fails closed.
 readonly chart_repository='https://kubescape.github.io/helm-charts/'
-readonly chart_archive_sha256='80c6d177b534936f66df7d1a10544bd5e13d48b581a562c480bd16314221aa92'
+readonly chart_archive_sha256='be45f83398f28db8f2ff395e5d8ab411328041e9e2165a42e5fb92a4ba369079'
 chart_dir="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-chart.XXXXXX")" ||
   fail 'could not create a temporary directory for the Kubescape chart'
 readonly chart_dir
@@ -211,7 +181,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-helm pull kubescape-operator \
+helm_pull kubescape-operator \
   --repo "${chart_repository}" \
   --version "${chart_version}" \
   --destination "${chart_dir}" >/dev/null || fail 'could not fetch the pinned Kubescape chart'
@@ -250,7 +220,7 @@ rendered_scanner_cpu_limit="$(yq ea -er '
   .resources.limits.cpu
 ' "${rendered_chart}")" || fail 'the rendered Kubescape scanner CPU limit is missing'
 readonly rendered_scanner_cpu_limit
-[[ "${rendered_scanner_cpu_limit}" == "2" ]] ||
+[[ "${rendered_scanner_cpu_limit}" == "4" ]] ||
   fail 'the rendered Kubescape scanner does not retain the reviewed CPU burst ceiling'
 
 rendered_kubevuln_cpu_request="$(yq ea -er '
@@ -298,6 +268,40 @@ HELM_RELEASE="${helm_release}" yq -n '
 readonly postrendered_chart="${chart_dir}/postrendered.yaml"
 kubectl kustomize "${chart_dir}" >"${postrendered_chart}" || fail 'the Flux Helm post-renderer did not apply'
 
+scanner_image="$(yq ea -er '
+  select(.kind == "Deployment" and .metadata.name == "kubescape") |
+  .spec.template.spec |
+  select(.serviceAccountName == "kubescape") |
+  .containers[] | select(.name == "kubescape") | .image
+' "${postrendered_chart}")" || fail 'the rendered scanner image or ServiceAccount is missing'
+[[ "${scanner_image}" =~ ^[^[:space:]@]+:(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]] ||
+  fail "rendered Kubescape image ${scanner_image} does not have an exact vMAJOR.MINOR.PATCH tag"
+readonly scanner_tag="${BASH_REMATCH[1]}"
+readonly major="${BASH_REMATCH[2]}" minor="${BASH_REMATCH[3]}" patch="${BASH_REMATCH[4]}"
+
+# v4.0.16 clears stale exception summaries (kubescape#4044) and includes
+# the earlier fixes for local persistence, the CEL bundle and concurrent CEL lookups.
+if scanner_predates 4 0 16; then
+  fail "rendered Kubescape scanner ${scanner_tag} predates v4.0.16"
+fi
+
+scanner_role="$(yq ea -er '
+  select(.kind == "ClusterRoleBinding" and .metadata.name == "kubescape") |
+  select(.roleRef.kind == "ClusterRole" and .roleRef.apiGroup == "rbac.authorization.k8s.io") |
+  select([.subjects[] | select(.kind == "ServiceAccount" and .name == "kubescape" and .namespace == "kubescape")] | length > 0) |
+  .roleRef.name | select(tag == "!!str" and length > 0)
+' "${postrendered_chart}")" || fail 'the rendered scanner exception-reader binding is missing'
+exception_rule_count="$(SCANNER_ROLE="${scanner_role}" yq ea -er '
+  select(.kind == "ClusterRole" and .metadata.name == strenv(SCANNER_ROLE)) |
+  [.rules[] | select(
+    (.apiGroups | join(",")) == "kubescape.io" and
+    (.resources | sort | join(",")) == "clustersecurityexceptions,securityexceptions" and
+    (.verbs | sort | join(",")) == "get,list,watch"
+  )] | length
+' "${postrendered_chart}")" || fail 'the rendered scanner exception-reader role is missing'
+[[ "${exception_rule_count}" == "1" ]] ||
+  fail 'the rendered scanner role must grant read access to both exception resources'
+
 node_agent_profile_reader_count="$(yq ea -er '
   select(.kind == "ClusterRole" and .metadata.name == "node-agent") |
   [.rules[] | select(
@@ -310,6 +314,49 @@ node_agent_profile_reader_count="$(yq ea -er '
 readonly node_agent_profile_reader_count
 [[ "${node_agent_profile_reader_count}" == "1" ]] ||
   fail 'the Helm post-renderer must restore exactly the node-agent profile read rule removed by chart 1.40.4'
+
+# Chart 1.42.0 runs both schedulers with a mounted token for the scanner's and
+# kubevuln's ServiceAccounts, whose ClusterRoles reach far beyond creating one
+# OperatorCommand. Require the post-renderer to move both onto the dedicated
+# kubescape-scheduler identity and a digest-pinned scheduler image.
+for scheduler in kubescape-scheduler kubevuln-scheduler; do
+  scheduler_identity="$(SCHEDULER="${scheduler}" yq ea -er '
+    select(.kind == "CronJob" and .metadata.name == strenv(SCHEDULER)) |
+    .spec.jobTemplate.spec.template.spec |
+    .serviceAccountName + " " + .containers[0].image
+  ' "${postrendered_chart}")" || fail "the post-rendered ${scheduler} CronJob is missing"
+  [[ "${scheduler_identity}" == 'kubescape-scheduler quay.io/kubescape/kubescape-ops-tool:0.2.0-r1@sha256:2f1d8c9a76f05049f73ebefa292d4b65ce3ef3811317c4cc023b4df792a592e4' ]] ||
+    fail "the ${scheduler} CronJob must run as kubescape-scheduler with the digest-pinned scheduler image (got: ${scheduler_identity})"
+done
+
+readonly scheduler_role="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/role-scheduler.yaml"
+scheduler_rules="$(yq -er -o=json -I=0 '
+  [.rules[] | {
+    "groups": (.apiGroups | sort | join(",")),
+    "resources": (.resources | sort | join(",")),
+    "verbs": (.verbs | sort | join(","))
+  }] | sort_by(.groups)
+' "${scheduler_role}")" || fail 'the kubescape-scheduler Role is missing'
+readonly scheduler_rules
+[[ "${scheduler_rules}" == '[{"groups":"batch","resources":"jobs","verbs":"get"},{"groups":"kubescape.io","resources":"operatorcommands","verbs":"create"}]' ]] ||
+  fail "the kubescape-scheduler Role must grant only operatorcommands create and jobs get (got: ${scheduler_rules})"
+
+# Chart 1.41.0 fixes GOMEMLIMIT at a fraction of the authored memory limit. The
+# VPA resizes limits below that, so keep the three Go servers that followed
+# their real limit in 1.40.5 on resourceFieldRef.
+for workload in kubescape:kubescape operator:operator storage:apiserver; do
+  deployment="${workload%%:*}"
+  container="${workload#*:}"
+  gomemlimit_source="$(DEPLOYMENT="${deployment}" CONTAINER="${container}" yq ea -er '
+    select(.kind == "Deployment" and .metadata.name == strenv(DEPLOYMENT)) |
+    .spec.template.spec.containers[] | select(.name == strenv(CONTAINER)) |
+    [.env[] | select(.name == "GOMEMLIMIT")] |
+    select(length == 1) | .[0] |
+    ((.value // "") + "|" + (.valueFrom.resourceFieldRef.resource // ""))
+  ' "${postrendered_chart}")" || fail "the post-rendered ${deployment} GOMEMLIMIT is missing or duplicated"
+  [[ "${gomemlimit_source}" == '|limits.memory' ]] ||
+    fail "${deployment} GOMEMLIMIT must follow the container's memory limit (got: ${gomemlimit_source})"
+done
 
 rendered_posture_schedule="$(yq ea -er '
   select(.kind == "CronJob" and .metadata.name == "kubescape-scheduler") |

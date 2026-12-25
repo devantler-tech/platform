@@ -22,6 +22,41 @@ on the default branch.
   in the configuration.
 - Config: [`ksail.prod.yaml`](../ksail.prod.yaml)
 
+To see a change across the full production overlay, use the
+[rendered GitOps preview](validation.md#preview-the-effective-gitops-configuration).
+
+## Find a service
+
+Start with the shared manifests for a change that applies to every consumer.
+Use the provider overlay for a difference specific to that environment.
+
+| Service | Shared manifests | Production configuration | Flux stage and runbook |
+| --- | --- | --- | --- |
+| Stalwart | [Stalwart packages](../k8s/bases/infrastructure/stalwart) | [Stalwart entrypoint](../k8s/providers/hetzner/infrastructure/stalwart) | `infrastructure-services` waits for the AWS tenant to publish the SMTP credential and owns the mail-specific OpenBao grants. [Mail operations](../k8s/bases/infrastructure/stalwart/README.md#operations) |
+| Webmail (Bulwark) | | [Bulwark](../k8s/providers/hetzner/apps/bulwark) | `apps`. [Company email](adr/email.md) |
+| OpenBao | [Release](../k8s/bases/infrastructure/controllers/openbao) · [Configuration and jobs](../k8s/bases/infrastructure/openbao) | [Release patches](../k8s/providers/hetzner/infrastructure/controllers/openbao) · [Backup and seed](../k8s/providers/hetzner/infrastructure/openbao) | Release in `infrastructure-controllers`. Configuration in `infrastructure`. [Secret rotation](secret-rotation.md) |
+| Coroot | [Operator](../k8s/bases/infrastructure/controllers/coroot) · [Instance](../k8s/bases/infrastructure/coroot) | [Add-ons and patches](../k8s/providers/hetzner/infrastructure/coroot) | Operator in `infrastructure-controllers`. Instance and add-ons in `infrastructure`. [Alerting](dr/alerting.md) |
+| Analytics (Umami) | [Umami and its database](../k8s/bases/infrastructure/umami) · [Teams, websites, and logins](../k8s/bases/infrastructure/umami/configuration) | [Production assembly and database patches](../k8s/providers/hetzner/infrastructure/umami) | `infrastructure` runs Umami. `infrastructure-services` applies the analytics configuration. [Umami operations](operations/umami.md) |
+| Testkube | [Runner and database](../k8s/bases/infrastructure/testkube) | [Storage and runner configuration](../k8s/providers/hetzner/infrastructure/testkube) | `infrastructure` readies the database and storage credentials. `infrastructure-services` starts the runner. [Production tests](../tests/testkube/README.md#production-tests) |
+| KHoist | [Controller and data-product services](../k8s/bases/infrastructure/controllers/khoist) | [Production selection](../k8s/providers/hetzner/infrastructure/khoist) | `khoist` follows KHoist's signed releases. Nothing waits for it. [Diagnostics](operations/data-product-rollout-diagnostics.md) |
+| Networking and ingress | [Cilium](../k8s/bases/infrastructure/controllers/cilium) · [Gateway](../k8s/bases/infrastructure/gateway) · [External DNS](../k8s/bases/infrastructure/external-dns) | [Cilium patches](../k8s/providers/hetzner/infrastructure/controllers/cilium) | Cilium in `infrastructure-controllers`. Gateway and external DNS in `infrastructure`. [Cilium notes](../k8s/bases/infrastructure/controllers/cilium) |
+| Sign-in (Dex) | [Dex](../k8s/bases/infrastructure/controllers/dex) | [Dex patches](../k8s/providers/hetzner/infrastructure/controllers/dex) | `infrastructure-controllers`. [Cluster access](oidc-kubectl.md) |
+| Kubernetes OIDC discovery | [Issuer proxy, route and network policy](../k8s/bases/infrastructure/oidc-issuer) | [Production selection](../k8s/providers/hetzner/infrastructure/kustomization.yaml) | `infrastructure`. [Issuer keys](dr/crypto-custody.md) |
+| Block storage (Longhorn) | | [Longhorn](../k8s/providers/hetzner/infrastructure/controllers/longhorn) | `infrastructure-controllers`. [Storage and retention](deletion-and-data-retention.md) |
+| Homepage | [Homepage](../k8s/bases/apps/homepage) | [Homepage patches](../k8s/providers/hetzner/apps/homepage) | `apps`. The [base configuration](../k8s/bases/apps/homepage/config-map.yaml) defines the dashboard. |
+| Device management (FleetDM) | [Fleet server](../k8s/bases/infrastructure/fleetdm) | [Storage and operator access](../k8s/providers/hetzner/infrastructure/fleetdm) | `infrastructure`. [Server setup](../k8s/bases/infrastructure/fleetdm/README.md) |
+| Business-site | [Application deployment](https://github.com/devantler-tech/business-site/tree/main/deploy) · [Bookkeeper](https://github.com/devantler-tech/business-site/tree/main/deploy/bookkeeper) | [Tenant and production inputs](../k8s/bases/apps/tenants/business-site) · [Practice workspace](../k8s/bases/apps/tenants/business-site/practice) | `apps`. [Tenant onboarding](TENANTS.md) |
+| Customer sign-in | [ZITADEL and customer Dex](../k8s/bases/apps/customer-identity) | [Database placement and storage](../k8s/providers/hetzner/apps/customer-identity) | `apps`. [Customer branding](brand.md) |
+| GitHub credentials | [Broker resources](../k8s/bases/infrastructure/github-credentials) · [Broker and token refreshers](../k8s/bases/infrastructure/github-credentials/runtime) | [Production broker configuration](../k8s/providers/hetzner/infrastructure/github-credentials) | `infrastructure-operations` owns the broker and refreshers after infrastructure services are ready. [GitHub management](github-management.md) |
+| Infrastructure tenants | [Base tenant registrations](../k8s/bases/infrastructure/tenants/) | [Tenant selection](../k8s/providers/hetzner/infrastructure/tenants/) | `infrastructure-tenants`. [Tenant ordering](TENANTS.md#where-tenants-live) |
+| Tenant apps | [Shared app registrations](../k8s/bases/apps/tenants/) | [Production tenants](../k8s/providers/hetzner/apps/tenants/) | `apps` registers the tenant. The tenant repository owns its application manifests. [Tenant onboarding](TENANTS.md) |
+
+The [Docker app assembly](../k8s/providers/docker/apps/kustomization.yaml)
+documents local opt-ins. The [Hetzner app assembly](../k8s/providers/hetzner/apps/kustomization.yaml)
+lists production apps. The optional
+[Longhorn user namespace smoke test](../k8s/providers/hetzner/infrastructure/longhorn-userns-smoke)
+is listed in the [Hetzner infrastructure assembly](../k8s/providers/hetzner/infrastructure/kustomization.yaml).
+
 ## Platform components
 
 A high-level inventory of what Flux reconciles onto the cluster. The manifests
@@ -37,7 +72,7 @@ ships only core controllers by default and makes additional components opt-in.
 - **GitOps & config** — Flux Operator, Reloader
 - **Networking** — Cilium (CNI + Gateway API), CoreDNS, external-dns
   (Cloudflare), Hetzner CCM (prod)
-- **Certificates** — cert-manager, trust-manager, Cloudflare Origin CA issuer
+- **Certificates** — cert-manager and trust-manager
 - **Secrets** — OpenBao + External Secrets Operator (runtime), SOPS + Age
   (at-rest seeds)
 - **Identity / SSO** — Dex (OIDC) with oauth2-proxy / auth-proxy; see
@@ -58,18 +93,18 @@ ships only core controllers by default and makes additional components opt-in.
 - **Observability** — Coroot (self-hosted, eBPF: metrics, logs, traces,
   profiling, service map, SLO alerting, cost allocation); see
   [`docs/dr/alerting.md`](dr/alerting.md)
+- **Analytics** — Umami and its CloudNativePG database (prod only)
 - **Backup / DR** — Velero with CloudNativePG backups; see [`docs/dr/`](dr)
-- **Virtualization** — KubeVirt + CDI _(opt-in locally; disabled on the
-  Hetzner/prod overlay)_
+- **Future virtual machines** — Use [Talos Hypervisor](https://www.siderolabs.com/talos-hypervisor) when VM workloads are needed.
 
 ### Apps
 
 Application manifests live in [`k8s/bases/apps/`](../k8s/bases/apps).
 
-- Homepage (dashboard), Umami (analytics), Actual Budget (budgeting), `whoami`
-  (debug)
-- The [apps assembly](../k8s/bases/apps/kustomization.yaml) declares which
-  optional applications are enabled.
+- Homepage (dashboard), Actual Budget (budgeting), and
+  `whoami` (debug) are in the [shared apps assembly](../k8s/bases/apps/kustomization.yaml).
+- Webmail (Bulwark) is selected by the
+  [production apps assembly](../k8s/providers/hetzner/apps/kustomization.yaml).
 - **Tenants** — apps deployed from their own repositories (`ascoachingogvaner`,
   `wedding-app`); see [`docs/TENANTS.md`](TENANTS.md)
 
@@ -144,8 +179,13 @@ graph LR
   hetzner --> bases
 ```
 
-Second, Flux applies those layers in order, each waiting for the one before it
-to come up:
+The [shared Flux definitions](../k8s/clusters/base) set the reconciliation
+order. The [production overlay](../k8s/clusters/prod/kustomization.yaml) adds
+infrastructure tenant and services stages, an application test stage, and an
+application operations stage.
+Cluster-level manifest filenames use the
+[`flux-kustomization-<layer>-<purpose>.yaml` convention](manifest-naming.md).
+The graph shows the production Flux resource names and dependencies.
 
 ```mermaid
 graph TB
@@ -153,10 +193,28 @@ graph TB
   controllers["infrastructure-controllers"]
   infra["infrastructure"]
   apps["apps"]
+  subgraph production["Production only"]
+    bootstrapTests["bootstrap-tests"]
+    controllersTests["infrastructure-controllers-tests"]
+    infraTests["infrastructure-tests"]
+    infraTenants["infrastructure-tenants"]
+    services["infrastructure-services"]
+    appTests["apps-tests"]
+    operations["infrastructure-operations"]
+    khoist["khoist"]
+  end
 
   controllers -- "depends on" --> bootstrap
   infra -- "depends on" --> controllers
-  apps -- "depends on" --> infra
+  bootstrapTests -- "depends on" --> bootstrap
+  controllersTests -- "depends on" --> controllers
+  infraTests -- "depends on" --> infra
+  infraTenants -- "depends on" --> infra
+  services -- "depends on" --> infraTenants
+  apps -- "depends on" --> services
+  appTests -- "depends on" --> apps
+  operations -- "depends on" --> services
+  khoist -- "depends on" --> infra
 ```
 
 The controllers, infrastructure, and apps layers have matching folders under
@@ -164,13 +222,25 @@ The controllers, infrastructure, and apps layers have matching folders under
 example, is backed by `k8s/providers/<provider-name>/infrastructure/` and
 `k8s/bases/infrastructure/`.
 
-Bootstrap is cluster-specific: its Kustomization maps to
-`k8s/clusters/<cluster-name>/bootstrap/`, not a provider folder.
+Bootstrap installs what the cluster needs to set up infrastructure. It maps
+to `k8s/clusters/<cluster-name>/bootstrap/` and applies the shared FluxInstance
+with the production profile where selected. The controller stage waits for Flux
+to install its CRDs. [Shared FluxInstance](../k8s/bases/bootstrap/flux-instance/) · [Production profile](../k8s/clusters/prod/bootstrap/flux-instance/)
 
-The layer definitions themselves are written once in `k8s/clusters/base/` with
-placeholders where the cluster and provider names go; each cluster's overlay
-fills those in. Only the per-cluster `bootstrap/` directory holds manifests
-unique to one cluster.
+The cluster overlays fill in the shared definitions' cluster and provider path
+placeholders. Local apps depend directly on infrastructure. In production,
+the infrastructure tenant stage waits for the provider APIs and credential
+stores before it registers tenants and their access policies. The infrastructure
+services stage configures platform-owned services once their providers and
+tenant-supplied credentials are ready. That stage starts Testkube after
+`infrastructure` completes its authenticated database check. The `apps`
+stage deploys end-user services. Each production layer has a test stage that
+waits for its deployment. Only `apps-tests` currently applies a production
+TestWorkflow. [Production tests](../tests/testkube/README.md#production-tests)
+`infrastructure-operations` runs the GitHub broker and refreshers and reports platform
+health outside the deployment gate. Guarded storage operations read provider
+and database health directly on the authenticated revision.
+The `khoist` stage follows KHoist's own releases and is also outside the deployment gate.
 
 - [`docs/TEMPLATING.md`](TEMPLATING.md) — the exact files a fork must edit,
   including how those placeholders get filled in.

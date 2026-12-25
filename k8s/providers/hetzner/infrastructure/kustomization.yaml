@@ -3,9 +3,24 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../bases/infrastructure/
+  # Production serves Kubernetes OIDC discovery through the platform Gateway.
+  - ../../../bases/infrastructure/oidc-issuer/
+  # Receives the usage counts that KSail users choose to send. Coroot reads the totals.
+  - ../../../bases/infrastructure/usage-counts/
+  - fleetdm/
+  # Production analytics, including its database and one-shot provisioning.
+  - umami/
+  # Testkube needs CloudNativePG and External Secrets before it can start.
+  - testkube/
   # Apply the OIDC-dependent release with the Gateway. Its namespace, signed
   # source, policy and route remain in controllers, which must finish first.
   - ../../../bases/infrastructure/ksail-operator/
+  # The releases depend on the databases, certificates and secrets in this stage.
+  - ../../../bases/infrastructure/substrate/
+  - ../../../bases/infrastructure/kagent/
+  # KHoist itself has its own Flux stage: khoist/ (#6428).
+  - ../../../bases/infrastructure/controllers/khoist/namespace/
+  - agents/
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
   - retained-ksail-analysis/
@@ -29,9 +44,10 @@ resources:
   # `infrastructure` layer (not `infrastructure/controllers/`) because these are
   # pkg.crossplane.io CRs that need the Crossplane CRDs the core HelmRelease in
   # controllers/crossplane/ installs first — same controller-then-CR ordering as
-  # Coroot/Flagger. Establishes the namespaced github CRDs the github-config app
-  # (bases/apps/github-config/) consumes. Prod-only (Crossplane is Hetzner-only).
-  - crossplane/
+  # Coroot/Flagger. Installs the CRDs used by the infrastructure tenants.
+  - ../../../bases/infrastructure/crossplane/
+  # Native admission guard for the EKS CI identity (platform#6270).
+  - ci-identity/
   # external-dns lives in this `infrastructure` layer (not
   # `infrastructure/controllers/`) because its Cloudflare token is a user-fed
   # OpenBao secret materialised by an ExternalSecret, and the openbao
@@ -39,11 +55,14 @@ resources:
   # wait-gated controllers layer the never-syncing Secret would deadlock the
   # bootstrap dependency chain. Not bootstrap-critical: existing DNS records
   # keep serving while it waits for the token.
-  - external-dns/
-  - vault-seed/
+  - ../../../bases/infrastructure/external-dns/
+  - openbao/seed/
+  # Mint the shared Crossplane credentials after the OpenBao bootstrap Job.
+  # ProviderConfig objects wait for the provider CRDs in the next stages.
+  - ../../../bases/infrastructure/openbao/provider-credentials/
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
-  - vault-backup-recovery/
+  - openbao/backup-recovery/
   # Prod-only FinOps: a Kyverno ClusterPolicy that biases pod scheduling toward
   # the static baseline workers and away from the autoscaler nodes, so the
   # cost-optimized `autoscale-cx*` pools stay idle and scale to zero. Lives in
@@ -65,6 +84,9 @@ resources:
   # runtime-generated DaemonSet. Both are exact and version-coupled (#3931).
   - cluster-policies/remove-longhorn-registrar-prestop.yaml
   - cluster-policies/remove-existing-longhorn-registrar-prestop.yaml
+  # Keep the existing root identity for the exact temporary V1 benchmark runtime.
+  - cluster-policies/mutating-admission-policy-longhorn-v1-benchmark-runtime.yaml
+  - cluster-policies/mutating-admission-policy-binding-longhorn-v1-benchmark-runtime.yaml
   # Prod-only: retrofit the two non-privilege C-0211 fields onto the four
   # Longhorn CSI sidecar Deployments that predate the longhorn-system
   # baseline-context opt-in. mutate-existing only -- nothing writes those
@@ -96,59 +118,13 @@ resources:
   # bootstrap layer so it exists before any Pod names it.
   - cluster-policies/prioritise-hcloud-volume-pods.yaml
   - cluster-policies/prioritise-database-pods.yaml
-  # Prod-only: reconcile Coroot's node Custom Cloud Pricing to Hetzner rates
-  # (Coroot otherwise prices non-AWS/GCP/Azure nodes at the GCP-C4 fallback,
-  # ~16x the real bill). Lives in this `infrastructure` layer because it targets
-  # the `platform` project the coroot-patch below adds to the Coroot CR.
-  - coroot/cron-job-custom-cloud-pricing.yaml
-  # Re-asserts narrow suppressions for genuinely by-design Coroot alerts via the
-  # API on a schedule, since Coroot has no declarative per-alert exemption. See
-  # the file header for the exemption list + why each is by-design.
-  - coroot/cron-job-alert-autosuppressor.yaml
-  # Reconciles narrow, reasoned per-application inspection thresholds. Log
-  # exemptions remain active only while every current error pattern matches its
-  # reviewed contract; any novel pattern restores the global fail-visible rule.
-  - coroot/cron-job-application-health-reconciler.yaml
-  # Reconcile reviewed Coroot availability-risk acceptances from an exact
-  # version-controlled allowlist. Unknown findings remain active, and removing
-  # an entry reactivates any dismissal previously managed by platform#3812.
-  - coroot/config-map-risk-acceptances.yaml
-  - coroot/cron-job-risk-acceptance-reconciler.yaml
-  # Prod-only: turns the crossplane-sync-exporter's series into a Slack
-  # notification via Alertmanager, which nothing else consumes. See the file
-  # header for why this is a CronJob rather than a PrometheusRule.
-  - coroot/cron-job-crossplane-sync-alerter.yaml
-  - coroot/service-account-crossplane-sync-alerter.yaml
-  - coroot/cluster-role-crossplane-sync-alerter.yaml
-  - coroot/cluster-role-binding-crossplane-sync-alerter.yaml
-  # Prod-only: alerts through Alertmanager when an autoscaler node belongs to a
-  # pool ksail.prod.yaml no longer declares, since the autoscaler never scales
-  # such a node down (#3178). See the file header.
-  - coroot/cron-job-stranded-autoscaler-node-alerter.yaml
-  - coroot/service-account-stranded-autoscaler-node-alerter.yaml
-  - coroot/cluster-role-stranded-autoscaler-node-alerter.yaml
-  - coroot/cluster-role-binding-stranded-autoscaler-node-alerter.yaml
-  # Prod-only: the CloudNativePG datastore + backup wiring that lets the Coroot
-  # SERVER run HA (replicas: 2 — set in the coroot-patch below). The operator
-  # only honours replicas > 1 when spec.postgres is set, so this Postgres is the
-  # precondition for a non-singleton Coroot server. CNPG/hcloud are prod-only, so
-  # (like umami-db) these live in this overlay, not the shared base. The
-  # drain-safe PDB for the operator-built server StatefulSet ships here too.
-  - coroot/cluster.yaml
-  - coroot/password-coroot-monitor.yaml
-  - coroot/external-secret-coroot-monitor.yaml
-  - coroot/external-secret.yaml
-  - coroot/object-store.yaml
-  - coroot/scheduled-backup.yaml
-  - coroot/cilium-network-policy.yaml
-  - coroot/cilium-network-policy-wedding-backup-denial.yaml
-  - coroot/pod-disruption-budget.yaml
+  - coroot/
   # Prod-only safety-net alerting: a Flux notification-controller Provider + Alert
-  # that posts Kustomization reconciliation errors to the SAME Slack webhook the
-  # Coroot integration uses (${alertmanager_webhook_url}). Re-instates the
-  # FluxKustomizationNotReady alert dropped in the Coroot migration (see
+  # that posts reconciliation errors to the in-cluster Alertmanager, where the
+  # platform alert publisher turns them into a GitHub issue (#4683). Re-instates
+  # the FluxKustomizationNotReady alert dropped in the Coroot migration (see
   # docs/dr/alerting.md) — event-driven, so nothing for the kubescape scan to
-  # flag. Prod-only, where that webhook is configured.
+  # flag. Prod-only, like the Alertmanager it posts to.
   - flux-notifications/
   # Longhorn CSI VolumeSnapshotClass for Velero CSI backups. Kept in this
   # `infrastructure` layer (not `infrastructure/controllers/`) so the
@@ -156,6 +132,10 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
+  # Enable for a bounded trial, capture the Job result, then remove the entry
+  # so its ephemeral PVC and Longhorn volume are garbage-collected.
+  # - longhorn-userns-smoke/
   # Prod-only over-provisioning ("spare room") buffer: the native Cluster
   # Autoscaler CapacityBuffer + its PodTemplate. KSail installs the CRD +
   # controller when ksail.prod.yaml's autoscaler.node.capacityBuffers: true is
@@ -213,16 +193,49 @@ components:
   # bases/components/helmrelease-drift-detection.
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
+  - ../../../bases/components/longhorn-v1-workload-headroom
 patches:
+  # Temporary rollout headroom for the storage migration (#6073). This
+  # single-writer metrics collector keeps its existing Recreate strategy.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: coroot-security-progress
+      namespace: observability
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: coroot-security-progress
+        namespace: observability
+      spec:
+        template:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values: [prod-worker-1, prod-worker-2]
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    preference:
+                      matchExpressions:
+                        - key: storage.platform.devantler.tech/migration-pool
+                          operator: In
+                          values: [v2]
   - path: ksail-operator/patches/enable-oidc.yaml
-  - path: vault-backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
+  - path: openbao/backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
     target:
       group: batch
       version: v1
       kind: Job
       name: vault-snapshot-init
       namespace: openbao
-  - path: vault-backup-recovery/patches/use-recovery-storage-for-daily-snapshot.yaml
+  - path: openbao/backup-recovery/patches/use-recovery-storage-for-daily-snapshot.yaml
     target:
       group: batch
       version: v1
@@ -264,28 +277,53 @@ patches:
       group: gateway.networking.k8s.io
       kind: Gateway
       name: platform
-  # Prod-only Coroot tuning: hcloud-backed persistent storage + Slack webhook
-  # wiring. The CR it patches comes from ../../../bases/infrastructure/coroot/
+  - path: patches/add-apex-https-listener.yaml
+    target:
+      group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform
+      namespace: kube-system
+  # Adds HTTPS listeners for the business-site public and portal names; see the
+  # file header.
+  - path: patches/add-devantler-tech-listeners.yaml
+    target:
+      group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform
+      namespace: kube-system
+  # Prod-only Coroot tuning: hcloud-backed persistent storage + the platform
+  # project, with its notifications off (#4683). The CR it patches comes from ../../../bases/infrastructure/coroot/
   # (the `infrastructure` layer); the strategic-merge patch matches on the
   # embedded coroot.com/v1 Coroot/coroot identity, so no explicit target.
   - path: coroot/patches/enable-ha.yaml
-  # Prod-only: migrate the OpenBao raft-snapshot PVC from the default longhorn
-  # StorageClass to hcloud so node-mobile snapshot Jobs can attach it reliably
-  # (see the file header). Self-identifies via PersistentVolumeClaim/openbao/
-  # vault-snapshots, so no explicit target is needed.
-  - path: patches/store-vault-snapshots-on-hcloud.yaml
-  - path: patches/recover-vault-snapshot.yaml
-  # Prod-only: the vault-snapshot CronJob and Job mount that hcloud volume, so
-  # both require a static baseline worker (#3287). JSON patches don't
-  # self-identify, so each names its target.
-  - path: patches/keep-vault-snapshot-on-baseline-workers.yaml
+  - path: coroot/patches/allow-agent-ephemeral-eviction.yaml
+  - path: coroot/patches/longhorn-v2-prometheus-placement.yaml
+  # Production snapshot jobs use the V2 archive. The live original claim
+  # already opts out of Flux pruning.
+  - patch: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: vault-snapshots
+        namespace: openbao
+      $patch: delete
+  - path: openbao/backup/patches/recover-vault-snapshot.yaml
+    target:
+      group: batch
+      version: v1
+      kind: Job
+      name: vault-snapshot-init
+      namespace: openbao
+  # Production snapshot jobs share the retained V2 claim and baseline worker
+  # placement.
+  - path: openbao/backup/patches/keep-vault-snapshot-on-baseline-workers.yaml
     target:
       group: batch
       version: v1
       kind: CronJob
       name: vault-snapshot
       namespace: openbao
-  - path: patches/keep-vault-snapshot-init-on-baseline-workers.yaml
+  - path: openbao/backup/patches/keep-vault-snapshot-init-on-baseline-workers.yaml
     target:
       group: batch
       version: v1

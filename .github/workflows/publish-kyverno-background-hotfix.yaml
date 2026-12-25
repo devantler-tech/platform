@@ -1,6 +1,7 @@
+---
 name: Publish Kyverno Background Hotfix
 
-on:
+"on":
   pull_request:
     branches: [main]
     paths:
@@ -23,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: 52bd71206733efbd2a2ce86595315c9706ada94a
+  PATCHED_SOURCE_TREE: 1cdd81f6b07450c0e7993bd98a41ea878ec9fd21
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-background
   IMAGE_TAG: v1.19.2-downstream-cleanup.1-${{ github.sha }}
 
@@ -36,7 +37,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -115,7 +116,7 @@ jobs:
       id-token: write # obtain the keyless cosign signing certificate
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -166,7 +167,7 @@ jobs:
           driver: docker-container
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

@@ -9,26 +9,32 @@ unset hosted_ci_read_token
 hosted_ci_read_token="${PREBUILT_CI_READ_TOKEN:-}"
 unset PREBUILT_CI_READ_TOKEN
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-fail() { echo "FAIL: WebApp hosted fixture: $1" >&2; exit 1; }
+fail() {
+  echo "FAIL: WebApp hosted fixture: $1" >&2
+  exit 1
+}
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
-   "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || fail 'requires an isolated GitHub-hosted Linux VM'
+  "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || fail 'requires an isolated GitHub-hosted Linux VM'
 : "${RUNNER_TEMP:?}"
+command -v testkube >/dev/null || fail 'Testkube CLI is unavailable'
 work="$(mktemp -d "$RUNNER_TEMP/webapp-runtime.XXXXXX")"
 fixture="webapp-${work##*.}"
 fixture="$(tr '[:upper:]' '[:lower:]' <<<"$fixture")"
 export KUBECONFIG="$work/kubeconfig" GOWORK=off
-forward_pid=''
 created=false
 cleanup() {
-  if [[ -n "$forward_pid" ]]; then kill "$forward_pid" 2>/dev/null || true; wait "$forward_pid" 2>/dev/null || true; fi
-  if [[ "$created" == true ]]; then "$work/kind" delete cluster --name "$fixture" >/dev/null 2>&1 || true; fi
+  local status=0
+  if [[ "$created" == true ]]; then
+    "$work/kind" delete cluster --name "$fixture" || status=$?
+  fi
   rm -rf -- "$work"
+  return "$status"
 }
 trap cleanup EXIT
 download() {
   local url="$1" destination="$2" digest="$3"
   curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
-    --connect-timeout 10 --max-time 180 "$url" --output "$destination"
+    --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 "$url" --output "$destination"
   printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status || fail 'tool checksum mismatch'
 }
 download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
@@ -77,15 +83,21 @@ created=true
 kind create cluster --name "$fixture" --kubeconfig "$KUBECONFIG" \
   --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
 kubectl apply -f "$gateway/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml" >/dev/null
-helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:bafeda52939e319d231ad8d59d082d4f68f5bccad2d8b9ea0433bc872609e732 \
+helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:56561368ed4c574520e8bd6a677a2e6c66333fb90e759ff4f2f068341fe9956c \
   --namespace kro-system --create-namespace --set fullnameOverride=kro --set rbac.mode=aggregation \
   --set config.allowCRDDeletion=false --set config.featureGates.CELOmitFunction=false \
   --set deployment.replicaCount=1 \
-  --set-string image.tag=v0.9.2@sha256:4adde767d11163f3064a3431ab6bb87c8dc70498fdaac3109d9b9df7ffa494e3 \
+  --set-string image.tag=v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e \
   --wait --timeout 180s >"$work/helm.log"
 kubectl -n kro-system get deployment kro -o json | jq -e '
   [.spec.template.spec.containers[].image] ==
-  ["registry.k8s.io/kro/kro:v0.9.2@sha256:4adde767d11163f3064a3431ab6bb87c8dc70498fdaac3109d9b9df7ffa494e3"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
+  ["registry.k8s.io/kro/kro:v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
+# The chart digest above must resolve to the release production pins, not only
+# carry its tag text: the installed chart labels its own release.
+release="v$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/kro/oci-repository.yaml")"
+kubectl -n kro-system get deployment kro -o json | jq -e --arg release "$release" '
+  .metadata.labels["helm.sh/chart"] == "kro-\($release)" and
+  .metadata.labels["app.kubernetes.io/version"] == $release' >/dev/null || fail 'installed chart differs from the controller pin'
 kubectl apply -f "$root/k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml" >/dev/null
 kubectl apply -f "$root/k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml" >/dev/null
 for _attempt in {1..60}; do
@@ -130,11 +142,35 @@ converged() {
   done
   fail 'controller did not converge to the expected template'
 }
+# Flux `wait` reads the instance's Ready condition, so it must follow the
+# Deployment's rollout, not the children's existence (#6634). The state must
+# hold for the current generation over several samples: before the graph's
+# readyWhen, a crash-looping instance turned Ready seconds after its apply.
+instance_ready() {
+  local want="$1" _attempt stable=0
+  for _attempt in {1..90}; do
+    if kubectl -n runtime-fixture get webapps.kro.run runtime-fixture -o json >"$work/instance.json" 2>/dev/null &&
+      jq -e --arg want "$want" '.metadata.generation as $generation |
+        any(.status.conditions[]?; .type == "Ready" and .status == $want and .observedGeneration == $generation)' \
+        "$work/instance.json" >/dev/null; then
+      stable=$((stable + 1))
+      if [[ "$stable" -ge 5 ]]; then return 0; fi
+    else
+      stable=0
+    fi
+    sleep 3
+  done
+  jq -c '[.status.conditions[]? | {type, status, reason, observedGeneration}]' "$work/instance.json" >&2 || true
+  fail "instance Ready did not settle at $want"
+}
 kubectl apply --validate=strict -f "$work/omitted.json" >/dev/null
 converged omitted
+# The image refuses to start without its disclosure: a crash-looping first rollout.
+instance_ready False
 kubectl apply --validate=strict -f "$work/enabled.json" >/dev/null
 converged enabled
 kubectl -n runtime-fixture rollout status deployment/runtime-fixture --timeout=180s
+instance_ready True
 for _attempt in {1..60}; do
   if kubectl -n runtime-fixture get service/runtime-fixture httproute/runtime-fixture >/dev/null 2>&1; then break; fi
   sleep 2
@@ -153,22 +189,7 @@ docker exec "$fixture-control-plane" sh -eu -c '
   test -L ..data && test -f disclosure
   test "$(stat -L -c "%u:%g:%a" disclosure)" = "0:65532:440"
 ' sh "$uid"
-kubectl -n runtime-fixture port-forward "pod/$pod" 18080:8080 >"$work/forward.log" 2>&1 &
-forward_pid=$!
-for _attempt in {1..30}; do
-  if curl -fsS --max-time 2 http://127.0.0.1:18080/healthz >"$work/health" 2>/dev/null; then break; fi
-  sleep 1
-done
-printf 'ok\n' >"$work/expected-health"
-cmp -s "$work/health" "$work/expected-health" || fail 'real application health response differs'
-for path in /company/ /da/company/; do
-  curl -fsS --max-time 10 "http://127.0.0.1:18080$path" >"$work/page"
-  if ! grep -q 'Example &amp; Partners Road 1' "$work/page" || ! grep -q '1234 Exampletown' "$work/page"; then fail 'synthetic disclosure not rendered'; fi
-  ! grep -q '__BUSINESS_ADDRESS_LINE_' "$work/page" || fail 'unresolved disclosure slot'
-done
-code="$(curl -sS --max-time 10 -D "$work/headers" -o "$work/private" -w '%{http_code}' http://127.0.0.1:18080/portal/)"
-if [[ "$code" != 404 ]] || ! grep -iq '^Cache-Control: no-store' "$work/headers" || grep -iq '^Location:' "$work/headers"; then fail 'private access is not closed'; fi
-kill "$forward_pid"; wait "$forward_pid" 2>/dev/null || true; forward_pid=''
+bash "$root/tests/testkube/run-webapp-e2e.sh" "kind-$fixture"
 
 # Real derived Pods distinguish reader refusal from OOM or another startup error.
 for control in mode group missing; do
@@ -200,7 +221,10 @@ missing_uid="$(kubectl -n runtime-fixture get pod missing-key -o jsonpath='{.met
 mount_refused=false
 for _attempt in {1..60}; do
   if kubectl -n runtime-fixture get events --field-selector "involvedObject.uid=$missing_uid" -o json |
-    jq -e 'any(.items[]; .reason=="FailedMount" and (.message|contains("non-existent secret key")))' >/dev/null; then mount_refused=true; break; fi
+    jq -e 'any(.items[]; .reason=="FailedMount" and (.message|contains("non-existent secret key")))' >/dev/null; then
+    mount_refused=true
+    break
+  fi
   sleep 2
 done
 [[ "$mount_refused" == true ]] || fail 'missing selected key did not produce an observed kubelet mount refusal'
@@ -210,11 +234,14 @@ kubectl apply --validate=strict -f "$work/omitted.json" >/dev/null
 converged omitted
 # A zero-unavailable rollout may keep the healthy old Pod when new startup
 # lacks required disclosure. Template omission is not workload revocation.
+# That stalled rollout still has an available replica, and is not Ready.
+instance_ready False
 jq '.spec.replicas=0' "$work/omitted.json" >"$work/stopped.json"
 kubectl apply --validate=strict -f "$work/stopped.json" >/dev/null
 for _attempt in {1..60}; do
   if [[ "$(kubectl -n runtime-fixture get pods -l app.kubernetes.io/name=runtime-fixture -o json | jq '.items|length')" == 0 ]]; then
-    echo 'PASS: real KRO template transitions, restricted process, atomic 0440 projection, EN/DA public image, exact refusal and closed private routes; fixture scaled to zero (Kubernetes 1.36.4; no production ingress).'
+    instance_ready True
+    echo 'PASS: real KRO template transitions, Ready only after a complete rollout, restricted process, atomic 0440 projection, EN/DA public image, exact refusal and closed private routes; fixture scaled to zero (Kubernetes 1.36.4; no production ingress).'
     cleanup
     trap - EXIT
     exit 0

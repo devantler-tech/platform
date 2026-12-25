@@ -5,23 +5,19 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly alertmanager_release="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/alertmanager/helm-release.yaml"
-readonly umami_release="${root_dir}/k8s/bases/apps/umami/helm-release.yaml"
+readonly umami_release="${root_dir}/k8s/bases/infrastructure/umami/helm-release.yaml"
 readonly loadtester_release="${root_dir}/k8s/bases/infrastructure/controllers/flagger/helm-release-loadtester.yaml"
 readonly loadtester_pdb="${root_dir}/k8s/bases/infrastructure/controllers/flagger/pod-disruption-budget-loadtester.yaml"
 readonly kubescape_alert_route="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/kubescape/patches/route-runtime-detection-alerts.yaml"
 readonly crossplane_alerter="${root_dir}/k8s/providers/hetzner/infrastructure/coroot/cron-job-crossplane-sync-alerter.yaml"
 readonly dr_runbook="${root_dir}/docs/dr/velero-cnpg.md"
 readonly longhorn_release="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/longhorn/helm-release.yaml"
-readonly origin_ca_release="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/origin-ca-issuer/helm-release.yaml"
 readonly simply_dns_release="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/simply-dns-webhook/helm-release.yaml"
-readonly cluster_issuers_dir="${root_dir}/k8s/providers/hetzner/infrastructure/cluster-issuers"
 readonly prod_variables="${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml"
 readonly replica_floor="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/validate-replica-floor.yaml"
 # These are intentionally literal Flux post-build substitution expressions.
 # shellcheck disable=SC2016
 readonly snapshotter_substitution='${longhorn_csi_snapshotter_replicas:=1}'
-# shellcheck disable=SC2016
-readonly origin_ca_substitution='${origin_ca_issuer_replicas:=0}'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -45,13 +41,17 @@ yq e -e '
 ' "${umami_release}" >/dev/null ||
   fail 'Umami serving replicas need one hostname spread across every primary revision, counting only nodes they can run on'
 
-umami_patch="$(yq e -r '.spec.postRenderers[].kustomize.patches[] | select(.target.kind == "Deployment" and .target.name == "umami-umami") | .patch' "${umami_release}")"
-printf '%s\n' "${umami_patch}" | yq e -e '
-  [.[] | select(.op == "add" and .path == "/spec/strategy" and
+# Parse each patch on its own so a separate workload security patch does not
+# change how the rolling strategy is checked.
+yq e -e '
+  [.spec.postRenderers[].kustomize.patches[] |
+    select(.target.kind == "Deployment" and .target.name == "umami-umami") |
+    .patch | from_yaml | select(kind == "seq") | .[] |
+    select(.op == "add" and .path == "/spec/strategy" and
     .value.type == "RollingUpdate" and
     .value.rollingUpdate.maxSurge == 0 and
     .value.rollingUpdate.maxUnavailable == 1)] | length == 1
-' - >/dev/null ||
+' "${umami_release}" >/dev/null ||
   fail 'Umami primary rollout must retire one old pod before placing its replacement'
 
 yq e -e '
@@ -150,18 +150,4 @@ if [[ "${replica_floor_exemptions}" == *csi-snapshotter* ]]; then
   fail 'the HA CSI snapshotter must not remain exempt from the replica floor'
 fi
 
-ORIGIN_CA_SUBSTITUTION="${origin_ca_substitution}" yq e -e '
-  .spec.values.controller.replicaCount == strenv(ORIGIN_CA_SUBSTITUTION) and
-  (.spec.values | has("replicaCount") | not)
-' "${origin_ca_release}" >/dev/null ||
-  fail 'Origin CA Issuer must use the chart-supported controller.replicaCount scale-to-zero value'
-
-cluster_issuers_render="$(kubectl kustomize "${cluster_issuers_dir}")" ||
-  fail 'the production ClusterIssuer layer must render'
-if printf '%s\n' "${cluster_issuers_render}" | yq e -e '
-  select(.kind == "ClusterOriginIssuer" and .metadata.name == "cloudflare-origin")
-' - >/dev/null 2>&1; then
-  fail 'the disabled Origin CA controller must not leave a fresh ClusterOriginIssuer waiting for status'
-fi
-
-printf 'PASS: actionable Coroot availability risks are encoded as safe HA or an effective scale-to-zero\n'
+printf 'PASS: Coroot availability remediations retain alert delivery and failover\n'

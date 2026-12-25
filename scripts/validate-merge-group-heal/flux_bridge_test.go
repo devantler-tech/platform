@@ -138,30 +138,42 @@ func TestFluxBridgeBoundaryRejectsBypasses(t *testing.T) {
 	}
 }
 
-// TestFluxBridgeIndependent checks the registered execution boundary and the
-// complete package invocation, rather than a duplicated source-file inventory.
+// TestFluxBridgeIndependent keeps the selected deploy-path shell controls
+// independent of the unconditional full Go job: running Go tests here as well
+// consumes a second runner without adding coverage.
 func TestFluxBridgeIndependent(t *testing.T) {
 	jobs := readFluxBridgeJobs(t)
 	if err := fluxBridgeBoundary(jobs); err != nil {
 		t.Fatal(err)
 	}
-	const suite = "go test -timeout=20m ./scripts/tests/refresh-flux-ghcr-auth"
-	invocations := 0
-	for name, job := range jobs {
-		for _, step := range job.Steps {
-			for _, line := range strings.Split(step.Run, "\n") {
-				if strings.TrimSpace(line) != suite {
-					continue
-				}
-				invocations++
-				if name != "validate-flux-bridge" || step.If != "" || step.Continue != nil {
-					t.Fatal("bridge suite is serialized, conditional or failure-suppressed")
-				}
+	for _, step := range jobs["validate-flux-bridge"].Steps {
+		for _, line := range strings.Split(step.Run, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "go test ") {
+				t.Fatal("the selected bridge job repeats tests owned by the required complete Go suite")
 			}
 		}
 	}
-	if invocations != 1 {
-		t.Fatalf("complete bridge invocations = %d, want exactly one", invocations)
+	for _, command := range []string{
+		"bash scripts/tests/test-use-prod-stable-api-endpoint.sh",
+		"bash scripts/tests/test-wait-for-prod-api-stability.sh",
+	} {
+		invocations := 0
+		for name, job := range jobs {
+			for _, step := range job.Steps {
+				for _, line := range strings.Split(step.Run, "\n") {
+					if strings.TrimSpace(line) != command {
+						continue
+					}
+					invocations++
+					if name != "validate-flux-bridge" || step.If != "" || step.Continue != nil {
+						t.Fatalf("bridge shell control is conditional, moved or failure-suppressed: %s", command)
+					}
+				}
+			}
+		}
+		if invocations != 1 {
+			t.Fatalf("bridge shell control invocations = %d, want exactly one: %s", invocations, command)
+		}
 	}
 }
 
@@ -183,41 +195,46 @@ func TestFluxBridgeRequiredResult(t *testing.T) {
 		if guard != nil {
 			t.Fatal("duplicate Flux bridge result guard")
 		}
-		copy := step
-		guard = &copy
+		found := step
+		guard = &found
 	}
 	if guard == nil || guard.If != "" || guard.Continue != nil ||
 		guard.Env["EVENT_NAME"] != "${{ github.event_name }}" ||
 		guard.Env["K8S_CHANGED"] != "${{ needs.changes.outputs.k8s }}" ||
-		guard.Env["BRIDGE_CHANGED"] != "${{ needs.changes.outputs.bridge_validation }}" {
+		guard.Env["BRIDGE_CHANGED"] != "${{ needs.changes.outputs.bridge_validation }}" ||
+		guard.Env["WORKLOAD_RESULT"] != "${{ needs.validate-rendered-workloads.result }}" {
 		t.Fatal("missing unconditional result guard or real selection bindings")
 	}
 	for _, selection := range []struct {
 		name, event, k8s, bridge string
-		want                     string
+		wantBridge, wantWorkload string
 	}{
-		{"manifests", "pull_request", "true", "false", "success"},
-		{"bridge-only", "pull_request", "false", "true", "success"},
-		{"both", "pull_request", "true", "true", "success"},
-		{"neither", "pull_request", "false", "false", "skipped"},
-		{"merge-group", "merge_group", "true", "true", "skipped"},
-		{"missing-manifests", "pull_request", "", "false", ""},
-		{"missing-bridge", "pull_request", "true", "", ""},
-		{"unknown-selection", "pull_request", "unknown", "true", ""},
-		{"unknown-event", "push", "true", "true", ""},
+		{"manifests", "pull_request", "true", "false", "success", "success"},
+		{"bridge-only", "pull_request", "false", "true", "success", "success"},
+		{"both", "pull_request", "true", "true", "success", "success"},
+		{"neither", "pull_request", "false", "false", "skipped", "skipped"},
+		{"merge-group", "merge_group", "true", "true", "skipped", "success"},
+		{"merge-group-no-manifests", "merge_group", "false", "false", "skipped", "success"},
+		{"missing-manifests", "pull_request", "", "false", "", ""},
+		{"missing-bridge", "pull_request", "true", "", "", ""},
+		{"unknown-selection", "pull_request", "unknown", "true", "", ""},
+		{"unknown-event", "push", "true", "true", "", ""},
 	} {
 		for _, result := range []string{"success", "failure", "cancelled", "skipped", "", "unknown"} {
-			t.Run(selection.name+"/"+result, func(t *testing.T) {
-				command := exec.Command("bash", "-e", "-o", "pipefail", "-c", guard.Run)
-				command.Env = append(os.Environ(), "EVENT_NAME="+selection.event,
-					"K8S_CHANGED="+selection.k8s, "BRIDGE_CHANGED="+selection.bridge,
-					"FLUX_BRIDGE_RESULT="+result)
-				output, err := command.CombinedOutput()
-				wantPass := selection.want != "" && result == selection.want
-				if (err == nil) != wantPass {
-					t.Fatalf("result %q admitted=%t, want=%t: %v\n%s", result, err == nil, wantPass, err, output)
-				}
-			})
+			for _, workload := range []string{"success", "failure", "cancelled", "skipped", "", "unknown"} {
+				t.Run(selection.name+"/"+result+"/"+workload, func(t *testing.T) {
+					command := exec.Command("bash", "-e", "-o", "pipefail", "-c", guard.Run)
+					command.Env = append(os.Environ(), "EVENT_NAME="+selection.event,
+						"K8S_CHANGED="+selection.k8s, "BRIDGE_CHANGED="+selection.bridge,
+						"FLUX_BRIDGE_RESULT="+result, "WORKLOAD_RESULT="+workload)
+					output, err := command.CombinedOutput()
+					wantPass := selection.wantBridge != "" && result == selection.wantBridge && workload == selection.wantWorkload
+					if (err == nil) != wantPass {
+						t.Fatalf("bridge=%q workloads=%q admitted=%t, want=%t: %v\n%s",
+							result, workload, err == nil, wantPass, err, output)
+					}
+				})
+			}
 		}
 	}
 }

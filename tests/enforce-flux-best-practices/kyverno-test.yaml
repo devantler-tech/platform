@@ -1,3 +1,4 @@
+---
 # Pins the policy's behaviour across its ValidatingPolicy rewrite (#5128).
 # A Kustomization needs a non-empty interval, timeout and retry interval,
 # prune: true, wait: true and a named source; a HelmRelease needs an interval,
@@ -19,6 +20,9 @@ results:
   - policy: enforce-flux-best-practices
     resources:
       - tenant/ks-compliant
+      - flux-system/platform-health
+      - flux-system/apps-platform-health
+      - flux-system/infrastructure-operations
     kind: Kustomization
     result: pass
   - policy: enforce-flux-best-practices
@@ -33,6 +37,9 @@ results:
       - tenant/ks-empty-interval
       - unifi/unifi
       - github-config/github-config
+      - flux-system/other-health
+      - tenant/platform-health
+      - tenant/infrastructure-operations
     kind: Kustomization
     result: fail
   - policy: enforce-flux-best-practices

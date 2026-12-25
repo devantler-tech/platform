@@ -6,7 +6,10 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 release="${root_dir}/k8s/bases/infrastructure/controllers/velero/helm-release.yaml"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/velero-priority.XXXXXX")"
 trap 'rm -r -- "${scratch}"' EXIT
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 
 helm_bin="${CONTROLLER_HELM:-helm}"
 chart_version="$(yq -er '.spec.chart.spec.version' "${release}")"
@@ -70,4 +73,17 @@ yq ea -o=json -I=0 'select(.kind == "DaemonSet" and .metadata.name == "node-agen
   jq -e -s 'length == 1 and (.[0].spec.template.spec.priorityClassName // "") == ""' >/dev/null ||
   fail 'production priority leaked into the shared chart consumer'
 
-printf 'PASS: real install/upgrade charts prioritize only the backup agent at the database-safe tier\n'
+# Transfer pods are tied to one node, so production gives them the same tier.
+# The shared configuration must leave them at the default priority.
+transfer_config="${root_dir}/k8s/bases/infrastructure/controllers/velero/config-map.yaml"
+[[ "$(yq -er '.data["node-agent-config.json"] | from_json | .priorityClassName' "${transfer_config}")" == "\${velero_data_mover_priority_class:-}" ]] ||
+  fail 'transfer pods must take their priority from the cluster value and default to none'
+[[ "$(yq -er '.data.velero_data_mover_priority_class' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" == 'hcloud-volume-workload' ]] ||
+  fail 'production transfer pods need the database-safe tier'
+for shared in "${root_dir}/k8s/bases/bootstrap/config-map.yaml" "${root_dir}"/k8s/clusters/*/bootstrap/config-map.yaml; do
+  [[ "${shared}" != "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml" ]] || continue
+  yq -e '.data | has("velero_data_mover_priority_class") | not' "${shared}" >/dev/null ||
+    fail "production transfer priority leaked into ${shared#"${root_dir}/"}"
+done
+
+printf 'PASS: real install/upgrade charts prioritize only the backup agent and its transfer pods at the database-safe tier\n'

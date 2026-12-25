@@ -16,8 +16,8 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
-role="${repo_root}/k8s/bases/apps/github-config/role.yaml"
-policy="${repo_root}/k8s/providers/hetzner/infrastructure/crossplane/managed-resource-activation-policy.yaml"
+role="${repo_root}/k8s/bases/infrastructure/tenants/github-config/role.yaml"
+policy="${repo_root}/k8s/bases/infrastructure/crossplane/managed-resource-activation-policy.yaml"
 
 for f in "${role}" "${policy}"; do
   if [[ ! -f "${f}" ]]; then
@@ -62,7 +62,7 @@ fi
 
 # A wildcard would satisfy every parity comparison below while granting the
 # whole group, so reject it explicitly rather than relying on the set diff.
-if printf '%s\n' "${granted}" | grep -q '^\*\.'; then
+if grep -q '^\*\.' <<<"${granted}"; then
   echo "::error::${role} grants a resources wildcard on a GitHub managed-resource group; enumerate the activated kinds instead"
   exit 1
 fi
@@ -76,7 +76,7 @@ if [[ -n "${missing}" ]]; then
   status=1
   while IFS= read -r kind; do
     [[ -n "${kind}" ]] || continue
-    echo "::error::${kind} is activated but the github-config Role does not grant it; add its resource name to the matching apiGroup rule in k8s/bases/apps/github-config/role.yaml"
+    echo "::error::${kind} is activated but the github-config Role does not grant it; add its resource name to the matching apiGroup rule in k8s/bases/infrastructure/tenants/github-config/role.yaml"
   done <<<"${missing}"
 fi
 
@@ -84,7 +84,7 @@ if [[ -n "${extra}" ]]; then
   status=1
   while IFS= read -r kind; do
     [[ -n "${kind}" ]] || continue
-    echo "::error::the github-config Role grants ${kind}, which no ManagedResourceActivationPolicy activates; remove it or activate the kind in k8s/providers/hetzner/infrastructure/crossplane/managed-resource-activation-policy.yaml"
+    echo "::error::the github-config Role grants ${kind}, which no ManagedResourceActivationPolicy activates; remove it or activate the kind in k8s/bases/infrastructure/crossplane/managed-resource-activation-policy.yaml"
   done <<<"${extra}"
 fi
 

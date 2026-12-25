@@ -1,0 +1,109 @@
+diff --git a/go/adk/cmd/main.go b/go/adk/cmd/main.go
+index 8da1fd4..78604b2 100644
+--- a/go/adk/cmd/main.go
++++ b/go/adk/cmd/main.go
+@@ -12,6 +12,7 @@ import (
+ 
+ 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
+ 
++	"github.com/kagent-dev/kagent/go/adk/internal/lane"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/a2a"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/app"
+ 	"github.com/kagent-dev/kagent/go/adk/pkg/auth"
+@@ -108,6 +109,16 @@ func run(logLevel, host, port, configDir string) error {
+ 	runtimeTelemetry.Runtime = tracing.RuntimeADKGo
+ 	runtimeTelemetry.AgentName = serviceName
+ 	runtimeTelemetry.AgentNamespace = serviceNamespace
++
++	// Devantler Tech: an Agent bound to a role store runs as its role, with the
++	// role's memory held for each turn. See scripts/kagent-harness/lane in
++	// https://github.com/devantler-tech/platform.
++	role, err := lane.Bind(context.Background(), runtimeTelemetry.AgentID(), agentConfig.SkillsDirectory)
++	if err != nil {
++		return fmt.Errorf("bind the Agent's role: %w", err)
++	}
++	agentConfig.Instruction = role.Instruct(agentConfig.Instruction)
++
+ 	providers, err := telemetry.Init(context.Background(), runtimeTelemetry)
+ 	if err != nil {
+ 		logger.Error("failed to initialize ADK telemetry", "error", err)
+@@ -220,7 +231,7 @@ func run(logLevel, host, port, configDir string) error {
+ 		Agent:            runnerConfig.Agent,
+ 		Telemetry:        runtimeTelemetry,
+ 		Flush:            providers.ForceFlush,
+-	}, executor)
++	}, role.Wrap(executor, logger))
+ 	if err != nil {
+ 		return fmt.Errorf("create app: %w", err)
+ 	}
+diff --git a/go/adk/pkg/models/anthropic.go b/go/adk/pkg/models/anthropic.go
+index 483c081..52c1ead 100644
+--- a/go/adk/pkg/models/anthropic.go
++++ b/go/adk/pkg/models/anthropic.go
+@@ -8,6 +8,7 @@ import (
+ 	"github.com/anthropics/anthropic-sdk-go"
+ 	"github.com/anthropics/anthropic-sdk-go/option"
+ 	"github.com/anthropics/anthropic-sdk-go/vertex"
++	"github.com/kagent-dev/kagent/go/adk/internal/lane"
+ 
+ 	"github.com/kagent-dev/kagent/go/core/pkg/env"
+ 	"github.com/kagent-dev/kagent/go/pkg/logging"
+@@ -74,6 +75,24 @@ func newAnthropicModelFromConfig(ctx context.Context, config *AnthropicConfig, a
+ 		opts = append(opts, option.WithBaseURL(config.BaseUrl))
+ 	}
+ 
++	// Devantler Tech: the effort and the fallback model the lane's harness names,
++	// for which kagent's ModelConfig has no field. Anthropic serves a call with the
++	// fallback when this model declines it. See scripts/kagent-harness/lane in
++	// https://github.com/devantler-tech/platform.
++	effort, fallback, err := lane.ModelSettings()
++	if err != nil {
++		return nil, err
++	}
++	if effort != "" {
++		opts = append(opts, option.WithJSONSet("output_config.effort", effort))
++	}
++	if fallback != "" {
++		opts = append(opts,
++			option.WithHeaderAdd("anthropic-beta", lane.FallbackBeta),
++			option.WithJSONSet("fallbacks", []map[string]string{{"model": fallback}}),
++		)
++	}
++
+ 	// Create HTTP client with TLS, custom headers, and timeout.
+ 	httpClient, err := BuildHTTPClient(config.TransportConfig)
+ 	if err != nil {
+diff --git a/go/adk/pkg/models/anthropic_adk.go b/go/adk/pkg/models/anthropic_adk.go
+index 85234d3..f37d7ff 100644
+--- a/go/adk/pkg/models/anthropic_adk.go
++++ b/go/adk/pkg/models/anthropic_adk.go
+@@ -11,6 +11,7 @@ import (
+ 	"strings"
+ 
+ 	"github.com/anthropics/anthropic-sdk-go"
++	"github.com/kagent-dev/kagent/go/adk/internal/lane"
+ 	"google.golang.org/adk/v2/model"
+ 	"google.golang.org/genai"
+ )
+@@ -347,8 +348,12 @@ func runAnthropicStreaming(ctx context.Context, m *AnthropicModel, params anthro
+ 		switch e := event.AsAny().(type) {
+ 		case anthropic.MessageStartEvent:
+ 			usage = e.Message.Usage
++			// Devantler Tech: the lane's transcript names the model that served the call.
++			lane.Served(string(e.Message.Model))
+ 		case anthropic.ContentBlockStartEvent:
+ 			idx := int(e.Index)
++			// Devantler Tech: a fallback block names the model that takes the reply over.
++			lane.ServedFallback(e.ContentBlock.Type, e.ContentBlock.RawJSON())
+ 			if e.ContentBlock.Type == "tool_use" {
+ 				if toolUse, ok := e.ContentBlock.AsAny().(anthropic.ToolUseBlock); ok {
+ 					toolUseBlocks[idx] = struct {
+@@ -429,6 +434,8 @@ func runAnthropicNonStreaming(ctx context.Context, m *AnthropicModel, params ant
+ 		yield(nil, fmt.Errorf("anthropic API error: %w", err))
+ 		return
+ 	}
++	// Devantler Tech: the lane's transcript names the model that served the call.
++	lane.Served(string(message.Model))
+ 
+ 	// Build parts from response content
+ 	parts := make([]*genai.Part, 0, len(message.Content))

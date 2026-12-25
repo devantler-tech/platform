@@ -6,10 +6,14 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/khoist-chart.shlib"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
-readonly component_path="${root_dir}/k8s/bases/apps/data-product-controller"
+readonly component_path="${root_dir}/k8s/bases/infrastructure/controllers/khoist"
 
 for tool in helm jq kubectl ksail yq; do
   command -v "${tool}" >/dev/null || {
@@ -60,8 +64,7 @@ assert_rejected() {
     printf '%s\n' "${output}" >&2
     exit 1
   fi
-  if ! printf '%s\n' "${output}" | grep -qF \
-    'rule "restrict-data-product-controller-rendered-child-namespaces"'; then
+  if ! grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}"; then
     printf 'FAIL: fixture %s was refused, but not by the rendered-child namespace rule\n' "${name}" >&2
     printf '%s\n' "${output}" >&2
     exit 1
@@ -565,7 +568,7 @@ assert_rejected 'conversion-webhook-product-crd' "${reviewed_crd}
 # A namespaced kind the reviewed render does not produce is refused by the same
 # allowlist. This is the control proving the clause above is a KIND test and not
 # a cluster-scope test: nothing about a ConfigMap escapes the namespace, and it
-# is refused anyway, because an unreviewed kind in a digest bump is exactly what
+# is refused anyway, because an unreviewed kind in a chart version is exactly what
 # the containment bound requires someone to read before it ships.
 assert_rejected 'unreviewed-namespaced-kind' 'apiVersion: v1
 kind: ConfigMap
@@ -576,7 +579,7 @@ data:
   key: value'
 
 # THE RENDERED Namespace OVERWRITES THE REVIEWED ONE ON APPLY, so accepting it
-# by name alone let a future digest ship a weaker enforcement label — and every
+# by name alone let a future release ship a weaker enforcement label — and every
 # workload in the isolated namespace would then run unrestricted while this rule
 # stayed green. The component is staged off every deploy overlay, so no cluster
 # admission control re-checks it afterwards.
@@ -607,10 +610,9 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest'
 
 # Fetch and render explicitly: KSail can report success after skipping a failed
-# Helm render. An immutable artifact fetch or a Flux post-render failure must
+# Helm render. A failed chart fetch or a Flux post-render failure must
 # stop this check, rather than validate only the authored HelmRelease.
 release="${component_path}/helm-release.yaml"
-source="${component_path}/oci-repository.yaml"
 # Flux substitutes this reviewed public ConfigMap before Helm sees either values
 # or post-renderer patches. Compile only its domain variable here; never import
 # ambient environment variables or runtime Secret inputs into the fixture.
@@ -623,7 +625,6 @@ prod_domain="$(yq -o=json '.data.domain' "${root_dir}/k8s/clusters/prod/bootstra
 readonly prod_domain
 readonly harbour_origin="https://harbour-data.${prod_domain}"
 readonly registry_origin="https://data-products.${prod_domain}"
-readonly kit_origin="https://product-ui.${prod_domain}"
 
 # substitute_prod_domain supports the fixture's one reviewed Flux expression.
 # Unbraced Kustomize $patch directives survive; unresolved, malformed or newly
@@ -638,24 +639,12 @@ substitute_prod_domain() {
   ' "$1"
 }
 
-url="$(yq -r '.spec.url' "${source}")"
-digest="$(yq -r '.spec.ref.digest' "${source}")"
-[[ "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-  printf 'FAIL: chart source must carry an immutable sha256 digest\n' >&2
-  exit 1
-}
 render_dir="${test_root}/render"
 mkdir -p "${render_dir}"
-# This chart is public. Keep the check independent of host credential helpers.
-printf '{"auths":{}}\n' >"${test_root}/registry.json"
-helm pull "${url}@${digest}" --registry-config "${test_root}/registry.json" \
-  --destination "${render_dir}"
-charts=("${render_dir}"/*.tgz)
-[[ "${#charts[@]}" == 1 && -f "${charts[0]}" ]] || {
-  printf 'FAIL: immutable chart fetch must produce exactly one archive\n' >&2
+chart="$(khoist_pull_chart "${test_root}")" || {
+  printf 'FAIL: the reviewed KHoist chart could not be fetched\n' >&2
   exit 1
 }
-release_name="$(yq -r '.spec.releaseName // .metadata.name' "${release}")"
 yq -o=json '.' "${release}" >"${render_dir}/release-unsubstituted.json"
 substitute_prod_domain "${render_dir}/release-unsubstituted.json" >"${render_dir}/release.json"
 
@@ -679,19 +668,10 @@ for scope in values postRenderers; do
   done
 done
 
-jq '.spec.values' "${render_dir}/release.json" >"${render_dir}/values.json"
-helm template "${release_name}" "${charts[0]}" --namespace data-product-controller \
-  --include-crds --values "${render_dir}/values.json" >"${render_dir}/resources.yaml"
-
-renderer_count="$(jq '.spec.postRenderers | length' "${render_dir}/release.json")"
-for ((index = 0; index < renderer_count; index++)); do
-  jq ".spec.postRenderers[${index}].kustomize" "${render_dir}/release.json" >"${render_dir}/renderer.json"
-  jq -n --slurpfile renderer "${render_dir}/renderer.json" \
-    '{apiVersion: "kustomize.config.k8s.io/v1beta1", kind: "Kustomization",
-      resources: ["resources.yaml"]} + $renderer[0]' >"${render_dir}/kustomization.yaml"
-  kubectl kustomize "${render_dir}" >"${render_dir}/next.yaml"
-  mv "${render_dir}/next.yaml" "${render_dir}/resources.yaml"
-done
+khoist_render_release "${render_dir}/release.json" "${chart}" "${render_dir}" || {
+  printf 'FAIL: the KHoist release did not render\n' >&2
+  exit 1
+}
 
 # Literal inventory prevents an empty render, CRD omission, or a lost workload
 # from masquerading as containment. New chart kinds require explicit review.
@@ -705,13 +685,18 @@ yq ea -o=json '[.]' "${render_dir}/resources.yaml" | jq -e '
     ["RoleBinding", "data-product-controller-leader-election"],
     ["Service", "data-product-controller"],
     ["Service", "data-product-controller-harbour"],
+    ["Service", "data-product-controller-publisher-review"],
+    ["ServiceAccount", "data-product-controller-contract-probe"],
+    ["ServiceAccount", "data-product-controller-publisher-review"],
     ["Deployment", "data-product-controller"],
+    ["Deployment", "data-product-controller-contract-probe"],
     ["Deployment", "data-product-controller-harbour"],
+    ["Deployment", "data-product-controller-publisher-review"],
     ["DataProduct", "harbour-observations"],
     ["DataProduct", "ksail-releases"]
   ] | sort)
 ' >/dev/null || {
-  printf 'FAIL: pinned chart child inventory is incomplete or unreviewed\n' >&2
+  printf 'FAIL: chart child inventory is incomplete or unreviewed\n' >&2
   exit 1
 }
 
@@ -722,7 +707,7 @@ yq ea -o=json '[.]' "${render_dir}/resources.yaml" | jq -e --arg harbour "${harb
     .spec.id == $harbour and
     .spec.outputs[0].url == ($harbour + "/api/observations") and
     .spec.outputs[0].contractUrl == ($harbour + "/openapi.json") and
-    .spec.ui.url == ($harbour + "/ui")
+    (.spec | has("ui") | not)
   )] == [true]
 ' >/dev/null || {
   printf 'FAIL: rendered sample descriptor must use independently served root endpoints\n' >&2
@@ -731,22 +716,20 @@ yq ea -o=json '[.]' "${render_dir}/resources.yaml" | jq -e --arg harbour "${harb
 
 # Both independent workloads must enact the bounded contract, rather than merely
 # accepting values that an older chart ignores. The sample owns its publication
-# URL; the authenticated registry and portable UI host may supply cosmetic hints.
+# URL, and neither workload retains a presentation setting.
 yq ea -o=json '[.]' "${render_dir}/resources.yaml" >"${render_dir}/resources.json"
-image_digest="$(yq -r '.spec.values.image.digest' "${release}")"
+image_digest="$(helm show values "${chart}" | yq -r '.image.releaseDigest')"
 [[ "${image_digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-  printf 'FAIL: trial image must carry an immutable sha256 digest\n' >&2
+  printf 'FAIL: the chart must name its own immutable sha256 image digest\n' >&2
   exit 1
 }
-# trial_contract_matches checks the standard registry listener and complete
-# rendered presentation contract, publication endpoints, host, admission rule
+# trial_contract_matches checks the standard registry listener, API-only
+# publication endpoints, retired presentation settings, API-only schema
 # and the exact controller-local leader-election Event grant.
 trial_contract_matches() {
-  jq -e --arg image "ghcr.io/devantler-tech/data-product-controller@${image_digest}" \
+  jq -e --arg image "ghcr.io/devantler-tech/khoist@${image_digest}" \
     --arg harbour "${harbour_origin}" \
-    --arg registry "${registry_origin}" --arg kit "${kit_origin}" \
-    --arg cel_rule "self.apiVersion != 'data-product-ui/v1' || !self.capabilities.exists(c, c == 'appearance')" '
-      ([$registry,$kit] | sort) as $host_origins |
+    '
       ([.[] | select(.kind == "Deployment" and .metadata.name == "data-product-controller") |
         .spec.template.spec.serviceAccountName]) as $accounts |
       $accounts == ["data-product-controller"] and
@@ -761,12 +744,11 @@ trial_contract_matches() {
       [.[] | select(.kind == "ClusterRole") | .rules[] |
         select(.resources | any(. == "events" or . == "*"))] == [] and
       ([.[] | select(.kind == "Deployment") | .metadata.name] | sort) ==
-        ["data-product-controller", "data-product-controller-harbour"] and
+        ["data-product-controller", "data-product-controller-contract-probe",
+         "data-product-controller-harbour", "data-product-controller-publisher-review"] and
       [.[] | select(.kind == "Deployment") | .spec.template.spec.containers[0] |
         (.image == $image and
-         ([.env[]? | select(.name == "REGISTRY_UI_ENABLED")] == []) and
-         ([.env[] | select(.name == "UI_CONTRACT_ENABLED") | .value] == ["true"]) and
-         ([.env[] | select(.name == "UI_APPEARANCE_ENABLED") | .value] == ["true"]))] == [true,true] and
+         ([.env[]? | select(.name == "REGISTRY_UI_ENABLED" or .name == "UI_CONTRACT_ENABLED" or .name == "UI_APPEARANCE_ENABLED")] == []))] == [true,true,true,true] and
       [.[] | select(.kind == "Service" and .metadata.name == "data-product-controller") |
         (.spec.selector["app.kubernetes.io/component"] == "controller" and
          [.spec.ports[] | select(.name == "http") | [.port,.targetPort]] == [[80,"registry"]])] == [true] and
@@ -775,9 +757,7 @@ trial_contract_matches() {
       [.[] | select(.kind == "Deployment" and .metadata.name == "data-product-controller-harbour") |
         .spec.template.spec.containers[0].env |
         ([.[] | select(.name == "PUBLIC_BASE_URL") | .value] == [$harbour] and
-         [.[] | select(.name == "UI_HOST_ORIGINS") |
-           (.value | split(",") | sort) == $host_origins] == [true] and
-         [.[] | select(.name == "KSAIL_RELEASES_ENABLED") | .value] == ["true"])] == [true] and
+         [.[] | select(.name == "UI_HOST_ORIGINS" or .name == "KSAIL_RELEASES_ENABLED")] == [])] == [true] and
       [.[] | select(.kind == "DataProduct" and .metadata.name == "ksail-releases") |
         (.metadata.namespace == "data-product-controller" and
          .spec.id == "https://github.com/devantler-tech/ksail/releases" and
@@ -785,35 +765,29 @@ trial_contract_matches() {
          .spec.owner == {name:"devantler-tech",url:"https://github.com/devantler-tech/ksail"} and
          .spec.outputs == [{name:"releases",protocol:"OpenAPI",url:"https://api.github.com/repos/devantler-tech/ksail/releases",
            contractUrl:($harbour + "/ksail-releases/openapi.json"),mediaType:"application/json"}] and
-         .spec.ui.url == ($harbour + "/ksail-releases/ui") and
-         (.spec.ui.contract | .hostOrigins |= sort) == {"apiVersion":"data-product-ui/v2",
-           "hostOrigins":$host_origins,"capabilities":["status","resize","appearance"]})] == [true] and
+         (.spec | has("ui") | not))] == [true] and
       [.[] | select(.kind == "DataProduct" and .metadata.name == "harbour-observations") |
-        (.spec.ui.contract | .hostOrigins |= sort) == {"apiVersion":"data-product-ui/v2",
-          "hostOrigins":$host_origins,
-          "capabilities":["status","resize","appearance"]}] == [true] and
+        (.spec | has("ui") | not)] == [true] and
       [.[] | select(.kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech") |
-        .spec.versions[] | select(.name == "v1alpha1") |
-        .schema.openAPIV3Schema.properties.spec.properties.ui.properties.contract |
-        (.properties.apiVersion.enum == ["data-product-ui/v1","data-product-ui/v2"] and
-         .properties.capabilities.items.enum == ["status","resize","appearance"] and
-         .properties.capabilities.maxItems == 3 and
-         ."x-kubernetes-validations" == [{message:"Appearance requires data-product-ui/v2",rule:$cel_rule}])] == [true]
+        .spec.versions[] | select(.served) |
+        {name, apiOnly:(.schema.openAPIV3Schema.properties.spec.properties |
+          type == "object" and has("id") and (has("ui") | not))}] ==
+        [{name:"v1alpha1",apiOnly:true}]
     ' "$1" >/dev/null
 }
 trial_contract_matches "${render_dir}/resources.json" || {
-  printf 'FAIL: rendered trial must retain local Event writes, the default registry, appearance gates, immutable images and the bounded approved-origin contract\n' >&2
+  printf 'FAIL: rendered trial must retain local Event writes, the default registry, immutable images and the API-only contract\n' >&2
   exit 1
 }
 
 # Negative controls operate on the actual signed chart children and prove that a
 # lost listener, retired flag, lost gate, publication mismatch, inappropriate host
-# or disabled admission rule fails this assertion. Event writes must also retain
+# or restored UI schema fails this assertion. Event writes must also retain
 # their required verbs and single, namespace-local controller recipient.
-for broken in listener service retired-flag gate publication origin missing-portable-origin origin-desynchronization admission event-grant event-verbs event-subject event-wildcard-role event-wildcard-clusterrole release-activation release-source release-ui release-contract; do
+for broken in listener service retired-flag gate publication origin host-origins retired-schema event-grant event-verbs event-subject event-wildcard-role event-wildcard-clusterrole release-activation release-source release-ui release-contract; do
   case "${broken}" in
     release-activation) jq 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller-harbour" then
-      (.spec.template.spec.containers[0].env[] | select(.name == "KSAIL_RELEASES_ENABLED") | .value) = "false"
+      .spec.template.spec.containers[0].env += [{name:"KSAIL_RELEASES_ENABLED",value:"true"}]
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
     release-source) jq 'map(if .kind == "DataProduct" and .metadata.name == "ksail-releases" then
       .spec.outputs[0].url = "https://other.example.invalid/releases" else . end)' \
@@ -848,24 +822,21 @@ for broken in listener service retired-flag gate publication origin missing-port
     retired-flag) jq 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller" then
       .spec.template.spec.containers[0].env += [{name:"REGISTRY_UI_ENABLED",value:"false"}]
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
-    admission) jq 'map(if .kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech" then
+    retired-schema) jq 'map(if .kind == "CustomResourceDefinition" and .metadata.name == "dataproducts.data.devantler.tech" then
       (.spec.versions[] | select(.name == "v1alpha1") |
-       .schema.openAPIV3Schema.properties.spec.properties.ui.properties.contract."x-kubernetes-validations"[].rule) = "true"
+       .schema.openAPIV3Schema.properties.spec.properties.ui) = {type:"object"}
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
     gate) jq 'map(if .kind == "Deployment" then
-      (.spec.template.spec.containers[0].env[] | select(.name == "UI_APPEARANCE_ENABLED") | .value) = "false"
+      .spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) + [{name:"UI_APPEARANCE_ENABLED",value:"true"}])
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
     publication) jq --arg registry "${registry_origin}" 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller-harbour" then
       (.spec.template.spec.containers[0].env[] | select(.name == "PUBLIC_BASE_URL") | .value) = $registry
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
     origin) jq --arg harbour "${harbour_origin}" 'map(if .kind == "DataProduct" then
-      .spec.ui.contract.hostOrigins = [$harbour] else . end)' \
+      .spec.ui = {title:"Legacy",url:($harbour + "/ui")} else . end)' \
       "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
-    missing-portable-origin) jq --arg registry "${registry_origin}" 'map(if .kind == "DataProduct" then
-      .spec.ui.contract.hostOrigins = [$registry] else . end)' \
-      "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
-    origin-desynchronization) jq --arg registry "${registry_origin}" 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller-harbour" then
-      (.spec.template.spec.containers[0].env[] | select(.name == "UI_HOST_ORIGINS") | .value) = $registry
+    host-origins) jq --arg registry "${registry_origin}" 'map(if .kind == "Deployment" and .metadata.name == "data-product-controller-harbour" then
+      .spec.template.spec.containers[0].env += [{name:"UI_HOST_ORIGINS",value:$registry}]
       else . end)' "${render_dir}/resources.json" >"${test_root}/appearance-${broken}.json" ;;
   esac
   if trial_contract_matches "${test_root}/appearance-${broken}.json"; then
@@ -888,9 +859,9 @@ fi
 # This exact summary format is a contract with the shared pinned Kyverno CLI
 # from .github/scripts/kyverno-version.sh. Review the assertion when upgrading
 # that CLI; unknown formats must not silently count unevaluated rules as green.
-grep -qF 'pass: 2, fail: 0, warn: 0, error: 0, skip: 0' "${test_root}/pod-security.log" || {
+grep -qF 'pass: 4, fail: 0, warn: 0, error: 0, skip: 0' "${test_root}/pod-security.log" || {
   cat "${test_root}/pod-security.log" >&2
-  printf 'FAIL: the pod-security policy must evaluate both actual Deployments\n' >&2
+  printf 'FAIL: the pod-security policy must evaluate all four actual Deployments\n' >&2
   exit 1
 }
 
@@ -935,10 +906,29 @@ if output="$(run_fixture "${test_root}/foreign-rendered-child.yaml")"; then
   printf 'FAIL: an actual rendered child escaped its namespace\n%s\n' "${output}" >&2
   exit 1
 fi
-printf '%s\n' "${output}" | grep -qF \
-  'rule "restrict-data-product-controller-rendered-child-namespaces"' || {
+grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}" || {
   printf 'FAIL: actual child rejection did not identify the namespace rule\n%s\n' "${output}" >&2
   exit 1
 }
 run_fixture "${render_dir}/resources.yaml" >"${test_root}/restored.log"
-printf 'PASS: immutable chart inventory and Flux patches pass both suites; actual foreign child is rejected by the namespace rule\n'
+# The deploy identity may change only the chart's own cluster-wide objects.
+for change in \
+  '(select(.kind == "ClusterRole") | .rules[] | select(.resourceNames) | .resourceNames) = ["cluster-admin"]' \
+  'del(select(.kind == "ClusterRole") | .rules[].resourceNames)' \
+  '(select(.kind == "ClusterRole") | .rules[0].verbs) += ["escalate"]' \
+  '(select(.kind == "ClusterRole") | .rules[0].resources) = ["*"]' \
+  '(select(.kind == "ClusterRoleBinding") | .roleRef.name) = "cluster-admin"' \
+  '(select(.kind == "ClusterRoleBinding") | .subjects[0].name) = "default"'; do
+  yq 'select(.metadata.name == "data-product-controller-deploy" and
+    (.kind == "ClusterRole" or .kind == "ClusterRoleBinding"))' "${test_root}/authored.yaml" |
+    yq "${change}" >"${test_root}/deploy-identity.yaml"
+  if output="$(run_fixture "${test_root}/deploy-identity.yaml")"; then
+    printf 'FAIL: a widened deploy identity passed: %s\n%s\n' "${change}" "${output}" >&2
+    exit 1
+  fi
+  grep -qF 'rule "restrict-data-product-controller-rendered-child-namespaces"' <<<"${output}" || {
+    printf 'FAIL: the namespace rule did not refuse a widened deploy identity: %s\n%s\n' "${change}" "${output}" >&2
+    exit 1
+  }
+done
+printf 'PASS: reviewed chart inventory and Flux patches pass both suites; actual foreign child is rejected by the namespace rule\n'

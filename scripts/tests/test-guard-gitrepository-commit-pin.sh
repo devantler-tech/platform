@@ -2,15 +2,19 @@
 #
 # Pins the GitRepository commit-pin guard's verdict in all THREE directions.
 #
-#   exit 0  every GitRepository document carries a 40-hex spec.ref.commit
+#   exit 0  every GitRepository document carries a 40-hex spec.ref.commit, or
+#           there is none and another Flux source document was read
 #   exit 1  at least one tracks a mutable ref, or a malformed commit
 #   exit 2  the guard could not check — bad usage, missing root, unparseable
-#           YAML, or NO GitRepository document found at all
+#           YAML, or NO Flux source document found at all
 #
 # Two of these are anti-vacuity cases rather than behaviours. A tree with no
-# GitRepository must come back exit 2, NOT a clean exit 0: a selector that
+# Flux source must come back exit 2, NOT a clean exit 0: a selector that
 # matched nothing is indistinguishable from a healthy tree, and reporting it as
-# clean is the same class of failure the guard exists to prevent. And a
+# clean is the same class of failure the guard exists to prevent. A tree whose
+# only Flux sources are OCIRepositories (the platform since the unifi tenant
+# follows its signed releases) has no GitRepository to pin and passes, but only
+# because the same selector proved it read those sources. And a
 # Kustomization referencing `kind: GitRepository` under `spec.sourceRef` must be
 # IGNORED — it carries no ref of its own, so counting it would be a false
 # refusal on a correct file.
@@ -39,40 +43,17 @@ run_guard() { # <root>
   fi
 }
 
-assert_rc() { # <label> <expected-rc> <actual-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$3" ]; then
-    printf '  ok   %s (exit %s)\n' "$1" "$3"
-  else
-    printf '  FAIL %s: expected exit %s, got %s\n' "$1" "$2" "$3"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$repo_root/scripts/tests/lib/guard-assertions.shlib" || exit 1
 
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, NOT a pipe: `grep -q` exits on the first match, and the SIGPIPE
-  # that gives the upstream `printf` becomes the pipeline status under `pipefail`.
-  # A needle matching EARLY would then read as a failed assertion while a needle
-  # near the end passed — the harness silently inverting its own verdict.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then
-    printf '  ok   %s\n' "$1"
-  else
-    printf '  FAIL %s: output did not contain %s\n' "$1" "$2"
-    printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-    failures=$((failures + 1))
-  fi
-}
-
-mkcase() { # <name> -> echoes the root dir
+case_directory() { # <name> -> echoes the root dir
   d="$scratch/$1"
   mkdir -p "$d"
   printf '%s' "$d"
 }
 
 echo "== case: pinned commit is accepted =="
-root="$(mkcase pinned)"
+root="$(case_directory pinned)"
 cat >"$root/gr.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -85,11 +66,11 @@ spec:
     commit: 7b17f7e33ef507c24c395b884a433c62b92ace98
 YAML
 run_guard "$root"
-assert_rc "pinned commit -> 0" 0 "$GUARD_RC"
+assert_rc "pinned commit -> 0" 0
 assert_contains "reports the count it checked" "1 GitRepository document(s)"
 
 echo "== case: mutable branch ref is refused =="
-root="$(mkcase branchref)"
+root="$(case_directory branch-reference)"
 cat >"$root/gr.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -102,12 +83,12 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "branch ref -> 1" 1 "$GUARD_RC"
+assert_rc "branch ref -> 1" 1
 assert_contains "names the offending resource" "ns-branch/case-branch"
 assert_contains "states the fix" "spec:"
 
 echo "== case: a short/malformed commit is refused =="
-root="$(mkcase shortsha)"
+root="$(case_directory abbreviated-commit)"
 cat >"$root/gr.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -120,17 +101,17 @@ spec:
     commit: 7b17f7e3
 YAML
 run_guard "$root"
-assert_rc "abbreviated sha -> 1" 1 "$GUARD_RC"
+assert_rc "abbreviated sha -> 1" 1
 assert_contains "names the offending resource" "ns-short/case-short"
 
 echo "== anti-false-positive: a Kustomization sourceRef is NOT a GitRepository =="
-root="$(mkcase sourceref)"
+root="$(case_directory source-reference)"
 cat >"$root/ks.yaml" <<'YAML'
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
   name: case-consumer
-  namespace: ns-sourceref
+  namespace: ns-source-reference
 spec:
   sourceRef:
     kind: GitRepository
@@ -141,14 +122,14 @@ apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
   name: case-source
-  namespace: ns-sourceref
+  namespace: ns-source-reference
 spec:
   url: https://github.com/devantler-tech/unifi
   ref:
     commit: 7b17f7e33ef507c24c395b884a433c62b92ace98
 YAML
 run_guard "$root"
-assert_rc "sourceRef ignored, pinned source accepted -> 0" 0 "$GUARD_RC"
+assert_rc "sourceRef ignored, pinned source accepted -> 0" 0
 assert_contains "counted exactly one document, not two" "1 GitRepository document(s)"
 
 echo "== regression: a non-canonically-spaced kind must NOT escape the prefilter =="
@@ -157,7 +138,7 @@ echo "== regression: a non-canonically-spaced kind must NOT escape the prefilter
 # anti-vacuity check was satisfied by the well-formed resource and the guard
 # returned exit 0 -- reporting "all commit-pinned" with an unpinned GitRepository
 # right beside it. Both documents must be counted, and the odd one refused.
-root="$(mkcase mixedspacing)"
+root="$(case_directory mixed-spacing)"
 cat >"$root/canonical.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -179,12 +160,12 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "mixed spacing, one unpinned -> 1" 1 "$GUARD_RC"
+assert_rc "mixed spacing, one unpinned -> 1" 1
 assert_contains "names the oddly-spaced resource" "ns-mixed/case-spaced"
 assert_contains "counted BOTH documents, not just the canonical one" "1 of 2 GitRepository document(s)"
 
-echo "== anti-vacuity: no GitRepository anywhere is CANNOT-CHECK, not clean =="
-root="$(mkcase empty)"
+echo "== anti-vacuity: no Flux source anywhere is CANNOT-CHECK, not clean =="
+root="$(case_directory empty)"
 cat >"$root/other.yaml" <<'YAML'
 apiVersion: v1
 kind: ConfigMap
@@ -193,11 +174,67 @@ metadata:
   namespace: ns-empty
 YAML
 run_guard "$root"
-assert_rc "no GitRepository -> 2" 2 "$GUARD_RC"
+assert_rc "no GitRepository -> 2" 2
+assert_contains "says the selector matched nothing" "matched nothing"
+
+echo "== no GitRepository, but a Flux OCIRepository was read: nothing to pin, and proven read =="
+root="$(case_directory oci-only)"
+cat >"$root/oci.yaml" <<'YAML'
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: case-oci-only
+  namespace: ns-oci-only
+spec:
+  url: oci://ghcr.io/devantler-tech/unifi/manifests
+  ref:
+    semver: ">=0.0.0"
+YAML
+run_guard "$root"
+assert_rc "only an OCIRepository -> 0" 0
+assert_contains "reports no GitRepository" "0 GitRepository document(s)"
+assert_contains "reports the Flux source it read" "1 other Flux source document(s) read"
+
+echo "== an OCIRepository does not hide an unpinned GitRepository beside it =="
+root="$(case_directory mixed-sources)"
+cat >"$root/sources.yaml" <<'YAML'
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: case-mixed-sources-oci
+  namespace: ns-mixed-sources
+spec:
+  url: oci://ghcr.io/devantler-tech/unifi/manifests
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: case-mixed-sources-git
+  namespace: ns-mixed-sources
+spec:
+  ref:
+    branch: main
+YAML
+run_guard "$root"
+assert_rc "OCIRepository beside an unpinned GitRepository -> 1" 1
+assert_contains "names the unpinned GitRepository" "ns-mixed-sources/case-mixed-sources-git"
+assert_contains "counted only the GitRepository" "1 of 1 GitRepository document(s)"
+
+echo "== anti-vacuity: a FOREIGN OCIRepository is no proof the selector read Flux sources =="
+root="$(case_directory foreign-oci)"
+cat >"$root/foreign.yaml" <<'YAML'
+apiVersion: example.dev/v1
+kind: OCIRepository
+metadata:
+  name: case-foreign-oci
+  namespace: ns-foreign-oci
+YAML
+run_guard "$root"
+assert_rc "only a foreign OCIRepository -> 2" 2
 assert_contains "says the selector matched nothing" "matched nothing"
 
 echo "== cannot-check: unparseable YAML is never reported as clean =="
-root="$(mkcase broken)"
+root="$(case_directory broken)"
 cat >"$root/gr.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -210,7 +247,7 @@ spec:
    bad: [indent
 YAML
 run_guard "$root"
-assert_rc "unparseable YAML -> 2" 2 "$GUARD_RC"
+assert_rc "unparseable YAML -> 2" 2
 
 echo "== regression: a tree grep could not fully read is CANNOT-CHECK, not clean =="
 # `grep -r` exits 2 on an unreadable path while still reporting the parts it DID
@@ -218,7 +255,7 @@ echo "== regression: a tree grep could not fully read is CANNOT-CHECK, not clean
 # is then satisfied by the file grep COULD read, so the pre-fix guard printed
 # "all commit-pinned", exit 0, with an unpinned GitRepository in the directory it
 # silently skipped. This case pins that shut.
-root="$(mkcase unreadable)"
+root="$(case_directory unreadable)"
 mkdir -p "$root/readable" "$root/hidden"
 cat >"$root/readable/good.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -248,20 +285,20 @@ if cat "$root/hidden/bad.yaml" >/dev/null 2>&1; then
   printf '  SKIP unreadable-path case: this user can read mode-000 dirs (root?)\n'
 else
   run_guard "$root"
-  assert_rc "unreadable subtree -> 2" 2 "$GUARD_RC"
+  assert_rc "unreadable subtree -> 2" 2
   assert_contains "says it could not search the tree" "refusing to report a tree it could not fully read"
 fi
 chmod 755 "$root/hidden"
 
 echo "== regression: an ESCAPED kind must NOT escape selection =="
-# `kind: "Git\u0052epository"` is legal YAML that parses as GitRepository, and NO raw-text
-# search can see it — the file does not contain the string "GitRepository" at all. A merely
+# The escaped value below is legal YAML and parses as GitRepository. A raw-text search
+# for "GitRepository" misses it because those bytes are absent from the file. A merely
 # QUOTED kind would not model this: `kind: "GitRepository"` still contains the substring, so a
 # grep prefilter matches it and the fixture would pass with the bug present. With a text prefilter this document was never opened, so in a mixed tree
 # the anti-vacuity check was satisfied by the pinned document beside it and the guard printed
 # "all commit-pinned", exit 0, with an unpinned escaped GitRepository present. This is why
 # selection is now the parser's job and there is no text prefilter at all.
-root="$(mkcase escaped)"
+root="$(case_directory escaped)"
 cat >"$root/pinned.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -283,7 +320,7 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "escaped kind in a mixed tree -> 1" 1 "$GUARD_RC"
+assert_rc "escaped kind in a mixed tree -> 1" 1
 assert_contains "names the escaped resource" "case-escaped-unpinned"
 assert_contains "counted BOTH documents, not just the literal one" "1 of 2"
 
@@ -293,7 +330,7 @@ echo "== regression: a SEQUENCE document is not an error =="
 # is a yq ERROR, not an empty result. Without the `tag == "!!map"` stage the guard exits 2 on
 # this repository's own manifests. A genuinely unparseable file must STILL be cannot-check,
 # which the case above this one pins.
-root="$(mkcase sequence)"
+root="$(case_directory sequence)"
 cat >"$root/patch.yaml" <<'YAML'
 - op: add
   path: /spec/listeners/-
@@ -312,7 +349,7 @@ spec:
     commit: dddddddddddddddddddddddddddddddddddddddd
 YAML
 run_guard "$root"
-assert_rc "a JSON-patch array alongside a pinned source -> 0" 0 "$GUARD_RC"
+assert_rc "a JSON-patch array alongside a pinned source -> 0" 0
 assert_contains "counted only the real document" "1 GitRepository document(s)"
 echo "== anti-false-positive: a FOREIGN CRD reusing kind GitRepository is not ours =="
 # A Kubernetes resource is identified by apiVersion AND kind. `GitRepository` is not a
@@ -320,7 +357,7 @@ echo "== anti-false-positive: a FOREIGN CRD reusing kind GitRepository is not ou
 # `spec.ref.commit` and is outside this policy. Selecting on kind alone failed CI on a
 # correct file. The Flux document beside it must still be counted, so the guard is proved
 # to be discriminating rather than simply ignoring the whole file.
-root="$(mkcase foreignkind)"
+root="$(case_directory foreign-kind)"
 cat >"$root/foreign.yaml" <<'YAML'
 apiVersion: example.dev/v1
 kind: GitRepository
@@ -334,31 +371,31 @@ cat >"$root/flux.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
-  name: case-fluxsource
+  name: case-flux-source
   namespace: ns-foreign
 spec:
   ref:
     commit: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 YAML
 run_guard "$root"
-assert_rc "foreign kind ignored, Flux source accepted -> 0" 0 "$GUARD_RC"
+assert_rc "foreign kind ignored, Flux source accepted -> 0" 0
 assert_contains "counted only the Flux document, not the foreign one" "1 GitRepository document(s)"
 
 echo "== anti-vacuity: a tree of ONLY foreign GitRepositories verified nothing =="
 # Narrowing the selector must not create a new silent pass: if every candidate was skipped
 # as foreign, nothing was checked, and that is cannot-check exactly as an empty tree is.
-root="$(mkcase foreignonly)"
+root="$(case_directory foreign-only)"
 cat >"$root/foreign.yaml" <<'YAML'
 apiVersion: example.dev/v1
 kind: GitRepository
 metadata:
-  name: case-foreignonly
-  namespace: ns-foreignonly
+  name: case-foreign-only
+  namespace: ns-foreign-only
 spec:
   endpoint: https://example.invalid
 YAML
 run_guard "$root"
-assert_rc "only foreign GitRepositories -> 2" 2 "$GUARD_RC"
+assert_rc "only foreign GitRepositories -> 2" 2
 assert_contains "says the selector matched nothing" "matched nothing"
 
 echo "== fail-open guard: a MISSING apiVersion is cannot-check, never not-Flux =="
@@ -368,12 +405,12 @@ echo "== fail-open guard: a MISSING apiVersion is cannot-check, never not-Flux =
 # the anti-vacuity check is then satisfied by the pinned document beside it and the guard
 # reports success over an unpinned source. The unpinned document here is deliberately
 # paired with a healthy one so that a fail-open renders as exit 0, not exit 2.
-root="$(mkcase noapiversion)"
-cat >"$root/nover.yaml" <<'YAML'
+root="$(case_directory missing-api-version)"
+cat >"$root/missing-version.yaml" <<'YAML'
 kind: GitRepository
 metadata:
-  name: case-noapiversion
-  namespace: ns-nover
+  name: case-missing-api-version
+  namespace: ns-missing-version
 spec:
   ref:
     branch: main
@@ -382,15 +419,15 @@ cat >"$root/healthy.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
-  name: case-nover-healthy
-  namespace: ns-nover
+  name: case-missing-version-healthy
+  namespace: ns-missing-version
 spec:
   ref:
     commit: ffffffffffffffffffffffffffffffffffffffff
 YAML
 run_guard "$root"
-assert_rc "GitRepository with no apiVersion -> 2" 2 "$GUARD_RC"
-assert_contains "names the undecidable resource" "ns-nover/case-noapiversion"
+assert_rc "GitRepository with no apiVersion -> 2" 2
+assert_contains "names the undecidable resource" "ns-missing-version/case-missing-api-version"
 
 echo "== fail-open guard: an EMPTY-STRING apiVersion is cannot-check too =="
 # Distinct from the missing-apiVersion case above, and it needs its own fixture: yq's `//`
@@ -398,13 +435,13 @@ echo "== fail-open guard: an EMPTY-STRING apiVersion is cannot-check too =="
 # plain `// "<absent>"` and emits an EMPTY leading field. Tab is IFS whitespace, so `read`
 # then strips it, every field shifts left, `name` lands empty and the document is skipped
 # without a word. Paired with a healthy document so the fail-open renders as exit 0.
-root="$(mkcase emptyapiversion)"
-cat >"$root/emptyav.yaml" <<'YAML'
+root="$(case_directory empty-api-version)"
+cat >"$root/empty-version.yaml" <<'YAML'
 apiVersion: ""
 kind: GitRepository
 metadata:
-  name: case-emptyapiversion
-  namespace: ns-emptyav
+  name: case-empty-api-version
+  namespace: ns-empty-version
 spec:
   ref:
     branch: main
@@ -413,23 +450,23 @@ cat >"$root/healthy.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
-  name: case-emptyav-healthy
-  namespace: ns-emptyav
+  name: case-empty-version-healthy
+  namespace: ns-empty-version
 spec:
   ref:
-    commit: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+    commit: 0123456789abcdef0123456789abcdef01234567
 YAML
 run_guard "$root"
-assert_rc "empty-string apiVersion -> 2" 2 "$GUARD_RC"
-assert_contains "names the empty-apiVersion resource" "ns-emptyav/case-emptyapiversion"
+assert_rc "empty-string apiVersion -> 2" 2
+assert_contains "names the empty-apiVersion resource" "ns-empty-version/case-empty-api-version"
 
 echo "== fail-open guard: a Flux group with no version is cannot-check =="
-root="$(mkcase malformedapi)"
+root="$(case_directory malformed-api)"
 cat >"$root/malformed.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io
 kind: GitRepository
 metadata:
-  name: case-malformedapi
+  name: case-malformed-api
   namespace: ns-malformed
 spec:
   ref:
@@ -443,11 +480,11 @@ metadata:
   namespace: ns-malformed
 spec:
   ref:
-    commit: abababababababababababababababababababab
+    commit: 1234567890abcdef1234567890abcdef12345678
 YAML
 run_guard "$root"
-assert_rc "Flux group with no version -> 2" 2 "$GUARD_RC"
-assert_contains "names the malformed resource" "ns-malformed/case-malformedapi"
+assert_rc "Flux group with no version -> 2" 2
+assert_contains "names the malformed resource" "ns-malformed/case-malformed-api"
 
 echo "== regression: TWO GitRepository documents in ONE file are read separately =="
 # `yq eval-all` merges every document in a file into one stream, so `@tsv` emitted a single
@@ -456,7 +493,7 @@ echo "== regression: TWO GitRepository documents in ONE file are read separately
 # `1 of 1`. Multi-document files are the norm in Kubernetes manifests, and every earlier
 # multi-document assertion in this suite put each document in its own FILE, so nothing
 # covered this.
-root="$(mkcase multidocclean)"
+root="$(case_directory multi-document-clean)"
 cat >"$root/both.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -477,11 +514,11 @@ spec:
     commit: 2222222222222222222222222222222222222222
 YAML
 run_guard "$root"
-assert_rc "two pinned documents in one file -> 0" 0 "$GUARD_RC"
+assert_rc "two pinned documents in one file -> 0" 0
 assert_contains "counted BOTH documents in the same file" "2 GitRepository document(s)"
 
 echo "== regression: an unpinned SECOND document in one file is still caught =="
-root="$(mkcase multidocdirty)"
+root="$(case_directory multi-document-unpinned)"
 cat >"$root/both.yaml" <<'YAML'
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -502,17 +539,17 @@ spec:
     branch: main
 YAML
 run_guard "$root"
-assert_rc "one unpinned document in a shared file -> 1" 1 "$GUARD_RC"
+assert_rc "one unpinned document in a shared file -> 1" 1
 assert_contains "names the SECOND document, not the first" "ns-multi2/case-multi-unpinned"
 assert_contains "counted both documents in the shared file" "1 of 2 GitRepository document(s)"
 
 echo "== cannot-check: usage and missing root =="
 run_guard ""
-assert_rc "empty root -> 2" 2 "$GUARD_RC"
+assert_rc "empty root -> 2" 2
 if GUARD_OUT="$("$guard" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "no argument -> 2" 2 "$GUARD_RC"
+assert_rc "no argument -> 2" 2
 if GUARD_OUT="$("$guard" "$scratch/does-not-exist" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
-assert_rc "nonexistent root -> 2" 2 "$GUARD_RC"
+assert_rc "nonexistent root -> 2" 2
 
 echo
 if [ "$failures" -gt 0 ]; then

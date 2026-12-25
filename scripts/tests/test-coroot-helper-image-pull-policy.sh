@@ -8,8 +8,14 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
-readonly image_prefix='docker.io/badouralix/curl-jq:'
-readonly digest_pattern='^docker[.]io/badouralix/curl-jq:[^[:space:]@]+@sha256:[0-9a-f]{64}$'
+readonly image_name='docker.io/badouralix/curl-jq'
+readonly digest_pattern='^docker[.]io/badouralix/curl-jq(:[^[:space:]@]+)?@sha256:[0-9a-f]{64}$'
+export COROOT_HELPER_IMAGE_SELECTOR='^docker[.]io/badouralix/curl-jq([:@]|$)'
+readonly cronjob_helpers='(
+  .spec.jobTemplate.spec.template.spec | ((.containers // []) + (.initContainers // []))[] |
+  select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) |
+  .name + "|" + .image + "|" + (.imagePullPolicy // "")
+)'
 readonly production_overlay="${root_dir}/k8s/providers/hetzner/infrastructure"
 readonly security_component="${root_dir}/k8s/bases/infrastructure/coroot/components/security-progress"
 readonly security_consumer="${security_component}/cron-job.yaml"
@@ -47,42 +53,61 @@ done < <(yq eval -r '(.components // [])[]' "${production_overlay}/kustomization
 manifests=()
 while IFS= read -r manifest; do
   manifests+=("${manifest}")
-done < <(find "${root_dir}/k8s" -type f -name '*.yaml' -exec grep -lF -- "${image_prefix}" {} +)
+done < <(find "${root_dir}/k8s" -type f -name '*.yaml' -exec grep -lF -- "${image_name}" {} +)
 [ "${#manifests[@]}" -ge 11 ] ||
   fail 'expected every existing Coroot curl+jq CronJob consumer to remain covered'
 
 for manifest in "${manifests[@]}"; do
-  [ "$(yq eval -r '.kind' "${manifest}")" = CronJob ] ||
+  # The render comparison covers CronJobs in the infrastructure stages.
+  # Other consumers must still use the same pinned and cached image.
+  kind="$(yq eval -r '.kind' "${manifest}")"
+  case "${kind}:${manifest#"${root_dir}"/}" in
+    *:k8s/bases/apps/* | *:k8s/providers/*/apps/* | *:k8s/providers/*/github-tokens/* | \
+      Deployment:k8s/bases/infrastructure/github-credentials/runtime/tokens/refresher/deployment.yaml | \
+      Job:k8s/providers/*/infrastructure/agents/* | Deployment:k8s/providers/*/infrastructure/agents/* | \
+      Job:k8s/providers/*/infrastructure/services/agent-schedules/job-schedule-agents.yaml | \
+      Job:k8s/providers/*/infrastructure/controllers/*)
+      entries="$(yq eval -r '.. | select(has("image")) | select(.image | test(strenv(COROOT_HELPER_IMAGE_SELECTOR))) | .image + "|" + (.imagePullPolicy // "")' "${manifest}")"
+      [ -n "${entries}" ] || fail "could not read the curl+jq containers of ${manifest}"
+      while IFS='|' read -r image policy; do
+        [[ "${image}" =~ ${digest_pattern} ]] ||
+          fail "curl+jq image must retain an immutable digest: ${manifest}"
+        [ "${policy}" = IfNotPresent ] ||
+          fail "cached curl+jq digest must not reauthenticate on every run: ${manifest}"
+      done <<<"${entries}"
+      continue
+      ;;
+  esac
+  [ "${kind}" = CronJob ] ||
     fail "curl+jq consumer is not a CronJob: ${manifest}"
-  image="$(yq eval -r '.spec.jobTemplate.spec.template.spec.containers[] | select(.image | contains("docker.io/badouralix/curl-jq:")) | .image' "${manifest}")"
-  policy="$(yq eval -r '.spec.jobTemplate.spec.template.spec.containers[] | select(.image | contains("docker.io/badouralix/curl-jq:")) | .imagePullPolicy' "${manifest}")"
-  [[ "${image}" =~ ${digest_pattern} ]] ||
-    fail "curl+jq image must retain an immutable digest: ${manifest}"
-  [ "${policy}" = IfNotPresent ] ||
-    fail "cached curl+jq digest must not reauthenticate on every run: ${manifest}"
   identity="$(yq eval -r '(.metadata.namespace // "") + "/" + .metadata.name' "${manifest}")"
-  printf '%s|%s|%s\n' "${identity}" "${image}" "${policy}" >>"${scratch_dir}/all-sources"
-  if [ "${manifest}" != "${security_consumer}" ] || "${security_enabled}"; then
-    printf '%s|%s|%s\n' "${identity}" "${image}" "${policy}" >>"${scratch_dir}/production-sources"
-  fi
+  entries="$(yq eval -r "${cronjob_helpers}" "${manifest}")"
+  [ -n "${entries}" ] || fail "could not read the curl+jq containers of ${manifest}"
+  while IFS='|' read -r container image policy; do
+    [[ "${image}" =~ ${digest_pattern} ]] ||
+      fail "curl+jq image must retain an immutable digest: ${manifest}"
+    [ "${policy}" = IfNotPresent ] ||
+      fail "cached curl+jq digest must not reauthenticate on every run: ${manifest}"
+    printf '%s|%s|%s|%s\n' "${identity}" "${container}" "${image}" "${policy}" >>"${scratch_dir}/all-sources"
+    if [ "${manifest}" != "${security_consumer}" ] || "${security_enabled}"; then
+      printf '%s|%s|%s|%s\n' "${identity}" "${container}" "${image}" "${policy}" >>"${scratch_dir}/production-sources"
+    fi
+  done <<<"${entries}"
 done
 [ -f "${security_consumer}" ] || fail 'the optional security dashboard consumer must remain covered'
 
 render_helpers() {
   local overlay=$1 output=$2
-  kubectl kustomize "${overlay}" | yq eval -N -r '
-    select(.kind == "CronJob") |
-    select(.spec.jobTemplate.spec.template.spec.containers[].image | contains("docker.io/badouralix/curl-jq:")) |
-    (.metadata.namespace // "") + "/" + .metadata.name + "|" +
-    (.spec.jobTemplate.spec.template.spec.containers[] |
-      select(.image | contains("docker.io/badouralix/curl-jq:")) | .image + "|" + (.imagePullPolicy // ""))
-  ' - >"${output}" || fail "could not render Coroot helper Jobs from ${overlay}"
-  local identity image policy
-  while IFS='|' read -r identity image policy; do
+  local query="select(.kind == \"CronJob\") | . as \$job | ${cronjob_helpers} |
+    ((\$job.metadata.namespace // \"\") + \"/\" + \$job.metadata.name + \"|\" + .)"
+  kubectl kustomize "${overlay}" | yq eval -N -r "${query}" - >"${output}" ||
+    fail "could not render Coroot helper Jobs from ${overlay}"
+  local identity container image policy
+  while IFS='|' read -r identity container image policy; do
     [[ "${image}" =~ ${digest_pattern} ]] ||
-      fail "rendered Coroot helper image must retain an immutable digest: ${identity} in ${overlay}"
+      fail "rendered Coroot helper image must retain an immutable digest: ${identity}/${container} in ${overlay}"
     [ "${policy}" = IfNotPresent ] ||
-      fail "rendered Coroot helper Job must reuse its cached digest: ${identity} in ${overlay}"
+      fail "rendered Coroot helper Job must reuse its cached digest: ${identity}/${container} in ${overlay}"
   done <"${output}"
 }
 
@@ -94,13 +119,15 @@ render_helpers "${root_dir}/k8s/bases/infrastructure/coroot" "${scratch_dir}/bas
 ! grep -Fq -- 'observability/coroot-security-dashboards|' "${scratch_dir}/base" ||
   fail 'the reusable Coroot base must not activate security dashboards'
 
-for layer in infrastructure controllers; do
+# Each production layer is reconciled on its own, so each is rendered on its own.
+# The services layer may hold none.
+for layer in infrastructure controllers services; do
   overlay="${production_overlay}"
-  [ "${layer}" = infrastructure ] || overlay="${overlay}/controllers"
+  [ "${layer}" = infrastructure ] || overlay="${overlay}/${layer}"
   render_helpers "${overlay}" "${scratch_dir}/${layer}"
-  [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}"
+  [ "${layer}" = services ] || [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}"
 done
-cat "${scratch_dir}/infrastructure" "${scratch_dir}/controllers" >"${scratch_dir}/production"
+cat "${scratch_dir}/infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/production"
 same_consumers "${scratch_dir}/production-sources" "${scratch_dir}/production" ||
   fail 'every explicitly activated source consumer must render exactly once in production'
 
@@ -111,7 +138,7 @@ if ! "${security_enabled}"; then
   printf 'components:\n  - %s\n' '../../k8s/bases/infrastructure/coroot/components/security-progress' >>"${scratch_dir}/enabled/kustomization.yaml"
 fi
 render_helpers "${scratch_dir}/enabled" "${scratch_dir}/enabled-infrastructure"
-cat "${scratch_dir}/enabled-infrastructure" "${scratch_dir}/controllers" >"${scratch_dir}/enabled-all"
+cat "${scratch_dir}/enabled-infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/enabled-all"
 same_consumers "${scratch_dir}/all-sources" "${scratch_dir}/enabled-all" ||
   fail 'every authored source consumer must render exactly once when security dashboards are enabled'
 
@@ -125,4 +152,4 @@ if same_consumers "${scratch_dir}/all-sources" "${scratch_dir}/missing-and-dupli
   fail 'source/render comparison accepted a missing consumer masked by a duplicate'
 fi
 
-printf 'ok — %s Coroot curl+jq CronJobs use pinned, cached images across declared production and enabled-component renders\n' "${#manifests[@]}"
+printf 'ok — %s curl+jq consumers use pinned, cached images; Coroot helpers render exactly once in production and enabled-component renders\n' "${#manifests[@]}"

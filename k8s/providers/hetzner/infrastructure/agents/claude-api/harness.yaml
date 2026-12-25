@@ -1,0 +1,41 @@
+# kagent's native harness for the Claude API's Agents, both roles, on the
+# platform's native image: kagent's own runtime with the portfolio's tools, the
+# read-only cluster view and the memory lane. The image resolves each Agent's
+# role from LANE_MEMORY_STORE_BINDINGS, puts the role's skill before the shared
+# context, and restores and saves the role's memory around every turn, in the
+# store every provider of the role shares (../role-stores/).
+#
+# GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
+# header and Substrate's gateway replaces it with the role's GitHub token.
+#
+# The model is the ModelConfig's, Claude Opus 5.6. The image adds what kagent has
+# no field for to every model call: medium effort. No fallback model is named.
+# One set here must be Claude Opus 5.5, Claude Opus 5 or Claude Opus 4.8:
+# Anthropic rejects every Opus 5.6 call that names another model.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: claude-api
+  namespace: agentic-engineer
+spec:
+  kagent: {}
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-native-harness@sha256:fa150f8d594d59e8ca2b54a569babb477c93ef5f0139efd54da1d83d30690e93
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/claude-api/
+  env:
+    - name: GH_TOKEN
+      value: kagent-credential-injected
+    - name: KUBECONFIG
+      value: /opt/kagent-lane/kubeconfig
+    - name: LANE_MODEL_EFFORT
+      value: medium
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agentic-engineer-claude-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-claude-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
+        ]

@@ -1,0 +1,26 @@
+# The gateway writes the client address itself on every rule, so nothing a
+# client sends in its place survives. The last rule leads through the GitHub
+# sign-on, which passes the header on.
+#
+# X-Forwarded-For serves a client proxy that still reads it while the mail server
+# restarts with its new configuration. That covers the first two rules: until the
+# restart ends, the pages behind the sign-on answer 400.
+- op: add
+  path: /spec/rules/0/filters/-
+  value: &trusted-client-header
+    type: RequestHeaderModifier
+    requestHeaderModifier:
+      set:
+        - name: X-Mail-Client-Address
+          value: '%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%'
+        - name: X-Forwarded-For
+          value: '%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%'
+      remove:
+        - Forwarded
+        - X-Real-IP
+- op: add
+  path: /spec/rules/1/filters/-
+  value: *trusted-client-header
+- op: add
+  path: /spec/rules/2/filters/-
+  value: *trusted-client-header

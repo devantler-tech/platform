@@ -6,6 +6,7 @@ import "strings"
 // aa47d8ef7bfba7200d3293198ac2592747b20e73. Derived from the public
 // registry schema and DefaultPermissions classifier in common/src/auth/permissions.rs.
 // Audit a runtime upgrade explicitly; never accept permissions by a prefix.
+// Left out of it: editing an app password or API key. They are made and deleted.
 const mailboxPermissionNames = `
 authenticate
 authenticateWithAlias
@@ -226,12 +227,10 @@ sysApiKeyCreate
 sysApiKeyDestroy
 sysApiKeyGet
 sysApiKeyQuery
-sysApiKeyUpdate
 sysAppPasswordCreate
 sysAppPasswordDestroy
 sysAppPasswordGet
 sysAppPasswordQuery
-sysAppPasswordUpdate
 sysArchivedItemCreate
 sysArchivedItemDestroy
 sysArchivedItemGet
@@ -255,7 +254,7 @@ sysSpamTrainingSampleUpdate
 
 // Each plan owns its map; no mutable permission set is shared across replays.
 func normalMailboxPermissions() map[string]bool {
-	permissions := make(map[string]bool, 244)
+	permissions := make(map[string]bool, 242)
 	for _, name := range strings.Fields(mailboxPermissionNames) {
 		permissions[name] = true
 	}

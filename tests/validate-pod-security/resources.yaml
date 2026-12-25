@@ -3081,36 +3081,6 @@ spec:
         seccompProfile:
           type: Unconfined
 ---
-# The same Pod in the exempt namespace kubevirt: no check applies.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: exempt-kubevirt
-  namespace: kubevirt
-spec:
-  containers:
-    - name: app
-      image: registry.k8s.io/pause:3.10
-      securityContext:
-        privileged: true
-        seccompProfile:
-          type: Unconfined
----
-# The same Pod in the exempt namespace cdi: no check applies.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: exempt-cdi
-  namespace: cdi
-spec:
-  containers:
-    - name: app
-      image: registry.k8s.io/pause:3.10
-      securityContext:
-        privileged: true
-        seccompProfile:
-          type: Unconfined
----
 # The same Pod in the exempt namespace observability: no check applies.
 apiVersion: v1
 kind: Pod
@@ -3141,11 +3111,11 @@ spec:
         seccompProfile:
           type: Unconfined
 ---
-# The same Pod in the exempt namespace chaos-mesh: no check applies.
+# The retired Chaos Mesh namespace follows the standard pod security policy.
 apiVersion: v1
 kind: Pod
 metadata:
-  name: exempt-chaos-mesh
+  name: former-chaos-namespace
   namespace: chaos-mesh
 spec:
   containers:
@@ -3153,6 +3123,42 @@ spec:
       image: registry.k8s.io/pause:3.10
       securityContext:
         privileged: true
+        seccompProfile:
+          type: Unconfined
+---
+# Substrate runs atelet and its gVisor workers as root with added
+# capabilities and an unconfined seccomp profile; no check applies.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: exempt-ate-system
+  namespace: ate-system
+spec:
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        runAsUser: 0
+        capabilities:
+          drop: [ALL]
+          add: [SYS_ADMIN, NET_ADMIN]
+        seccompProfile:
+          type: Unconfined
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: exempt-agentic-engineer
+  namespace: agentic-engineer
+spec:
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        runAsUser: 0
+        capabilities:
+          drop: [ALL]
+          add: [SYS_ADMIN, NET_ADMIN]
         seccompProfile:
           type: Unconfined
 ---

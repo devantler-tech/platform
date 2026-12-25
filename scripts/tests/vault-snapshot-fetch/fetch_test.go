@@ -24,7 +24,7 @@ type container struct {
 
 func fetcher(t *testing.T) ([]container, container) {
 	t.Helper()
-	b, err := os.ReadFile("../../../k8s/bases/infrastructure/vault-config/job.yaml")
+	b, err := os.ReadFile("../../../k8s/bases/infrastructure/openbao/config/job.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestRenderedFetcherDownloadsOnlyNewestSnapshot(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "mc"), []byte(stub), 0700); err != nil {
 				t.Fatal(err)
 			}
-			body := strings.NewReplacer("/r2/", creds+"/", "/snapshots/", snapshots+"/", "${r2_endpoint}", "http://fixture", "${r2_bucket}", "fixture").Replace(fetch.Command[2])
+			body := strings.NewReplacer("/r2/", creds+"/", "/snapshots/", snapshots+"/", "${r2_endpoint}", "http://fixture", "${r2_recovery_bucket}", "fixture").Replace(fetch.Command[2])
 			cmd := exec.Command("sh", "-ec", body)
 			fails := "false"
 			if tc.listFails {

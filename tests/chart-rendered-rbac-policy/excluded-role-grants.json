@@ -498,23 +498,6 @@
           },
           {
             "apiGroups": [
-              "external-secrets.io"
-            ],
-            "resources": [
-              "externalsecrets"
-            ],
-            "verbs": [
-              "create",
-              "delete",
-              "get",
-              "list",
-              "patch",
-              "update",
-              "watch"
-            ]
-          },
-          {
-            "apiGroups": [
               "kro.run"
             ],
             "resources": [
@@ -784,6 +767,45 @@
               "kro.run"
             ],
             "resources": [
+              "graphs"
+            ],
+            "verbs": [
+              "get",
+              "list",
+              "patch",
+              "update",
+              "watch"
+            ]
+          },
+          {
+            "apiGroups": [
+              "kro.run"
+            ],
+            "resources": [
+              "graphs/finalizers"
+            ],
+            "verbs": [
+              "update"
+            ]
+          },
+          {
+            "apiGroups": [
+              "kro.run"
+            ],
+            "resources": [
+              "graphs/status"
+            ],
+            "verbs": [
+              "get",
+              "patch",
+              "update"
+            ]
+          },
+          {
+            "apiGroups": [
+              "kro.run"
+            ],
+            "resources": [
               "resourcegraphdefinitions"
             ],
             "verbs": [
@@ -891,6 +913,17 @@
           "get",
           "list",
           "watch"
+        ]
+      },
+      {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "nodes"
+        ],
+        "verbs": [
+          "list"
         ]
       },
       {

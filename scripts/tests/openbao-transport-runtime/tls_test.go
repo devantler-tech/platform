@@ -34,8 +34,8 @@ func TestNativeTLSAndCertificateReload(t *testing.T) {
 		t.Skip("native binary is supplied by the mandatory chart regression")
 	}
 	version, err := exec.Command(binary, "version").Output()
-	if err != nil || !strings.HasPrefix(string(version), "OpenBao v2.6.3 ") {
-		t.Fatal("expected the verified OpenBao 2.6.3 binary")
+	if err != nil || !strings.HasPrefix(string(version), "OpenBao v2.7.3 ") {
+		t.Fatal("expected the verified OpenBao 2.7.3 binary")
 	}
 	root := t.TempDir()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -93,7 +93,7 @@ func TestNativeTLSAndCertificateReload(t *testing.T) {
 		return port
 	}
 	plainPort, tlsPort, clusterPort, tlsClusterPort := freePort(), freePort(), freePort(), freePort()
-	base := fmt.Sprintf("disable_mlock = true\napi_addr = \"http://127.0.0.1:%d\"\ncluster_addr = \"https://127.0.0.1:%d\"\nlistener \"tcp\" {\n address = \"127.0.0.1:%d\"\n cluster_address = \"127.0.0.1:%d\"\n tls_disable = true\n}\nstorage \"file\" {\n path = %q\n}\n", plainPort, clusterPort, plainPort, clusterPort, filepath.Join(root, "data"))
+	base := fmt.Sprintf("disable_mlock = true\napi_addr = \"http://127.0.0.1:%d\"\ncluster_addr = \"https://127.0.0.1:%d\"\nlistener \"tcp\" {\n address = \"127.0.0.1:%d\"\n cluster_address = \"127.0.0.1:%d\"\n tls_disable = true\n}\nstorage \"raft\" {\n path = %q\n node_id = \"synthetic-transport\"\n}\n", plainPort, clusterPort, plainPort, clusterPort, filepath.Join(root, "data"))
 	if err := os.WriteFile(filepath.Join(root, "base.hcl"), []byte(base), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -135,9 +135,9 @@ func TestNativeTLSAndCertificateReload(t *testing.T) {
 		}
 	})
 	endpoint := fmt.Sprintf("https://127.0.0.1:%d/v1/sys/health", tlsPort)
-	client := func(servername string, roots *x509.CertPool, min, max uint16) *http.Client {
+	client := func(servername string, roots *x509.CertPool, minVersion, maxVersion uint16) *http.Client {
 		return &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			RootCAs: roots, ServerName: servername, MinVersion: min, MaxVersion: max,
+			RootCAs: roots, ServerName: servername, MinVersion: minVersion, MaxVersion: maxVersion,
 		}, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	readHealth := func(c *http.Client) (int64, error) {
@@ -145,7 +145,7 @@ func TestNativeTLSAndCertificateReload(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		_, _ = io.Copy(io.Discard, response.Body)
 		if response.StatusCode != 501 || response.TLS == nil || len(response.TLS.PeerCertificates) == 0 {
 			return 0, fmt.Errorf("unexpected native empty-store health response")

@@ -1,0 +1,30 @@
+# The business site and customer identity read the same SMTP record through
+# the shared `external-secrets` ClusterSecretStore role. The dedicated seed
+# role (policy-business-site-smtp-seed.yaml) creates the record only when it
+# is missing.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-business-site-smtp-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-business-site-smtp-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-business-site-smtp-readonly
+    policy: |
+      path "secret/data/apps/business-site/smtp" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

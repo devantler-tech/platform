@@ -9,10 +9,45 @@ a failed suite does not cancel the other diagnostics.
 
 Cluster policies have fixtures, tenant, services, placement, storage and
 observability suites. Every validation step belongs to exactly one declared
-suite. The publication-generator suite runs in its own required job with the same
-checkout, compiler and native tool setup. The other repository guards retain their
-unconditional steps, including the checks that independently protect CI wiring.
+suite. The required publication-generator job has two isolated suites, bootstrap
+and upgrade, with at most four fixture workers per runner. The two slowest
+fixtures run on different runners. Every fixture belongs to one suite and both
+suite results are required before deployment or merge. The diagnostic runner
+still runs all nine fixtures when no suite is selected. The bootstrap suite
+also runs the shared lint and routing checks once per workflow.
+Repository guards and independent guards
+run in two fixed independent jobs, each with its own checkout and the same pinned
+compiler and native kubectl. The independent job also runs the existing native
+gateway receiver proof, alongside the complete Go regression job. The proof keeps
+its original command, explicit enablement, eight-minute limit, pinned image,
+restricted container, physical-peer cases and logical-peer mutation control.
+Both guard jobs retain unconditional steps, including the checks
+that independently protect CI wiring. Required CI and production deployment wait
+for both jobs, and the aggregate explicitly refuses every non-success publication
+guard result. Making independent guards depend on repository guards and complete
+Go regressions is the serial diagnostic control; their commands and inputs stay identical.
 Regressions that share one shell environment remain in the same step.
+
+The complete root Go suite uses two fixed, isolated `validate-go-regressions`
+partitions with fail-fast disabled and a maximum of two standard hosted runners.
+Both discover the same root package inventory. One runs the whole
+credential-refresh package and the other runs every remaining package. Neither
+uses a test filter. The helpers partition also runs the whole-repository module
+tidiness check, routing checks and their offline refusal tests once per workflow.
+Discovery errors, missing packages, duplicate inventories
+and child failures fail the job. Both matrix results remain prerequisites for
+the required aggregate and production deployment. In the first hosted trial,
+running half the bridge suite and then all other packages on the same runner
+left a serial tail. The whole-package split lets those two workloads overlap.
+
+**Update (platform#6272):** the credential-refresh package was retired with the
+GHCR credential bridge, so the complete suite again runs as one unpartitioned
+`validate-go-regressions` job, `go test -parallel 8 -timeout 20m ./...`. It keeps
+eight test workers and the explicit 20-minute per-package deadline.
+
+No production ordering or deployment gate changes. Local partition routing is not a hosted throughput measurement: compare complete
+pre-deployment execution, runner waiting and occupied runner time under #5840
+before claiming that an additional runner allocation improves the queue.
 
 Move the independent OpenBao standby, Crossplane egress, native-mail, Kyverno
 review-admission, unscanned-namespace, publisher-pin and Coroot application-health
@@ -23,12 +58,13 @@ the isolated checkout. This job has only read access to contents; SARIF upload
 remains in the existing manifest job. A distinct candidate cache key restores
 from the existing schema prefix; cached data never substitutes for evaluation.
 
-The manifest matrix has two groups. `contracts` retains Coroot application
-health, standby repair, Crossplane egress, Kyverno review admission, unscanned
-namespaces and the shared publisher pin. `native` retains static snapshot
-readback, isolated recovery, mail credential custody, account and recipient
-restrictions, and gateway identity. Both get their own runner and the complete
-pinned prerequisites. At most two run concurrently; fail-fast is disabled.
+The manifest matrix has three groups. `contracts` covers Coroot application
+health, KSail startup order, standby repair, Crossplane egress, Kyverno review
+admission and unscanned namespaces. `native-storage` runs static snapshot
+readback, Longhorn's read-only dashboard proof and isolated recovery. `native-mail`
+runs mail credential custody, account and recipient restrictions, and gateway
+identity. Each gets its own runner and the complete pinned prerequisites. At most
+three run concurrently, with fail-fast disabled.
 Setting this matrix's `max-parallel` to one is the equivalent serial diagnostic
 control. Neither setting changes the eleven validation steps or their deadlines.
 
@@ -41,15 +77,62 @@ The independent manifest-regression family remains PR-only, like its original
 execution. Required CI accepts success when selected and an intentional skip
 otherwise, rejecting unknown selection and every selected non-success result.
 
-The rollout regression's four snapshot-mutation families use two test-only
-workers. Each case owns its directory and reads an immutable seed. Foreground
-cases drain the workers first; shared policy changes have an explicit barrier.
-Every assigned case must return successfully and leave its exact completion
-receipt. Interruption, failure, missing receipts and duplicate assignments fail
-the suite, and cleanup joins the workers before removing shared scratch. The
-production verifier and all fixture assertions and real deadlines stay intact.
-
 ## Evidence and alternatives
+
+The selected Flux bridge job retains its shell syntax, lint and behavioral
+controls, while the unconditional complete Go job owns the credential-refresh
+Go package. Both jobs check out the same event revision and remain required.
+The Go package is no longer repeated in the selected job. Real `go list ./...`
+discovery protects its inclusion in the full suite; the existing aggregate
+controls reject a missing, skipped, cancelled or failed full-suite result.
+
+In successful PR run
+[41661620291](https://github.com/devantler-tech/platform/actions/runs/41661620291),
+the full Go regression step took 440 seconds and the selected bridge step took
+408 seconds. Both invoked the credential-refresh package. Removing that duplicate
+targets occupied runner time and contention; it does not establish a matching
+reduction in merge-queue latency. The merge-group Go suite, production validation,
+deployment and recovery remain mandatory. Compare hosted feedback and occupied
+runner time separately under #5495 after delivery.
+
+The completed worker-count experiment used one source revision and the same
+four-CPU runner image for all arms. The full Go test steps took 557 seconds
+with four test workers and 521 seconds with eight. The then-required publication
+fixtures took 601 seconds with two workers and 354 seconds with four.
+[Benchmark run](https://github.com/devantler-tech/platform/actions/runs/41444254391)
+
+Use the protected workflow's own job and step timestamps to measure current CI.
+Compare successful merge-group runs with equivalent checks, runner types and tool
+versions. Track the initial runner wait, validation, the wait for the deployment
+turn and deployment separately. Measure overall elapsed time from run creation
+to the completion of the last job.
+
+```bash
+gh run view 48508650226 --repo devantler-tech/platform \
+  --json headSha,event,conclusion,createdAt,jobs
+```
+
+Successful protected run [41312932796](https://github.com/devantler-tech/platform/actions/runs/41312932796)
+spent 675 seconds in repository guards before deployment started. The seven
+contiguous publication-report, consumer-discovery, signer-membership, regeneration
+and diagnostic steps accounted for 260 seconds. They motivate a separate fixed
+publication-guard job while the other 56 checks retain their existing job and
+order. This is an observational partition choice, not a predicted or demonstrated
+pipeline speedup; duplicate setup, cold compiler caches and runner waiting remain
+part of candidate and protected-delivery acceptance under #5495.
+
+Fresh successful protected runs
+[41340025399](https://github.com/devantler-tech/platform/actions/runs/41340025399),
+[41337419169](https://github.com/devantler-tech/platform/actions/runs/41337419169)
+and [41336495029](https://github.com/devantler-tech/platform/actions/runs/41336495029)
+show the complete Go job gating deployment at 594, 636 and 610 seconds. Its
+native gateway proof follows the ordinary suite and takes 111, 115 and 111
+seconds respectively. It consumes the checkout and pinned tools rather than
+outputs of that earlier suite, so the independent guard job now runs it first.
+The root suite keeps its eight-worker limit and all deadlines. A current local
+four-CPU, Go 1.26.10 baseline ran all 587 credential-bridge cases with no failures
+or skips in 309.66 seconds; this is profiling evidence, not a candidate speedup.
+Hosted validation and the full deployment path must establish the actual effect.
 
 The later [complete green run](https://github.com/devantler-tech/platform/actions/runs/40848728705)
 spent 10m14s in independent manifest regressions and 8m47s in complete Go
@@ -111,15 +194,16 @@ routing, all twelve named checks, invalid worker bounds, selection, success,
 failure, cancellation, missing results and unexpected skips. The step inventory
 must preserve commands, environments, pinned actions, deadlines, permissions
 and prerequisites against the reviewed baseline.
+The fixed guard-family boundary exercises independent and serial dependency
+shapes, lost jobs and dependencies, conditional or tolerated checks, unexpected
+prerequisites, write-permission drift, and every non-success aggregate result.
+It also refuses a missing, duplicated, disabled, filtered or wrongly owned native
+receiver proof. Runtime proof remains the real isolated container test, including
+its negative mutation; workflow-shape checks do not substitute for that execution.
 The KSail startup regression renders both providers and their Flux dependency
 graph. It keeps the OIDC-dependent release alongside the Gateway, its signed
 source and namespace prerequisites earlier, production prune protection and
 authentication intact, and local KSail disabled unless explicitly opted in.
-`scripts/tests/test-fixture-workers.sh` proves actual overlap, complete receipts,
-serial operation and rejection of failures, early errors, duplicate or unknown
-cases, missing, corrupt or unassigned receipts, interruption and invalid worker
-bounds. A failing peer must still be joined with its healthy sibling before
-cleanup returns; serial mode also checks the observed concurrency bound.
 
 Before accepting a scheduling edit, compare its complete command inventory and
 step inputs with the reviewed baseline. A passing partition check establishes

@@ -1,0 +1,31 @@
+---
+name: Prove a Backup Unpacks
+
+# Asks Velero to restore the newest nightly backup for a namespace that does not exist.
+# Velero unpacks the whole backup before it applies that filter, so the run
+# shows whether a restore can read the backup, and it restores nothing.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: prove-backup-unpacks"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: prove-backup-unpacks
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-backup-unpacks
+      args: newest
+      timeout-minutes: 25

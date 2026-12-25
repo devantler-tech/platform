@@ -6,11 +6,14 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/devantler-tech/platform/internal/maildrift"
 )
 
 //go:embed inventory-request.json
@@ -91,7 +94,11 @@ func policyMatches(want, actual any, key string) bool {
 		return receivingAliasesMatch(want, actual)
 	}
 	switch key {
-	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "redirectUris", "requireScopes":
+	// A listener's PROXY trust is compared exactly: an expected empty trust
+	// must not accept a trust that an earlier plan left in place. So are the
+	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
+	// is not declared must not survive.
+	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
@@ -111,36 +118,67 @@ func policyMatches(want, actual any, key string) bool {
 }
 
 type management struct {
-	client        *http.Client
-	url, password string
+	client                    *http.Client
+	checkExerciseRegistration bool
+	// user defaults to the recovery administrator the bootstrap starts.
+	url, user, password, apiKey string
 }
+
+// managementRequestError carries only a fixed diagnostic or an HTTP status.
+// The response body, endpoint and underlying transport error stay private.
+type managementRequestError string
+
+func (e managementRequestError) Error() string { return string(e) }
+func (e managementRequestError) Unwrap() error { return errConfiguration }
 
 func (m management) request(ctx context.Context, path string, body []byte) ([]byte, error) {
 	method := http.MethodGet
 	if body != nil {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, m.url+path, bytes.NewReader(body))
+	req, err := m.authenticatedRequest(ctx, method, path, bytes.NewReader(body))
 	if err != nil {
-		return nil, errConfiguration
+		return nil, err
 	}
-	req.SetBasicAuth("bootstrap", m.password)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := m.client.Do(req)
 	if err != nil {
-		return nil, errConfiguration
+		return nil, managementRequestError("request failed")
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, managementRequestError(fmt.Sprintf("HTTP %d", response.StatusCode))
+	}
 	b, err := io.ReadAll(io.LimitReader(response.Body, 262145))
-	if err != nil || len(b) > 262144 || response.StatusCode != http.StatusOK {
-		return nil, errConfiguration
+	if err != nil || len(b) > 262144 {
+		return nil, managementRequestError("invalid response body")
 	}
 	return b, nil
 }
 
+func (m management) authenticatedRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, m.url+path, body)
+	if err != nil {
+		return nil, errConfiguration
+	}
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	} else {
+		user := m.user
+		if user == "" {
+			user = "bootstrap"
+		}
+		req.SetBasicAuth(user, m.password)
+	}
+	return req, nil
+}
+
 func (m management) call(ctx context.Context, object, method string, args any) (map[string]any, error) {
-	name := "x:" + object + "/" + method
-	b, err := json.Marshal(map[string]any{"using": []string{"urn:ietf:params:jmap:core", "urn:stalwart:jmap"}, "methodCalls": []any{[]any{name, args, "verify"}}})
+	return m.callJMAP(ctx, "x:"+object+"/"+method, "urn:stalwart:jmap", args)
+}
+
+func (m management) callJMAP(ctx context.Context, name, capability string, args any) (map[string]any, error) {
+	b, err := json.Marshal(map[string]any{"using": []string{"urn:ietf:params:jmap:core", capability}, "methodCalls": []any{[]any{name, args, "verify"}}})
 	if err != nil {
 		return nil, errConfiguration
 	}
@@ -205,6 +243,7 @@ func (m management) objects(ctx context.Context, object string, properties []str
 	return objects, nil
 }
 
+// resolved maps creation references in values and map keys to native IDs.
 func resolved(v any, ids map[string]string) any {
 	switch x := v.(type) {
 	case string:
@@ -214,6 +253,11 @@ func resolved(v any, ids map[string]string) any {
 	case map[string]any:
 		r := make(map[string]any, len(x))
 		for k, v := range x {
+			if strings.HasPrefix(k, "#") {
+				if id, ok := ids[strings.TrimPrefix(k, "#")]; ok {
+					k = id
+				}
+			}
 			r[k] = resolved(v, ids)
 		}
 		return r
@@ -233,6 +277,36 @@ func publicPolicyFields(value map[string]any) map[string]any {
 	return fields
 }
 
+// verifyRemoved requires that no stored object matches a removal's filter.
+// The plan removes only by string properties; any other filter is refused.
+func (m management) verifyRemoved(ctx context.Context, op operation) error {
+	if len(op.Value) == 0 {
+		return errConfiguration
+	}
+	properties := []string{"id"}
+	for key, value := range op.Value {
+		if _, ok := value.(string); !ok {
+			return errConfiguration
+		}
+		properties = append(properties, key)
+	}
+	sort.Strings(properties)
+	objects, err := m.objects(ctx, op.Object, properties, false)
+	if err != nil {
+		return err
+	}
+	for _, object := range objects {
+		matches := true
+		for key, value := range op.Value {
+			matches = matches && object[key] == value
+		}
+		if matches {
+			return errConfiguration
+		}
+	}
+	return nil
+}
+
 func (m management) verify(ctx context.Context, plan []byte) error {
 	ops, err := planOperations(plan)
 	if err != nil {
@@ -240,86 +314,113 @@ func (m management) verify(ctx context.Context, plan []byte) error {
 	}
 	ids := map[string]string{}
 	for _, op := range ops {
-		if op.Type == "upsert" || op.Type == "create" {
-			properties := map[string]bool{"id": true}
-			for _, value := range op.Value {
-				fields, ok := value.(map[string]any)
-				if !ok {
-					return errConfiguration
-				}
-				for key := range publicPolicyFields(fields) {
-					properties[key] = true
+		if err := m.verifyOperation(ctx, op, ids); err != nil {
+			// Name the object only; values and credentials stay out of the error.
+			return objectError{object: op.Object, err: err}
+		}
+	}
+	return nil
+}
+
+// verifyOperation reads one planned operation back and records created IDs.
+func (m management) verifyOperation(ctx context.Context, op operation, ids map[string]string) error {
+	if op.Type == "destroy" {
+		return m.verifyRemoved(ctx, op)
+	}
+	if op.Type == "upsert" || op.Type == "create" {
+		properties := map[string]bool{"id": true}
+		for _, value := range op.Value {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				return errConfiguration
+			}
+			for key := range publicPolicyFields(fields) {
+				properties[key] = true
+			}
+		}
+		keys := make([]string, 0, len(properties))
+		for key := range properties {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		objects, err := m.objects(ctx, op.Object, keys, false)
+		if err != nil {
+			return err
+		}
+		if op.Object == "OAuthClient" && m.checkExerciseRegistration {
+			for _, object := range objects {
+				clientID, _ := object["clientId"].(string)
+				if maildrift.IsExerciseClient(clientID) {
+					return errExerciseRegistration
 				}
 			}
-			keys := make([]string, 0, len(properties))
-			for key := range properties {
-				keys = append(keys, key)
+		}
+		for ref, raw := range op.Value {
+			fields := publicPolicyFields(resolved(raw, ids).(map[string]any))
+			var match map[string]any
+			for _, actual := range objects {
+				identity := fields["name"] != nil && reflect.DeepEqual(fields["name"], actual["name"]) && (fields["domainId"] == nil || fields["domainId"] == actual["domainId"])
+				if op.Object == "Tracer" && fields["@type"] == "Stdout" {
+					identity = actual["@type"] == "Stdout"
+				}
+				if op.Object == "Certificate" {
+					identity = policyMatches(fields["certificate"], actual["certificate"], "")
+				}
+				if op.Object == "Application" || op.Object == "Role" || op.Object == "MtaInboundThrottle" || op.Object == "Directory" {
+					identity = fields["description"] != nil && reflect.DeepEqual(fields["description"], actual["description"])
+				}
+				if op.Object == "OAuthClient" {
+					identity = fields["clientId"] != nil && reflect.DeepEqual(fields["clientId"], actual["clientId"])
+					// The server leaves out a secret that is not there, and masks one that is.
+					if _, stated := actual["secret"]; !stated {
+						actual["secret"] = nil
+					}
+				}
+				if identity {
+					if match != nil {
+						return errConfiguration
+					}
+					match = actual
+				}
 			}
-			sort.Strings(keys)
-			objects, err := m.objects(ctx, op.Object, keys, false)
+			if match == nil || !policyMatches(fields, match, "") {
+				return errConfiguration
+			}
+			id, ok := match["id"].(string)
+			if !ok || id == "" {
+				return errConfiguration
+			}
+			ids[ref] = id
+		}
+	} else {
+		fields := publicPolicyFields(op.Value)
+		properties := []string{"id"}
+		for key := range fields {
+			properties = append(properties, key)
+		}
+		sort.Strings(properties)
+		if op.ID == "" {
+			objects, err := m.objects(ctx, op.Object, properties, true)
+			if err != nil || len(objects) != 1 || !policyMatches(resolved(fields, ids), objects[0], "") {
+				return errConfiguration
+			}
+		} else {
+			id, ok := resolved(op.ID, ids).(string)
+			if !ok || id == "" {
+				return errConfiguration
+			}
+			result, err := m.call(ctx, op.Object, "get", map[string]any{"ids": []string{id}, "properties": properties})
 			if err != nil {
 				return err
 			}
-			for ref, raw := range op.Value {
-				fields := publicPolicyFields(resolved(raw, ids).(map[string]any))
-				var match map[string]any
-				for _, actual := range objects {
-					identity := fields["name"] != nil && reflect.DeepEqual(fields["name"], actual["name"]) && (fields["domainId"] == nil || fields["domainId"] == actual["domainId"])
-					if op.Object == "Tracer" && fields["@type"] == "Stdout" {
-						identity = actual["@type"] == "Stdout"
-					}
-					if op.Object == "Certificate" {
-						identity = policyMatches(fields["certificate"], actual["certificate"], "")
-					}
-					if op.Object == "Application" {
-						identity = fields["description"] != nil && reflect.DeepEqual(fields["description"], actual["description"])
-					}
-					if identity {
-						if match != nil {
-							return errConfiguration
-						}
-						match = actual
-					}
-				}
-				if match == nil || !policyMatches(fields, match, "") {
-					return errConfiguration
-				}
-				id, ok := match["id"].(string)
-				if !ok || id == "" {
-					return errConfiguration
-				}
-				ids[ref] = id
+			list, ok := result["list"].([]any)
+			missing, mok := result["notFound"].([]any)
+			if !ok || !mok || len(missing) != 0 || len(list) != 1 || !policyMatches(resolved(fields, ids), list[0], "") {
+				return errConfiguration
 			}
-		} else {
-			fields := publicPolicyFields(op.Value)
-			properties := []string{"id"}
-			for key := range fields {
-				properties = append(properties, key)
-			}
-			sort.Strings(properties)
-			if op.ID == "" {
-				objects, err := m.objects(ctx, op.Object, properties, true)
-				if err != nil || len(objects) != 1 || !policyMatches(resolved(fields, ids), objects[0], "") {
-					return errConfiguration
-				}
-			} else {
-				id, ok := resolved(op.ID, ids).(string)
-				if !ok || id == "" {
-					return errConfiguration
-				}
-				result, err := m.call(ctx, op.Object, "get", map[string]any{"ids": []string{id}, "properties": properties})
-				if err != nil {
-					return err
-				}
-				list, ok := result["list"].([]any)
-				missing, mok := result["notFound"].([]any)
-				if !ok || !mok || len(missing) != 0 || len(list) != 1 || !policyMatches(resolved(fields, ids), list[0], "") {
-					return errConfiguration
-				}
-				actual, ok := list[0].(map[string]any)
-				if !ok || actual["id"] != id {
-					return errConfiguration
-				}
+			actual, ok := list[0].(map[string]any)
+			if !ok || actual["id"] != id {
+				return errConfiguration
 			}
 		}
 	}

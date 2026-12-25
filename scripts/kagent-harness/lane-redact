@@ -1,0 +1,62 @@
+#!/bin/sh
+# Copy standard input to standard output without anything shaped like an
+# Anthropic sign-in or key. A run uses it on whatever it keeps or sends.
+#
+# --stream, for Claude Code's own output: also drop the events that carry a
+# reply in pieces, because a secret split over several of them would pass. The
+# whole reply follows in its own event. A string that only mentions such an
+# event has escaped quotes and is kept.
+#
+# --stream also says in the run's transcript which model serves the run: kagent
+# keeps the text of a run and not the model behind it. A line of text is added
+# when the run starts, with the wrapper's note on how the model was chosen (the
+# file named after --stream, removed here), and again whenever a reply on the
+# main thread comes from another model than the last one named. The line is an
+# assistant message marked <synthetic>, which is how Claude Code marks text of
+# its own that no model call produced, and it is only added between replies.
+# Its id carries the time, so two turns of one session never share one.
+stream=0
+note=""
+if [ "${1:-}" = --stream ]; then stream=1; note="${2:-}"; fi
+exec awk -v stream="${stream}" -v note="${note}" '
+  function clean(text) {
+    gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]", text)
+    gsub(/[^ -~]/, " ", text)
+    gsub(/[\\"]/, "", text)
+    return text
+  }
+  function field(line, name,    found) {
+    if (!match(line, "\"" name "\" *: *\"[A-Za-z0-9._<>-]+\"")) return ""
+    found = substr(line, RSTART, RLENGTH)
+    sub(/^.*: *"/, "", found)
+    sub(/"$/, "", found)
+    return found
+  }
+  function say(text) {
+    said++
+    if (!born) { srand(); born = srand() }
+    printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", born, said, clean(text), session
+    fflush()
+  }
+  function served(model) {
+    if (model == "" || model == "<synthetic>" || model == named) return
+    named = model
+    say("this reply is served by " model)
+  }
+  stream && /"type" *: *"content_block_delta"/ { next }
+  stream && /^\{"type" *: *"(user|result)"/ { served(waiting); waiting = "" }
+  stream && /^\{"type" *: *"stream_event"/ && /"type" *: *"message_start"/ && /"parent_tool_use_id" *: *null/ {
+    waiting = ""
+    served(field($0, "model"))
+  }
+  { gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]"); print; fflush() }
+  stream && /^\{"type" *: *"assistant"/ && /"parent_tool_use_id" *: *null/ { waiting = field($0, "model") }
+  stream && !started && /^\{"type" *: *"system"/ && /"subtype" *: *"init"/ {
+    started = 1
+    session = field($0, "session_id")
+    named = field($0, "model")
+    how = ""
+    if (note != "" && (getline how < note) > 0) how = " (" how ")"
+    say("the run starts on " (named == "" ? "a model Claude Code did not name" : named) how)
+  }
+  END { if (note != "") system("rm -f -- \"" note "\"") }'

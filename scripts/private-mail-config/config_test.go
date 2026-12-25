@@ -2,12 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
 
 func fixture() inputs {
-	return inputs{settings: settings{Domain: "example.test", Hostname: "mail.example.test", Maintainer: "maintainer", Agent: "agents", Administrator: "operator"}, administratorPassword: strings.Repeat("A", 40), maintainerPassword: strings.Repeat("B", 40), agentPassword: strings.Repeat("C", 40)}
+	return inputs{settings: settings{Domain: "example.test", Hostname: "mail.example.test", Maintainer: "maintainer", Agent: "agents", Administrator: "operator"}, administratorPassword: strings.Repeat("A", 40), maintainerPassword: strings.Repeat("B", 40), agentPassword: strings.Repeat("C", 40), relayUsername: "AKIAEXAMPLE000000000", relayPassword: testRelayPassword}
 }
 
 func TestPrivateInputsCannotChangePolicyOrInjectExpressions(t *testing.T) {
@@ -25,6 +26,15 @@ func TestPrivateInputsCannotChangePolicyOrInjectExpressions(t *testing.T) {
 		func(v *inputs) { v.agentPassword = "short" },
 		func(v *inputs) { v.maintainerPassword += "\n" },
 		func(v *inputs) { v.administratorPassword = v.agentPassword },
+		func(v *inputs) { v.relayUsername = "" },
+		func(v *inputs) { v.relayUsername = "akiaexample000000000" },
+		func(v *inputs) { v.relayUsername = "AKIAEXAMPLE000000000' || true" },
+		func(v *inputs) { v.relayUsername += "\n" },
+		func(v *inputs) { v.relayPassword = "" },
+		func(v *inputs) { v.relayPassword = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+		func(v *inputs) { v.relayPassword = relayPasswordWithVersion(0x02) },
+		func(v *inputs) { v.relayPassword = v.relayPassword[:43] },
+		func(v *inputs) { v.relayPassword += "\n" },
 	} {
 		v := fixture()
 		change(&v)
@@ -35,22 +45,32 @@ func TestPrivateInputsCannotChangePolicyOrInjectExpressions(t *testing.T) {
 }
 
 func TestPlanPreservesIdentitiesAndRestrictsLocalRecipients(t *testing.T) {
-	b, err := render(fixture())
+	v := fixture()
+	v.domainID = "b"
+	b, err := render(v)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var operations []map[string]any
+	removals := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 		var op map[string]any
 		if err = json.Unmarshal([]byte(line), &op); err != nil {
 			t.Fatal(err)
 		}
+		// The plan may hold two removals: the implicit-TLS submission listener, by
+		// its unique name, when the deployment does not serve it, and the mail
+		// domain's signing keys, by its ID.
 		if op["@type"] == "destroy" {
-			t.Fatal("configuration destroys existing mail")
+			removals++
+			if !reflect.DeepEqual(op, map[string]any{"@type": "destroy", "object": "NetworkListener", "value": map[string]any{"name": "submissions"}}) &&
+				!reflect.DeepEqual(op, map[string]any{"@type": "destroy", "object": "DkimSignature", "value": map[string]any{"domainId": "b"}}) {
+				t.Fatal("configuration destroys existing mail")
+			}
 		}
 		operations = append(operations, op)
 	}
-	if len(operations) < 8 {
+	if removals != 2 || len(operations) < 8 {
 		t.Fatal("configuration families missing")
 	}
 	for _, want := range []string{

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -151,13 +152,18 @@ type mergeQueueProductionJob struct {
 	// function makes a publishing job eligible after the gate before it FAILED,
 	// which is the bypass this distinction exists to refuse.
 	mayOverrideDependencyStatus bool
+	// deployStepCondition is the one condition the deploy step may carry. Skipping that
+	// step publishes nothing, so it cannot put an unsigned artifact into production; a
+	// change that must be published may not be skipped, which is why only this exact
+	// text is accepted and scripts/production-inputs pins how its answer is made.
+	deployStepCondition string
 }
 
 // mergeQueueProductionJobs are the ci.yaml jobs that reach production. Both
 // must go through the checked shared action, or the ordering contract covers
 // only the direct-push route.
 var mergeQueueProductionJobs = []mergeQueueProductionJob{
-	{name: "deploy-prod"},
+	{name: "deploy-prod", deployStepCondition: "needs.changes.outputs.production != 'false'"},
 	// The unsuccessful-path cleanup: it re-deploys main's signed artifact after
 	// deploy-prod fails or is cancelled, so `always()` is REQUIRED here and
 	// refusing it would break the healing this repo added deliberately.
@@ -212,10 +218,11 @@ type drPublisherCredential struct {
 	expression string
 }
 
-// drPublisherCredentials are the two secrets the shared publication action needs.
+// drPublisherCredentials are the two credentials the shared publication action needs. The registry one
+// is the job's built-in token, so no stored registry credential exists (#6827).
 // Asserted on the publisher STEP's `with` mapping, not anywhere in the job.
 var drPublisherCredentials = []drPublisherCredential{
-	{"ghcr-token", "${{ secrets.GHCR_TOKEN }}"},
+	{"ghcr-token", "${{ github.token }}"},
 	{"hcloud-token", "${{ secrets.HCLOUD_TOKEN }}"},
 }
 
@@ -225,7 +232,7 @@ var drPublisherCredentials = []drPublisherCredential{
 //
 // 🔴 THE WORKFLOW IS PARSED, NOT SCANNED — the third route, and the last one to
 // be converted. The two production routes were parsed in #2939; this one still
-// asked `containsLine`, which is satisfied by the expected text appearing
+// asked a since-removed line scan, which is satisfied by the expected text appearing
 // ANYWHERE in the job's text. Five ways that said "wired" about a DR route that
 // was not, each reproduced as an ablation and each returning nil against the
 // scanning version:
@@ -1062,7 +1069,7 @@ func validateProductionRoutes(ci string) error {
 			return fmt.Errorf("merge-queue workflow is missing the %s job", jobName)
 		}
 		if _, err := requireEnforcedStep(
-			job, usesAction(sharedDeployAction),
+			withoutDeployCondition(job, production), usesAction(sharedDeployAction),
 			fmt.Errorf(
 				"merge-queue job %s no longer uses %s, so it can publish to production through logic this contract never checks",
 				jobName, sharedDeployAction,
@@ -1145,6 +1152,25 @@ func validateMergeQueueContractGate(documents map[string]any, jobs map[string]an
 	// The job is the same question one level up: a skipped or failure-suppressed
 	// job still satisfies the `needs` that production depends on.
 	return enforcesFailure(gate, "the "+mergeQueueContractGateJob+" job")
+}
+
+// withoutDeployCondition returns the job as the enforcement rules should read it: the
+// deploy step without the one condition it may carry. Every other condition stays and
+// is refused as before.
+func withoutDeployCondition(job map[string]any, production mergeQueueProductionJob) map[string]any {
+	steps, _ := job["steps"].([]any)
+	read := make([]any, 0, len(steps))
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if production.deployStepCondition != "" && step != nil && usesAction(sharedDeployAction)(step) &&
+			step["if"] == production.deployStepCondition {
+			step = maps.Clone(step)
+			delete(step, "if")
+			raw = step
+		}
+		read = append(read, raw)
+	}
+	return map[string]any{"steps": read}
 }
 
 // refuseDependencyStatusOverride is the merge-queue counterpart to the
@@ -1255,7 +1281,7 @@ func requireEnforcedStep(
 //
 // The boundary is one level deep, and stating it is part of the check: this
 // reads the step, not the scripts a step invokes. `run: ./scripts/x.sh` that
-// pushes internally is not caught here — `run-ksail-prod-with-pull-auth.sh`
+// pushes internally is not caught here — `run-ksail-prod.sh`
 // carries its own staging-only allowlist for exactly that reason.
 func requireSolePublisher(container map[string]any, publisher func(map[string]any) bool, location string) error {
 	steps, _ := container["steps"].([]any)
@@ -1649,14 +1675,6 @@ func stringListContains(value any, want string) bool {
 	return false
 }
 
-func containsLine(block string, want string) bool {
-	for _, line := range strings.Split(block, "\n") {
-		if strings.Contains(line, want) {
-			return true
-		}
-	}
-	return false
-}
 func run(workflowPath string, configPath string, stdout io.Writer, stderr io.Writer) int {
 	workflow, err := os.ReadFile(workflowPath) //nolint:gosec // The explicit CLI path is the validator input.
 	if err != nil {

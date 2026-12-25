@@ -17,9 +17,10 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly unifi_kustomization="${root_dir}/k8s/providers/hetzner/apps/unifi/flux-kustomization.yaml"
-readonly unifi_role="${root_dir}/k8s/providers/hetzner/apps/unifi/role.yaml"
+readonly unifi_kustomization="${root_dir}/k8s/bases/infrastructure/tenants/unifi/flux-kustomization.yaml"
+readonly unifi_role="${root_dir}/k8s/bases/infrastructure/tenants/unifi/role.yaml"
 readonly unifi_policy_dir="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices"
+readonly cloudflare_role="${root_dir}/k8s/bases/infrastructure/tenants/cloudflare/role.yaml"
 readonly tenant_rgd="${root_dir}/k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml"
 readonly retained_policies='Observe,Create,Update,LateInitialize'
 readonly observe_annotation="platform.devantler.tech/unifi-management"
@@ -41,6 +42,7 @@ trap 'rm -rf "${temp_dir}"' EXIT
 overlays=(
   k8s/clusters/prod
   k8s/clusters/local
+  k8s/providers/hetzner/infrastructure/tenants
 )
 for provider in hetzner docker; do
   for layer in bootstrap infrastructure/controllers infrastructure apps; do
@@ -92,6 +94,70 @@ not_pruning="$(awk -F '\t' '$4 != "true"' "${temp_dir}/kustomizations.tsv")"
 [[ -z "${not_pruning}" ]] ||
   fail "every Flux Kustomization must set spec.prune: true (overlay, namespace, name, prune):
 ${not_pruning}"
+
+# The production memory backend consumes its encrypted Agent bindings in Infrastructure.
+infrastructure_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure") |
+  [.spec.decryption.provider, .spec.decryption.secretRef.name] | @tsv
+' "${temp_dir}/k8s-clusters-prod.yaml" | sed '/^$/d')"
+[[ "${infrastructure_decryption}" == $'sops\tsops-age' ]] ||
+  fail 'production infrastructure must decrypt the memory configuration with sops-age'
+
+local_infrastructure_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure") |
+  (.spec.decryption != null)
+' "${temp_dir}/k8s-clusters-local.yaml" | sed '/^$/d')"
+[[ "${local_infrastructure_decryption}" == false ]] ||
+  fail 'local infrastructure must not require the production decryption key'
+
+# Stalwart loads an encrypted settings Secret from its own stage.
+stalwart_decryption="$(yq eval -N -r '
+  select(.kind == "Kustomization" and .metadata.name == "infrastructure-services") |
+  [.spec.decryption.provider, .spec.decryption.secretRef.name] | @tsv
+' "${temp_dir}/k8s-clusters-prod.yaml" | sed '/^$/d')"
+[[ "${stalwart_decryption}" == $'sops\tsops-age' ]] ||
+  fail 'production infrastructure-services must decrypt settings with sops-age'
+
+# --- infrastructure tenants reconcile before app tenants --------------------
+
+for cluster in prod local; do
+  rendered="${temp_dir}/k8s-clusters-${cluster}.yaml"
+  tenant_stage="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "infrastructure-tenants") |
+    [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
+  ' "${rendered}" | sed '/^$/d')"
+  stalwart_stage="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "infrastructure-services") |
+    [(.spec.dependsOn | map(.name) | join(",")), (.spec.wait | tostring), .spec.path] | @tsv
+  ' "${rendered}" | sed '/^$/d')"
+  app_dependencies="$(yq eval -N -r '
+    select(.kind == "Kustomization" and .metadata.name == "apps") |
+    .spec.dependsOn | map(.name) | join(",")
+  ' "${rendered}" | sed '/^$/d')"
+  if [[ "${cluster}" == prod ]]; then
+    [[ "${tenant_stage}" == $'infrastructure\ttrue\tproviders/hetzner/infrastructure/tenants' ]] ||
+      fail 'production infrastructure-tenants must use its own path and wait for infrastructure'
+    [[ "${stalwart_stage}" == $'infrastructure-tenants\ttrue\tproviders/hetzner/infrastructure/services' ]] ||
+      fail 'production infrastructure-services must use its own path and wait for infrastructure-tenants'
+    [[ "${app_dependencies}" == infrastructure-services ]] ||
+      fail 'production apps must wait for infrastructure-services'
+  else
+    [[ -z "${tenant_stage}" && -z "${stalwart_stage}" && "${app_dependencies}" == infrastructure ]] ||
+      fail 'local apps must wait directly for infrastructure'
+  fi
+done
+
+for tenant in aws github-config unifi; do
+  TENANT="${tenant}" yq eval -e '
+    select(.kind == "Namespace" and .metadata.name == strenv(TENANT))
+  ' "${temp_dir}/k8s-providers-hetzner-infrastructure-tenants.yaml" >/dev/null ||
+    fail "production infrastructure tenants must register ${tenant}"
+  if TENANT="${tenant}" yq eval -e '
+    select(.kind == "Namespace" and .metadata.name == strenv(TENANT))
+  ' "${temp_dir}/k8s-providers-hetzner-apps.yaml" >/dev/null 2>&1; then
+    fail "production apps also register ${tenant}, creating competing Flux owners"
+  fi
+done
 
 # --- unifi retains live objects at the resource layer -------------------------
 
@@ -306,6 +372,28 @@ for policy in restrict-unifi-apply-management-policies restrict-unifi-observe-on
     mutant_pairs="$(policy_scope "${temp_dir}/scope-mutant.json" "${policy}")"
     [[ "${mutant_pairs}" != "${role_pairs}" ]] || fail "${policy} scope drift was accepted"
   done
+done
+
+# --- cloudflare guards cover every kind its source may apply -----------------
+
+# The cloudflare tenant prunes with no patch; its admission guards keep Delete
+# off every Cloudflare managed resource (devantler-tech/cloudflare ADR 0003). A
+# kind the Role grants but a guard does not list would escape them.
+cloudflare_pairs="$(yq -o=json '.' "${cloudflare_role}" | jq -er '
+  [.rules[] | .apiGroups[] as $group |
+    select($group == "cloudflare.m.crossplane.io") |
+    .resources[] | $group + "/" + .] | unique | .[]
+' | sort -u)"
+[[ -n "${cloudflare_pairs}" ]] || fail 'the cloudflare Role has no managed-resource pairs'
+for policy in restrict-cloudflare-apply-management-policies restrict-cloudflare-prune-management-policies; do
+  scope_json="${temp_dir}/${policy}-scope.json"
+  yq -o=json '.' "${unifi_policy_dir}/${policy}.yaml" >"${scope_json}"
+  policy_pairs="$(policy_scope "${scope_json}" "${policy}")"
+  [[ -n "${policy_pairs}" && "${policy_pairs}" == "${cloudflare_pairs}" ]] ||
+    fail "${policy} scope does not equal the cloudflare Role group/resource pairs"
+  jq '.spec.matchConstraints.resourceRules[0].resources |= .[1:]' "${scope_json}" >"${temp_dir}/scope-mutant.json"
+  [[ "$(policy_scope "${temp_dir}/scope-mutant.json" "${policy}")" != "${cloudflare_pairs}" ]] ||
+    fail "${policy} scope drift was accepted"
 done
 
 printf 'flux kustomization prune: %s pruning, unifi retention holds on %s fixture resources\n' \

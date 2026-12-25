@@ -1,0 +1,28 @@
+# Answers to the questions of stalwart-migrate. A question that is not answered
+# here, such as one about a registered OAuth client, refuses the migration.
+version = 1
+
+[global.categories]
+include = ["settings", "principals", "mail", "calendars", "contacts", "files", "sieve", "identities", "push_subscriptions", "spam_samples", "reports", "archive", "spam_model", "queue", "tasks", "telemetry"]
+
+# The setup declares what 1.x answers about a client address and about clients.
+[instance.oauth_registration."x:OidcProvider"]
+action = "accept"
+
+[instance.http_forwarded."x:Http"]
+source = "xForwardedFor"
+hops = 1
+
+# As 0.16 stored encrypted messages.
+[global.encryption_at_rest]
+header_protection = "none"
+
+# No permission of 1.x is added to a list. The tool still gives every list that can
+# sign in the three for a person's own app grants, and completes the default roles.
+# The setup declares the accounts' lists again.
+[global.new_permissions]
+action = "none"
+
+[global.changed_defaults]
+policy = "recommended"
+overrides = {}

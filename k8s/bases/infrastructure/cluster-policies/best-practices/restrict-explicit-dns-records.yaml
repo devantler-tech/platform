@@ -16,7 +16,10 @@ metadata:
     policies.kyverno.io/minversion: 1.17.0
     policies.kyverno.io/description: >-
       Limits explicit ExternalDNS records to the owning product's namespace and
-      the approved DNS-only documentation CNAME. Tenant labels do not grant DNS
+      the approved DNS-only records: the documentation CNAME, company Email's
+      Amazon SES records, the mail server's host, the mail domain's MTA-STS
+      marker, ascoachingogvaner.dk's mail, calendar and contacts records and
+      the devantler.tech zone's own records. Tenant labels do not grant DNS
       ownership. New records require a reviewed allow-list change.
 spec:
   validationActions:
@@ -47,13 +50,250 @@ spec:
             "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
           }
         ]
+    # Company Email's Amazon SES records (platform#5481), DNS-only and owned by
+    # one platform-applied DNSEndpoint in the aws namespace: the MAIL FROM
+    # domain's MX and SPF records and the identity's three Easy DKIM CNAMEs.
+    # The mailbox domain's own SPF and DMARC records are not managed here.
+    - name: companyMailEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("bounce.devantler.tech"),
+            "recordType": dyn("MX"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["10 feedback-smtp.eu-central-1.amazonses.com"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("bounce.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["v=spf1 include:amazonses.com ~all"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("svxhyimgvhbtlrpbuivbx6ievcg5iwiw._domainkey.devantler.tech"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["svxhyimgvhbtlrpbuivbx6ievcg5iwiw.dkim.amazonses.com"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("frps4kqaz6dyvptmesuiwlaendicjq5v._domainkey.devantler.tech"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["frps4kqaz6dyvptmesuiwlaendicjq5v.dkim.amazonses.com"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("caa46ibjaox7qooavcfri6ha3xbxxjld._domainkey.devantler.tech"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["caa46ibjaox7qooavcfri6ha3xbxxjld.dkim.amazonses.com"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
+    # The company mail server's host (platform#5481), DNS-only and owned by one
+    # DNSEndpoint in the private-mail namespace: the public IPv4 and IPv6
+    # addresses of the mail server's own load balancer. Mail apps use it for
+    # submission and IMAPS; the domain's MX records are not managed here.
+    - name: mailServerEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("mail.devantler.tech"),
+            "recordType": dyn("A"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["167.233.123.140"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("mail.devantler.tech"),
+            "recordType": dyn("AAAA"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["2a01:4f8:c016:43fc::1"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
+    # The mail domain's MTA-STS policy marker (#6662), DNS-only and owned by one
+    # DNSEndpoint in the private-mail namespace. Its id changes with the policy.
+    - name: mailDiscoveryEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_mta-sts.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["v=STSv1; id=2026121201"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
+    # TLS aggregate reports go to the mail domain's approved postmaster address.
+    - name: mailTLSReportEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_smtp._tls.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(300),
+            "targets": dyn(["v=TLSRPTv1;rua=mailto:postmaster@devantler.tech"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
+    # ascoachingogvaner.dk's mail records (monorepo#5328). Simply.com hosts the
+    # zone and the tenant's mailboxes, so these are its standard mail records:
+    # MX, SPF, DMARC, its two DKIM keys and mail-app discovery. The tenant's
+    # own external-dns publishes them from one DNSEndpoint in its namespace;
+    # the platform's external-dns ignores them, because its domain filter is
+    # the Cloudflare zone.
+    - name: ascoachingogvanerMailEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("ascoachingogvaner.dk"),
+            "recordType": dyn("MX"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 mx.simply.com"])
+          },
+          {
+            "dnsName": dyn("ascoachingogvaner.dk"),
+            "recordType": dyn("TXT"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["v=spf1 include:spf.simply.com -all"])
+          },
+          {
+            "dnsName": dyn("_dmarc.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dmarc.simply.com"])
+          },
+          {
+            "dnsName": dyn("simplycom1._domainkey.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dkim1.simply.com"])
+          },
+          {
+            "dnsName": dyn("simplycom2._domainkey.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["dkim2.simply.com"])
+          },
+          {
+            "dnsName": dyn("autoconfig.ascoachingogvaner.dk"),
+            "recordType": dyn("CNAME"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["maildiscover.simply.com"])
+          },
+          {
+            "dnsName": dyn("_autodiscover._tcp.ascoachingogvaner.dk"),
+            "recordType": dyn("SRV"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 10 443 maildiscover.simply.com."])
+          }
+        ]
+    # ascoachingogvaner.dk's calendar and contacts discovery, also hosted by
+    # Simply.com. A separate DNSEndpoint, so the mail records' list stays as
+    # it is while the tenant adds these.
+    - name: ascoachingogvanerCalendarEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_caldavs._tcp.ascoachingogvaner.dk"),
+            "recordType": dyn("SRV"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 20 443 dav.simply.com."])
+          },
+          {
+            "dnsName": dyn("_carddavs._tcp.ascoachingogvaner.dk"),
+            "recordType": dyn("SRV"),
+            "recordTTL": dyn(3600),
+            "targets": dyn(["10 20 443 dav.simply.com."])
+          }
+        ]
+    # The devantler.tech zone's own records that no product owns: the mail
+    # domain's DMARC, KSail's documentation and the domain-ownership proofs.
+    # devantler-tech/cloudflare declares them in one DNSEndpoint, `zone`, in
+    # its tenant namespace (deploy/dns-endpoint.yaml), and every value is
+    # copied from there exactly, TXT quotes included. external-dns takes each
+    # record set over only once that repository has added its ownership
+    # record, so nothing is recreated.
+    #
+    # No apex record is one of them. external-dns names a record's ownership
+    # record by splitting the name at its first dot, so the apex's would be
+    # _externaldns.<type>-devantler.tech, outside the zone, and it would also
+    # delete the apex CNAME once it owned the apex MX and TXT records. The
+    # apex CNAME, MX and TXT records are Crossplane DNSRecords instead
+    # (devantler-tech/cloudflare ADR 0003, decision 2), so a DNSEndpoint that
+    # declares an apex record is refused.
+    - name: cloudflareZoneEndpoints
+      expression: >-
+        [
+          {
+            "dnsName": dyn("_dmarc.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "targets": dyn(["\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("ksail.devantler.tech"),
+            "recordType": dyn("CNAME"),
+            "targets": dyn(["devantler-tech.github.io"]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("_gh-devantler-tech-o.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "targets": dyn(["\"05ddf7694b\""]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("_github-pages-challenge-devantler.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "targets": dyn(["\"543a342b74e6ce2f3f31b118a5ead2\""]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("_github-pages-challenge-devantler-tech.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "targets": dyn(["\"95af3e964364c659e04e4fbc58cce9\""]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          },
+          {
+            "dnsName": dyn("_visual-studio-marketplace-devantler.devantler.tech"),
+            "recordType": dyn("TXT"),
+            "targets": dyn(["\"e403e2c7-8fd4-4721-847b-23a083f773a6\""]),
+            "providerSpecific": dyn([{"name": "cloudflare/proxied", "value": "false"}])
+          }
+        ]
   validations:
     # CEL equality compares the complete endpoint list, field by field and
     # without wildcard matching: extra targets, endpoints, routing fields or
     # provider settings cannot slip through, and a missing list never matches.
     - expression: >-
-        object.metadata.namespace == 'data-product-controller' &&
-        object.?spec.?endpoints.orValue([]) == variables.approvedEndpoints
+        (object.metadata.namespace == 'data-product-controller' &&
+         object.?spec.?endpoints.orValue([]) == variables.approvedEndpoints) ||
+        (object.metadata.namespace == 'aws' &&
+         object.metadata.name == 'company-mail-ses' &&
+         object.?spec.?endpoints.orValue([]) == variables.companyMailEndpoints) ||
+        (object.metadata.namespace == 'private-mail' &&
+         object.metadata.name == 'mail-server' &&
+         object.?spec.?endpoints.orValue([]) == variables.mailServerEndpoints) ||
+        (object.metadata.namespace == 'private-mail' &&
+         object.metadata.name == 'mail-discovery' &&
+         object.?spec.?endpoints.orValue([]) == variables.mailDiscoveryEndpoints) ||
+        (object.metadata.namespace == 'private-mail' &&
+         object.metadata.name == 'mail-tls-reports' &&
+         object.?spec.?endpoints.orValue([]) == variables.mailTLSReportEndpoints) ||
+        (object.metadata.namespace == 'ascoachingogvaner' &&
+         object.metadata.name == 'mail' &&
+         object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerMailEndpoints) ||
+        (object.metadata.namespace == 'ascoachingogvaner' &&
+         object.metadata.name == 'calendar' &&
+         object.?spec.?endpoints.orValue([]) == variables.ascoachingogvanerCalendarEndpoints) ||
+        (object.metadata.namespace == 'cloudflare' &&
+         object.metadata.name == 'zone' &&
+         object.?spec.?endpoints.orValue([]) == variables.cloudflareZoneEndpoints)
       message: >-
         Explicit DNS records require platform ownership and an approved
         endpoint, target, record type and DNS-only provider configuration.

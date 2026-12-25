@@ -14,13 +14,21 @@ spec:
   chart:
     spec:
       chart: vpa
-      version: 5.1.0
+      version: 5.2.2
       sourceRef:
         kind: HelmRepository
         name: vertical-pod-autoscaler
   # https://github.com/FairwindsOps/charts/blob/master/stable/vpa/values.yaml
   values:
     recommender:
+      # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 500Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
       replicaCount: ${vpa_recommender_replicas:=1}
       # HA: leader election runs replicas active/standby -- only one recommender
       # is active at a time, standbys take over on failure. Without it, multiple
@@ -34,6 +42,10 @@ spec:
       extraArgs:
         leader-elect: true
         leader-elect-resource-namespace: vertical-pod-autoscaler
+        # The chart floors every pod at 100Mi, which hides the 64Mi minAllowed the
+        # VPAs set and reserves memory that small controllers never use (#7922).
+        # The floor is per pod and is split between its containers.
+        pod-recommendation-min-memory-mb: 64
       podDisruptionBudget:
         # Drain-safe PDB pattern (#1880/#1882): maxUnavailable: 1 never
         # deadlocks a node drain regardless of replica count, and at the
@@ -50,6 +62,14 @@ spec:
           drop:
             - ALL
     updater:
+      # VPA scales the limit with the request, so a wide ratio leaves room for short bursts.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 500Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
       enabled: true
       replicaCount: ${vpa_updater_replicas:=1}
       # HA: leader election runs replicas active/standby -- only one updater is

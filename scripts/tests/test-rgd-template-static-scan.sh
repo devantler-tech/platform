@@ -33,12 +33,6 @@ for config in ksail.yaml ksail.prod.yaml; do
     fail "KSail must defer the stale catalog's outer RGD schema to the reviewed RGD gate: $config"
 done
 
-# shellcheck disable=SC2016 # These are literal source invariants, not test-shell arithmetic.
-grep -Fq 'semantic_start_line=$((finding_start_line - leading_blank_lines - 1))' "$GATE" ||
-  fail "Trivy one-based start lines are not converted to yq zero-based lines"
-# shellcheck disable=SC2016 # These are literal source invariants, not test-shell arithmetic.
-grep -Fq 'semantic_end_line=$((finding_end_line - leading_blank_lines - 1))' "$GATE" ||
-  fail "Trivy one-based end lines are not converted to yq zero-based lines"
 grep -Fq -- '--connect-timeout 10 --max-time 60' "$GATE" ||
   fail "remote resource fetches are not bounded by connection and transfer timeouts"
 # shellcheck disable=SC2016 # the scanner variable reference is a literal source invariant.
@@ -67,9 +61,10 @@ copy_rgd_inputs() {
   local source_root="$1" target_root="$2"
   local input_index="${target_root}/.rgd-inputs.tsv"
   local candidate_index="${target_root}/.rgd-candidates.txt"
+  local kind_index="${target_root}/.rgd-kinds.tsv" rgd_index="${target_root}/.rgd-files.txt"
   local candidate candidate_json relative_path schema_api_version schema_kind
-  local definition_name generated_api_group generated_api_version instance_json
-  local instance_api_version instance_kind matches_rgd kustomization_file resource_path resource_file
+  local definition_name generated_api_group generated_api_version
+  local kustomization_file resource_path resource_file
 
   : >"$input_index"
   {
@@ -88,6 +83,15 @@ copy_rgd_inputs() {
         -print
     )
   } | LC_ALL=C sort -u >"$candidate_index"
+
+  # Read every candidate in one yq process: file, API version and kind of each document. Starting
+  # yq and jq for each of the more than 1,700 files took most of a minute.
+  tr '\n' '\0' <"$candidate_index" |
+    xargs -0 yq -o=json -I=0 '{"file": filename, "document": .}' |
+    jq -r 'select(.document | type == "object") |
+      [.file, .document.apiVersion // "", .document.kind // ""] | @tsv' >"$kind_index"
+  awk -F '\t' '$3 == "ResourceGraphDefinition" { print $1 }' "$kind_index" |
+    LC_ALL=C sort -u >"$rgd_index"
 
   while IFS= read -r candidate; do
     candidate_json="$(yq -o=json -I=0 '.' "$candidate" |
@@ -112,32 +116,19 @@ copy_rgd_inputs() {
       generated_api_version="${generated_api_group}/${schema_api_version}"
     fi
     printf '%s\t%s\n' "$generated_api_version" "$schema_kind" >>"$input_index"
-  done <"$candidate_index"
+  done <"$rgd_index"
 
   [ -s "$input_index" ] || fail "fixture source contains no ResourceGraphDefinitions"
   while IFS= read -r candidate; do
-    matches_rgd=false
-    while IFS= read -r instance_json; do
-      instance_api_version="$(jq -r '.apiVersion // ""' <<<"$instance_json")"
-      instance_kind="$(jq -r '.kind // ""' <<<"$instance_json")"
-      if awk -F '\t' -v api="$instance_api_version" -v kind="$instance_kind" '
-        $1 == api && $2 == kind { found = 1 }
-        END { exit(found ? 0 : 1) }
-      ' "$input_index"; then
-        matches_rgd=true
-        break
-      fi
-    done < <(
-      yq -o=json -I=0 'select(tag == "!!map")' "$candidate" |
-        jq -cS 'select(.kind != null)'
-    )
-    "$matches_rgd" || continue
     relative_path="${candidate#"$source_root"/}"
     mkdir -p "$target_root/$(dirname "$relative_path")"
     cp "$candidate" "$target_root/$relative_path"
-  done <"$candidate_index"
+  done < <(awk -F '\t' '
+    NR == FNR { generated[$1, $2] = 1; next }
+    ($2, $3) in generated { print $1 }
+  ' "$input_index" "$kind_index" | LC_ALL=C sort -u)
 
-  rm -f "$candidate_index" "$input_index"
+  rm -f "$candidate_index" "$input_index" "$kind_index" "$rgd_index"
 }
 
 # The gate discovers Kustomize-readable JSON and extensionless inputs, so the fixture copier must
@@ -178,8 +169,8 @@ tenant_ksv0039_targets="$({
 
 # The content ratchet represents parsed template semantics, not yq's emitted presentation. Put a
 # wrapper first on PATH that adds harmless blank lines and double-quotes every string in each
-# serialized resource. This changes Trivy's ranges and cause text without changing the parsed
-# manifest, so finding identity must remain stable.
+# serialized resource. yq 4.54.1 and 4.54.3 assign different source lines to padded YAML. Both must
+# retain the same cause paths and finding identities for this semantically unchanged manifest.
 YQ_BIN="$(command -v yq)"
 readonly YQ_BIN
 mkdir -p "$WORK/bin"
@@ -420,6 +411,29 @@ yq -n '.apiVersion = "kustomize.config.k8s.io/v1beta1" |
   }]' >"$WORK/$PROVIDER_PROBE"
 expect_rejected "a provider overlay patch targeting an RGD" \
   "Kustomization targets or ambiguously selects" "ResourceGraphDefinition"
+rm -f "$WORK/$PROVIDER_PROBE"
+
+# Kustomize applies the fields of an inline YAML merge, but the file index does not show them.
+for merged_fields in \
+  'patches: [{target: {kind: ResourceGraphDefinition}, patch: "[]"}]' \
+  'resources: ["https://example.invalid/unreviewed.yaml"]'; do
+  printf 'resources: []\n! <<: {%s}\n' "$merged_fields" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file that merges ${merged_fields%%:*}" "YAML merge keys can hide fields" \
+    "$PROVIDER_PROBE"
+done
+rm -f "$WORK/$PROVIDER_PROBE"
+readonly MERGED_KIND_PROBE="k8s/providers/probe/infrastructure/merged-kind.yaml"
+printf 'apiVersion: kro.run/v1alpha1\n<<: {kind: ResourceGraphDefinition}\n' >"$WORK/$MERGED_KIND_PROBE"
+expect_rejected "a resource that merges its kind" "YAML merge keys can hide fields" "$MERGED_KIND_PROBE"
+rm -f "$WORK/$MERGED_KIND_PROBE"
+
+# An entry is read line by line and split on tabs, so one with a control character could name
+# another file than Kustomize reads.
+for control_entry in 'a\nb' '\ta'; do
+  printf 'resources: ["%s"]\n' "$control_entry" >"$WORK/$PROVIDER_PROBE"
+  expect_rejected "a build file entry with a control character" "control character in an entry" \
+    "could not read the Kustomization resources"
+done
 rm -f "$WORK/$PROVIDER_PROBE"
 
 # A Kustomize selector may omit kind and still match every resource satisfying its remaining
@@ -886,11 +900,11 @@ cp "$REPO_ROOT/$WEBAPP_INSTANCE" "$WORK/$WEBAPP_INSTANCE"
 # sufficient.
 # shellcheck disable=SC2016 # the Flux default-value expression must remain literal in the fixture
 yq -i '.spec.externalDns = "${ENABLE_EXTERNAL_DNS:=true}"' \
-  "$WORK/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml"
+  "$WORK/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml"
 expect_rejected "a generated Tenant with a substitutable graph option" \
   "generated instance must not contain Flux substitution expressions" "spec.externalDns"
-cp "$REPO_ROOT/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml" \
-  "$WORK/k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml"
+cp "$REPO_ROOT/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml" \
+  "$WORK/k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml"
 
 # A scalar spec has no descendant path for jq paths(scalars), but Flux can replace the scalar with a
 # complete mapping after the instance evidence is sealed.
@@ -1091,6 +1105,27 @@ container_cause_count="$(awk -F '\t' '
 [ "$container_cause_count" -gt 1 ] || {
   sed 's/^/  /' "$container_identity_log" >&2
   fail "the finding ratchet hides a KSV-0013 move between workload containers"
+}
+# Bind the new finding to the actual second container, rather than accepting any changed hash.
+# Its canonical node is the original reviewed container; only the expected semantic path changes.
+expected_container_node="$(yq -o=json -I=0 '
+  .spec.resources[] | select(.id == "deployment") |
+  .template.spec.template.spec.containers[0]
+' "$REPO_ROOT/$WEBAPP_RGD" | jq -cS '.')"
+expected_container_hash="$(
+  printf '%s\n%s\n' '["spec","template","spec","containers",1]' "$expected_container_node" |
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum
+    else
+      shasum -a 256
+    fi | awk '{print $1}'
+)"
+awk -F '\t' -v expected="CAUSE-SHA256:$expected_container_hash" '
+  $1 == "+1" && $3 == "KSV-0013" && $5 == expected { found = 1 }
+  END { exit(found ? 0 : 1) }
+' "$container_identity_log" || {
+  sed 's/^/  /' "$container_identity_log" >&2
+  fail "the moved KSV-0013 finding does not identify containers[1]"
 }
 echo "PASS(probe): container-level finding identity cannot cancel within one resource."
 restore_webapp

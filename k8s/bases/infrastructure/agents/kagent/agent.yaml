@@ -1,0 +1,12 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: binding
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: binding
+  harnessRef:
+    name: binding

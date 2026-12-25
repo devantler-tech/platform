@@ -4,11 +4,16 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 release_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
 
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 for tool in kubectl helm yq jq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
@@ -24,7 +29,7 @@ jq --slurpfile variables "${scratch}/variables.json" '.spec.values | walk(
 chart_name="$(jq -r '.spec.chart.spec.chart' "${scratch}/on.json")"
 chart_version="$(jq -r '.spec.chart.spec.version' "${scratch}/on.json")"
 chart_repo="$(yq -r '.spec.url' "${release_dir}/helm-repository.yaml")"
-helm pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" --destination "${scratch}"
+helm_pull "${chart_name}" --repo "${chart_repo}" --version "${chart_version}" --destination "${scratch}"
 helm template longhorn "${scratch}/${chart_name}-${chart_version}.tgz" \
   --namespace longhorn-system --values "${scratch}/values.json" >"${scratch}/chart.yaml"
 

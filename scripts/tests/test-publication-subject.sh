@@ -9,7 +9,10 @@ failures=0
 assertions=0
 check() {
   assertions=$((assertions + 1))
-  if "$@"; then echo "ok $*"; else echo "FAIL $*"; failures=$((failures + 1)); fi
+  if "$@"; then echo "ok $*"; else
+    echo "FAIL $*"
+    failures=$((failures + 1))
+  fi
 }
 # shellcheck disable=SC2016 # A literal Actions expression, never a shell expansion.
 reference='${{ steps.staging_reference.outputs.subject_name }}'
@@ -51,6 +54,59 @@ cp "$scratch/bin/cosign" "$scratch/bin/gh"
 chmod +x "$scratch/bin/cosign" "$scratch/bin/gh"
 digest="sha256:$(printf 'a%.0s' {1..64})"
 export PATH="$scratch/bin:$PATH" WORKFLOW_REF=devantler-tech/platform/.github/workflows/ci.yaml@refs/heads/main EVIDENCE_READ_BACKOFF_SECONDS=0
+
+# Exercise the exact staged read without a registry, credentials, or real waits.
+yq -r '.runs.steps[] | select(.id == "resolve_staging").run' "$action" >"$scratch/resolve.sh"
+cat >"$scratch/bin/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "buildx imagetools inspect $STAGING_REF --format {{.Manifest.Digest}}" ]]
+printf 'read\n' >>"$STAGING_TEST_TRACE"
+case "$STAGING_TEST_MODE" in
+  lag|drift)
+    if [[ $(grep -c '^read$' "$STAGING_TEST_TRACE") == 2 ]]; then
+      if [[ "$STAGING_TEST_MODE" == drift ]]; then
+        printf 'sha256:%064d\n' 0
+        exit 0
+      fi
+      printf '%s\n' "$STAGING_TEST_DIGEST"
+      exit 0
+    fi
+    ;;
+  missing) ;;
+  denied) printf 'ERROR: access denied\n' >&2; exit 1 ;;
+  malformed) printf 'sha256:invalid\n'; exit 0 ;;
+  *) exit 2 ;;
+esac
+printf 'ERROR: httpReadSeeker: failed open: content at https://ghcr.io/v2/devantler-tech/platform/manifests/manifests/%s not found: not found\n' "$STAGING_TEST_DIGEST" >&2
+exit 1
+SH
+cat >"$scratch/bin/sleep" <<'SH'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$1" >>"$STAGING_TEST_TRACE"
+SH
+chmod +x "$scratch/bin/docker" "$scratch/bin/sleep"
+
+staged_read() {
+  local mode="$1" expected_status="$2" expected_trace="$3" status=0
+  : >"$scratch/staged-output"
+  : >"$scratch/staged-trace"
+  STAGING_TEST_MODE="$mode" STAGING_TEST_DIGEST="$digest" STAGING_TEST_TRACE="$scratch/staged-trace" \
+    GITHUB_OUTPUT="$scratch/staged-output" STAGING_REF="example.invalid/fixture:staging-sha-42-3" \
+    bash "$scratch/resolve.sh" >"$scratch/staged-log" 2>&1 || status=$?
+  [[ "$status" == "$expected_status" && "$(cat "$scratch/staged-trace")" == "$expected_trace" ]] || return 1
+  if [[ "$expected_status" == 0 ]]; then
+    [[ "$(cat "$scratch/staged-output")" == "digest=$digest" ]]
+  else
+    [[ ! -s "$scratch/staged-output" ]]
+  fi
+}
+check staged_read lag 0 $'read\nsleep 1\nread'
+check staged_read missing 1 $'read\nsleep 1\nread\nsleep 2\nread\nsleep 4\nread'
+check staged_read drift 1 $'read\nsleep 1\nread'
+check staged_read denied 1 'read'
+check staged_read malformed 1 'read'
+
 for enforce in true false; do
   : >"$SUBJECT_TEST_TRACE"
   rc=0

@@ -1,0 +1,23 @@
+# Local OpenBao raft-snapshot archive on the default StorageClass. The
+# production overlay supplies a separate retained Longhorn V2 claim. The
+# snapshot jobs copy to the configured object store for recovery.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vault-snapshots
+  namespace: openbao
+  labels:
+    # The snapshot jobs independently mirror this archive to object storage.
+    backup.platform.devantler.tech/volume-data: independently-mirrored
+  annotations:
+    # Flux must never retire durable storage as part of a speculative
+    # merge-group deploy. Removal requires this protection to have reached
+    # production from an earlier merged revision, followed by an explicit
+    # out-of-band deletion once no workload mounts the claim.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi

@@ -17,20 +17,11 @@
 
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-assertions.shlib" || exit 1
+repo_root="$(helm_guard_fixture_root)" || exit 1
 guard="$repo_root/scripts/guard-pdb-selector-match.sh"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-for tool in jq kubectl yq; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    printf 'FAIL: %s is required\n' "$tool" >&2
-    exit 1
-  }
-done
-
-failures=0
-assertions=0
+initialize_helm_guard_fixture
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   CONTROLLER_HELM="$scratch/controller-helm"
@@ -41,37 +32,7 @@ fi
 # records each pull. Every other subcommand runs the real renderer.
 mkdir -p "$scratch/bin" "$scratch/charts"
 export HELM_SHIM_REAL="$CONTROLLER_HELM" HELM_SHIM_CHARTS="$scratch/charts" HELM_SHIM_LOG="$scratch/pulls.log"
-cat >"$scratch/bin/controller-helm" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = pull ]; then
-  shift
-  ref='' repo='' version='' destination=''
-  while [ "$#" -gt 0 ]; do
-    case $1 in
-      --destination) destination="$2"; shift 2 ;;
-      --version) version="$2"; shift 2 ;;
-      --repo) repo="$2"; shift 2 ;;
-      -*) shift ;;
-      *) ref="$1"; shift ;;
-    esac
-  done
-  printf '%s|%s|%s\n' "$ref" "$repo" "$version" >>"$HELM_SHIM_LOG"
-  # A registry that is briefly unreachable: the first HELM_SHIM_FAIL_FIRST pulls of a run fail.
-  if [ "$(grep -c . "$HELM_SHIM_LOG")" -le "${HELM_SHIM_FAIL_FIRST:-0}" ]; then
-    printf 'Error: connection reset by peer\n' >&2
-    exit 1
-  fi
-  name="${ref##*/}"
-  name="${name%%@*}"
-  [ -d "$HELM_SHIM_CHARTS/$name" ] || { printf 'Error: chart "%s" not found\n' "$name" >&2; exit 1; }
-  if [ -n "$version" ]; then
-    exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --version "$version" --destination "$destination"
-  fi
-  exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --destination "$destination"
-fi
-exec "$HELM_SHIM_REAL" "$@"
-EOF
-chmod +x "$scratch/bin/controller-helm"
+cp "$repo_root/scripts/tests/lib/helm-fixture.sh" "$scratch/bin/controller-helm"
 
 chart="$scratch/charts/web"
 mkdir -p "$chart/templates"
@@ -190,36 +151,6 @@ run_guard() { # <tree> [exceptions-file] [guard-args...]
   fi
 }
 
-ok() { printf '  ok   %s\n' "$1"; }
-bad() {
-  printf '  FAIL %s\n' "$1"
-  printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-  failures=$((failures + 1))
-}
-
-assert_rc() { # <label> <expected-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$GUARD_RC" ]; then ok "$1 (exit $GUARD_RC)"; else bad "$1: expected exit $2, got $GUARD_RC"; fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, not a pipe: under pipefail an early `grep -q` match SIGPIPEs the writer.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then ok "$1"; else bad "$1: output did not contain '$2'"; fi
-}
-
-assert_not_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then bad "$1: output contained '$2'"; else ok "$1"; fi
-}
-
-assert_pulls() { # <label> <expected-count>
-  assertions=$((assertions + 1))
-  local count
-  count="$(grep -c . "$HELM_SHIM_LOG")"
-  if [ "$count" = "$2" ]; then ok "$1 ($count pull(s))"; else bad "$1: expected $2 chart pull(s), got $count: $(tr '\n' ' ' <"$HELM_SHIM_LOG")"; fi
-}
-
 tree_count=0
 # A fixture tree with one cluster overlay whose Flux Kustomization, substituting from the
 # `variables` ConfigMap, points at apps/test, which renders objects.yaml. A case appends its
@@ -325,6 +256,59 @@ EOF
 both='{matchLabels: {app.kubernetes.io/name: web, app.kubernetes.io/instance: web}}'
 instance='{matchLabels: {app.kubernetes.io/instance: web}}'
 web_labels='{app.kubernetes.io/name: web, app.kubernetes.io/instance: web}'
+
+echo "== Coroot operator pod labels are derived from the pinned producer =="
+cp -R "$scratch/charts/web" "$scratch/charts/coroot-operator"
+yq -i '.name = "coroot-operator"' "$scratch/charts/coroot-operator/Chart.yaml"
+coroot_producer() { # <chart version> <Coroot spec as flow YAML>
+  add <<EOF
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: {name: coroot, namespace: observability}
+spec: {url: "https://coroot.github.io/helm-charts"}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: {name: coroot-operator, namespace: observability}
+spec:
+  chart:
+    spec:
+      chart: coroot-operator
+      version: "$1"
+      sourceRef: {kind: HelmRepository, name: coroot}
+---
+apiVersion: coroot.com/v1
+kind: Coroot
+metadata: {name: coroot, namespace: observability}
+spec: $2
+EOF
+}
+keeper_selector='{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: clickhouse-keeper}}'
+new_tree
+coroot_producer 0.11.0 '{}'
+pdb observability coroot-clickhouse-keeper "$keeper_selector"
+run_guard "$TREE"
+assert_rc 'a Keeper budget matches the pinned operator output' 0
+assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.11.0)'
+assert_pulls 'the derived Keeper workload needs no chart pull' 0
+
+new_tree
+coroot_producer 0.11.0 '{}'
+pdb observability coroot-clickhouse-keeper '{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: keeper}}'
+run_guard "$TREE"
+assert_rc 'a wrong Keeper label does not match the derived workload' 1
+
+new_tree
+coroot_producer 0.10.9 '{}'
+pdb observability coroot-clickhouse-keeper "$keeper_selector"
+run_guard "$TREE"
+assert_rc 'an unreviewed operator version does not derive Keeper' 1
+
+new_tree
+coroot_producer 0.11.0 '{externalClickhouse: {host: "example.invalid"}}'
+pdb observability coroot-clickhouse-keeper "$keeper_selector"
+run_guard "$TREE"
+assert_rc 'external ClickHouse does not create the internal Keeper' 1
 
 echo "== a budget selecting a rendered manifest passes, and its perturbed selector fails =="
 new_tree
@@ -1205,7 +1189,7 @@ assert_rc 'an unknown option' 2
 assert_contains 'names the option' "unknown option '--unknown'"
 run_guard "$TREE" "$scratch/no-exceptions.tsv" --kube-version ''
 assert_rc 'an empty --kube-version' 2
-assert_contains 'prints the usage' '[--kube-version <version>] <k8s-root>'
+assert_contains 'prints the usage' '[--kube-version <version> [--base-kube-version <version>]] <k8s-root>'
 
 echo "== Flagger: a Canary the chart itself renders =="
 new_tree
@@ -1575,16 +1559,31 @@ EOT
   assert_pulled "pulls the $ref as the version" 'oci://registry.example.invalid/charts/web||1.2.3'
 done
 
+stable_releases='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 new_tree
 pdb demo web "$both"
-oci_release demo web <<'EOT'
+oci_release demo web <<EOT
   ref:
     semver: ">=1.0.0"
-    semverFilter: ".*-rc.*"
+    semverFilter: '$stable_releases'
 EOT
 run_guard "$TREE"
-assert_rc 'an OCIRepository that filters semver tags' 2
-assert_contains 'says helm pull cannot filter' 'OCIRepository web filters semver tags, which helm pull cannot'
+assert_rc 'an OCIRepository that follows stable releases' 0
+assert_pulled 'pulls the range, which already skips pre-releases' 'oci://registry.example.invalid/charts/web||>=1.0.0'
+
+# Any other filter, or a range that admits pre-releases, may select another release than Helm.
+for ref in '>=1.0.0|.*-rc.*' ">=1.0.0-0|$stable_releases"; do
+  new_tree
+  pdb demo web "$both"
+  oci_release demo web <<EOT
+  ref:
+    semver: "${ref%%|*}"
+    semverFilter: '${ref#*|}'
+EOT
+  run_guard "$TREE"
+  assert_rc "an OCIRepository that filters semver tags ($ref)" 2
+  assert_contains 'says helm pull cannot filter' 'OCIRepository web filters semver tags, which helm pull cannot'
+done
 
 new_tree
 pdb demo web "$both"
@@ -1722,6 +1721,178 @@ yq -i '.spec.path = "../outside"' "$TREE/k8s/clusters/test/flux.yaml"
 run_guard "$TREE"
 assert_rc 'a Flux path outside the root' 2
 assert_contains 'says the path leaves the root' "Flux path '../outside' named by"
+
+echo "== the rendering library's protections hold here too (#4465) =="
+# A chart whose render reads the release revision: offline it is always 1.
+mkdir -p "$scratch/charts/history/templates"
+printf '%s\n' 'apiVersion: v2' 'name: history' 'version: 1.0.0' >"$scratch/charts/history/Chart.yaml"
+cp "$chart/templates/workload.yaml" "$scratch/charts/history/templates/workload.yaml"
+cp "$chart/values.yaml" "$scratch/charts/history/values.yaml"
+printf '%s\n' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: {{ .Release.Name }}-revision' \
+  'data:' '  revision: "{{ .Release.Revision }}"' >"$scratch/charts/history/templates/revision.yaml"
+new_tree
+pdb demo web '{matchLabels: {app.kubernetes.io/instance: web}}'
+release demo web history </dev/null
+run_guard "$TREE"
+assert_rc 'a budget only a revision-dependent chart could satisfy' 2
+assert_contains 'says the chart cannot be rendered offline' 'HelmRelease demo/web cannot be rendered (revision-dependent chart history@1.0.0 needs release history this guard cannot render)'
+
+# A renderer that runs, but is not the audited build.
+cat >"$scratch/bin/other-helm" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = version ]; then
+  printf '%s\n' 'version.BuildInfo{Version:"v4.3.1", GitCommit:"", GitTreeState:"clean", GoVersion:"go1.27.3", KubeClientVersion:"v1.37"}'
+  exit 0
+fi
+exec "$HELM_SHIM_REAL" "$@"
+EOF
+chmod +x "$scratch/bin/other-helm"
+new_tree
+pdb demo web "$both"
+release demo web </dev/null
+: >"$HELM_SHIM_LOG"
+if GUARD_OUT="$(PDB_SELECTOR_EXCEPTIONS="$scratch/no-exceptions.tsv" CONTROLLER_HELM="$scratch/bin/other-helm" \
+  "$guard" "$TREE/k8s" 2>&1)"; then GUARD_RC=0; else GUARD_RC=$?; fi
+assert_rc 'a renderer with unaudited build metadata' 2
+assert_contains 'is refused' 'the controller SDK renderer has unaudited capability metadata'
+
+echo "== with --base, only budgets whose inputs changed have their charts rendered =="
+# Commits the fixture tree (its k8s root, pins.yaml and, when present, exceptions.tsv) as the base.
+commit_tree() {
+  local paths=(k8s pins.yaml)
+  [ ! -f "$TREE/exceptions.tsv" ] || paths+=(exceptions.tsv)
+  if { [ -d "$TREE/.git" ] || git -C "$TREE" init -q; } && git -C "$TREE" add -- "${paths[@]}" &&
+    git -C "$TREE" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q -m base; then
+    return 0
+  fi
+  printf 'FAIL: cannot commit the fixture tree\n' >&2
+  exit 1
+}
+# A budget only the chart of its namespace satisfies, committed as the base.
+chart_budget_tree() {
+  new_tree
+  pdb demo web "$both"
+  release demo web </dev/null
+  commit_tree
+}
+
+chart_budget_tree
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a budget unchanged since the base' 0
+assert_contains 'reports it unchanged' 'unchanged test: PodDisruptionBudget demo/web is unchanged since HEAD'
+assert_contains 'counts it' '0 HelmRelease chart(s) rendered, 1 unchanged since HEAD'
+assert_pulls 'an unchanged budget pulls no chart' 0
+
+printf '%s\n' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: unrelated' '  namespace: other' | add
+workload Deployment other api '{app: api}' 1
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a change that touches no release and no budget' 0
+assert_contains 'leaves the budget unchanged' 'demo/web is unchanged since HEAD'
+assert_pulls 'a change that touches no release and no budget pulls no chart' 0
+
+run_guard "$TREE" "$scratch/no-exceptions.tsv"
+assert_rc 'the same tree without --base' 0
+assert_contains 'is judged in full' 'test: PodDisruptionBudget demo/web selects Deployment web (HelmRelease demo/web)'
+assert_pulls 'and pulls its chart' 1
+
+chart_budget_tree
+yq -i '(select(.kind == "PodDisruptionBudget") | .spec.selector) = {"matchLabels": {"app.kubernetes.io/instance": "web"}}' \
+  "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a changed budget is judged' 0
+assert_contains 'against its chart' 'test: PodDisruptionBudget demo/web selects Deployment web (HelmRelease demo/web)'
+assert_pulls 'a changed budget pulls its chart' 1
+
+chart_budget_tree
+yq -i '(select(.kind == "PodDisruptionBudget") | .spec.selector.matchLabels["app.kubernetes.io/instance"]) = "wbe"' \
+  "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a budget detached since the base is found' 1
+assert_contains 'names it' 'test: PodDisruptionBudget demo/web selects no workload rendered into namespace demo'
+
+chart_budget_tree
+yq -i '(select(.kind == "HelmRelease") | .spec.values) = {"name": "api"}' "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a release whose values detach the budget since the base' 1
+assert_pulls 'a changed release pulls its chart' 1
+
+chart_budget_tree
+yq -i '(select(.kind == "HelmRelease") | .spec.chart.spec.version) = "2.0.0"' "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a chart bump that renames the label since the base' 1
+assert_contains 'is found against the bumped chart' 'app.kubernetes.io/name=web-v2'
+
+chart_budget_tree
+yq -i '(select(.kind == "HelmRepository") | .spec.url) = "https://charts.example.invalid/moved"' "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a moved chart source' 0
+assert_pulls 'a moved chart source pulls the chart again' 1
+
+chart_budget_tree
+yq -i '(select(.kind == "ConfigMap" and .metadata.name == "variables") | .data.unused) = "x"' "$TREE/k8s/apps/test/objects.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'an unused substitution variable' 0
+assert_pulls 'changes nothing a budget is judged on' 0
+
+chart_budget_tree
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD --kube-version v1.36.0 --base-kube-version v1.35.0
+assert_rc 'a Kubernetes version changed since the base' 0
+assert_pulls 'renders the charts again' 1
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD --kube-version v1.36.0 --base-kube-version v1.36.0
+assert_rc 'the same Kubernetes version' 0
+assert_pulls 'renders nothing again' 0
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD --kube-version v1.36.0
+assert_rc 'an explicit Kubernetes version without the base one' 2
+assert_contains 'says the base version is required' '--base-kube-version is required'
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base-kube-version v1.36.0
+assert_rc 'a base Kubernetes version without a base' 2
+
+# The exception file decides how budgets are judged: a change to it judges every budget.
+new_tree
+pdb demo web "$both"
+release demo web </dev/null
+: >"$TREE/exceptions.tsv"
+commit_tree
+printf '%s\n' '# reviewed again' >>"$TREE/exceptions.tsv"
+run_guard "$TREE" "$TREE/exceptions.tsv" --base HEAD
+assert_rc 'a changed exception file' 0
+assert_contains 'says why every budget is judged' 'exceptions.tsv differs from HEAD; judging every PodDisruptionBudget in full'
+assert_pulls 'a changed exception file pulls the charts' 1
+
+# A pin moved since the base changes what an excepted budget is judged on.
+new_tree
+pdb demo web "$both"
+release demo web broken </dev/null
+cols test demo/web HelmRelease/demo/web file:pins.yaml:.node.version 1.0.0 - 'The chart is private.' >"$TREE/exceptions.tsv"
+commit_tree
+run_guard "$TREE" "$TREE/exceptions.tsv" --base HEAD
+assert_rc 'an excepted budget unchanged since the base' 0
+assert_contains 'is unchanged' 'demo/web is unchanged since HEAD'
+assert_not_contains 'and its row is not stale' 'stale exception'
+yq -i '.node.version = "2.0.0"' "$TREE/pins.yaml"
+run_guard "$TREE" "$TREE/exceptions.tsv" --base HEAD
+assert_rc 'a pin moved since the base' 1
+assert_contains 'is judged against the moved pin' 'file:pins.yaml:.node.version now reads 2.0.0'
+
+chart_budget_tree
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base 0000000000000000000000000000000000000000
+assert_rc 'a base revision that is not available' 2
+assert_contains 'says the checkout must fetch it' 'is not available; the checkout must fetch it'
+
+new_tree
+pdb demo web "$both"
+release demo web </dev/null
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a tree outside a repository' 2
+
+chart_budget_tree
+yq -i '.spec.path = "./apps/absent"' "$TREE/k8s/clusters/test/flux.yaml"
+commit_tree
+yq -i '.spec.path = "./apps/test"' "$TREE/k8s/clusters/test/flux.yaml"
+run_guard "$TREE" "$scratch/no-exceptions.tsv" --base HEAD
+assert_rc 'a base tree that cannot be rendered' 0
+assert_contains 'says why every budget is judged' 'cannot be rendered'
+assert_pulls 'judges every budget in full' 1
 
 printf '\n%d assertion(s), %d failure(s)\n' "$assertions" "$failures"
 [ "$failures" -eq 0 ] || exit 1

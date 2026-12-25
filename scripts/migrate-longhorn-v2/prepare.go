@@ -28,15 +28,20 @@ func (p preparation) storageNode(ctx context.Context) (object, error) {
 }
 
 func (p preparation) desiredLayout(ctx context.Context, address string) error {
-	raw, err := p.c.talosResource(ctx, address, "volumeconfig", "r-longhorn")
-	if err != nil {
-		return err
-	}
-	ephemeral, err := p.c.talosResource(ctx, address, "volumeconfig", "EPHEMERAL")
+	raw, ephemeral, err := p.readDesiredLayout(ctx, address)
 	if err != nil {
 		return err
 	}
 	return verifyDesiredLayout(raw, ephemeral)
+}
+
+func (p preparation) readDesiredLayout(ctx context.Context, address string) (object, object, error) {
+	raw, err := p.c.talosResource(ctx, address, "volumeconfig", "r-longhorn")
+	if err != nil {
+		return nil, nil, err
+	}
+	ephemeral, err := p.c.talosResource(ctx, address, "volumeconfig", "EPHEMERAL")
+	return raw, ephemeral, err
 }
 
 func (p *preparation) begin(ctx context.Context) error {
@@ -250,10 +255,22 @@ func (p preparation) removeOriginalDisks(ctx context.Context, lh object, schedul
 			return err
 		}
 	}
-	return waitReady(ctx, func() error {
+	return waitReady(ctx, func(ctx context.Context) error {
 		current, err := p.storageNode(ctx)
 		if err != nil {
 			return err
+		}
+		if value(current, "spec", "allowScheduling") != false || value(current, "spec", "evictionRequested") != true {
+			return fmt.Errorf("%w: storage evacuation fence changed", errReadinessTerminal)
+		}
+		disks := value(current, "spec", "disks")
+		if reflect.DeepEqual(disks, object{}) {
+			// A previously accepted removal may have lost its response. No replay
+			// or further disk mutation is needed after observing the empty map.
+			return nil
+		}
+		if !reflect.DeepEqual(disks, disabledDisks(p.j.OriginalDisks)) {
+			return fmt.Errorf("%w: original disabled disk map changed", errReadinessTerminal)
 		}
 		return p.mutate(ctx, "nodes.longhorn.io", "longhorn-system", current, object{"op": "replace", "path": "/spec/disks", "value": object{}})
 	})
@@ -276,11 +293,15 @@ func (p preparation) rebuilt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return verifyResetLayout(raw, ephemeral, p.j.EphemeralUUID)
+	uuid, err := recoveredEphemeralUUID(ctx, address, ephemeral, newInventoryReader)
+	if err != nil {
+		return err
+	}
+	return verifyResetLayout(raw, ephemeral, p.j.EphemeralUUID, uuid)
 }
 
 func (p *preparation) finish(ctx context.Context) error {
-	err := waitReady(ctx, func() error { return p.rebuilt(ctx) })
+	err := waitReady(ctx, func(ctx context.Context) error { return p.rebuilt(ctx) })
 	if err != nil {
 		return err
 	}
@@ -323,7 +344,10 @@ func (p *preparation) finish(ctx context.Context) error {
 	return p.advance(ctx, "prepared")
 }
 
-func (p preparation) verifyPrepared(ctx context.Context) error {
+// Physical preparation does not assess volume redundancy. The original
+// preparation completion below still requires both; a restore executor must
+// check production redundancy separately from its newly created canary.
+func (p preparation) verifyPreparedPhysical(ctx context.Context) error {
 	if err := p.rebuilt(ctx); err != nil {
 		return err
 	}
@@ -334,6 +358,13 @@ func (p preparation) verifyPrepared(ctx context.Context) error {
 	lh, err := p.storageNode(ctx)
 	if err != nil || !reviewedBlockDisks(value(lh, "spec", "disks")) || value(lh, "spec", "allowScheduling") != true || value(lh, "spec", "evictionRequested") != false {
 		return errors.New("prepared raw-disk configuration drifted")
+	}
+	return nil
+}
+
+func (p preparation) verifyPrepared(ctx context.Context) error {
+	if err := p.verifyPreparedPhysical(ctx); err != nil {
+		return err
 	}
 	s, err := p.c.snapshot(ctx)
 	if err != nil {

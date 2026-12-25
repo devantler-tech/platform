@@ -1,0 +1,16 @@
+# The drift check and the settings provider (devantler-tech-provider-stalwart)
+# use the private adapter. Stalwart receives their authenticated API requests
+# on loopback even when the caller's pod IP is blocked.
+apiVersion: v1
+kind: Service
+metadata:
+  name: private-mail-management
+  namespace: private-mail
+spec:
+  type: ClusterIP
+  selector:
+    app: private-mail
+  ports:
+    - name: management
+      port: 8080
+      targetPort: drift-proxy

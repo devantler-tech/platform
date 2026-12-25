@@ -1,0 +1,32 @@
+# The protected seed workflow's `business-site-smtp-seed` role (vault-config
+# Job). Credential replay may seed an empty record. A restored record stays
+# authoritative until an operator deliberately rotates it.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: business-site-smtp-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: business-site-smtp-seed
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: business-site-smtp-seed
+    policy: |
+      path "secret/data/apps/business-site/smtp" {
+        capabilities = ["create", "read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

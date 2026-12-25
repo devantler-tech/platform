@@ -1,0 +1,12 @@
+# Activates the four devantler-tech-provider-umami kinds that Umami's teams,
+# websites, logins and team memberships will be managed as, in the apps layer.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: umami
+spec:
+  activate:
+    - teams.umami.m.crossplane.io
+    - websites.umami.m.crossplane.io
+    - users.umami.m.crossplane.io
+    - teamusers.umami.m.crossplane.io

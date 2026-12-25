@@ -1,0 +1,32 @@
+# The cluster-heartbeat CronJob's only egress: HTTPS to Healthchecks' ping host,
+# and DNS to resolve that one name. Everything else stays denied by the
+# namespace's default-deny policy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cluster-heartbeat
+  namespace: healthchecks
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cluster-heartbeat
+  egress:
+    - toFQDNs:
+        - matchName: hc-ping.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: hc-ping.com

@@ -1,0 +1,19 @@
+---
+# How provider-anthropic signs in to the Anthropic organization: through the
+# org:admin federation rule named in the anthropic-federation Secret, with the
+# provider pod's own identity token. Whoever can create the provider's managed
+# resources acts as an organization admin, so only this tenant's namespace may
+# use it: the provider refuses a managed resource from any other namespace
+# before it calls Anthropic.
+apiVersion: anthropic.m.crossplane.io/v1alpha1
+kind: ClusterProviderConfig
+metadata:
+  name: anthropic
+spec:
+  allowedNamespaces:
+    - anthropic
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: anthropic
+      name: anthropic-federation

@@ -9,10 +9,14 @@ readonly patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/
 readonly cleanup_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-scan-record-cleanup.patch"
 readonly summary_repair_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-metadata-repair.patch"
 readonly native_codec_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch"
+readonly sbom_codec_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch"
+readonly dependency_security_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch"
+readonly replay_patch_path='.github/kubescape/storage-replay.patch'
+readonly replay_patch_file="${root_dir}/${replay_patch_path}"
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
 readonly source_commit='b35788b68337134fc2514574cde1ba7f1225fd43'
 readonly image_repository='ghcr.io/devantler-tech/platform-kubescape-storage'
-readonly image_tag='v0.0.297-sqlite-contention.10-f90df920acce50d6af7a3df0f95a00c02639a173@sha256:09e5868c8a20a958587ec57755c3e447fb25f3d46945e4f0da40788fd3f5ec96'
+readonly image_tag='v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -25,6 +29,10 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
 [[ -f "${cleanup_patch_file}" ]] || fail 'the Kubescape storage scan-record cleanup patch is missing'
 [[ -f "${summary_repair_patch_file}" ]] || fail 'the Kubescape summary-metadata repair patch is missing'
 [[ -f "${native_codec_patch_file}" ]] || fail 'the Kubescape native-metadata codec patch is missing'
+
+[[ -f "${sbom_codec_patch_file}" ]] || fail 'the SBOM forward-metadata compatibility patch is missing'
+[[ -f "${dependency_security_patch_file}" ]] || fail 'the dependency security patch is missing'
+[[ -f "${replay_patch_file}" ]] || fail 'the archive replay patch is missing'
 
 [[ "$(yq -er '.permissions | length' "${workflow}")" == '0' ]] ||
   fail 'the hotfix workflow must deny permissions by default'
@@ -39,10 +47,13 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow must pin the reviewed v0.0.297 source commit'
 [[ "$(yq -er '.env.IMAGE' "${workflow}")" == "${image_repository}" ]] ||
   fail 'the workflow image destination drifted'
+builder_go_version="$(sed -nE 's#^\+FROM --platform=[$]BUILDPLATFORM golang:([0-9]+\.[0-9]+\.[0-9]+)(-[^@[:space:]]+)?@sha256:[a-f0-9]{64} AS builder$#\1#p' "${dependency_security_patch_file}")"
+[[ -n "${builder_go_version}" && "${builder_go_version}" == "$(yq -er '.env.STORAGE_GO_VERSION' "${workflow}")" ]] ||
+  fail 'the audited Go version must match the pinned container builder'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.10-${{ github.sha }}' ]] ||
-  fail 'the workflow image tag must identify the native-metadata codec repair revision'
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.11-${{ github.sha }}' ]] ||
+  fail 'the workflow image tag must identify the SBOM forward-metadata repair revision'
 
 grep -qF 'repository: kubescape/storage' "${workflow}" ||
   fail 'the workflow must check out the upstream storage source explicitly'
@@ -54,8 +65,20 @@ grep -qF 'persist-credentials: false' "${workflow}" ||
   fail 'workflow checkouts must not persist credentials'
 grep -qF 'git apply --check' "${workflow}" ||
   fail 'the compatibility patch must be checked before application'
-grep -qF 'go test -race ./pkg/registry/file' "${workflow}" ||
+grep -qF 'go test -race ./pkg/apis/softwarecomposition/... ./pkg/registry/file' "${workflow}" ||
   fail 'the patched upstream storage package must run its tests with race detection before publish'
+grep -qF 'go test -race ./pkg/apis/softwarecomposition/... ./pkg/registry/file ./cmd/verify-longhorn-replay' "${workflow}" ||
+  fail 'the archive reader and the patched storage API must be tested together'
+grep -qF 'for binary in storage migration verify-longhorn-replay; do' "${workflow}" ||
+  fail 'the archive reader must pass the same executable audit as the storage API'
+[[ "$(grep -c '^diff --git ' "${replay_patch_file}")" == '3' ]] ||
+  fail 'the archive replay patch must touch only the image build and its dedicated command'
+for path in build/Dockerfile cmd/verify-longhorn-replay/main.go cmd/verify-longhorn-replay/main_test.go; do
+  grep -qFx "diff --git a/${path} b/${path}" "${replay_patch_file}" ||
+    fail "the archive replay patch is missing ${path}"
+done
+grep -qFx '+COPY --from=builder /out/verify-longhorn-replay /usr/bin/verify-longhorn-replay' "${replay_patch_file}" ||
+  fail 'the signed image must contain the archive reader'
 # Identity is the action path; the commit pin is asserted separately below. Binding identity to one
 # specific SHA made every reviewed version bump read as a missing step, so dependency automation
 # could never update these actions and a present, correctly pinned step was reported as absent.
@@ -200,18 +223,25 @@ fi
   fail 'the workflow must apply the reviewed summary-metadata repair patch'
 [[ "$(yq -er '.env.NATIVE_CODEC_PATCH_PATH' "${workflow}")" == 'k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch' ]] ||
   fail 'the workflow must apply the reviewed native-metadata codec repair patch'
+[[ "$(yq -er '.env.SBOM_CODEC_PATCH_PATH' "${workflow}")" == 'k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch' ]] ||
+  fail 'the workflow must apply the reviewed SBOM forward-metadata patch'
+[[ "$(yq -er '.env.DEPENDENCY_SECURITY_PATCH_PATH' "${workflow}")" == 'k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch' ]] ||
+  fail 'the workflow must apply the reviewed dependency security patch'
+[[ "$(yq -er '.env.REPLAY_PATCH_PATH' "${workflow}")" == "${replay_patch_path}" ]] ||
+  fail 'the workflow must apply the reviewed archive replay patch'
 for job in verify publish; do
+
   job_script="$(JOB="${job}" yq -er '
     [.jobs[strenv(JOB)].steps[] | select((.run // "") | contains("git apply")) | .run] | join("\n")
   ' "${workflow}")" || fail "could not read how the ${job} job applies its patches"
   # The literal shell variables are the contract.
   # shellcheck disable=SC2016
-  apply_order="$(grep -E '^\s*git apply( --unidiff-zero)? "\$\{(HOTFIX|CLEANUP|SUMMARY_REPAIR|NATIVE_CODEC)_PATCH\}"$' <<<"${job_script}" | tr -d ' ' | tr '\n' ' ')"
+  apply_order="$(grep -E '^\s*git apply( --unidiff-zero)? "\$\{(HOTFIX|CLEANUP|SUMMARY_REPAIR|NATIVE_CODEC|SBOM_CODEC|DEPENDENCY_SECURITY|REPLAY)_PATCH\}"$' <<<"${job_script}" | tr -d ' ' | tr '\n' ' ')"
   # shellcheck disable=SC2016
-  [[ "${apply_order}" == 'gitapply"${HOTFIX_PATCH}" gitapply"${CLEANUP_PATCH}" gitapply"${SUMMARY_REPAIR_PATCH}" gitapply--unidiff-zero"${NATIVE_CODEC_PATCH}" ' ]] ||
-    fail "the ${job} job must apply compatibility, cleanup, summary repair and native codec patches in order, once each"
-  [[ "$(grep -cE '^\s*git apply( |$)' <<<"${job_script}")" == '8' ]] ||
-    fail "the ${job} job must run exactly one check and one apply for each of the four patches"
+  [[ "${apply_order}" == 'gitapply"${HOTFIX_PATCH}" gitapply"${CLEANUP_PATCH}" gitapply"${SUMMARY_REPAIR_PATCH}" gitapply--unidiff-zero"${NATIVE_CODEC_PATCH}" gitapply--unidiff-zero"${SBOM_CODEC_PATCH}" gitapply--unidiff-zero"${DEPENDENCY_SECURITY_PATCH}" gitapply--unidiff-zero"${REPLAY_PATCH}" ' ]] ||
+    fail "the ${job} job must apply all seven patches in order, once each"
+  [[ "$(grep -cE '^\s*git apply( |$)' <<<"${job_script}")" == '14' ]] ||
+    fail "the ${job} job must run exactly one check and one apply for each of the seven patches"
   # shellcheck disable=SC2016
   grep -qF 'git apply --check "${CLEANUP_PATCH}"' <<<"${job_script}" ||
     fail "the ${job} job must check the cleanup patch before applying it"
@@ -219,19 +249,36 @@ for job in verify publish; do
   grep -qF 'git apply --check "${SUMMARY_REPAIR_PATCH}"' <<<"${job_script}" ||
     fail "the ${job} job must check the summary repair patch before applying it"
   # shellcheck disable=SC2016
-  grep -qF 'git apply --check --unidiff-zero "${NATIVE_CODEC_PATCH}"' <<<"${job_script}" ||\
+  grep -qF 'git apply --check --unidiff-zero "${NATIVE_CODEC_PATCH}"' <<<"${job_script}" ||
     fail "the ${job} job must check the native codec patch before applying it"
+  # shellcheck disable=SC2016
+  grep -qF 'git apply --check --unidiff-zero "${SBOM_CODEC_PATCH}"' <<<"${job_script}" ||
+    fail "the ${job} job must check the SBOM metadata patch before applying it"
+  # shellcheck disable=SC2016
+  grep -qF 'git apply --check --unidiff-zero "${DEPENDENCY_SECURITY_PATCH}"' <<<"${job_script}" ||
+    fail "the ${job} job must check the dependency security patch before applying it"
+  # shellcheck disable=SC2016
+  grep -qF 'git apply --check --unidiff-zero "${REPLAY_PATCH}"' <<<"${job_script}" ||
+    fail "the ${job} job must check the archive replay patch before applying it"
+  # The hash check runs in the workflow.
+  # shellcheck disable=SC2016
+  grep -qF 'test "$(git hash-object build/Dockerfile)" = 1cd7d9ba5cce5aa504ac4568f1709ebfeaeb906c' <<<"${job_script}" ||
+    fail "the ${job} job must bind the image build after adding the archive reader"
 done
 for trigger in pull_request push; do
+
   TRIGGER="${trigger}" yq -e '
     .on[strenv(TRIGGER)].paths |
     contains([
       "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-scan-record-cleanup.patch",
       "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-metadata-repair.patch",
-      "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch"
+      "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch",
+      "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch",
+      "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch",
+      ".github/kubescape/storage-replay.patch"
     ])
   ' "${workflow}" >/dev/null ||
-    fail "a cleanup, summary repair or native codec patch change must start the workflow on ${trigger}"
+    fail "every storage patch change must start the workflow on ${trigger}"
 done
 
 [[ "$(grep -c '^diff --git ' "${cleanup_patch_file}")" == '5' ]] ||
@@ -258,7 +305,7 @@ grep -qF '"workloadconfigurationscans":          {deleteScanRecordByWlid},' "${c
 grep -qF '"workloadconfigurationscansummaries":  {deleteScanRecordByWlid},' "${cleanup_patch_file}" ||
   fail 'the object lookup must be registered for configuration scan summaries'
 if grep -E '^\+' "${cleanup_patch_file}" | grep -E '\{[^}]*deleteScanRecordByWlid[^}]*\},' |
-  grep -vqE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},'; then
+  grep -vE '"workloadconfigurationscan(s|summaries)": +\{deleteScanRecordByWlid\},' >/dev/null; then
   fail 'the object lookup must not be registered for any other record type'
 fi
 grep -qF 'TestObjectPresenceAsksADeniedResourceOnlyOnce' "${cleanup_patch_file}" ||

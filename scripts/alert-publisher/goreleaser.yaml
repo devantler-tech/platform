@@ -1,0 +1,33 @@
+version: 2
+project_name: alert-publisher
+dist: .alert-publisher-release/dist
+
+builds:
+  - id: alert-publisher
+    main: ./scripts/alert-publisher
+    binary: alert-publisher
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64]
+    goamd64: [v1]
+    flags:
+      - -mod=readonly
+      - -trimpath
+    ldflags:
+      - -s -w
+
+dockers_v2:
+  - id: alert-publisher
+    ids: [alert-publisher]
+    dockerfile: scripts/alert-publisher/Dockerfile
+    images: ["{{ .Env.ALERT_PUBLISHER_IMAGE }}"]
+    tags: ["{{ .Env.ALERT_PUBLISHER_TAG }}"]
+    platforms: [linux/amd64]
+    flags: ["--provenance=false"]
+    sbom: "false"
+    extra_files:
+      - .alert-publisher-release/licenses
+    labels:
+      org.opencontainers.image.source: https://github.com/devantler-tech/platform
+      org.opencontainers.image.revision: "{{ .Env.GITHUB_SHA }}"

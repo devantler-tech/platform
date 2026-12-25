@@ -9,8 +9,9 @@
 # four top-level health gates (bootstrap → infrastructure-controllers →
 # infrastructure → apps) wait on their children, so a failed controller / app
 # surfaces as its parent Kustomization going NotReady → an error event here →
-# Slack. Event-driven (no polling pod, so nothing for the kubescape scan to
-# flag) and posting to the same channel as the Coroot alerts.
+# Alertmanager → the platform alert publisher's flux-reconciliation GitHub
+# issue (#4683). Event-driven (no polling pod, so nothing for the kubescape scan
+# to flag).
 #
 # HelmRelease is watched DIRECTLY rather than left to that parent-Kustomization
 # gate, because a failing HelmRelease can be INVISIBLE to it. With Helm
@@ -22,9 +23,18 @@
 # Not hypothetical: on 2026-07-14 the ksail-operator HelmRelease failed its
 # upgrade and rolled back on every attempt for over a day (stuck four releases
 # behind, every ReplicaSet since v7.168.0 at 0 replicas, because the nodes'
-# containerd still held a revoked ghcr.io credential — see
-# scripts/refresh-flux-ghcr-auth.sh). Prod looked green the entire time and no
+# containerd still held a revoked ghcr.io credential; first-party packages are
+# now public and nodes hold no GHCR credential, platform#6272). Prod looked green the entire time and no
 # alert fired.
+#
+# OCIRepository is watched for the same reason one step earlier (#5287). Every
+# tenant pulls its release through a cosign-verified OCIRepository. When a
+# release is signed by a publisher the platform does not accept, the source
+# refuses it and keeps its last verified artifact, so the tenant's Kustomization
+# goes on applying the previous release and stays Ready. Only the source's own
+# error event says the tenant stopped updating. A kro Tenant's OCIRepository is
+# generated in the namespace its spec.name gives, so that namespace is listed
+# too (business-site).
 #
 # ── WHY THE NAMESPACES ARE ENUMERATED ──────────────────────────────────────────
 # There is NO namespace wildcard. notification-controller defaults an omitted
@@ -43,13 +53,14 @@
 # The SAME defaulting applies to Kustomization, so it needs the same list: the
 # cluster Kustomizations live in flux-system, but every TENANT has its own
 # Kustomization in its own namespace (wedding-app, ascoachingogvaner,
-# github-config, unifi, aws). A bare `kind: Kustomization, name: "*"` would have
+# github-config, healthchecks, unifi, aws, anthropic, cloudflare). A bare `kind: Kustomization, name: "*"` would have
 # watched only flux-system and let a failing tenant reconcile pass silently —
 # exactly the failure mode this alert exists to catch.
 #
 # Enumeration drifts, and a silently-uncovered namespace is the very bug this
 # alert exists to prevent — so scripts/validate-alert-coverage.sh fails CI if a
-# HelmRelease *or a Kustomization* appears in a namespace not listed below.
+# HelmRelease, a Kustomization *or an OCIRepository* appears in a namespace not
+# listed below.
 #
 # notification-controller dedupes + rate-limits, so a persistently-failing
 # resource pages once, not every reconcile.
@@ -60,12 +71,15 @@ metadata:
   namespace: flux-system
 spec:
   providerRef:
-    name: slack
+    name: alertmanager
   eventSeverity: error
   eventSources:
     - kind: Kustomization
       name: "*"
       namespace: flux-system
+    - kind: Kustomization
+      name: "*"
+      namespace: anthropic
     - kind: Kustomization
       name: "*"
       namespace: ascoachingogvaner
@@ -74,10 +88,16 @@ spec:
       namespace: aws
     - kind: Kustomization
       name: "*"
+      namespace: cloudflare
+    - kind: Kustomization
+      name: "*"
       namespace: data-product-controller
     - kind: Kustomization
       name: "*"
       namespace: github-config
+    - kind: Kustomization
+      name: "*"
+      namespace: healthchecks
     - kind: Kustomization
       name: "*"
       namespace: unifi
@@ -98,6 +118,9 @@ spec:
       namespace: arc-systems
     - kind: HelmRelease
       name: "*"
+      namespace: ate-system
+    - kind: HelmRelease
+      name: "*"
       namespace: cert-manager
     - kind: HelmRelease
       name: "*"
@@ -105,6 +128,9 @@ spec:
     - kind: HelmRelease
       name: "*"
       namespace: crossplane-system
+    - kind: HelmRelease
+      name: "*"
+      namespace: customer-identity
     - kind: HelmRelease
       name: "*"
       namespace: data-product-controller
@@ -122,10 +148,16 @@ spec:
       namespace: flagger-system
     - kind: HelmRelease
       name: "*"
+      namespace: fleetdm
+    - kind: HelmRelease
+      name: "*"
       namespace: flux-system
     - kind: HelmRelease
       name: "*"
       namespace: homepage
+    - kind: HelmRelease
+      name: "*"
+      namespace: kagent
     - kind: HelmRelease
       name: "*"
       namespace: keda
@@ -167,6 +199,9 @@ spec:
       namespace: reloader
     - kind: HelmRelease
       name: "*"
+      namespace: testkube
+    - kind: HelmRelease
+      name: "*"
       namespace: umami
     - kind: HelmRelease
       name: "*"
@@ -177,5 +212,80 @@ spec:
     - kind: HelmRelease
       name: "*"
       namespace: whoami
+    - kind: OCIRepository
+      name: "*"
+      namespace: anthropic
+    - kind: OCIRepository
+      name: "*"
+      namespace: arc-ksail-analysis
+    - kind: OCIRepository
+      name: "*"
+      namespace: arc-systems
+    - kind: OCIRepository
+      name: "*"
+      namespace: ascoachingogvaner
+    - kind: OCIRepository
+      name: "*"
+      namespace: ate-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: aws
+    - kind: OCIRepository
+      name: "*"
+      namespace: business-site
+    - kind: OCIRepository
+      name: "*"
+      namespace: business-site-dev
+    - kind: OCIRepository
+      name: "*"
+      namespace: cert-manager
+    - kind: OCIRepository
+      name: "*"
+      namespace: cloudflare
+    - kind: OCIRepository
+      name: "*"
+      namespace: data-product-controller
+    - kind: OCIRepository
+      name: "*"
+      namespace: flux-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: github-config
+    - kind: OCIRepository
+      name: "*"
+      namespace: healthchecks
+    - kind: OCIRepository
+      name: "*"
+      namespace: homepage
+    - kind: OCIRepository
+      name: "*"
+      namespace: kagent
+    - kind: OCIRepository
+      name: "*"
+      namespace: kro-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: ksail-operator
+    - kind: OCIRepository
+      name: "*"
+      namespace: longhorn-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: testkube
+    - kind: OCIRepository
+      name: "*"
+      namespace: unifi
+    - kind: OCIRepository
+      name: "*"
+      namespace: wedding-app
+    - kind: OCIRepository
+      name: "*"
+      namespace: world-at-ruin
+    # GitRepository is watched directly for the same reason (ADR 0019): `apps` no
+    # longer waits on a tenant source, and a Kustomization keeps applying its cached
+    # revision while its Git fetches fail. UniFi is the only GitRepository tenant.
+    - kind: GitRepository
+      name: "*"
+      namespace: unifi
   eventMetadata:
     summary: "Flux reconciliation error — prod platform"

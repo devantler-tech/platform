@@ -37,8 +37,14 @@ spec:
     podSecurityContext:
       runAsUser: 65534
       runAsGroup: 65534
+      seccompProfile:
+        type: RuntimeDefault
     securityContext:
       runAsUser: 65534
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
     podDisruptionBudget:
       enabled: true
       # Drain-safe PDB pattern (#1880/#1882): maxUnavailable: 1 never deadlocks
@@ -88,6 +94,22 @@ spec:
       hostnames:
         - dex.${domain}
       rules:
+        # The theme (config-map.yaml) is served at stable URLs, and Cloudflare kept
+        # the previous stylesheet and icon for four hours after a theme change.
+        # private, no-store keeps any shared or browser cache from holding them,
+        # as the Homepage route does for its custom stylesheet.
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /theme/
+          filters:
+            - type: ResponseHeaderModifier
+              responseHeaderModifier:
+                set:
+                  - name: Strict-Transport-Security
+                    value: max-age=63072000; includeSubDomains; preload
+                  - name: Cache-Control
+                    value: private, no-store
         - matches:
             - path:
                 type: PathPrefix
@@ -118,13 +140,13 @@ spec:
       # The sign-in pages carry the Devantler Tech look. Dex reads the theme
       # from <dir>/themes/<theme>: /srv/dex/web is where the image ships its
       # templates, and the theme directory is mounted from config-map.yaml. The
-      # header logo is the theme's favicon.png, so it is served in-cluster.
+      # header logo is the theme's logo.svg, so it is served in-cluster.
       # scripts/tests/test-dex-theme-mount.sh keeps these and the mount in step.
       frontend:
         issuer: Devantler Tech
         dir: /srv/dex/web
         theme: devantler-tech
-        logoURL: theme/favicon.png
+        logoURL: theme/logo.svg
       oauth2:
         skipApprovalScreen: true
       storage:
@@ -148,6 +170,8 @@ spec:
             # when an entry outlives its route.
             - "https://${domain}/oauth2/callback"
             - "https://${domain}:443/oauth2/callback"
+            - "https://agents.${domain}/oauth2/callback"
+            - "https://agents.${domain}:443/oauth2/callback"
             - "https://analytics.${domain}/oauth2/callback"
             - "https://analytics.${domain}:443/oauth2/callback"
             - "https://budget.${domain}/oauth2/callback"
@@ -160,10 +184,14 @@ spec:
             - "https://ksail.${domain}:443/oauth2/callback"
             - "https://longhorn.${domain}/oauth2/callback"
             - "https://longhorn.${domain}:443/oauth2/callback"
+            - "https://mail.${domain}/oauth2/callback"
+            - "https://mail.${domain}:443/oauth2/callback"
             - "https://observability.${domain}/oauth2/callback"
             - "https://observability.${domain}:443/oauth2/callback"
             - "https://policy-reporter.${domain}/oauth2/callback"
             - "https://policy-reporter.${domain}:443/oauth2/callback"
+            - "https://stalwart.${domain}/oauth2/callback"
+            - "https://stalwart.${domain}:443/oauth2/callback"
             - "https://vault.${domain}/oauth2/callback"
             - "https://vault.${domain}:443/oauth2/callback"
             # actual-budget (sync-server) hardcodes its OIDC callback path as

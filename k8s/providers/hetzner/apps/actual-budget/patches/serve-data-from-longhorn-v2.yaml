@@ -1,0 +1,27 @@
+- op: add
+  path: /spec/values/persistence/existingClaim
+  value: actual-budget-data-v2
+# Preserve the running pod template's volume order. The chart renders the
+# same mounts in a different order without this post-renderer.
+- op: add
+  path: /spec/postRenderers/-
+  value:
+    kustomize:
+      patches:
+        - target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: actual-budget-actualbudget
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: actual-budget-actualbudget
+            spec:
+              template:
+                spec:
+                  volumes:
+                    - name: data
+                      persistentVolumeClaim:
+                        claimName: actual-budget-data-v2

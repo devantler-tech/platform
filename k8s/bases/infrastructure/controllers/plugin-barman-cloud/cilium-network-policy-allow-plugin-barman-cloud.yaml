@@ -4,8 +4,8 @@
 # API on :9090, which the CloudNativePG operator calls; it reads ObjectStore CRs
 # and backup Secrets from the API server. The actual object-store I/O (WAL push,
 # base backups, restore) runs in the barman-cloud sidecar injected into each
-# PostgreSQL instance pod, so R2 egress is governed by the consuming app's own
-# policy (e.g. apps/umami/cilium-network-policy.yaml), not this one.
+# PostgreSQL instance pod. The consuming workload's policy governs R2 egress
+# (e.g. infrastructure/umami/cilium-network-policy.yaml).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

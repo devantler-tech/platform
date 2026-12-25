@@ -1,0 +1,33 @@
+# Lets the business site read its disclosure entries.
+#
+# Moved out of the vault-config Job (monorepo#5328). The external name adopts
+# the role the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the role in OpenBao.
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: business-site
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/business-site
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: business-site
+    boundServiceAccountNames:
+      - business-site
+    boundServiceAccountNamespaces:
+      - business-site
+    tokenPolicies:
+      - app-business-site-disclosure-readonly
+    tokenTtl: 3600
+    tokenMaxTtl: 3600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

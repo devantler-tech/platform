@@ -13,74 +13,58 @@
 # Match CREATE only: adding dnsConfig to an
 # existing Pod during an unrelated metadata UPDATE would violate Kubernetes Pod
 # immutability and can block the owning controller's reconciliation.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# Applying it twice gives the same object: a pod that already has resolver
+# options is left alone, so the moment during deploy when the old and new
+# policy can both act on one request changes nothing.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: set-observability-dns-ndots
   annotations:
     policies.kyverno.io/title: Resolve Observability Names Without Upstream Leakage
     policies.kyverno.io/category: Observability, Reliability
     policies.kyverno.io/subject: Pod
-    policies.kyverno.io/minversion: 1.6.0
     policies.kyverno.io/description: >-
       Keeps Coroot's relative service lookups inside cluster DNS while avoiding
       search-path amplification for fully qualified names. Preserves the
       database's existing resolver behavior.
 spec:
-  background: false
-  rules:
-    - name: set-coroot-dns-ndots
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-              namespaces:
-                - observability
-              selector:
-                matchLabels:
-                  app.kubernetes.io/part-of: coroot
-                  app.kubernetes.io/managed-by: coroot-operator
-      # PodDNSConfig.options is an atomic list in Kyverno's strategic merge.
-      # All current operator-generated targets omit it; if a future target
-      # authors resolver options, preserve that explicit contract rather than
-      # replacing the whole list behind the operator's back.
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.dnsConfig.options || `[]` }}"
-            operator: Equals
-            value: []
-      mutate:
-        patchStrategicMerge:
-          spec:
-            dnsConfig:
-              options:
-                - name: ndots
-                  value: "3"
-    - name: set-coroot-db-dns-ndots
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-              namespaces:
-                - observability
-              selector:
-                matchLabels:
-                  cnpg.io/cluster: coroot-db
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.dnsConfig.options || `[]` }}"
-            operator: Equals
-            value: []
-      mutate:
-        patchStrategicMerge:
-          spec:
-            dnsConfig:
-              options:
-                - name: ndots
-                  value: "1"
+  # Pods only. Kyverno would otherwise also rewrite the Deployments, StatefulSets
+  # and other controllers that create them.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the pods this policy is about.
+  matchConditions:
+    - name: observability-namespace
+      expression: object.metadata.?namespace.orValue('') == 'observability'
+    - name: coroot-or-its-database
+      expression: >-
+        (object.metadata.?labels[?'app.kubernetes.io/part-of'].orValue('') == 'coroot' &&
+        object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'coroot-operator') ||
+        object.metadata.?labels[?'cnpg.io/cluster'].orValue('') == 'coroot-db'
+    # The options are one list. All current operator-generated targets omit it;
+    # if a future target authors resolver options, preserve that explicit
+    # contract rather than replacing the whole list behind the operator's back.
+    - name: no-resolver-options-of-its-own
+      expression: size(object.spec.?dnsConfig.?options.orValue([])) == 0
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          (has(object.spec.dnsConfig) ? [] : [JSONPatch{op: "add", path: "/spec/dnsConfig", value: {}}]) +
+          [JSONPatch{op: "add", path: "/spec/dnsConfig/options", value: [{"name": "ndots",
+          "value": object.metadata.?labels[?'cnpg.io/cluster'].orValue('') == 'coroot-db' ? "1" : "3"}]}]

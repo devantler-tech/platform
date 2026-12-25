@@ -30,13 +30,14 @@ jobs:
           QUEUE_RECEIPT: ${{ needs.changes.outputs.queue_receipt }}
         run: go run ./scripts/verify-merge-group-queued check
       - id: production-deploy
+        if: needs.changes.outputs.production != 'false'
         uses: ./.github/actions/deploy-prod
         with:
-          recover-orphaned-fence: "true"
+          sops-age-key: placeholder
 ` + productionOutcomeStep + `
   merge-group-queue-membership:
     needs: [changes, deploy-prod]
-    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.deploy-prod.result == 'success'
+    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
     permissions:
       pull-requests: read # read the PR's merge-queue state
     outputs:
@@ -51,8 +52,9 @@ jobs:
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
+` + cancellationReceiptFixture + `
   heal-prod-on-failure:
-    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]
+` + healDependencies + `
     concurrency:
       group: prod-deploy
       cancel-in-progress: false
@@ -60,9 +62,13 @@ jobs:
       always() &&
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true' &&
+      needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
-       needs.deploy-prod.result == 'cancelled' ||
+       (needs.deploy-prod.result == 'cancelled' &&
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
+         needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
@@ -72,10 +78,29 @@ jobs:
           ref: main
 ` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
         with:
-          recover-orphaned-fence: "true"
+          sops-age-key: placeholder
 ` + orphanCheckStep + `
   required-checks:
     runs-on: ubuntu-latest
+`
+
+const healDependencies = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]"
+
+const cancellationReceiptFixture = `  classify-cancelled-deploy:
+    needs: [changes, deploy-prod]
+    if: ` + expectedCancellationCondition + `
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      never_started: ${{ steps.receipt.outputs.never_started }}
+    steps:
+      - id: receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
 `
 
 // recoveryBaselineStep records the checked-out commit before the recovery deploy.
@@ -99,10 +124,6 @@ const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
           FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           FLUX_ORPHANS_RECOVERY_SHA: ${{ steps.recovery-baseline.outputs.sha }}
         run: |
-          if [[ ! -f scripts/check-flux-orphaned-objects.sh ]]; then
-            echo '- Flux orphaned objects: main predates the check; not run.' >>"${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
           : "${FLUX_ORPHANS_SINCE:?the merge group creation time is required}"
           ./scripts/check-flux-orphaned-objects.sh
 `
@@ -110,13 +131,12 @@ const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
 // TestValidateWorkflowContractAcceptsFailClosedHealJob keeps the complete recovery path valid.
 func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]"
 	for _, needs := range []string{
-		"    needs:\n      [\n        changes,\n        deploy-prod,\n        validate-publication-contract,\n        merge-group-queue-membership,\n      ]",
-		"    needs:\n      - changes\n      - deploy-prod\n      - validate-publication-contract\n      - merge-group-queue-membership",
-		"    needs: [merge-group-queue-membership, validate-publication-contract, deploy-prod, changes]",
+		"    needs:\n      [\n        changes,\n        deploy-prod,\n        validate-publication-contract,\n        merge-group-queue-membership,\n        classify-cancelled-deploy,\n      ]",
+		"    needs:\n      - changes\n      - deploy-prod\n      - validate-publication-contract\n      - merge-group-queue-membership\n      - classify-cancelled-deploy",
+		"    needs: [classify-cancelled-deploy, merge-group-queue-membership, validate-publication-contract, deploy-prod, changes]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("dependency fixture changed nothing")
 		}
@@ -129,7 +149,7 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 		"    needs: [changes, deploy-prod, validate-publication-contract, unrelated-job]",
 		"    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, extra-job]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if err := validateWorkflowContract(candidate); err == nil || !strings.Contains(err.Error(), "missing deploy dependencies") {
 			t.Fatalf("invalid dependencies %q: error = %v, want missing deploy dependencies", needs, err)
 		}
@@ -138,13 +158,12 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 
 func TestHealDependenciesReportInvalidYAML(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]"
 	for _, needs := range []string{
 		"    needs: {changes: deploy-prod}",
-		before + "\n    needs: []",
+		healDependencies + "\n    needs: []",
 		"\tneeds: []",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("malformed dependency fixture changed nothing")
 		}
@@ -181,7 +200,7 @@ func TestRecoveryBaselineContract(t *testing.T) {
 		{"capture environment override", "        id: recovery-baseline\n", "        id: recovery-baseline\n        env:\n          GIT_DIR: ${{ runner.temp }}/candidate.git\n", "recorded recovery checkout step"},
 		{"unvalidated commit", "          [[ \"${recovery_sha}\" =~ ^[0-9a-f]{40}$ ]]\n", "", "recorded recovery checkout step"},
 		{"capture before checkout", "          ref: main\n" + recoveryBaselineStep, recoveryBaselineStep + "          ref: main\n", "recorded recovery checkout step"},
-		{"capture after deploy", recoveryBaselineStep + "      - uses: ./.github/actions/deploy-prod\n        with:\n          recover-orphaned-fence: \"true\"\n", "      - uses: ./.github/actions/deploy-prod\n        with:\n          recover-orphaned-fence: \"true\"\n" + recoveryBaselineStep, "must follow checkout and precede deployment"},
+		{"capture after deploy", recoveryBaselineStep + "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n", "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n" + recoveryBaselineStep, "must follow checkout and precede deployment"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,7 +323,7 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "missing deploy dependencies",
-			old:         "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]",
+			old:         healDependencies,
 			replacement: "    needs: [changes]",
 			wantError:   "missing deploy dependencies",
 		},
@@ -420,72 +439,25 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "condition drops cancellation",
-			old:         "needs.deploy-prod.result == 'cancelled'",
-			replacement: "needs.deploy-prod.result == 'failure'",
+			old:         "(needs.deploy-prod.result == 'cancelled' &&",
+			replacement: "(needs.deploy-prod.result == 'failure' &&",
 			wantError:   "must cover exactly failed, cancelled, and evicted-after-success deploys",
 		},
 		{
-			// The opt-in is what makes the composite's recovery step reachable at
-			// all, so dropping it silently restores the wedge this pin exists to
-			// prevent -- the heal cannot clear a Lease a dead deploy left held.
-			name: "heal job drops orphaned-fence recovery",
-			old: `          ref: main
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          recover-orphaned-fence: "true"`,
-			replacement: `          ref: main
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder`,
-			wantError: "heal job is missing orphaned-fence recovery",
-		},
-		{
-			// A job that no longer calls the composite at all is a different break
-			// from one that calls it without the opt-in, so they get separate cases.
 			name: "deploy job does not reach the deploy composite",
 			old: `      - id: production-deploy
-        uses: ./.github/actions/deploy-prod
-        with:
-          recover-orphaned-fence: "true"`,
-			replacement: "      - id: production-deploy\n        run: echo nothing",
-			wantError:   "deploy job does not reach the shared deploy composite",
-		},
-		{
-			name: "deploy job drops orphaned-fence recovery",
-			old: `      - id: production-deploy
-        uses: ./.github/actions/deploy-prod
-        with:
-          recover-orphaned-fence: "true"`,
-			replacement: `      - id: production-deploy
+        if: needs.changes.outputs.production != 'false'
         uses: ./.github/actions/deploy-prod
         with:
           sops-age-key: placeholder`,
-			wantError: "deploy job is missing orphaned-fence recovery",
+			replacement: "      - id: production-deploy\n        run: echo nothing",
+			wantError:   "deploy job does not reach the shared deploy composite",
 		},
 		{
 			name:        "missing deploy job",
 			old:         "  deploy-prod:",
 			replacement: "  deploy-prod-disabled:",
 			wantError:   "missing deploy-prod job",
-		},
-		{
-			// The opt-in must be bound to the step that reaches the composite.
-			// Relocating it to a neighbouring step leaves every line the validator
-			// used to look for present in the job, while the composite itself still
-			// runs on its default "false" -- the exact state this pin exists to catch.
-			name: "heal job relocates the opt-in off the deploy step",
-			old: `      - uses: actions/checkout@example
-        with:
-          ref: main
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          recover-orphaned-fence: "true"`,
-			replacement: `      - uses: actions/checkout@example
-        with:
-          ref: main
-          recover-orphaned-fence: "true"
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod`,
-			wantError: "heal job is missing orphaned-fence recovery",
 		},
 		{
 			// Re-deploying main cannot remove what a failed revision applied with
@@ -502,11 +474,11 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 			name: "orphaned-object check runs before the re-deploy",
 			old: `      - uses: ./.github/actions/deploy-prod
         with:
-          recover-orphaned-fence: "true"
+          sops-age-key: placeholder
 ` + orphanCheckStep,
 			replacement: orphanCheckStep + `      - uses: ./.github/actions/deploy-prod
         with:
-          recover-orphaned-fence: "true"
+          sops-age-key: placeholder
 `,
 			wantError: "orphaned-object check must run after the heal re-deploys main",
 		},

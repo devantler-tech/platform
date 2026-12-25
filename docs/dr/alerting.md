@@ -45,27 +45,117 @@ Service (`coroot-coroot.observability.svc:8080`). The CR sets `authAnonymousRole
 Admin`, so whoever clears the GitHub SSO gate (oauth2-proxy, `devantler` only)
 is the operator — mirroring the old "everyone → Grafana Admin" posture.
 
-## Alerting → Slack
+## Alerting → GitHub issues
 
 Coroot ships **built-in alerting** with no rules to author: SLO-based alerts
 (per-application latency/error budgets) plus automatic inspections — node down,
 OOM kills, container restarts/crashloops, disk filling up, deployment issues,
-CPU/memory saturation. These deliver to Slack (and PagerDuty / Teams / Opsgenie
-/ webhook).
+CPU/memory saturation. They stay in the Coroot UI.
 
-Slack is wired **fully declaratively** in the hetzner overlay — no UI step, no
-token to paste. Coroot CE has no pre-fillable bot-token integration, so its
-generic **webhook** integration is used instead: it POSTs a Slack-mrkdwn payload
-(rendered from `incidentTemplate` / `alertTemplate`, JSON-escaped via the `json`
-template func) to the **exact Slack incoming-webhook the prometheus stack used** —
-`${alertmanager_webhook_url}`, injected by Flux from the per-cluster
-`variables-cluster` Secret. Nothing new to set; the value is inherited.
+Nothing sends platform alerts to Slack any more (#4683). Slack is not a
+sub-processor in the hosting data processing agreement, and an alert body could
+carry a hosted project's log lines, addresses or request URLs. Every route now
+ends in **one GitHub issue per fixed route in `devantler-tech/platform`**, opened
+or updated by the **platform alert publisher**
+(`providers/hetzner/infrastructure/controllers/mail-alert-publisher/`, the
+company-mail publisher extended to every route). Every 15 minutes (at :14, :29,
+:44 and :59, when no detector run can still be in progress) its CronJob:
+
+1. reads the result of the mail drift check, as before;
+2. reads the platform sources, read-only, with no credential beyond its own
+   service account: the last result of each detector CronJob, the active alerts
+   on both Alertmanager peers, and Coroot's open incidents;
+3. hands the publisher one observation per route (`firing`, `healthy` or
+   `unknown`), and the publisher opens or updates the route's issue.
+
+The issue text is fixed per route in `scripts/alert-publisher/publisher.go`. No
+label, resource name, log line, address, URL or message from a source reaches
+GitHub; the details stay in the cluster (the detector's Job log, the alert in
+Alertmanager, the incident in Coroot). The publisher mentions the maintainer only
+when it opens a new issue, adds a fixed note on recovery or loss of signal, and
+never closes an issue. Its README describes the journal and delivery guarantees.
+
+| Source | Route | Issue title |
+| --- | --- | --- |
+| `cnpg-degraded-alert` CronJob | `cnpg-degraded` | Database health requires investigation |
+| `cnpg-backup-alert` CronJob | `cnpg-backup` | Database base backup requires investigation |
+| `crossplane-provider-unhealthy-alert` CronJob | `crossplane-provider-unhealthy` | Crossplane provider health requires investigation |
+| `posture-staleness-alert` CronJob | `posture-staleness` | Security posture scan freshness requires attention |
+| `stranded-volume-attach-alert` CronJob | `stranded-volume-attach` | Volume attachment requires investigation |
+| `cronjob-failure-alert` CronJob | `cronjob-failure` | Scheduled platform job requires attention |
+| `velero-backup-result-alert` CronJob | `velero-backup-result` | Nightly backup result requires investigation |
+| `velero-maintenance-oom-alert` CronJob | `velero-maintenance-oom` | Backup repository maintenance requires investigation |
+| `prune-protected-orphan-alert` CronJob | `prune-protected-orphan` | Prune-protected resource cleanup requires attention |
+| Alertmanager `Kubescape*` | `kubescape-runtime` | Runtime threat detection requires investigation |
+| Alertmanager `Flux*` | `flux-reconciliation` | Flux reconciliation requires investigation |
+| Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
+| Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
+| Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
+| Any other Alertmanager alert | `platform-alert` | Platform alert requires investigation |
+| Coroot open incident | `coroot-incident` | Application service level requires investigation |
+| Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
+
+How each source is judged:
+
+- **Detector CronJobs** print their findings to the Job log and fail the Job.
+  The last finished run decides: succeeded is `healthy`, failed is `firing`.
+  While a run is in progress, the run before it decides. A failed run is read
+  the same way whether it found something or could not check, so the log says
+  which. A missing CronJob, or one not scheduled for two of its periods plus
+  15 minutes (27 hours for a daily detector), is `firing`; an unreadable one is
+  `unknown`. The `DETECTORS` table in the publisher CronJob names each
+  CronJob, its route and that staleness bound, and its Role may `get` only
+  those CronJobs.
+- **Alertmanager** (`controllers/alertmanager/`) no longer sends anything: its
+  only receiver is `"null"`. It holds the alerts the Kubescape node-agent, the
+  Flux `alertmanager` Provider and the two alerter CronJobs push. Its peers do
+  not share pushed alerts, so a route is `firing` when either peer holds a
+  matching alert and `healthy` only when both peers were read. Flux events
+  carry no end time, so `resolve_timeout: 1h` ends them.
+  The Kubescape node-agent and the two alerters push to both peers, but Flux
+  posts through the `alertmanager` Service, which delivers each event to one
+  peer. While that peer is down, an alert that landed only on it is hidden:
+  its route reads `unknown`, never `healthy`, so no recovery is recorded, but
+  no issue opens for it either. The Service sends Flux's next event for a
+  failure that persists to the peer that is up, so the alert surfaces then.
+- **Coroot** sends no notification (its webhook integration is off). Any open
+  incident is `firing`, except for the `host-runtime` category, whose incidents
+  were already muted. An unreadable incident list is `unknown`. The publisher
+  reads one page of 20; Coroot lists open incidents first, so a page that is
+  not full, or that reaches a resolved incident, holds them all. A full page of
+  open, muted incidents is `unknown`, because more could follow.
+
+The platform reader fails soft: if it breaks, it writes `unknown` for every
+platform route it did not read and lets the publisher run, so the mail route
+and queued work are still published. It then leaves a marker slot
+(`platform-sources-unread`) that the publisher refuses after publishing
+everything else, so the Job still fails. The reader's raw source bodies stay
+in a memory-backed scratch volume, capped at 4 MiB each by curl and reduced
+before the next read (the arithmetic is in the CronJob).
+
+**The publisher has its own dead-man switch.** It cannot report its own
+failure, so `alert-publisher-heartbeat` in the `healthchecks` namespace
+(`providers/hetzner/infrastructure/services/alert-publisher-heartbeat/`) runs
+every 5 minutes and pings the `alert-publisher` Healthchecks check only while
+the publisher's last successful run is under 25 minutes old. If the publisher
+stops succeeding (a crash, a refused slot, a broken reader or a lost
+credential), the pings stop and Healthchecks opens an issue in
+`devantler-tech/platform` out-of-band, as for the
+[cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat). Its Role may `get`
+only the publisher CronJob. The check and its ping URL come from the
+`devantler-tech/healthchecks` tenant; until that tenant declares the check, the
+Job finds no ping URL and pings nothing.
+
+Routing is fixed: a destination is never chosen from alert text, and every
+route lands in `devantler-tech/platform`, the only repository the token broker
+lets the publisher write. Routing tenant Flux failures to the owning tenant
+repository is a follow-up.
 
 The project's agent API key (`coroot-api-key`) is **created automatically by the
 operator** (generated in-cluster, no seed), so describing the project doesn't
 break agent telemetry. This lives only in the hetzner overlay — the base Coroot
-CR has no `projects`/webhook integration — so local/CI has nothing to send and
-stays quiet by design, exactly as the old Alertmanager did.
+CR has no `projects`/webhook integration — and the publisher, Alertmanager and
+the Flux alert are prod-only too, so local/CI stays quiet by design.
 
 ### Changed from the old stack
 
@@ -77,18 +167,18 @@ stays quiet by design, exactly as the old Alertmanager did.
   back — re-expressed the Flux-native way rather than as a Coroot rule: a
   notification-controller `Provider` + `Alert`
   (`providers/hetzner/infrastructure/flux-notifications/`) posts every
-  Kustomization reconciliation error to the same Slack webhook, event-driven and
-  with no polling pod for the kubescape scan to flag. The four top-level
+  reconciliation error to the in-cluster Alertmanager, which the publisher reads
+  into the `flux-reconciliation` issue: event-driven, with no polling pod for
+  the kubescape scan to flag. The four top-level
   Kustomizations (`bootstrap → infrastructure-controllers → infrastructure →
   apps`) wait on their children, so a failed controller / app / HelmRelease
   surfaces here as its parent going NotReady. Sustained CNPG continuous-WAL
-  archival failure is covered by the degraded-cluster check below. The
-  remaining **scheduled base-backup success/staleness** and **cert-expiry**
-  checks are not Flux resources, so they need a scan-safe synthetic check (e.g.
-  per-CronJob dead-man pings like the heartbeat below, tied to the silent vault
-  snapshot in #1970) and are still TODO.
+  archival failure is covered by the degraded-cluster check below, and the
+  nightly Velero backup result and each database's daily base backup by their
+  own daily checks, also below. The remaining **cert-expiry** check is not a Flux
+  resource, so it needs a scan-safe synthetic check of its own and is still TODO.
 - **Degraded CNPG clusters alert on their own, not via the merge-queue gate.**
-  A database losing a replica used to reach Slack only through the gate
+  A database losing a replica used to be reported only through the gate
   described above — as a *Flux* error naming a Kustomization, 20 minutes late,
   after `apps` had already timed out and evicted every PR from the merge queue.
   That happened twice in three weeks (coroot-db 2026-07-14, umami-db
@@ -96,8 +186,8 @@ stays quiet by design, exactly as the old Alertmanager did.
   inspections cover crashloops, but the 07-14 case was a pod that stayed
   Running, never Ready, with zero restarts.
   `bases/infrastructure/controllers/coroot/cron-job-cnpg-degraded-alert.yaml` now
-  checks every CNPG `Cluster` every 30 minutes and posts to the same Slack
-  webhook when its replicas or configured continuous WAL archiver have been
+  checks every CNPG `Cluster` every 30 minutes and fails its Job, opening the
+  `cnpg-degraded` issue, when its replicas or configured continuous WAL archiver have been
   degraded past a 15-minute grace. The archive branch also treats a missing
   `ContinuousArchiving` condition as `Unknown` after the Cluster creation grace;
   this catches a sidecar that never reports state. It is deliberately
@@ -110,21 +200,86 @@ stays quiet by design, exactly as the old Alertmanager did.
   does not cover one: during #3454 every Provider was `Healthy=False` with no
   provider pod running while `infrastructure` stayed Ready.
   `bases/infrastructure/controllers/coroot/cron-job-crossplane-provider-unhealthy-alert.yaml`
-  lists every `providers.pkg.crossplane.io` every 30 minutes and posts to the
-  same Slack webhook when a Provider's `Healthy` condition has not been `True`
+  lists every `providers.pkg.crossplane.io` every 30 minutes and fails its Job,
+  opening the `crossplane-provider-unhealthy` issue, when a Provider's `Healthy` condition has not been `True`
   (False, Unknown or missing) for more than 15 minutes, keyed on that
   condition's `lastTransitionTime` (creation time when the condition is
   missing). A provider upgrade is unhealthy for about a minute, inside the
   grace. It is read-only (`get`/`list` on Providers only), exits cleanly on a
   cluster without Crossplane, and is independent of any Flux health gate.
+- **Flux evaluates the same two predicates natively (platform#6269).** The
+  production-only leaf Kustomization
+  `infrastructure-operations` deploys the GitHub credential services and health-checks
+  the broker, refreshers, selected Providers, and CNPG Clusters by name. The provider
+  and database `healthCheckExprs` match the two CronJobs above. The 15-minute `timeout`
+  plays the role of their grace, and a failure reaches the `flux-reconciliation`
+  issue through the `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
+  `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
+  so it can report degradation during credential recovery. The scheduled
+  checks above discover newly added Providers and databases automatically.
 - **Velero maintenance OOMKills remain visible after a successful retry.**
   `bases/components/coroot-velero-maintenance-oom-alert/cron-job-velero-maintenance-oom-alert.yaml`
   checks retained repository-maintenance pod status every 30 minutes. It alerts
   on an `OOMKilled` termination from the previous two hours even when a later
   Job for the same repository succeeds and restores `BackupRepository` readiness.
   Its cross-namespace Role is limited to `list` on pods in `velero`.
+- **A nightly Velero backup that is not `Completed` alerts.** The old
+  Prometheus backup rule was not carried over, and from 24 November 2026 the
+  nightly `daily-full` backup ended `PartiallyFailed` on all but one night
+  without any alert; the one `Completed` backup was a week from expiring when
+  it was noticed (#7335).
+  `bases/components/coroot-velero-backup-result-alert/cron-job-velero-backup-result-alert.yaml`
+  runs daily at 11:00 UTC, almost nine hours after the 02:17 schedule and past
+  Velero's own limits for a backup (four hours for file-system volumes and
+  four for the asynchronous data uploads). It alerts when the newest
+  `velero-daily-full` backup is anything but `Completed` with no errors,
+  including still running, and when that backup is 26 hours old or there is
+  none, because the schedule did not run. The Job log names the newest good
+  unexpired backup and when it expires: after that a rebuild has no full backup
+  to restore.
+  Its `velero-backup-result` issue stays firing until a daily run succeeds. Its
+  cross-namespace Role is limited to `list` on `backups.velero.io` in `velero`.
+  A run that cannot check also fails its Job, and the publisher treats the check
+  as firing when it has not been scheduled for 27 hours.
+- **A CloudNativePG database whose daily base backup did not complete alerts.**
+  `cnpg-degraded-alert` sees only continuous WAL archiving, which stays healthy
+  while base backups fail; the umami and coroot databases each have a failed
+  base backup on record that nothing reported (#7925). The hosting data
+  processing agreement promises a daily check that each backup completed.
+  `bases/infrastructure/controllers/coroot/cron-job-cnpg-backup-alert.yaml`
+  runs daily at 08:00 UTC, after the 03:00-03:45 base backups, and reads every
+  CNPG `Cluster` that is backed up together with its `Backup` objects. A Cluster
+  counts as backed up when it has the Barman Cloud plugin (with or without
+  `isWALArchiver`), a Barman object store or a volume snapshot configured, a
+  `ScheduledBackup`, or any `Backup`. A **hibernated** database
+  (`cnpg.io/hibernation=on`) and a **replica** database without a
+  `ScheduledBackup` of its own are not judged, so neither alerts for as long as
+  it sits idle. It alerts when the
+  newest completed backup is 26 hours old or older, when no backup has completed
+  and the database is itself 26 hours old or older, and when the newest failed
+  backup is newer than the newest completed one. A database younger than 26
+  hours is left alone so that a new tenant is not reported before its first
+  scheduled backup has had a day to run. No per-database configuration exists:
+  a new `Cluster` is covered as soon as it is backed up in any of those ways. A
+  finding fails its Job, and the `cnpg-backup` issue stays firing until a daily
+  run succeeds. Its ClusterRole is limited to `list` on `clusters`, `backups` and
+  `scheduledbackups` in `postgresql.cnpg.io`. A run that cannot check also fails
+  its Job, and the publisher treats the check as firing when it has not been
+  scheduled for 27 hours.
+  **Tenant repositories must schedule their database base backups before 06:00
+  UTC.** The check runs at 08:00 UTC and judges the newest backup then; a backup
+  still running or not yet taken is not seen, so the previous day's result
+  decides and a late schedule reads as a missed night. The test checks only the
+  ScheduledBackups in this repository.
 - **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
-  `umami/umami-provision-tenants` retries on its own 15-minute schedule, so one
+  The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
+  months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
+  alerts on its first failed run and after 26 hours without a finished one.
+  The daily `umami/umami-usage-report` job, which logs how often our own websites' pages are used
+  ([the job](../operations/umami.md#which-pages-and-features-are-used)), alerts on its first failed
+  run and after 26 hours without a finished one.
+  `umami/umami-provision-tenants`, which rotates Umami's default admin password
+  to the managed one, retries on its own 15-minute schedule, so one
   failed run is expected and absorbed, while the daily
   `kubescape/kubescape-hostdata-cleanup` alerts on its first failed run. The
   latter uses a 26-hour completion-age window so its daily cadence does not read
@@ -133,7 +288,19 @@ stays quiet by design, exactly as the old Alertmanager did.
   carries a per-target failure threshold and completion-age window, and also
   alerts when a watched CronJob no longer exists. Each watched namespace grants
   it `get` on that CronJob and `list` on Jobs, and nothing else. The detector is
-  active after its read-only production validation.
+  active after its read-only production validation. The hourly
+  `private-mail/private-mail-drift-check` alerts on its first failed run, which is
+  a drift or a check that could not run, and after two and a half hours without a
+  finished run ([the check](../operations/email-secure-defaults.md#drift-check)).
+  Its grant is applied with the mail app, a layer later than the detector, so on a
+  rebuild the detector's own runs fail until that app is applied (#6802).
+  The 15-minute `customer-identity/customer-identity-setup`, which keeps customer
+  sign-in configured in ZITADEL and renews the portal's and Crossplane's ZITADEL
+  tokens, uses Umami's thresholds: one failed run is absorbed, two in a row or an
+  hour without a finished run alert. Its grant is applied with its app, like the
+  mail one. A watched CronJob the detector cannot read, for example while its
+  app's grant lags a rollout, is reported in the Job log with the HTTP code,
+  next to the other watches' findings, and the run fails like any finding.
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged
@@ -142,20 +309,22 @@ stays quiet by design, exactly as the old Alertmanager did.
   every merge-group deploy was evicted — and nothing reported the strand itself
   (#2363). `bases/infrastructure/controllers/coroot/cron-job-stranded-volume-attach-alert.yaml`
   now reads the `FailedAttachVolume` / `FailedMount` events every 5 minutes and
-  posts to the same Slack webhook when a pod has been failing to attach for more
-  than 10 minutes, is still failing, and is still not Ready — naming the pod,
-  node, PVC, PV and the CSI message. It reads the symptom rather than the
+  fails its Job, opening the `stranded-volume-attach` issue, when a pod has been
+  failing to attach for more than 10 minutes, is still failing, and is still not
+  Ready. The Job log names the pod, node, PVC, PV and the CSI message. It reads the symptom rather than the
   `VolumeAttachment`, because the strand lives in the cloud provider while the
   Kubernetes objects can look consistent; it is read-only, and force-detach
   stays a manual step (#2754).
-- **kube-apiserver audit logs are searchable in Coroot again.** Coroot's
-  node-agent ingests container logs/traces, not host audit-log files, so the
+- **kube-apiserver audit logs are searchable in Coroot again.** The
   previous alloy-audit → Loki pipeline was removed with the migration. The
   `audit-log-forwarder` (`bases/infrastructure/audit-log-forwarder/`,
   a control-plane-only OpenTelemetry Collector DaemonSet) re-introduces that
   capability against Coroot: it tails `/var/log/audit/kube/audit.log` and ships
   it to the Coroot OTLP logs endpoint as the `kube-apiserver-audit` application.
-  Retention in Coroot follows the Coroot CR's `logsTTL` (3d in the base, 7d in
+  It is the only collector of that file: the Coroot node agent skips
+  `/var/log/audit/kube/` (#6143). Re-creating a forwarder pod sends the current
+  audit log again, so those events can appear twice.
+  Retention in Coroot follows the Coroot CR's `logsTTL` (3d in the base, 2d in
   prod); the on-node file backend (`talos/cluster/enable-audit-logging.yaml`,
   30-day rotation) remains the resilient primary for forensics beyond that
   window.
@@ -167,7 +336,8 @@ malware) are the one signal that does **not** fit the Coroot model, because the
 node-agent can push them only to a Prometheus **Alertmanager**. It cannot write
 to Coroot's Prometheus (a metrics store, not an Alertmanager). So a **single,
 minimal Alertmanager** is reintroduced *scoped to Kubescape* — not a re-adoption
-of the Prometheus stack. It lives in the `kubescape` namespace, prod-only
+of the Prometheus stack. It now also holds the Flux and alerter CronJob alerts
+(see [Alerting](#alerting--github-issues)). It lives in the `kubescape` namespace, prod-only
 (`providers/hetzner/infrastructure/controllers/alertmanager/`), ~10m CPU / 32Mi
 RAM, ephemeral (no PVC).
 
@@ -176,72 +346,71 @@ The node-agent fans each alert out to **both destinations** (wired in
 
 | Destination | Path |
 | --- | --- |
-| **Slack** | `nodeAgent.config.alertManagerExporterUrls` → the Alertmanager's `slack_configs` receiver → the shared `${alertmanager_webhook_url}` incoming-webhook (same channel as Coroot/Flux). |
+| **GitHub issue** | `nodeAgent.config.alertManagerExporterUrls` → both Alertmanager peers → the platform alert publisher's `kubescape-runtime` issue, with a fixed message. The rule, workload and process details stay in Alertmanager. |
 | **Coroot** | `nodeAgent.config.stdoutExporter` (on by default) → Coroot's eBPF log capture surfaces the alert in the **Logs** view (Coroot CE has no inbound alert receiver). |
 
 ## Dead-man's-switch (off-cluster heartbeat)
 
 In-cluster alerting cannot tell you the cluster is down — it's down too. A tiny
-`cluster-heartbeat` CronJob (`observability` namespace, every 5 minutes) covers
-that: it pings an **external** monitor unconditionally. A successful ping
-proves the cluster as a whole is alive — a node, the scheduler, kubelet, the
-CNI, DNS and egress all worked. If the cluster dies, the pings stop and the
-monitor notifies Slack out-of-band.
+`cluster-heartbeat` CronJob (`healthchecks` namespace, every 5 minutes) covers
+that: it pings an **external** [Healthchecks](https://healthchecks.io) check
+unconditionally. A successful ping proves the cluster as a whole is alive — a
+node, the scheduler, kubelet, the CNI, DNS and egress all worked. If the
+cluster dies, the pings stop and Healthchecks opens an issue in
+`devantler-tech/platform` through its GitHub integration, out-of-band.
 
 The ping is deliberately not gated on any component: component health (Coroot,
-Prometheus, …) is alerted on in-cluster by Coroot's notification integrations
+Prometheus, …) is alerted on in-cluster through the platform alert publisher
 and checked by connecting to the cluster. This switch signals exactly one
 thing — "the cluster as a whole stopped".
 
-Recommended monitor: [healthchecks.io](https://healthchecks.io) (free,
-open-source, native Slack integration). Create a check with a ~5 min period and
-~10 min grace, connect it to Slack, and put its ping URL in
-`alertmanager_heartbeat_url` (below — the variable name is retained from the old
-stack for compatibility). Flux substitutes the URL into the
-`cluster-heartbeat-url` Secret, which the Job mounts read-only, so it is not
-readable from the CronJob spec. Unset, it defaults to an invalid URL, so
-local/CI simply never heartbeat — harmless (`|| true` keeps the Job from
-flapping).
+The check is declared in Git, not in the Healthchecks UI. The
+[`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
+tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
+the GitHub integration as its channel), and the platform applies that release
+into the `healthchecks` namespace (`k8s/bases/infrastructure/tenants/healthchecks/`).
+The provider creates the check and writes its ping URL to the Check's
+connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The
+ping URL is the check's credential: it is never in Git, never substituted into
+a spec, and the read-only identities cannot read Secrets or Checks. Local
+clusters do not deploy the tenant, so they never heartbeat.
+
+To change the check, change the tenant's `Check` and release it. Never edit the
+check in the Healthchecks UI: the provider puts the declared settings back.
+
+A second check, `alert-publisher`, follows the same pattern for the platform
+alert publisher: its ping URL arrives in the `alert-publisher-heartbeat-ping`
+Secret, and `alert-publisher-heartbeat` pings it only while the publisher keeps
+succeeding (see [Alerting → GitHub issues](#alerting--github-issues)).
 
 ## Off-cluster backup
 
-There is no remote-write or SaaS mirror. The persistent Coroot, Prometheus and
-ClickHouse volumes live in the `coroot` namespace, which Velero's `daily-full`
+There is no remote-write or SaaS mirror. The persistent Coroot and Prometheus
+volumes live in the `observability` namespace, which Velero's `daily-full`
 schedule backs up to R2 every day (`includedNamespaces: ["*"]`, Kopia
 fs-backup). Restore is the standard Velero flow in [runbook.md](./runbook.md).
 
-These copies are taken file by file while the databases run, not from a
-point-in-time snapshot. ClickHouse merges and drops data parts during that
-traversal, so a restored ClickHouse volume can miss parts or hold an
-inconsistent set: treat logs, traces and profiles as best-effort after a
-restore, not as a dependable recovery source. A native ClickHouse backup path is
-tracked in [#3673](https://github.com/devantler-tech/platform/issues/3673).
+ClickHouse's volumes, and its Keeper's, are not backed up: they hold only
+logs, traces and profiles, of which Coroot keeps less than a day, and reading
+them while ClickHouse merges failed on most nights. After a restore ClickHouse
+starts empty and fills again as telemetry arrives. See
+[velero-cnpg.md](./velero-cnpg.md) for the decision.
 
 ## Per-environment setup
 
-**No new setup** — both values are inherited from the previous stack, already
-present in the per-cluster `secret.enc.yaml` (under
-`bootstrap/`) and injected by Flux `substituteFrom`:
+No alert route needs a per-environment value. The publisher's GitHub access
+comes from the existing token broker, and it reads Alertmanager and Coroot
+inside the cluster.
 
-- `alertmanager_webhook_url` — Slack incoming-webhook, reused by Coroot's
-  webhook integration (prod-only).
-- `alertmanager_heartbeat_url` — external heartbeat monitor, reused by the
-  `cluster-heartbeat` CronJob via the `cluster-heartbeat-url` Secret it mounts.
+The Slack incoming-webhook every route used until #4683 is retired: the Slack
+subscription is gone and nothing reads `alertmanager_webhook_url`. It is removed
+from both the local and the prod `bootstrap/secret.enc.yaml`, and no OpenBao path
+in this repository references it.
 
-| Env   | `alertmanager_webhook_url`        | `alertmanager_heartbeat_url`     |
-| ----- | --------------------------------- | -------------------------------- |
-| local | placeholder (Slack stays quiet)   | unset → invalid (no heartbeat)   |
-| prod  | Slack `#platform-alerts` webhook  | healthchecks.io ping URL         |
-
-To change either, `sops --set` it in the prod secret, e.g.:
-
-```bash
-sops --set '["stringData"]["alertmanager_heartbeat_url"] "https://hc-ping.com/<uuid>"' \
-  k8s/clusters/prod/bootstrap/secret.enc.yaml
-```
-
-Recommended heartbeat monitor: [healthchecks.io](https://healthchecks.io) — a
-~5 min period / ~10 min grace check with its Slack integration connected.
+The heartbeat needs no SOPS value: its ping URL comes from the Healthchecks
+provider (see [Dead-man's-switch](#dead-mans-switch-off-cluster-heartbeat)).
+The provider reads its Healthchecks API key from OpenBao at
+`infrastructure/healthchecks/api`.
 
 ## On-call: inspect
 
@@ -254,17 +423,17 @@ It is behind GitHub SSO (oauth2-proxy, `devantler` only).
 
 ## Resource footprint (prod, approximate)
 
-| Component   | Notes                                                        |
+| Component | Notes |
 | ----------- | ------------------------------------------------------------ |
-| Coroot app  | small web app; 2 Gi state PVC                                |
-| Prometheus  | bundled TSDB, 14 d retention, 20 Gi PVC                      |
-| ClickHouse  | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper)        |
-| node-agent  | eBPF DaemonSet (×node), `platform-critical`                  |
-| cluster-agent / operator | lightweight controllers                         |
+| Coroot app | small web app; 2 Gi state PVC |
+| Prometheus | bundled TSDB, 14 d retention, 20 Gi PVC |
+| ClickHouse | logs/traces/profiles store, 15 Gi PVC (+ 2 Gi keeper) |
+| node-agent | eBPF DaemonSet (×node), `platform-critical` |
+| cluster-agent / operator | lightweight controllers |
 
 ClickHouse is a new stateful component versus the old stack; on the
 memory-constrained Hetzner cluster keep retention modest (`logsTTL` /
-`tracesTTL` / `profilesTTL` = 7 d in prod, 3 d in base) and watch node memory
+`tracesTTL` / `profilesTTL` = 2 d in prod, 3 d in base) and watch node memory
 after rollout. VPA right-sizes requests at runtime.
 
 ## Related

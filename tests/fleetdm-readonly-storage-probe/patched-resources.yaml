@@ -1,0 +1,79 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fleetdm-mysql-recheck-123
+  namespace: fleetdm
+  labels:
+    storage.platform.devantler.tech/fleetdm-mysql-stage-run: "123"
+  annotations:
+    storage.platform.devantler.tech/fleetdm-destination-recheck: "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsGroup: 1000
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  volumes:
+    - name: destination
+      persistentVolumeClaim:
+        claimName: fleetdm-mysql-v2-456
+        readOnly: true
+  containers:
+    - name: verify
+      image: mysql:8.4
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        seLinuxOptions: {}
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: destination
+          mountPath: /destination
+          readOnly: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fleetdm-mysql-recheck-124
+  namespace: fleetdm
+  labels:
+    storage.platform.devantler.tech/fleetdm-mysql-stage-run: "124"
+  annotations:
+    storage.platform.devantler.tech/fleetdm-destination-recheck: "124:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    runAsGroup: 1000
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  volumes:
+    - name: destination
+      persistentVolumeClaim:
+        claimName: fleetdm-mysql-v2-456
+  containers:
+    - name: verify
+      image: mysql:8.4
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        seLinuxOptions: {}
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: destination
+          mountPath: /destination
+          readOnly: true

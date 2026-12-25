@@ -1,9 +1,12 @@
 package preparation_test
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.T) {
-	objects := render(t, "k8s/bases/apps/private-mail-proxy-identity")
+	objects := render(t, "k8s/bases/infrastructure/stalwart/client-identity/proxy")
 	service := mapping(t, object(t, objects, "Service", "private-mail")["spec"])
 	ports := sequence(t, service["ports"])
 	if len(ports) != 1 || mapping(t, ports[0])["port"] != 8080 || mapping(t, ports[0])["targetPort"] != "client-proxy" {
@@ -40,15 +43,8 @@ func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.
 		t.Fatal("proxy must receive configuration without credentials, TLS keys or mailbox data")
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "private-mail")["spec"])
-	allowed := sequence(t, policy["ingress"])
-	if len(allowed) != 1 {
-		t.Fatal("unexpected administration access path")
-	}
-	rule := mapping(t, allowed[0])
-	entities := sequence(t, rule["fromEntities"])
-	allowedPorts := sequence(t, mapping(t, sequence(t, rule["toPorts"])[0])["ports"])
-	if len(entities) != 1 || entities[0] != "ingress" || len(allowedPorts) != 1 || mapping(t, allowedPorts[0])["port"] != "8081" {
-		t.Fatal("only the gateway identity may reach the frontend")
+	if !reflect.DeepEqual(policy["ingress"], webIngress("8081")) {
+		t.Fatal("only the gateway and auth-proxy identities may reach the frontend")
 	}
 	denied := map[any]bool{}
 	for _, item := range sequence(t, policy["ingressDeny"]) {
@@ -58,27 +54,40 @@ func TestProxyIdentityKeepsNativeBackendFencedAndProxyCredentialless(t *testing.
 			}
 		}
 	}
-	for _, port := range []string{"8080", "18080", "18081", "1025", "1587", "1993"} {
+	for _, port := range []string{"8080", "18080", "18081", "1025", "1587", "1465", "1993"} {
 		if !denied[port] {
 			t.Fatalf("native/recovery listener %s is not fenced", port)
 		}
 	}
 }
 
-func TestMaintainedProxyRemainsInactiveInProduction(t *testing.T) {
-	objects := render(t, "k8s/providers/hetzner/apps")
+func TestMaintainedProxyIsActiveInProduction(t *testing.T) {
+	objects := render(t, productionInfrastructure)
 	pod := mapping(t, mapping(t, mapping(t, object(t, objects, "StatefulSet", "private-mail")["spec"])["template"])["spec"])
-	initializers := sequence(t, pod["initContainers"])
-	if len(initializers) != 1 {
-		t.Fatal("disabled transport must retain the managed initializer")
+	setup := mailContainer(t, objects, "initContainers", "configure")
+	// Production also names the server (TestProductionNamesTheMailServer).
+	args := sequence(t, setup["args"])
+	if len(args) < 4 || args[0] != "--proxy-client-ip=true" {
+		t.Fatal("activation must explicitly override a retained encrypted transport setting")
 	}
-	args := sequence(t, mapping(t, initializers[0])["args"])
-	if len(args) != 1 || args[0] != "--proxy-client-ip=false" {
-		t.Fatal("rollback must explicitly override a retained encrypted transport setting")
+	// The mail listeners trust PROXY headers only from the mail server's own
+	// load balancer, at exactly the private address that load balancer is pinned to.
+	service := object(t, objects, "Service", "private-mail-public")
+	annotations := mapping(t, mapping(t, service["metadata"])["annotations"])
+	if annotations["load-balancer.hetzner.cloud/uses-proxyprotocol"] != "true" || mapping(t, service["spec"])["type"] != "LoadBalancer" {
+		t.Fatal("the mail load balancer must send PROXY protocol")
 	}
+	address, ok := annotations["load-balancer.hetzner.cloud/private-ipv4"].(string)
+	if !ok || address == "" || args[1] != "--mail-proxy-source="+address {
+		t.Fatalf("the mail listeners must trust exactly the load balancer's pinned address, got %v and %v", args[1], annotations["load-balancer.hetzner.cloud/private-ipv4"])
+	}
+	proxies := 0
 	for _, item := range sequence(t, pod["containers"]) {
 		if mapping(t, item)["name"] == "client-proxy" {
-			t.Fatal("proxy must not activate before native and production trust proof")
+			proxies++
 		}
+	}
+	if proxies != 1 {
+		t.Fatalf("production must run exactly one client proxy, got %d", proxies)
 	}
 }

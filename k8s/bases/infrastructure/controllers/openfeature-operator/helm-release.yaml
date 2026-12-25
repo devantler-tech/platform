@@ -27,7 +27,7 @@ spec:
   chart:
     spec:
       chart: open-feature-operator
-      version: v0.9.3
+      version: v0.9.4
       sourceRef:
         kind: HelmRepository
         name: open-feature-operator
@@ -53,6 +53,12 @@ spec:
     namespace:
       create: false
     controllerManager:
+      manager:
+        resources:
+          limits:
+            # VPA scales the limit with the request, and the manager peaks at
+            # about 106Mi. Four times the 64Mi request keeps the limit at 256Mi.
+            memory: 256Mi
       # HA to match the operator tier: the manager runs with --leader-elect, so
       # 2 replicas = one active reconciler + a warm standby that takes over on a
       # node drain/failure (not double-reconciliation). Drain safety comes from
@@ -76,6 +82,14 @@ spec:
     # CREATE is always evaluated, so a DR rebuild or a chart change that renames
     # the Deployment would be denied by the fail-closed webhook — how the
     # Crossplane provider fleet went to zero pods in #3470.
+    #
+    # The same patch makes the manager's root filesystem immutable (Kubescape
+    # C-0017, #5445). The add-security-context mutation already sets it on the
+    # admitted Pods, which run with it and serve their webhooks from the two
+    # read-only certificate mounts, but Kubescape scores the stored Deployment
+    # template, which only this release can change. No writable volume is
+    # needed. The chart's own container hardening (non-root, no privilege
+    # escalation, ALL capabilities dropped) survives the strategic merge.
     - kustomize:
         patches:
           - target:
@@ -92,3 +106,7 @@ spec:
                     securityContext:
                       seccompProfile:
                         type: RuntimeDefault
+                    containers:
+                      - name: manager
+                        securityContext:
+                          readOnlyRootFilesystem: true

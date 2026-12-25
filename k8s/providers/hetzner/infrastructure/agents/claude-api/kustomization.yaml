@@ -1,0 +1,10 @@
+# The Claude API model, harness, template, and agent bindings.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - model-config.yaml
+  - agent-template.yaml
+  - harness.yaml
+  - agent-agentic-engineer.yaml
+  - agent-agent-improver.yaml

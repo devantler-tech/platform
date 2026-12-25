@@ -1,0 +1,124 @@
+# Production mail clients, registered independently from the existing platform clients.
+# Flux supplies the account bindings and administrator team from encrypted values.
+- op: test
+  path: /spec/values/config/issuer
+  value: https://dex.${domain}
+- op: add
+  path: /spec/values/config/web
+  value:
+    allowedOrigins:
+      - https://stalwart.${domain}
+- op: add
+  path: /spec/values/config/oauth2/mailAdministration
+  value:
+    connectorID: github-mail
+- op: test
+  path: /spec/values/config/connectors/0/id
+  value: github
+# Keep existing clients on the platform connector when the mail connector is added.
+- op: test
+  path: /spec/values/config/staticClients/0/id
+  value: public-client
+- op: add
+  path: /spec/values/config/staticClients/0/allowedConnectors
+  value: [github]
+- op: test
+  path: /spec/values/config/staticClients/1/id
+  value: kubectl
+- op: add
+  path: /spec/values/config/staticClients/1/allowedConnectors
+  value: [github]
+- op: add
+  path: /spec/values/config/connectors/-
+  value:
+    type: github
+    id: github-mail
+    name: GitHub
+    grantTypes:
+      - authorization_code
+      - refresh_token
+    config:
+      clientID: $CLIENT_ID
+      clientSecret: $CLIENT_SECRET
+      redirectURI: https://dex.${domain}/callback
+      preferredEmailDomain: devantler.tech
+      teamNameField: slug
+      useLoginAsID: false
+      loadAllGroups: true
+- op: add
+  path: /spec/values/envVars/-
+  value:
+    name: DEX_MAIL_BROWSER_CLIENT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dex-mail-browser-client
+        key: client-secret
+        optional: true
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: company-mail-browser
+    name: Company mail browser access
+    secretEnv: DEX_MAIL_BROWSER_CLIENT_SECRET
+    # Keep this client off until its credential arrives.
+    secretEnvOptional: true
+    allowedConnectors:
+      - github-mail
+    redirectURIs:
+      - https://mail.${domain}/oauth2/callback
+      - https://mail.${domain}:443/oauth2/callback
+      - https://stalwart.${domain}/oauth2/callback
+      - https://stalwart.${domain}:443/oauth2/callback
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: company-mail-admin
+    name: Company mail administration
+    public: true
+    allowedConnectors:
+      - github-mail
+    redirectURIs:
+      - https://stalwart.${domain}/admin/oauth/callback
+      - https://stalwart.${domain}/account/oauth/callback
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: company-mail-webmail
+    name: Company webmail
+    public: true
+    allowedConnectors:
+      - github-mail
+    redirectURIs:
+      - https://mail.${domain}/ar/auth/callback
+      - https://mail.${domain}/ca/auth/callback
+      - https://mail.${domain}/cs/auth/callback
+      - https://mail.${domain}/da/auth/callback
+      - https://mail.${domain}/de/auth/callback
+      - https://mail.${domain}/el/auth/callback
+      - https://mail.${domain}/en/auth/callback
+      - https://mail.${domain}/es/auth/callback
+      - https://mail.${domain}/et/auth/callback
+      - https://mail.${domain}/fa/auth/callback
+      - https://mail.${domain}/fr/auth/callback
+      - https://mail.${domain}/he/auth/callback
+      - https://mail.${domain}/hu/auth/callback
+      - https://mail.${domain}/it/auth/callback
+      - https://mail.${domain}/ja/auth/callback
+      - https://mail.${domain}/ko/auth/callback
+      - https://mail.${domain}/lv/auth/callback
+      - https://mail.${domain}/mn/auth/callback
+      - https://mail.${domain}/nb/auth/callback
+      - https://mail.${domain}/nl/auth/callback
+      - https://mail.${domain}/nn/auth/callback
+      - https://mail.${domain}/pl/auth/callback
+      - https://mail.${domain}/pt/auth/callback
+      - https://mail.${domain}/ro/auth/callback
+      - https://mail.${domain}/ru/auth/callback
+      - https://mail.${domain}/sk/auth/callback
+      - https://mail.${domain}/sv/auth/callback
+      - https://mail.${domain}/th/auth/callback
+      - https://mail.${domain}/tr/auth/callback
+      - https://mail.${domain}/uk/auth/callback
+      - https://mail.${domain}/vi/auth/callback
+      - https://mail.${domain}/zh/auth/callback
+      - https://mail.${domain}/zh-TW/auth/callback

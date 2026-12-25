@@ -41,7 +41,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: minio
-          image: docker.io/chrislusf/seaweedfs:4.50@sha256:c2658820e763294a9e9de7b36c81e59b879e3459148351aee4e31a126ca64860
+          image: docker.io/chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
           command:
             - /bin/sh
             - -ec

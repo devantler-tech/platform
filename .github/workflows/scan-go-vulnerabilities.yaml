@@ -1,3 +1,4 @@
+---
 name: Scan Go Vulnerabilities
 
 # Reports advisories the platform's Go modules actually reach (#4961). A pull request that changes
@@ -16,7 +17,7 @@ name: Scan Go Vulnerabilities
 # The scan itself is the organization's reviewed govulncheck action, the same scanner and
 # allowlist format the shared Go validation uses. Resolve a finding with
 # docs/go-vulnerability-scan.md.
-on:
+"on":
   pull_request:
     branches: [main]
     paths:
@@ -59,7 +60,7 @@ jobs:
 
       # The judge's regressions read their throwaway modules with go list.
       - name: ⚙️ Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -127,7 +128,7 @@ jobs:
         id: scan
         continue-on-error: true
         timeout-minutes: 30
-        uses: devantler-tech/.github/.github/actions/govulncheck@5b5777ddfcb1f0273eeece79eebf6ad01a5f3df9 # v19.0.1
+        uses: devantler-tech/.github/.github/actions/govulncheck@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
         with:
           work-dir: ${{ matrix.directory }}
           go-version-file: ${{ matrix.directory }}/go.mod

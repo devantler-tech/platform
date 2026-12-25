@@ -7,7 +7,7 @@
 #   - `cluster-reader` → cluster-scoped core resources `view` omits (nodes,
 #                        PVs), PLUS get/list/watch on every non-core API group
 #                        on the cluster (CRDs: gateway, keda, kubescape,
-#                        cert-manager, KubeVirt, Crossplane, Longhorn,
+#                        cert-manager, Crossplane, Longhorn,
 #                        monitoring, Velero, Kyverno, ...).
 #
 # Secrets are deliberately EXCLUDED: the core ("") group is enumerated, never
@@ -22,6 +22,10 @@
 # confirming the group's custom resources cannot persist substituted or inline
 # secrets. Keep the set sorted; review candidates with:
 #   kubectl api-resources -o name | sed 's/^[^.]*//;s/^\.//' | grep . | sort -u
+#
+# healthchecks.m.crossplane.io is deliberately NOT listed: a Check's UUID is its
+# ping URL, and the provider writes it to the object's external-name annotation
+# and status, so anyone who can read a Check could report it as alive.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -43,6 +47,9 @@ rules:
       - acme.cert-manager.io
       - actions.github.m.upbound.io
       - admissionregistration.k8s.io
+      # Names, IDs and public keys only: the provider writes a rule's
+      # connection details to a Secret, never to the object.
+      - anthropic.m.crossplane.io
       - apiextensions.crossplane.io
       - apiextensions.k8s.io
       - apiregistration.k8s.io
@@ -54,15 +61,14 @@ rules:
       - autoscaling.x-k8s.io
       - aws.m.upbound.io
       - aws.upbound.io
-      - backup.kubevirt.io
       - barmancloud.cnpg.io
       - batch
-      - cdi.kubevirt.io
       - cert-manager.io
-      - cert-manager.k8s.cloudflare.com
       - certificates.k8s.io
       - cilium.io
-      - clone.kubevirt.io
+      # Names, settings and IDs only: a token's value goes to a connection
+      # Secret and its definition stays in a Secret, never in the object.
+      - cloudflare.m.crossplane.io
       - com.github.runnerm.cert-manager-simply-webhook
       - coordination.k8s.io
       - dex.coreos.com
@@ -71,13 +77,11 @@ rules:
       - enterprise.github.m.upbound.io
       - eventing.keda.sh
       - events.k8s.io
-      - export.kubevirt.io
       - external-secrets.io
       - externaldns.k8s.io
       - flagger.app
       - flowcontrol.apiserver.k8s.io
       - fluxcd.controlplane.io
-      - forklift.cdi.kubevirt.io
       - gateway.networking.k8s.io
       - gateway.networking.x-k8s.io
       - generators.external-secrets.io
@@ -87,18 +91,15 @@ rules:
       - hostdata.kubescape.cloud
       - iam.aws.m.upbound.io
       - image.toolkit.fluxcd.io
-      - instancetype.kubevirt.io
       - internal.kro.run
       - keda.sh
       - kro.run
       - ksail.io
       - kubescape.io
-      - kubevirt.io
       - kustomize.toolkit.fluxcd.io
       - kyverno.io
       - longhorn.io
       - metrics.k8s.io
-      - migrations.kubevirt.io
       - monitoring.coreos.com
       - monitoring.grafana.com
       - networking.k8s.io
@@ -108,7 +109,6 @@ rules:
       - pkg.crossplane.io
       - policies.kyverno.io
       - policy
-      - pool.kubevirt.io
       - postgresql.cnpg.io
       - protection.crossplane.io
       - rbac.authorization.k8s.io
@@ -117,17 +117,50 @@ rules:
       - resource.k8s.io
       - route.unifi.m.crossplane.io
       - scheduling.k8s.io
-      - snapshot.kubevirt.io
+      - sesv2.aws.m.upbound.io
       - snapshot.storage.k8s.io
       - source.toolkit.fluxcd.io
       - spdx.softwarecomposition.kubescape.io
       - storage.k8s.io
       - team.github.m.upbound.io
       - trust.cert-manager.io
+      - umami.m.crossplane.io
       - unifi.crossplane.io
       - unifi.m.crossplane.io
       - velero.io
       - vpn.unifi.m.crossplane.io
       - wgpolicyk8s.io
     resources: ["*"]
+    verbs: ["get", "list", "watch"]
+  # upbound-provider-vault (OpenBao's configuration, platform#7304): only the
+  # kinds the platform uses, not whole groups. The ProviderConfig holds a
+  # secretRef only, a Policy holds policy text, an AuthBackendRole names who
+  # may sign in, and the sign-in method, the mount and the database
+  # connection name their secrets by reference only, but other kinds in these
+  # groups can hold a key (an Audit's free-form options, a Kubernetes
+  # AuthBackendConfig's reviewer token).
+  - apiGroups: ["vault.m.upbound.io"]
+    resources:
+      - clusterproviderconfigs
+      - providerconfigs
+      - providerconfigusages
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["vault.vault.m.upbound.io"]
+    resources:
+      - mounts
+      - policies
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kubernetes.vault.m.upbound.io"]
+    resources:
+      - authbackendroles
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["jwt.vault.m.upbound.io"]
+    resources:
+      - authbackendroles
+      - authbackends
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["database.vault.m.upbound.io"]
+    resources:
+      - secretbackendconnections
+      - secretbackendstaticroles
     verbs: ["get", "list", "watch"]

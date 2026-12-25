@@ -11,8 +11,11 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// Object is a decoded JSON or YAML object.
 type Object = map[string]any
 
+// Labels and annotations that mark migration-pool nodes, Longhorn storage
+// authorization and the owned scale-down protection.
 const (
 	PoolLabel         = "storage.platform.devantler.tech/migration-pool"
 	EnabledLabel      = "storage.platform.devantler.tech/migration-enabled"
@@ -21,6 +24,10 @@ const (
 	ScaleDownDisabled = "cluster-autoscaler.kubernetes.io/scale-down-disabled"
 )
 
+// RetainedStageRawID names the new partition on the worker with existing raw storage.
+const RetainedStageRawID = "r-longhorn-stage"
+
+// Pool is one reviewed fixed-size migration pool from the cluster config.
 type Pool struct {
 	Name, Role, ServerType string
 	Count                  int
@@ -58,6 +65,8 @@ const (
 	reviewedLocation   = "fsn1"
 )
 
+// ConfiguredPools returns the v1 and v2 migration pools from a KSail cluster
+// config, refusing any pool, capacity or hardware that differs from the review.
 func ConfiguredPools(data []byte) (map[string]Pool, error) {
 	b, err := yaml.YAMLToJSONStrict(data)
 	var cfg Object
@@ -94,8 +103,14 @@ func ConfiguredPools(data []byte) (map[string]Pool, error) {
 	return result, nil
 }
 
+// NodeSuffix is the autoscaler's name suffix: the hexadecimal form of a random
+// positive 63-bit number, without zero padding, so it has 1 to 16 digits.
+const NodeSuffix = "[0-9a-f]{1,16}"
+
+// VerifyNode requires a ready, schedulable, autoscaled node whose name, labels,
+// instance type and provider identity belong to pool.
 func VerifyNode(n Object, pool Pool) error {
-	if !regexp.MustCompile("^"+regexp.QuoteMeta(pool.Name)+"-[0-9a-f]{16}$").MatchString(text(n, "metadata", "name")) ||
+	if !regexp.MustCompile("^"+regexp.QuoteMeta(pool.Name)+"-[0-9a-f]{1,16}$").MatchString(text(n, "metadata", "name")) ||
 		text(n, "metadata", "labels", PoolLabel) != pool.Role || text(n, "metadata", "labels", "ksail.io/autoscaled") != "true" ||
 		text(n, "metadata", "labels", "node.kubernetes.io/instance-type") != pool.ServerType || !ready(n) ||
 		text(n, "metadata", "uid") == "" || text(n, "metadata", "resourceVersion") == "" || value(n, "metadata", "deletionTimestamp") != nil ||
@@ -104,53 +119,4 @@ func VerifyNode(n Object, pool Pool) error {
 		return errors.New("ready migration-pool node identity is not proven")
 	}
 	return nil
-}
-
-// Eligible grants no writes. Readers still enforce ordinary compute-node
-// exclusion on false, and treat every returned error as a hold.
-func Eligible(data []byte, n, lh Object) (bool, error) {
-	enabled := text(lh, "metadata", "labels", EnabledLabel)
-	if enabled == "" {
-		return false, nil
-	}
-	if enabled != "true" {
-		return false, errors.New("migration storage authorization is malformed")
-	}
-	pools, err := ConfiguredPools(data)
-	if err != nil {
-		return false, err
-	}
-	role := text(n, "metadata", "labels", PoolLabel)
-	pool, ok := pools[role]
-	if !ok {
-		return false, errors.New("migration storage is outside the reviewed fixed pools")
-	}
-	if err = VerifyNode(n, pool); err != nil {
-		return false, err
-	}
-	if text(n, "metadata", "annotations", ScaleDownDisabled) != "true" || text(n, "metadata", "annotations", OwnerAnnotation) != OwnerValue ||
-		text(lh, "metadata", "name") != text(n, "metadata", "name") || text(lh, "metadata", "uid") == "" || value(lh, "metadata", "deletionTimestamp") != nil ||
-		value(lh, "spec", "allowScheduling") != true || value(lh, "spec", "evictionRequested") != false {
-		return false, errors.New("migration storage lacks its owned live protection")
-	}
-	disks, ok := value(lh, "spec", "disks").(map[string]any)
-	if !ok || len(disks) != 1 {
-		return false, errors.New("migration disk scope is incomplete")
-	}
-	var disk Object
-	if role == "v1" {
-		disk, _ = disks["migration-v1"].(map[string]any)
-		if text(disk, "path") != "/var/lib/longhorn" || text(disk, "diskType") != "filesystem" {
-			return false, errors.New("migration filesystem differs from its reviewed scope")
-		}
-	} else {
-		disk, _ = disks["longhorn-v2"].(map[string]any)
-		if text(disk, "path") != "/dev/mapper/luks2-r-longhorn" || text(disk, "diskType") != "block" || text(disk, "diskDriver") != "aio" {
-			return false, errors.New("migration raw disk differs from its reviewed scope")
-		}
-	}
-	if value(disk, "allowScheduling") != true || value(disk, "evictionRequested") != false {
-		return false, errors.New("migration disk scheduling state drifted")
-	}
-	return true, nil
 }

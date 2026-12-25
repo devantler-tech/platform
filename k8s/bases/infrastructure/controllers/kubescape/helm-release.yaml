@@ -8,11 +8,16 @@ metadata:
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   interval: 10m
-  timeout: 15m
+  # The node-agent DaemonSet is replaced one pod at a time, and each pod takes
+  # about 2.5 minutes to become Ready (the two-minute probe grace below plus
+  # startup and drain). Six workers, the most the cluster's node ceiling allows,
+  # take just over 15 minutes, so 15m timed the upgrade out.
+  # Stay below the 25m that prod's infrastructure-controllers Kustomization waits.
+  timeout: 22m
   chart:
     spec:
       chart: kubescape-operator
-      version: 1.40.5
+      version: 1.42.0
       sourceRef:
         kind: HelmRepository
         name: kubescape
@@ -99,27 +104,10 @@ spec:
       # data only, so a regression cannot break scanning itself.
       vexGeneration: enable
       runtimeDetection: enable
-      # Enables Kubescape's risk-acceptance feature, so the operator/kubevuln process
-      # the in-cluster SecurityException / ClusterSecurityException CRDs
-      # (k8s/bases/infrastructure/cluster-security-exceptions/) and emit posture-exception
-      # match events (kubescape#2291). IMPORTANT: this flag alone does NOT make POSTURE
-      # exceptions apply — that needs THREE more things the chart (<= 1.40.2) does not give us:
-      #   (1) the posture scanner reads those CRDs via a CRD exceptions getter that only
-      #       exists in kubescape image >= v4.0.9 (kubescape#2291/#2322); chart 1.40.2 still
-      #       pins the scanner to v4.0.8 → see the `kubescape.image.tag` override below;
-      #   (2) that getter must LIST the CRDs at the apiVersion the chart serves — v4.0.9
-      #       hard-coded kubescape.io/v1 while the chart's CRDs serve ONLY v1beta1, so its
-      #       List() 404s and (being the secondary/merged source) is silently swallowed →
-      #       still zero exceptions. kubescape#2366 (image >= v4.0.10) switches the getter to
-      #       v1beta1, so the override below is at v4.0.10 for this reason; and
-      #   (3) the scanner ServiceAccount needs RBAC to `list` those CRDs, which NO chart
-      #       version grants it (only operator/kubevuln get it) → see `cluster-role.yaml`
-      #       + `cluster-role-binding.yaml`.
-      # Missing any one of the three → the scanner silently loads zero exceptions (its merged
-      # getter swallows the missing/forbidden/wrong-version CRD source and falls back to the
-      # offline = empty primary), so the dashboard reads "excluding 0 controls" even though
-      # the CRs are deployed and schema-valid. Exemptions stay a LAST RESORT behind real
-      # fixes — keep the cluster-security-exceptions set minimal and irreducible.
+      # Use the in-cluster SecurityException and ClusterSecurityException resources.
+      # The chart supplies a scanner that reads kubescape.io/v1beta1 and grants
+      # its ServiceAccount the read access it needs. Missing access can look like
+      # a successful scan with zero exceptions, so CI checks the rendered grant.
       riskAcceptance: enable
       # DISABLED deliberately — this flag does NOT mean "do not call the cloud",
       # it means "do not use the network at all", and the posture scanner needs
@@ -185,11 +173,14 @@ spec:
         # Exact signed compatibility build from the v0.3.219 source supported by
         # chart 1.40.4. It retains the upstream crash fixes and classifies races
         # with containers that have already exited as expected lifecycle noise,
-        # while preserving errors for containers that are still live. Re-evaluate
-        # this pin with each chart bump rather than letting the operand move
-        # independently of its CRDs.
+        # while preserving errors for containers that are still live. It also
+        # builds against a patched inspektor-gadget fork whose container
+        # collection owns each container's namespace descriptors exactly once
+        # (#6327) and releases an ended container's volumes before they can be
+        # detached (#6912). Re-evaluate this pin with each chart bump rather than
+        # letting the operand move independently of its CRDs.
         repository: ghcr.io/devantler-tech/platform-kubescape-node-agent
-        tag: "v0.3.219-alerts.1-f6cbf54c4e76f511442d49c43c3f1880831b469c@sha256:5d12b81ad92b75b3aae06166d0936ae441b79ba5f29eb9b7e0d666bd72a7cf0b"
+        tag: "v0.3.219-alerts.1-nsfd.2-c7f1aacf1df4e20fd568426b2503915a08bfa342@sha256:3c48c3568adc0e14600757aa2e199281d09b6874000716f4445c0d94bf5ff329"
       config:
         hostSensor:
           enabled: true
@@ -200,7 +191,7 @@ spec:
       # authored here. Observed live range is 261–436Mi/node; request ≈
       # typical usage, limit covers scan-time spikes with headroom (the
       # kubescape LimitRange default limit is only 512Mi — too tight for scan
-      # bursts). CPU request is the VPA floor; VPA still right-sizes CPU.
+      # bursts). CPU request is a starting point; VPA still right-sizes CPU.
       resources:
         requests:
           cpu: 50m
@@ -208,45 +199,24 @@ spec:
         limits:
           memory: 1Gi
     kubescape:
-      image:
-        # The posture scanner applies the SecurityException / ClusterSecurityException CRDs
-        # via its CRD exceptions getter (added in kubescape v4.0.9, kubescape#2291 + #2322).
-        # Chart 1.40.2 pins the scanner to v4.0.8, which has NO such getter, so posture
-        # exceptions are silently ignored no matter how the CRs are authored or what RBAC
-        # exists. But v4.0.9's getter hard-coded the CRD apiVersion to kubescape.io/v1 while
-        # the chart serves ONLY kubescape.io/v1beta1 — so its List() 404s and, as the
-        # secondary/merged source, is silently swallowed → still ZERO exceptions applied
-        # (dashboard "excluding 0 controls"). kubescape#2366 (first shipped in image v4.0.10)
-        # switches the getter to v1beta1, so v4.0.10 is the first scanner that actually reads
-        # our CRs offline. Paired with `cluster-role.yaml` + `cluster-role-binding.yaml`,
-        # which grant the scanner SA the `list` RBAC the getter needs (the chart never grants
-        # it). The merged getter still swallows a missing-RBAC/CRD source, so this bump cannot
-        # break scans on its own. Drop this override + the reader RBAC once the chart grants
-        # the securityexceptions RBAC and selects a scanner >= v4.0.16. v4.0.12 carries
-        # kubescape#2556: without a configured SaaS backend, older images can auto-enable
-        # submission and abort on account-ID chmod before the in-cluster receiver persists
-        # posture results. It also ships the v0.13 CEL policy bundle, which lacks the
-        # ValidatingAdmissionPolicy for C-0262 and makes every full cluster scan abort after
-        # discovery. v4.0.13 refreshes that bundle to v0.14; v4.0.14 additionally fixes the
-        # scanner's concurrent CEL parameter lookup. v4.0.16 carries kubescape#4044: a later
-        # report replaces a control's stored aggregate status, so a stale "w/exceptions"
-        # marker clears once its last suppression is gone (#4523). Keep the non-root security context;
-        # the scanner fix makes chmod best-effort and preserves explicit local-only intent.
-        # (Same component-image-ahead-of-chart pattern as the nodeAgent override above.)
-        tag: v4.0.16
       # The daily posture scan is intentionally CPU-bursty. With the chart's
       # 600m:250m limit:request ratio, auto-vpa right-sized the live request to
       # 50m and therefore the limit to 120m. Coroot measured the scanner pinned
       # at that ceiling for long stretches, with >2 seconds/second CPU delay and
       # sustained CFS throttling. Preserve VPA request ownership but widen the
-      # authored ratio to 8:1: the 50m floor yields a 400m effective limit while
+      # authored ratio to 16:1: a 50m request yields an 800m effective limit while
       # idle CPU still reserves only the right-sized request. CPU is compressible
       # and namespace quota covers requests rather than limits.
       resources:
         requests:
           cpu: 250m
         limits:
-          cpu: "2"
+          cpu: "4"
+    operator:
+      # VPA scales the limit with the request, so a wide ratio leaves room for bursts.
+      resources:
+        limits:
+          cpu: 600m
     # Force the scheduled posture scan to run LOCAL-ONLY. REQUIRED — this is the
     # only thing keeping the scan off the cloud-submit path now that
     # capabilities.kubescapeOffline is disabled (see the note there). The chart
@@ -316,18 +286,21 @@ spec:
         # timeout, one maintenance worker, autocommitted derived writes, and a
         # short atomic source-row finalization transaction. Executable failpoints
         # prove partial passes remain pending and replay to convergence. It also
-        # removes the scan record of a deleted non-workload object, only after
-        # the API server answered that the object does not exist (#3697); the
-        # read access for that lookup is the storage scan-record cleanup role. The
-        # main-only publisher attaches SBOM/provenance and signs the digest
+        # removes stale scan records after the API server confirms that the
+        # object or its namespace is absent (#3697, #7541). The storage
+        # scan-record cleanup role grants read access for those checks. The
+        # main-only publisher attaches SBOM and provenance and signs the digest
         # before this pin may advance.
         # Revision 10 reads both native flattened metadata and the versioned
         # metadata wrapper before conditionally reconciling an intact,
         # same-identity payload exactly one version ahead. Payload bytes stay
         # intact; creation-time identity is compared at metadata JSON precision.
         # Unproven or concurrently changed state is refused (#5419).
+        # Revision 11 also preserves newer SBOM metadata through the legacy
+        # storage codec and updates the executable dependencies. Its immutable
+        # publication and both shipped executables were verified under #5553.
         repository: ghcr.io/devantler-tech/platform-kubescape-storage
-        tag: "v0.0.297-sqlite-contention.10-f90df920acce50d6af7a3df0f95a00c02639a173@sha256:09e5868c8a20a958587ec57755c3e447fb25f3d46945e4f0da40788fd3f5ec96"
+        tag: "v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d"
         pullPolicy: IfNotPresent
     # Hetzner CSI provisions a minimum 10Gi volume; match the PVC request
     # to avoid Helm upgrade failures from PVC shrink rejection.
@@ -336,15 +309,30 @@ spec:
         backingStorage: 10Gi
     # Keep the idle reservation small while allowing vulnerability scans to
     # burst. VPA scales limits with requests: the former 10:1 CPU ratio squeezed
-    # scans against their limit despite spare node capacity. A 20:1 ratio gives
-    # one core at the 50m floor without raising the idle request (#4389).
+    # scans against their limit despite spare node capacity. A 40:1 ratio gives
+    # one core at a 25m request without raising the idle request (#4389).
     kubevuln:
+      image:
+        # Chart 1.42.0 defaults kubevuln to v0.3.578, which embeds dependency
+        # and Go toolchain releases with published advisory fixes (#5553).
+        # v0.3.585 carries kubescape/kubevuln#1245, which moves them to their
+        # fixed releases. The multi-arch digest below verifies with Sigstore
+        # keyless signing from Kubescape's shared release workflow, run for
+        # kubescape/kubevuln at the v0.3.585 tag commit. The official Go
+        # auditor finds no remaining advisory with a published fix in source or
+        # in either shipped binary (the HTTP service and the SBOM scanner); the
+        # one record without any fix is retained as residual risk, not
+        # suppressed. The same tag serves the sbom-scanner sidecar. Syft,
+        # Grype and stereoscope are unchanged from v0.3.578, so the storage
+        # compatibility build above is unaffected. Drop this override once the
+        # chart's own default reaches a release that passes the same audit.
+        tag: "v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee"
       resources:
         requests:
           cpu: 50m
           memory: 256Mi
         limits:
-          cpu: "1"
+          cpu: "2"
           memory: 1Gi
   # Drop all capabilities and pin a CONTAINER-level seccompProfile on the four
   # kubescape-operator Deployments. Post-rendered rather than set through
@@ -374,9 +362,11 @@ spec:
   # this HelmRelease and are never rendered. That blind spot is tracked
   # separately — do not read a green scan as evidence about this namespace.
   #
-  # readOnlyRootFilesystem is deliberately NOT added to `storage`: it is an
-  # aggregated APIServer backed by a RWO PVC and its write paths are unverified,
-  # so that one needs its own evidence rather than riding along here.
+  # readOnlyRootFilesystem is not added to `storage` here: chart 1.41.0 sets it
+  # itself and mounts an emptyDir at /tmp (kubescape/helm-charts#934). The pinned
+  # v0.0.297 compatibility build writes only below /data (its SQLite and file
+  # roots) and /tmp, and reads its serving certificate from the mounted Secret,
+  # so it never writes self-signed certificates to the root filesystem.
   #
   # UPGRADE HAZARD, deliberately accepted: JSON-Patch `add` REPLACES an existing
   # key, so if a future chart version starts setting `capabilities` on one of
@@ -436,6 +426,34 @@ spec:
                   preStop:
                     sleep:
                       seconds: 10
+          # The sensor bind-mounts the host's root, /var and the kubelet
+          # directory. Without propagation each container keeps a private copy
+          # of every volume mounted on its node when it starts, so a later
+          # unmount on the host leaves that copy behind. An encrypted Longhorn
+          # volume then cannot close its LUKS device, so it never detaches
+          # (#6041): the encrypted mail store could not move to another node.
+          # HostToContainer lets unmounts reach the sensor's view, while the
+          # sensor still cannot mount anything onto the host.
+          - target:
+              kind: DaemonSet
+              name: ^node-agent$
+            patch: |
+              apiVersion: apps/v1
+              kind: DaemonSet
+              metadata:
+                name: node-agent
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: node-agent
+                        volumeMounts:
+                          - mountPath: /host
+                            mountPropagation: HostToContainer
+                          - mountPath: /var
+                            mountPropagation: HostToContainer
+                          - mountPath: /var/lib/kubelet
+                            mountPropagation: HostToContainer
           - target:
               kind: Deployment
               name: ^(kubescape|kubevuln|operator|storage)$
@@ -466,6 +484,82 @@ spec:
               - op: add
                 path: /spec/template/spec/containers/0/securityContext/seLinuxOptions
                 value: {}
+          # The schedulers run a program with a mounted token to create one
+          # OperatorCommand owned by their Job. Chart 1.42.0 replaced the
+          # kubectl script with `kubescape-ops-tool create-operator-command`,
+          # still given the Job name through JOB_NAME. The chart reuses the
+          # scanner's and kubevuln's ServiceAccounts, whose ClusterRoles include
+          # cluster-wide reads such as secrets. Run them as kubescape-scheduler,
+          # which may only create OperatorCommands and read Jobs in this
+          # namespace, and pin the image by digest so the code that holds the
+          # token is the code that was reviewed.
+          - target:
+              kind: CronJob
+              name: ^(kubescape|kubevuln)-scheduler$
+            patch: |
+              - op: replace
+                path: /spec/jobTemplate/spec/template/spec/serviceAccountName
+                value: kubescape-scheduler
+              - op: test
+                path: /spec/jobTemplate/spec/template/spec/containers/0/image
+                value: quay.io/kubescape/kubescape-ops-tool:0.2.0-r1
+              - op: replace
+                path: /spec/jobTemplate/spec/template/spec/containers/0/image
+                value: quay.io/kubescape/kubescape-ops-tool:0.2.0-r1@sha256:2f1d8c9a76f05049f73ebefa292d4b65ce3ef3811317c4cc023b4df792a592e4
+          # Chart 1.41.0 sets GOMEMLIMIT to a fixed fraction of the authored
+          # memory limit. The VPA resizes these limits, often far below the
+          # authored value, so a fixed GOMEMLIMIT can sit above the real limit
+          # and the Go GC no longer works harder before the OOM killer fires.
+          # Keep it tied to the container's actual limit, as chart 1.40.5 did
+          # for these three. The test op fails the render if the chart moves
+          # the variable, rather than replacing the wrong one. Chart 1.42.0
+          # prepends its API-auth variables to kubescape and the operator, so
+          # GOMEMLIMIT sits at index 2 and 5 there and stays at 0 in storage.
+          - target:
+              kind: Deployment
+              name: ^storage$
+            patch: |
+              - op: test
+                path: /spec/template/spec/containers/0/env/0/name
+                value: GOMEMLIMIT
+              - op: replace
+                path: /spec/template/spec/containers/0/env/0
+                value:
+                  name: GOMEMLIMIT
+                  valueFrom:
+                    resourceFieldRef:
+                      resource: limits.memory
+                      divisor: "1"
+          - target:
+              kind: Deployment
+              name: ^kubescape$
+            patch: |
+              - op: test
+                path: /spec/template/spec/containers/0/env/2/name
+                value: GOMEMLIMIT
+              - op: replace
+                path: /spec/template/spec/containers/0/env/2
+                value:
+                  name: GOMEMLIMIT
+                  valueFrom:
+                    resourceFieldRef:
+                      resource: limits.memory
+                      divisor: "1"
+          - target:
+              kind: Deployment
+              name: ^operator$
+            patch: |
+              - op: test
+                path: /spec/template/spec/containers/0/env/5/name
+                value: GOMEMLIMIT
+              - op: replace
+                path: /spec/template/spec/containers/0/env/5
+                value:
+                  name: GOMEMLIMIT
+                  valueFrom:
+                    resourceFieldRef:
+                      resource: limits.memory
+                      divisor: "1"
           - target:
               kind: CronJob
               name: ^(kubescape|kubevuln)-scheduler$

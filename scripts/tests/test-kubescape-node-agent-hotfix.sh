@@ -6,6 +6,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly workflow="${root_dir}/.github/workflows/publish-kubescape-node-agent-hotfix.yaml"
 readonly patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/node-agent-v0.3.219-alert-classification.patch"
+readonly gadget_patch="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/inspektor-gadget-06b0d12-namespace-descriptors.patch"
+readonly gadget_script="${root_dir}/scripts/apply-kubescape-gadget-patch.sh"
 readonly source_commit='4956ea26aabadb9daff42c4717842dd7bda26aa3'
 readonly upstream_image='quay.io/kubescape/node-agent:v0.3.219@sha256:2044ed750f5e20a7c5150479963e2b33108c304a40d526c0de7ed412495467c6'
 readonly image_repository='ghcr.io/devantler-tech/platform-kubescape-node-agent'
@@ -36,8 +38,8 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow image destination drifted'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.1-${{ github.sha }}' ]] ||
-  fail 'the workflow image tag must identify the reviewed alert-classification revision'
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.3.219-alerts.1-nsfd.2-${{ github.sha }}' ]] ||
+  fail 'the workflow image tag must identify the reviewed alert-classification and namespace-descriptor revision'
 
 grep -qF 'repository: kubescape/node-agent' "${workflow}" ||
   fail 'the workflow must check out the upstream node-agent source explicitly'
@@ -77,5 +79,84 @@ grep -qF 'Error("RuleManager - failed to get shared container data"' "${patch_fi
   fail 'unexpected live-container rule setup failures must remain errors'
 grep -qF 'TestContainerExited' "${patch_file}" ||
   fail 'the compatibility patch lacks a lifecycle-channel regression test'
+
+# The namespace-descriptor fix (#6327) patches the exact inspektor-gadget fork
+# node-agent already replaces its dependency with, in both jobs, and the verify
+# job proves it with real descriptors under the race detector.
+[[ -f "${gadget_patch}" ]] || fail 'the inspektor-gadget namespace-descriptor patch is missing'
+[[ -x "${gadget_script}" ]] || fail 'the gadget patch script is missing or not executable'
+[[ "$(yq -er '.env.GADGET_FORK_MODULE' "${workflow}")" == 'github.com/kubescape/inspektor-gadget' ]] ||
+  fail 'the workflow must pin the Kubescape inspektor-gadget fork module'
+[[ "$(yq -er '.env.GADGET_FORK_VERSION' "${workflow}")" == 'v0.0.0-20260826074832-06b0d12baca0' ]] ||
+  fail 'the workflow must pin the exact fork version node-agent replaces with'
+[[ "$(yq -er '.env.GADGET_FORK_SUM' "${workflow}")" == 'h1:kJzq1CnGP4kqAdyVWrb9TGlRpniwsIsVVMfo61OuzCQ=' ]] ||
+  fail 'the workflow must pin the fork module checksum'
+for job in verify publish; do
+  # The variable must expand in the workflow, not in this contract test.
+  # shellcheck disable=SC2016
+  [[ "$(yq -er ".jobs.${job}.steps[] | select(.name == \"Patch the pinned inspektor-gadget fork\") | .run" "${workflow}")" == *'scripts/apply-kubescape-gadget-patch.sh" . "${GADGET_PATCH}"' ]] ||
+    fail "the ${job} job must build against the patched fork"
+  setup="$(yq -er ".jobs.${job}.steps | to_entries | map(select(.value.name == \"Set up Go\")) | .[0].key" "${workflow}")"
+  patch_step="$(yq -er ".jobs.${job}.steps | to_entries | map(select(.value.name == \"Patch the pinned inspektor-gadget fork\")) | .[0].key" "${workflow}")"
+  ((setup < patch_step)) || fail "the ${job} job must set up Go before patching the fork"
+done
+build_step="$(yq -er '.jobs.publish.steps | to_entries | map(select(.value.name == "Build and push compatibility image")) | .[0].key' "${workflow}")"
+publish_patch="$(yq -er '.jobs.publish.steps | to_entries | map(select(.value.name == "Patch the pinned inspektor-gadget fork")) | .[0].key' "${workflow}")"
+((publish_patch < build_step)) || fail 'the published image must be built after the fork is patched'
+yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}" | grep -qF 'go test -race -count=1 ./pkg/container-collection/' ||
+  fail 'the verify job must run the namespace-descriptor tests under the race detector'
+# An ended container's mount namespace keeps its volumes mounted, so a volume
+# detached before it is released loses unflushed writes (#6912). The release has
+# to come after the subscribers have handled the removal: a filter entry deleted
+# once the number is free would be a new container's and leave it unmonitored.
+# Every test the patch adds has to be run by its exact name.
+descriptor_tests="$(yq -er '.jobs.verify.steps[] | select(.name == "Test the patched namespace-descriptor ownership") | .run' "${workflow}")"
+selected_tests="$(grep -oE "'Test[^']*'" <<<"${descriptor_tests}" | tr -d "'" | sed -E 's/^Test\(?//; s/\)?\$$//' | tr '|' '\n' | LC_ALL=C sort)"
+patched_tests="$(sed -nE 's/^\+func Test([A-Za-z0-9_]+)\(t \*testing\.T\).*/\1/p' "${gadget_patch}" | LC_ALL=C sort)"
+[[ -n "${patched_tests}" && "${selected_tests}" == "${patched_tests}" ]] ||
+  fail 'the verify job must run exactly the tests the gadget patch adds'
+[[ "${descriptor_tests}" != *'||'* && "${descriptor_tests}" != *'set +e'* ]] ||
+  fail 'the verify job must not swallow a failing gadget test'
+[[ "$(yq -r '[.jobs.verify, .jobs.verify.steps[]] | map(select(has("continue-on-error"))) | length' "${workflow}")" == '0' ]] ||
+  fail 'the verify job must fail when one of its steps does'
+[[ "$(grep -cF 'go test -race -count=1 ./pkg/' <<<"${descriptor_tests}")" == '4' ]] ||
+  fail 'the verify job must run the gadget tests under the race detector'
+grep -qF 'go test -race -count=1 ./pkg/container-hook/' <<<"${descriptor_tests}" ||
+  fail 'the verify job must run the container-termination test under the race detector'
+[[ "$(sed -n 's/^+++ b\///p' "${gadget_patch}" | LC_ALL=C sort | paste -sd ' ' -)" == 'pkg/container-collection/container-collection.go pkg/container-collection/containers.go pkg/container-collection/namespace_descriptor_test.go pkg/container-collection/options.go pkg/container-hook/termination_test.go pkg/container-hook/tracer.go' ]] ||
+  fail 'the gadget patch must touch only the collection, its enricher, the termination check and their regression tests'
+for needle in \
+  'addMu sync.Mutex' \
+  'if existing.(*Container) != container {' \
+  'if container.mntNsFd == 0 {' \
+  'if container.netNsFd == 0 {' \
+  'mntNsFd := container.takeMntNsFd()' \
+  'const terminationCheckInterval = 100 * time.Millisecond' \
+  'func TestRemovalReleasesTheMountNamespaceAtOnce' \
+  'func TestRemovalKeepsTheMountNamespaceUntilFiltersAndLookupLetGo' \
+  'func TestRemovalReleasesTheMountNamespaceWhenItsNumberMovedOn' \
+  'func TestOverlappingRemovalsAreOneRemoval' \
+  'func TestRemovalDuringTheAddFollowsIt' \
+  'func TestRemovalFromInsideTheAddFollowsIt' \
+  'func TestContainerWhoseEndWasNoticedBeforeItsAddIsRemoved' \
+  'func TestContainerAddedAgainIsItsOwn' \
+  'func TestDelayedRemovalLeavesTheNextRegistrationAlone' \
+  'func TestAddDuringTheRemovalOwnsItsMountNamespace' \
+  'func TestReleaseHoldsNoLock' \
+  'func TestDroppedContainerKeepsNothingOpen' \
+  'func TestLateEventsResolveToTheLastHolderOfTheNumber' \
+  '!atomic.CompareAndSwapUint32(&container.state, stateAdded, stateRemoved) {' \
+  'if cc.isWatched != nil && !cc.isWatched(container.Runtime.ContainerID) {' \
+  'ticker := time.NewTicker(terminationCheckInterval)' \
+  'func TestEndedContainerIsNoticedWellWithinASecond' \
+  'func TestSameObjectReAddKeepsItsDescriptors' \
+  'func TestConcurrentSameObjectAddsLeaveOneValidPair' \
+  'func TestConcurrentDistinctCandidatesLeaveOnlyTheWinnerOpen' \
+  'func TestDistinctDuplicateReleasesItsDescriptors'; do
+  grep -qF -- "${needle}" "${gadget_patch}" || fail "the gadget patch lacks: ${needle}"
+done
+for needle in 'GADGET_FORK_SUM' 'git apply --check --directory=' 'go mod edit -replace='; do
+  grep -qF -- "${needle}" "${gadget_script}" || fail "the gadget patch script lacks: ${needle}"
+done
 
 printf 'Kubescape node-agent compatibility-image contract is valid.\n'

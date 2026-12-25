@@ -7,19 +7,6 @@ import (
 	"testing"
 )
 
-func TestRenderCRDSourceRejectsWorkloads(t *testing.T) {
-	valid := "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: originissuers.cert-manager.k8s.cloudflare.com\nspec: {}\n"
-	_, stderr, err := runAnnotator(t, "origin-ca-issuer", valid, "--validate-source")
-	if err != nil {
-		t.Fatalf("declared CRD source rejected: %v: %s", err, stderr)
-	}
-	for _, invalid := range []string{"", strings.Replace(valid, "CustomResourceDefinition", "Deployment", 1), valid + "---\n" + valid} {
-		if _, _, err := runAnnotator(t, "origin-ca-issuer", invalid, "--validate-source"); err == nil {
-			t.Fatal("CRD source accepted an empty, workload, or duplicate resource")
-		}
-	}
-}
-
 func TestSplitRenderBundlePreservesEveryByteAndIdentity(t *testing.T) {
 	input := "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: kubelet-serving-cert-approver\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: kubelet-serving-cert-approver\n"
 	dir := t.TempDir()

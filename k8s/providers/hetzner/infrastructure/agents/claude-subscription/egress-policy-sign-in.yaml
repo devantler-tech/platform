@@ -1,0 +1,9 @@
+# The Claude lane's way to its sign-in. No other agent names this store.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: claude-sign-in
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://claude-sign-in.kagent-credentials.svc.cluster.local:8080

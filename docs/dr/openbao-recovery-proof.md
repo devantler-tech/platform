@@ -1,17 +1,20 @@
 # Isolated credential recovery proof
 
-The main-only verification workflow reads the fixed deployment facts and a fresh
-off-cluster snapshot. Recovery credentials come from a completed Velero resource
-backup at the same declared storage destination. It never reads the running
-service's recovery-key Secret. Moving credential custody remains a separate
-operation after the complete recovery proof passes.
+## Existing account recovery
 
-The reader binds the backup namespace, resource coverage, completion window and
-storage destination before downloading its exact archive with an immutable
-conditional read. Archive size and expansion are bounded. Only the fixed recovery
-resource is decoded in memory; nothing is extracted to the host filesystem.
-Duplicate or conflicting resource copies, incomplete gzip data, bad checksums
-and unrelated locations refuse success. Legacy custody-copy evidence retains its
+The main-only account verification workflow reads the fixed deployment facts and a fresh
+off-cluster snapshot. Recovery credentials come from the newest locked copy of
+the root token and unseal key in the recovery bucket, which the workflow opens
+with `scripts/open-openbao-unseal-copy.sh` into its private memory handoff
+before collection starts. It never reads the running service's recovery-key
+Secret. Moving credential custody remains a separate operation after the
+complete recovery proof passes.
+
+The opener requires the `prod` environment's recovery key to match the
+recipient the repository locks to, refuses a partial listing, and accepts only
+the exact compact object the lock stores, with each value in its fixed shape.
+The reader then admits the two opened files only when each is a private file of
+the runner user holding just its well-formed value. Legacy custody-copy evidence retains its
 specific completed snapshot-job window. Active canonical recovery instead reads
 the newest independent snapshot from the complete bounded listing within the
 last 24 hours, with at most five minutes of clock skew. It does not accept a
@@ -19,6 +22,11 @@ producer window from an input or fall back to an older matching snapshot. This
 allows a completed backup to cover records created after the one-time copy's
 snapshot. Every selected canonical record must still survive the actual restore;
 a recent snapshot that lacks a copied record is not recovery evidence.
+
+After a successful restore, the workflow reports the retained snapshot count and
+the oldest backup time in UTC. The backup time comes from the UTC timestamp
+written when the snapshot was taken. Uploading an old snapshot again does not
+change its age for this inventory.
 
 The verifier starts the pinned server release in a fresh, network-disabled
 container. The container runs as the non-root runner user, with a read-only root
@@ -49,11 +57,11 @@ container to a random label before removing it, including a lost start response.
 An unreadable cleanup result is explicitly unverified.
 
 CI creates synthetic snapshots for both custody layouts with the actual pinned
-server, archives their recovery credentials and removes the original credential
-files. Every restore
-obtains its credentials from the archive reader. It requires successful
+server and removes the original credential files. Every restore receives its
+credentials as the workflow hands them over and admits them through the same
+reader the collection uses. It requires successful
 restoration, rejects a corrupted snapshot, rejects an altered expected record,
-rejects an archived wrong unseal key, and refuses expectations for the other
+rejects a wrong unseal key, and refuses expectations for the other
 custody layout. Local tests without the explicit native test setting skip that
 container exercise and are not evidence that a restore worked.
 
@@ -63,23 +71,14 @@ main-only workflow must obtain the fixed inputs, enforce private RAM custody and
 freshness, bind the running server version, and record the final production proof
 before operational custody changes proceed.
 
-The separate `Copy Email Credential Custody` workflow repeats this complete
-independent recovery before copying any existing Email credential. It accepts
-only a confirmed first-attempt dispatch from reviewed main and uses private
-memory for the recovered credentials. The copy helper conditionally creates
-only the three fixed infrastructure records, compares complete source and
-destination values, rereads the sources, and refuses conflicts or incomplete
-totals. It never deletes the legacy records or switches consumers. The existing
-`Verify Email Credential Custody` workflow remains a read-only plan. Storage-key
-generation, consumer switching and encrypted-volume activation are separate
-operations after their own recovery coverage is verified.
+The `Verify Email Credential Custody` workflow compares the retained and
+canonical records in read-only mode. Storage-key generation and
+encrypted-volume activation have separate recovery checks.
 
-Production explicitly uses retained credential custody: its overlay removes
-the three Email PushSecrets while retaining the durable ExternalSecret readers.
-Regenerated local caches therefore cannot create a missing canonical record
-after an older backup is restored. Restore OpenBao first, then run the guarded
-legacy custody copy when the restored backup predates the move. A conflicting
-canonical value remains a refusal; do not delete history to make copying pass.
+The production overlay keeps the durable ExternalSecret readers. Restore OpenBao
+from a supported snapshot that contains all three canonical Email records.
+Verify those records through the independent recovery workflow before restoring
+the serving workload. Regenerated caches are for fresh bootstrap only.
 
 The fresh-install administration base still generates and seeds all three
 accounts automatically with `IfNotExists` and retained remote history. Use that
@@ -115,7 +114,7 @@ server and refuse an altered storage passphrase, corrupt snapshot, wrong unseal
 key or wrong custody scope.
 
 Only the actual independent result
-`OPENBAO_BACKUP_RESTORE=PASS records=4 version=2.6.3` clears this key's recovery
+`OPENBAO_BACKUP_RESTORE=PASS records=4 version=2.7.3` clears this key's recovery
 prerequisite. A prepared key, a recent snapshot missing the key, a skipped native
 test or an offline fixture is insufficient. Encrypted-volume canary, data
 migration, restoration and activation remain separate reviewed operations; keep

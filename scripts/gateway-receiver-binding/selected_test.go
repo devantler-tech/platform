@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
-	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,19 +173,25 @@ func TestFenceActiveRefusesADisabledReceiver(t *testing.T) {
 	}
 }
 
-func fakeReceiver(state map[string][]byte, writes *int) receiverClient {
-	return receiverClient{context: "admin@prod", command: func(_ context.Context, _ []byte, args ...string) ([]byte, error) {
+func receiverFixtureClient(state map[string][]byte, write func([]byte, []string) ([]byte, error)) receiverClient {
+	return receiverClient{context: "admin@prod", command: func(_ context.Context, input []byte, args ...string) ([]byte, error) {
 		for i, arg := range args {
-			if arg == "get" {
+			switch arg {
+			case "get":
 				return state[args[i+1]], nil
-			}
-			if arg == "delete" || arg == "patch" {
-				*writes++
-				return nil, nil
+			case "delete", "patch":
+				return write(input, args[i:])
 			}
 		}
 		return nil, errors.New("unexpected")
 	}}
+}
+
+func fakeReceiver(state map[string][]byte, writes *int) receiverClient {
+	return receiverFixtureClient(state, func(_ []byte, _ []string) ([]byte, error) {
+		*writes++
+		return nil, nil
+	})
 }
 
 func TestBindingsSelectedRequiresBothReviewedBindings(t *testing.T) {
@@ -205,10 +210,8 @@ func TestBindingsSelectedRequiresBothReviewedBindings(t *testing.T) {
 	if err := fakeReceiver(state, &writes).bindingsSelected(context.Background(), b); err != nil {
 		t.Fatalf("the reviewed bindings were refused: %v", err)
 	}
-	var foreign map[string]any
-	_ = json.Unmarshal(state[preparedBindings[1].Resource], &foreign)
-	foreign["metadata"].(map[string]any)["annotations"].(map[string]any)[receiverOwner] = "foreign"
-	state[preparedBindings[1].Resource], _ = json.Marshal(foreign)
+	foreign := preparedBindings[1].Resource
+	state[foreign] = foreignBindingFixture(t, state[foreign])
 	if fakeReceiver(state, &writes).bindingsSelected(context.Background(), b) == nil {
 		t.Fatal("a foreign binding passed as selected")
 	}
@@ -343,22 +346,9 @@ func setFencePeer(config map[string]any, peer string, marker bool) {
 
 func fenceAdmissionObject(t *testing.T, r admissionResource, b binding) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(receiverSourceDir, r.File))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var o map[string]any
-	if yaml.Unmarshal([]byte(strings.NewReplacer("${gateway_receiver_source_cidr}", b.CIDR, "${gateway_receiver_gateway_uid}", b.GatewayUID).Replace(string(raw))), &o) != nil {
-		t.Fatal("source")
-	}
-	m := o["metadata"].(map[string]any)
-	m["uid"], m["resourceVersion"], m["generation"] = "44444444-4444-4444-8444-444444444444", "10", 1
+	o := admissionFixture(t, r, b)
 	o["status"] = map[string]any{"observedGeneration": 1}
-	out, err := json.Marshal(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return marshalAdmissionFixture(t, o)
 }
 
 func newFenceAPI(t *testing.T) (*fenceAPI, binding) {
@@ -412,7 +402,7 @@ func TestInstallFenceWaitsForTheFluxLayerWithoutWriting(t *testing.T) {
 	held := api.bindings
 	api.bindings = map[string][]byte{}
 	pauses := 0
-	wrote, err := receiverClient{context: "admin@prod", command: api.command}.installFence(context.Background(), b, func(_ context.Context, d time.Duration) error {
+	wrote, err := receiverClient{context: "admin@prod", command: api.command}.installFence(context.Background(), b, func(_ context.Context, _ time.Duration) error {
 		pauses++
 		if pauses <= 3 && len(api.writes) != 0 {
 			t.Fatal("wrote before the bindings arrived")

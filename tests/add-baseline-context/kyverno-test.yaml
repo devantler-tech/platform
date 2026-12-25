@@ -39,14 +39,14 @@ results:
   - policy: add-security-context
     rule: add-baseline-context-optin-namespaces
     resources:
-      - chaos-mesh/unlabelled
+      - flux-system/unlabelled
       - velero/preset
     kind: Pod
     result: skip
   - policy: add-security-context
     rule: add-baseline-context-optin-containers
     resources:
-      - chaos-mesh/unlabelled
+      - flux-system/unlabelled
       - velero/partial
       - velero/preset
       - velero/podlevel
@@ -135,14 +135,14 @@ results:
   - policy: add-security-context
     rule: add-baseline-context-optin-controllers
     resources:
-      - chaos-mesh/unlabelled-deploy
+      - flux-system/unlabelled-deploy
       - velero/preset-deploy
     kind: Deployment
     result: skip
   - policy: add-security-context
     rule: add-baseline-context-optin-controllers-containers
     resources:
-      - chaos-mesh/unlabelled-deploy
+      - flux-system/unlabelled-deploy
       - velero/preset-deploy
       - velero/podlevel-deploy
       - velero/podlevel-partial-deploy

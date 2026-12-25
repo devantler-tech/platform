@@ -16,7 +16,7 @@ index ff75e379..045f5047 100644
  	relevancyEnabled := clusterData.RelevantImageVulnerabilitiesEnabled != nil && *clusterData.RelevantImageVulnerabilitiesEnabled
  
 diff --git a/pkg/registry/file/cleanup.go b/pkg/registry/file/cleanup.go
-index 7c846b2e..14b6518a 100644
+index 7c846b2e..39748658 100644
 --- a/pkg/registry/file/cleanup.go
 +++ b/pkg/registry/file/cleanup.go
 @@ -65,8 +65,8 @@ func initResourceToKindHandler(relevancyEnabled bool) map[string][]TypeCleanupHa
@@ -89,7 +89,7 @@ index 7c846b2e..14b6518a 100644
 +	if resourceMaps.ObjectPresence == nil {
 +		return false
 +	}
-+	ref, ok := scannedObjectRef(metadata)
++	ref, ok := scanRecordLookupRef(metadata)
 +	if !ok {
 +		return false
 +	}
@@ -140,10 +140,10 @@ index 74e1de92..aab4e8c6 100644
  }
 diff --git a/pkg/registry/file/object_presence.go b/pkg/registry/file/object_presence.go
 new file mode 100644
-index 00000000..0c81e757
+index 00000000..017478db
 --- /dev/null
 +++ b/pkg/registry/file/object_presence.go
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,359 @@
 +package file
 +
 +import (
@@ -156,6 +156,7 @@ index 00000000..0c81e757
 +	helpersv1 "github.com/kubescape/k8s-interface/instanceidhandler/v1/helpers"
 +	apierrors "k8s.io/apimachinery/pkg/api/errors"
 +	"k8s.io/apimachinery/pkg/api/meta"
++	"k8s.io/apimachinery/pkg/api/validate/content"
 +	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 +	"k8s.io/apimachinery/pkg/runtime/schema"
 +	"k8s.io/client-go/discovery"
@@ -434,6 +435,35 @@ index 00000000..0c81e757
 +	return ref, true
 +}
 +
++// scanRecordLookupRef uses the existing namespace metadata access for Secrets
++// and ConfigMaps. A matching truncated label is sufficient to check the namespace.
++func scanRecordLookupRef(metadata *metav1.ObjectMeta) (ObjectRef, bool) {
++	if metadata == nil {
++		return ObjectRef{}, false
++	}
++	labels := metadata.Labels
++	kind := labels[helpersv1.RelatedKindMetadataKey]
++	if labels[helpersv1.ApiGroupMetadataKey] != "" || labels[helpersv1.ApiVersionMetadataKey] != "v1" ||
++		(kind != "Secret" && kind != "ConfigMap") {
++		return scannedObjectRef(metadata)
++	}
++
++	namespace, tail, ok := splitWlid(metadata.Annotations[helpersv1.WlidMetadataKey])
++	if !ok || namespace == "" {
++		return ObjectRef{}, false
++	}
++	if labelNamespace, exists := labels[helpersv1.RelatedNamespaceMetadataKey]; exists && labelNamespace != namespace {
++		return ObjectRef{}, false
++	}
++	name, ok := strings.CutPrefix(tail, strings.ToLower(kind)+"-")
++	labelName := labels[helpersv1.RelatedNameMetadataKey]
++	truncated := len(labelName) == content.LabelValueMaxLength && strings.HasPrefix(name, labelName)
++	if !ok || labelName == "" || (name != labelName && !truncated) {
++		return ObjectRef{}, false
++	}
++	return ObjectRef{Version: "v1", Kind: "Namespace", Name: namespace}, true
++}
++
 +// recordIsAboutBinding reports whether the record itself says its workload id names an RBAC
 +// binding: either it describes that binding, or it is a relation record filed under one. A
 +// kind that merely shares the name in another API group is neither.
@@ -475,10 +505,10 @@ index 00000000..0c81e757
 +}
 diff --git a/pkg/registry/file/object_presence_test.go b/pkg/registry/file/object_presence_test.go
 new file mode 100644
-index 00000000..4cd65a2e
+index 00000000..f9401959
 --- /dev/null
 +++ b/pkg/registry/file/object_presence_test.go
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,569 @@
 +package file
 +
 +import (
@@ -832,6 +862,54 @@ index 00000000..4cd65a2e
 +		resources.RunningWlidsToContainerNames.Set("namespace-unifi/deployment-web", mapset.NewSet[string]("web"))
 +		assert.False(t, deleteScanRecordByWlid("", "", deployment, resources))
 +	})
++}
++
++func TestScanRecordsForProtectedKindsUseNamespacePresence(t *testing.T) {
++	const namespace = "retired-tenant"
++	wantRef := ObjectRef{Version: "v1", Kind: "Namespace", Name: namespace}
++	handlers := initResourceToKindHandler(false)
++
++	for _, kind := range []string{"Secret", "ConfigMap"} {
++		t.Run(kind, func(t *testing.T) {
++			objectName := strings.Repeat("a", 70)
++			record := scanRecord("wlid://cluster-prod/namespace-"+namespace+"/"+strings.ToLower(kind)+"-"+objectName,
++				objectLabels("", "v1", kind, objectName[:63], namespace))
++			for _, resourceKind := range []string{"workloadconfigurationscans", "workloadconfigurationscansummaries"} {
++				t.Run(resourceKind, func(t *testing.T) {
++					require.Len(t, handlers[resourceKind], 1)
++					for _, presence := range []ObjectPresence{ObjectPresenceAbsent, ObjectPresencePresent, ObjectPresenceUnknown} {
++						resources := emptyResourceMaps()
++						called := 0
++						resources.ObjectPresence = func(ref ObjectRef) ObjectPresence {
++							called++
++							assert.Equal(t, wantRef, ref, "never request the protected object")
++							if ref != wantRef {
++								return ObjectPresenceUnknown
++							}
++							return presence
++						}
++						assert.Equal(t, presence == ObjectPresenceAbsent, handlers[resourceKind][0](resourceKind, "", record, resources))
++						assert.Equal(t, 1, called)
++					}
++				})
++			}
++		})
++	}
++}
++
++func TestScanRecordKeepsAnAmbiguousProtectedObject(t *testing.T) {
++	resources := emptyResourceMaps()
++	resources.ObjectPresence = func(ObjectRef) ObjectPresence {
++		t.Fatal("an ambiguous record must not cause a lookup")
++		return ObjectPresenceAbsent
++	}
++	const namespace = "retired-tenant"
++	objectName := strings.Repeat("a", 70)
++	wlid := "wlid://cluster-prod/namespace-" + namespace + "/secret-" + objectName
++	unrelatedName := scanRecord(wlid, objectLabels("", "v1", "Secret", strings.Repeat("b", 63), namespace))
++	otherNamespace := scanRecord(wlid, objectLabels("", "v1", "Secret", objectName[:63], "other"))
++	assert.False(t, deleteScanRecordByWlid("", "", unrelatedName, resources))
++	assert.False(t, deleteScanRecordByWlid("", "", otherNamespace, resources))
 +}
 +
 +func TestMemoizeObjectPresence(t *testing.T) {

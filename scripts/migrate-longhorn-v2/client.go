@@ -33,9 +33,8 @@ func decodeList(data []byte) ([]object, error) {
 	return result, nil
 }
 
-func verifyResetLayout(raw, ephemeral object, originalUUID string) error {
-	if originalUUID == "" || text(raw, "metadata", "id") != "r-longhorn" || text(ephemeral, "metadata", "id") != "EPHEMERAL" ||
-		text(ephemeral, "spec", "uuid") == "" || text(ephemeral, "spec", "uuid") == originalUUID {
+func verifyResetLayout(raw, ephemeral object, originalUUID, recoveredUUID string) error {
+	if originalUUID == "" || recoveredUUID == "" || strings.EqualFold(recoveredUUID, originalUUID) {
 		return errors.New("a new ephemeral partition is not proven")
 	}
 	if err := verifyEncryptedLocalLayout(raw, ephemeral); err != nil {
@@ -48,7 +47,15 @@ func verifyResetLayout(raw, ephemeral object, originalUUID string) error {
 }
 
 func verifyEncryptedLocalLayout(raw, ephemeral object) error {
-	if text(raw, "metadata", "id") != "r-longhorn" || text(ephemeral, "metadata", "id") != "EPHEMERAL" || text(ephemeral, "spec", "uuid") == "" {
+	return verifyEncryptedRawDisk(raw, ephemeral, permanentRawDiskGiB)
+}
+
+func verifyEncryptedRawDisk(raw, ephemeral object, rawGiB uint64) error {
+	return verifyNamedEncryptedRawDisk(raw, ephemeral, "r-longhorn", rawGiB)
+}
+
+func verifyNamedEncryptedRawDisk(raw, ephemeral object, rawID string, rawGiB uint64) error {
+	if text(raw, "metadata", "id") != rawID || text(ephemeral, "metadata", "id") != "EPHEMERAL" {
 		return errors.New("encrypted local partition identities are missing")
 	}
 	for _, volume := range []object{raw, ephemeral} {
@@ -68,7 +75,7 @@ func verifyEncryptedLocalLayout(raw, ephemeral object) error {
 	}
 	rawSize, rawOK := value(raw, "spec", "size").(float64)
 	ephemeralSize, ephemeralOK := value(ephemeral, "spec", "size").(float64)
-	if !rawOK || !ephemeralOK || rawSize != 96*1024*1024*1024 || ephemeralSize < 40*1024*1024*1024 {
+	if !rawOK || !ephemeralOK || rawSize != float64(rawGiB<<30) || ephemeralSize < 40*1024*1024*1024 {
 		return errors.New("partition capacities do not match the reviewed storage layout")
 	}
 	return nil

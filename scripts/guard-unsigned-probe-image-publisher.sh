@@ -61,6 +61,7 @@ readonly allowed_refs=(
   "$probe"
   'scripts/guard-unsigned-probe-image-publisher.sh'
   'scripts/tests/test-guard-unsigned-probe-image-publisher.sh'
+  'scripts/prove-kyverno-cache-recovery/main.go'
 )
 
 status=0
@@ -135,7 +136,7 @@ while IFS= read -r secret; do
     violation "$publisher" "references $secret; the only allowed secret is GITHUB_TOKEN"
   fi
 done < <(printf '%s\n' "$code" | grep -oE 'secrets\.[A-Za-z0-9_]+' | sort -u || true)
-if printf '%s\n' "$code" | grep -qE 'secrets\[|toJSON\(secrets'; then
+if grep -qE 'secrets\[|toJSON\(secrets' <<<"$code"; then
   violation "$publisher" 'reads secrets indirectly; name GITHUB_TOKEN explicitly'
 fi
 
@@ -184,7 +185,7 @@ workflows="$(git ls-files -- '.github/workflows/*.yaml' '.github/workflows/*.yml
 while IFS= read -r workflow; do
   [[ -n "$workflow" ]] || continue
   workflow_triggers="$(triggers_of "$workflow" 2>/dev/null)" || cannot_check "yq cannot read the triggers of $workflow"
-  if printf '%s\n' "$workflow_triggers" | grep -qxE 'registry_package|package'; then
+  if grep -qxE 'registry_package|package' <<<"$workflow_triggers"; then
     violation "$workflow" 'runs on a package-publish event, so publishing the unsigned probe image would start it'
   fi
 done <<<"$workflows"

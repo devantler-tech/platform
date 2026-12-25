@@ -30,6 +30,10 @@ guards_job="$(awk '
 ' "${ci_workflow}")"
 grep -Fq 'bash scripts/tests/test-kro-renovate-group.sh' <<<"${guards_job}" ||
   fail 'the KRO Renovate group test must run unconditionally in the repository guards job'
+# A test cannot notice its own step being removed, so this one watches the Helm
+# SDK pin step and that one watches this step.
+grep -Fq 'bash scripts/tests/test-controller-helm-sdk-renovate-pin.sh' <<<"${guards_job}" ||
+  fail 'the Helm SDK pin test must run in the repository guards job'
 
 jq -e . "${renovate_config}" >/dev/null 2>&1 || fail 'the Renovate configuration must be valid JSON'
 
@@ -48,7 +52,7 @@ managers="$(jq -c --arg path "${oci_path}" '
 
 # The manager's pattern must capture the pin the compiler check reads, and nothing else.
 [[ "$(jq -r '.[0].matchStrings | length' <<<"${managers}")" == '1' &&
-  "$(jq -r '.[0].matchStrings[0]' <<<"${managers}")" == 'tag:\s*(?<currentValue>\S+)' ]] ||
+"$(jq -r '.[0].matchStrings[0]' <<<"${managers}")" == 'tag:\s*(?<currentValue>\S+)' ]] ||
   fail 'the KRO chart manager must use the single pattern tag:\s*(?<currentValue>\S+)'
 pin="$(yq -er '.spec.ref.tag' "${oci_repository}")" || fail "cannot read .spec.ref.tag from ${oci_repository}"
 matches="$(grep -Eo 'tag:[[:space:]]*[^[:space:]]+' "${oci_repository}" | sed -E 's/^tag:[[:space:]]*//')" ||

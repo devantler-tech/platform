@@ -1,0 +1,36 @@
+# Tenant-scoped policy for ascoachingogvaner's OWN namespaced SecretStore
+# (k8s/bases/apps/ascoachingogvaner/secretstore.yaml) and the ExternalSecrets
+# the tenant ships in its deploy/ artifact (today: the simply.com credentials
+# for its tenant-owned external-dns). Read + seed-write, confined to
+# secret/{data,metadata}/apps/ascoachingogvaner/*; mirrors app-wedding-app.
+# Bound via the dedicated `ascoachingogvaner` Kubernetes auth role in the
+# vault-config Job.
+#
+# Moved out of the vault-config Job (platform#7304). The external name adopts
+# the policy the Job wrote, and Delete is left out of the management policies,
+# so removing this file leaves the policy in OpenBao.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: app-ascoachingogvaner
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: app-ascoachingogvaner
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: app-ascoachingogvaner
+    policy: |
+      path "secret/data/apps/ascoachingogvaner/*" {
+        capabilities = ["create", "update", "read"]
+      }
+      path "secret/metadata/apps/ascoachingogvaner/*" {
+        capabilities = ["create", "update", "read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

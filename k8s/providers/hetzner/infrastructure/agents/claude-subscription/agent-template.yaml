@@ -1,0 +1,17 @@
+# What the subscription's Agents are: the shared context and plugin, on the
+# subscription's model. The role is chosen per Agent (harness.yaml).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: claude-subscription
+  namespace: agentic-engineer
+spec:
+  modelConfig:
+    name: claude-subscription
+  systemPromptFrom:
+    name: agent-context
+    key: system-prompt
+  plugins:
+    - source:
+        oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:acf578b89834a46a311b6a2e1a9385d6e252aba6d59a0c26f62623ea8a648d8e
+        path: opt/agent-plugins/agentic-engineering

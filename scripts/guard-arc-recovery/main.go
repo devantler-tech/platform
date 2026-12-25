@@ -2,6 +2,9 @@
 // their Helm reconciliation recovers. It never requests credentials or JIT data.
 package main
 
+// cspell:words ephemeralrunnersets Alives
+// cspell:ignoreRegExp /%2Farc-role%3Dlistener/g
+
 import (
 	"bufio"
 	"bytes"
@@ -19,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devantler-tech/platform/internal/strictjson"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,82 +114,17 @@ func metadataClient() *http.Client {
 	}
 }
 
-// encoding/json accepts duplicate object keys and case-insensitive struct field
-// aliases. Neither can establish absence or an effective controller scope.
-// Check the complete bounded document before any typed decoding; unrelated
-// Deployment fields remain readable without making their spelling a proof gate.
-func requireUnambiguousJSON(data []byte) error {
-	fields := map[string][]string{
-		"":                                {"apiVersion", "kind", "metadata", "items", "spec", "status"},
-		"metadata":                        {"name", "namespace", "uid", "generation", "deletionTimestamp", "resourceVersion", "continue", "remainingItemCount"},
-		"items[]":                         {"apiVersion", "kind", "metadata"},
-		"items[].metadata":                {"name", "namespace", "uid", "resourceVersion", "deletionTimestamp"},
-		"spec":                            {"replicas", "template"},
-		"spec.template":                   {"spec"},
-		"spec.template.spec":              {"containers"},
-		"spec.template.spec.containers[]": {"name", "command", "args"},
-		"status":                          {"observedGeneration", "replicas", "updatedReplicas", "readyReplicas", "availableReplicas", "unavailableReplicas"},
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var walk func(string, int) error
-	walk = func(path string, depth int) error {
-		if depth > 64 {
-			return errors.New("JSON nesting exceeds the proof bound")
-		}
-		token, err := decoder.Token()
-		if err != nil {
-			return errors.New("JSON proof is incomplete")
-		}
-		delimiter, composite := token.(json.Delim)
-		if !composite {
-			return nil
-		}
-		switch delimiter {
-		case '{':
-			seen := map[string]bool{}
-			for decoder.More() {
-				token, err := decoder.Token()
-				key, ok := token.(string)
-				if err != nil || !ok || seen[key] {
-					return errors.New("JSON proof contains ambiguous object fields")
-				}
-				seen[key] = true
-				for _, canonical := range fields[path] {
-					if key != canonical && strings.EqualFold(key, canonical) {
-						return errors.New("JSON proof contains a case-aliased field")
-					}
-				}
-				child := key
-				if path != "" {
-					child = path + "." + key
-				}
-				if err := walk(child, depth+1); err != nil {
-					return err
-				}
-			}
-		case '[':
-			for decoder.More() {
-				if err := walk(path+"[]", depth+1); err != nil {
-					return err
-				}
-			}
-		default:
-			return errors.New("JSON proof contains an unexpected delimiter")
-		}
-		end, err := decoder.Token()
-		if err != nil || (delimiter == '{' && end != json.Delim('}')) || (delimiter == '[' && end != json.Delim(']')) {
-			return errors.New("JSON proof is incomplete")
-		}
-		return nil
-	}
-	if err := walk("", 0); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return errors.New("JSON proof has trailing data")
-	}
-	return nil
+// Only fields read by the recovery proof require canonical spelling.
+var recoveryEvidenceFields = map[string][]string{
+	"":                                {"apiVersion", "kind", "metadata", "items", "spec", "status"},
+	"metadata":                        {"name", "namespace", "uid", "generation", "deletionTimestamp", "resourceVersion", "continue", "remainingItemCount"},
+	"items[]":                         {"apiVersion", "kind", "metadata"},
+	"items[].metadata":                {"name", "namespace", "uid", "resourceVersion", "deletionTimestamp"},
+	"spec":                            {"replicas", "template"},
+	"spec.template":                   {"spec"},
+	"spec.template.spec":              {"containers"},
+	"spec.template.spec.containers[]": {"name", "command", "args"},
+	"status":                          {"observedGeneration", "replicas", "updatedReplicas", "readyReplicas", "availableReplicas", "unavailableReplicas"},
 }
 
 func readMetadata(ctx context.Context, client *http.Client, endpoint string) ([]json.RawMessage, error) {
@@ -194,19 +133,25 @@ func readMetadata(ctx context.Context, client *http.Client, endpoint string) ([]
 		return nil, errors.New("metadata request invalid")
 	}
 	request.Header.Set("Accept", metadataAccept)
-	response, err := client.Do(request)
+	// A recovery list accepts at most one retained object. A two-item page
+	// is enough to detect excess rows, and the decoder still rejects any
+	// continuation. Keep an existing listener selector on the request.
+	query := request.URL.Query()
+	query.Set("limit", "2")
+	request.URL.RawQuery = query.Encode()
+	response, err := requestMetadata(ctx, client, request)
 	if err != nil {
-		return nil, errors.New("metadata read failed")
+		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, errors.New("metadata read refused or redirected")
+		return nil, fmt.Errorf("metadata read refused or redirected (HTTP %d)", response.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
 		return nil, errors.New("metadata response incomplete or oversized")
 	}
-	if err := requireUnambiguousJSON(data); err != nil {
+	if err := strictjson.Validate(data, recoveryEvidenceFields); err != nil {
 		return nil, err
 	}
 	var list struct {
@@ -237,6 +182,51 @@ func readMetadata(ctx context.Context, client *http.Client, endpoint string) ([]
 		return nil, errors.New("metadata response items is not an array or native null")
 	}
 	return items, nil
+}
+
+func requestMetadata(ctx context.Context, client *http.Client, request *http.Request) (*http.Response, error) {
+	for attempt := 1; ; attempt++ {
+		response, err := client.Do(request)
+		if err != nil {
+			return nil, errors.New("metadata read failed")
+		}
+		if response.StatusCode != http.StatusTooManyRequests || attempt == 3 {
+			return response, nil
+		}
+		delay, ok := metadataRetryDelay(response.Header.Get("Retry-After"))
+		if deadline, limited := ctx.Deadline(); !ok || limited && time.Until(deadline) <= delay {
+			return response, nil
+		}
+		_ = response.Body.Close()
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, errors.New("metadata read refused (HTTP 429) before the retry deadline")
+		}
+	}
+}
+
+func metadataRetryDelay(header string) (time.Duration, bool) {
+	const minimum = 250 * time.Millisecond
+	const maximum = 10 * time.Second
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return time.Second, true
+	}
+	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil {
+		if seconds > uint64(maximum/time.Second) {
+			return 0, false
+		}
+		return max(time.Duration(seconds)*time.Second, minimum), true
+	}
+	at, err := http.ParseTime(header)
+	if err != nil {
+		return 0, false
+	}
+	delay := max(time.Until(at), minimum)
+	return delay, delay <= maximum
 }
 
 func requireEmptyMetadata(ctx context.Context, client *http.Client, endpoint string) error {
@@ -312,7 +302,7 @@ func requireControllerScope(ctx context.Context, client *http.Client, endpoint s
 	if err != nil || len(data) > 1<<20 {
 		return errors.New("controller scope response incomplete or oversized")
 	}
-	if err := requireUnambiguousJSON(data); err != nil {
+	if err := strictjson.Validate(data, recoveryEvidenceFields); err != nil {
 		return err
 	}
 	var deployment struct {
@@ -480,15 +470,15 @@ func run(stage string) error {
 			return err
 		}
 	}
-	for _, endpoint := range recoveryEndpoints {
+	for index, endpoint := range recoveryEndpoints {
+		var readErr error
 		if endpoint == retainedPoolPath {
-			if err := requireRetainedMetadata(ctx, client, base+endpoint); err != nil {
-				return err
-			}
-			continue
+			readErr = requireRetainedMetadata(ctx, client, base+endpoint)
+		} else {
+			readErr = requireEmptyMetadata(ctx, client, base+endpoint)
 		}
-		if err := requireEmptyMetadata(ctx, client, base+endpoint); err != nil {
-			return err
+		if readErr != nil {
+			return fmt.Errorf("%s metadata check %d/%d: %w", stage, index+1, len(recoveryEndpoints), readErr)
 		}
 	}
 	fmt.Printf("ARC drain recovery %s: %d complete metadata lists prove no active organization resources, retained runner children or ARC pods\n", stage, len(recoveryEndpoints))

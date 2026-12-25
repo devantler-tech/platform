@@ -151,9 +151,9 @@ read_projected() {
   shift 2
   kubectl_cluster "$@" 2>"${tmp_dir}/error.log" |
     jq "${projection}" >"${output}" 2>"${tmp_dir}/projection-error.log" || {
-      cat "${tmp_dir}/projection-error.log" >>"${tmp_dir}/error.log"
-      return 1
-    }
+    cat "${tmp_dir}/projection-error.log" >>"${tmp_dir}/error.log"
+    return 1
+  }
 }
 
 # The public job log gets the reason a read failed, without the endpoints and
@@ -203,10 +203,58 @@ source_resource() {
   esac
 }
 
+# Discovery includes Secrets. Each batch projects its response before any
+# stdout reaches disk, including on an unsuccessful read.
+read_object_batch() {
+  local resources="$1" output="$2"
+  # shellcheck disable=SC2016 # jq variables, passed explicitly below
+  kubectl_cluster get "${resources}" --all-namespaces -l "${owner_label}" \
+    --show-managed-fields -o json 2>"${output}.error" |
+    jq -es --arg owner_label "${owner_label}" --arg owner_namespace_label "${owner_namespace_label}" \
+      --arg prune_annotation "${prune_annotation}" --arg adopted_annotation "${adopted_annotation}" '
+      if length != 1 or (.[0].items | type) != "array" then error("object response is not a single list") else
+      {items: [.[0].items[] | .metadata as $m | {apiVersion, kind,
+        metadata: {
+          name: $m.name, namespace: $m.namespace, uid: $m.uid,
+          creationTimestamp: $m.creationTimestamp, deletionTimestamp: $m.deletionTimestamp,
+          labels: {($owner_label): $m.labels[$owner_label],
+                   ($owner_namespace_label): $m.labels[$owner_namespace_label]},
+          annotations: {($prune_annotation): $m.annotations[$prune_annotation],
+                        ($adopted_annotation): $m.annotations[$adopted_annotation]},
+          managedFields: [$m.managedFields[]? | {manager, operation, subresource, time}]
+        }}]} end' >"${output}" 2>"${output}.projection-error"
+}
+
+# Join the complete object scan before reading any inventory. A successful
+# response from one batch cannot stand in for a failed or incomplete batch.
+read_objects() {
+  local dir="$1" resources output index failed=false
+  shift
+  local -a outputs=() workers=()
+  for resources in "$@"; do
+    [[ -n "${resources}" ]] || continue
+    output="${dir}/objects-${#outputs[@]}.json"
+    read_object_batch "${resources}" "${output}" &
+    workers+=("$!")
+    outputs+=("${output}")
+  done
+  : >"${tmp_dir}/error.log"
+  for index in "${!workers[@]}"; do
+    if ! wait "${workers[index]}"; then
+      output="${outputs[index]}"
+      cat "${output}.error" "${output}.projection-error" >>"${tmp_dir}/error.log"
+      failed=true
+    fi
+  done
+  [[ "${failed}" == false ]] || return 1
+  jq -s '{items: [.[].items[]]}' "${outputs[@]}" >"${dir}/objects.json" 2>"${tmp_dir}/error.log"
+}
+
 # read_state <dir>: the objects first, then the inventories, then their sources
 # (see the header).
 read_state() {
-  local dir="$1" resource group listed='' kind sources=''
+  local dir="$1" resource group kind sources='' batch=0
+  local -a listed=('' '')
   mkdir -p "${dir}"
   # Discovery needs only the API group and whether an aggregated service exists.
   read_projected "${dir}/apiservices.json" '
@@ -232,34 +280,14 @@ read_state() {
     if [[ -n "${group}" ]] && grep -Fxq -- "${group}" "${dir}/aggregated.txt"; then
       continue
     fi
-    listed+="${listed:+,}${resource}"
+    listed[batch]+="${listed[batch]:+,}${resource}"
+    batch=$((1 - batch))
   done <"${dir}/resources.txt"
-  if [[ -z "${listed}" ]]; then
+  if [[ -z "${listed[0]}" ]]; then
     echo "the API server listed no resource types" >"${tmp_dir}/error.log"
     return 1
   fi
-  # Discovery includes Secrets. Project the response before any stdout reaches
-  # disk, including on a failed read. Arbitrary annotations (notably kubectl's
-  # last-applied document), fieldsV1 and resource payloads are not needed.
-  # shellcheck disable=SC2016 # jq variables, passed explicitly below
-  kubectl_cluster get "${listed}" --all-namespaces -l "${owner_label}" \
-    --show-managed-fields -o json 2>"${tmp_dir}/error.log" |
-    jq --arg owner_label "${owner_label}" --arg owner_namespace_label "${owner_namespace_label}" \
-      --arg prune_annotation "${prune_annotation}" --arg adopted_annotation "${adopted_annotation}" '
-      if (.items | type) != "array" then error("object response has no items array") else
-      {apiVersion, kind, items: [.items[] | .metadata as $m | {apiVersion, kind,
-        metadata: {
-          name: $m.name, namespace: $m.namespace, uid: $m.uid,
-          creationTimestamp: $m.creationTimestamp, deletionTimestamp: $m.deletionTimestamp,
-          labels: {($owner_label): $m.labels[$owner_label],
-                   ($owner_namespace_label): $m.labels[$owner_namespace_label]},
-          annotations: {($prune_annotation): $m.annotations[$prune_annotation],
-                        ($adopted_annotation): $m.annotations[$adopted_annotation]},
-          managedFields: [$m.managedFields[]? | {manager, operation, subresource, time}]
-        }}]} end' >"${dir}/objects.json" 2>"${tmp_dir}/projection-error.log" || {
-      cat "${tmp_dir}/projection-error.log" >>"${tmp_dir}/error.log"
-      return 1
-    }
+  read_objects "${dir}" "${listed[@]}" || return 1
   # Separate inventory and source reads need no annotations, last-applied
   # documents, managed field payloads, unrelated spec fields or status messages.
   read_projected "${dir}/kustomizations.json" '
@@ -465,7 +493,7 @@ report_pre_existing() {
   [[ -s "$1" ]] || return 0
   echo "::warning::$(wc -l <"$1" | tr -d ' ') object(s) outside every inventory predate ${since} in creation and Flux write times; they are not failed on here:"
   print_findings "$1"
-  echo "If a retirement removed their manifests on purpose, delete them by hand once nothing depends on them (AGENTS.md, \"Persistence retirement is always two-stage\"); the prune-protected-orphan-alert CronJob escalates them after its grace period (#3503)."
+  echo "If a retirement removed their manifests on purpose, delete them by hand once nothing depends on them (the rule \"Persistence retirement is always two-stage\"); the prune-protected-orphan-alert CronJob escalates them after its grace period (#3503)."
   summary "- Flux orphaned objects older than ${since}, not failed on:"
   summarise_findings "$1"
 }

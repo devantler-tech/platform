@@ -1,0 +1,819 @@
+diff --git a/go/adk/pkg/controllerclient/client.go b/go/adk/pkg/controllerclient/client.go
+index ae4e94e..c76817b 100644
+--- a/go/adk/pkg/controllerclient/client.go
++++ b/go/adk/pkg/controllerclient/client.go
+@@ -124,0 +125,9 @@ func (client *Client) TaskStoreService() runtimev1.TaskStoreServiceClient {
++// GetScheduledInvocation reads the controller's proof for a cron execution
++// belonging to this runtime. The egress gateway injects the Actor credential.
++func (client *Client) GetScheduledInvocation(ctx context.Context, executionID string) (*runtimev1.ScheduledInvocation, error) {
++	ctx, cancel := client.CallContext(ctx, "")
++	defer cancel()
++	response, err := client.taskStoreService.GetScheduledInvocation(ctx, &runtimev1.TaskStoreServiceGetScheduledInvocationRequest{ExecutionId: executionID})
++	return response.GetInvocation(), err
++}
++
+diff --git a/go/api/gen/kagent/runtime/v1/task_store.pb.go b/go/api/gen/kagent/runtime/v1/task_store.pb.go
+index 0709bf2..42a57d6 100644
+--- a/go/api/gen/kagent/runtime/v1/task_store.pb.go
++++ b/go/api/gen/kagent/runtime/v1/task_store.pb.go
+@@ -13,0 +14 @@ import (
++	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
+@@ -500,0 +502,158 @@ func (x *TaskStoreServiceListTasksResponse) GetResult() *v1.ListTasksResponse {
++type TaskStoreServiceGetScheduledInvocationRequest struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	ExecutionId   string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationRequest) Reset() {
++	*x = TaskStoreServiceGetScheduledInvocationRequest{}
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationRequest) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*TaskStoreServiceGetScheduledInvocationRequest) ProtoMessage() {}
++
++func (x *TaskStoreServiceGetScheduledInvocationRequest) ProtoReflect() protoreflect.Message {
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use TaskStoreServiceGetScheduledInvocationRequest.ProtoReflect.Descriptor instead.
++func (*TaskStoreServiceGetScheduledInvocationRequest) Descriptor() ([]byte, []int) {
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{9}
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationRequest) GetExecutionId() string {
++	if x != nil {
++		return x.ExecutionId
++	}
++	return ""
++}
++
++type TaskStoreServiceGetScheduledInvocationResponse struct {
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// Absent if the execution is manual, terminal, expired, unknown, or belongs
++	// to a different Session.
++	Invocation    *ScheduledInvocation `protobuf:"bytes,1,opt,name=invocation,proto3" json:"invocation,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationResponse) Reset() {
++	*x = TaskStoreServiceGetScheduledInvocationResponse{}
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationResponse) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*TaskStoreServiceGetScheduledInvocationResponse) ProtoMessage() {}
++
++func (x *TaskStoreServiceGetScheduledInvocationResponse) ProtoReflect() protoreflect.Message {
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use TaskStoreServiceGetScheduledInvocationResponse.ProtoReflect.Descriptor instead.
++func (*TaskStoreServiceGetScheduledInvocationResponse) Descriptor() ([]byte, []int) {
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{10}
++}
++
++func (x *TaskStoreServiceGetScheduledInvocationResponse) GetInvocation() *ScheduledInvocation {
++	if x != nil {
++		return x.Invocation
++	}
++	return nil
++}
++
++type ScheduledInvocation struct {
++	state          protoimpl.MessageState `protogen:"open.v1"`
++	ScheduledRunId string                 `protobuf:"bytes,1,opt,name=scheduled_run_id,json=scheduledRunId,proto3" json:"scheduled_run_id,omitempty"`
++	ExecutionId    string                 `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
++	ScheduledTime  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=scheduled_time,json=scheduledTime,proto3" json:"scheduled_time,omitempty"`
++	Deadline       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=deadline,proto3" json:"deadline,omitempty"`
++	unknownFields  protoimpl.UnknownFields
++	sizeCache      protoimpl.SizeCache
++}
++
++func (x *ScheduledInvocation) Reset() {
++	*x = ScheduledInvocation{}
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *ScheduledInvocation) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*ScheduledInvocation) ProtoMessage() {}
++
++func (x *ScheduledInvocation) ProtoReflect() protoreflect.Message {
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use ScheduledInvocation.ProtoReflect.Descriptor instead.
++func (*ScheduledInvocation) Descriptor() ([]byte, []int) {
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{11}
++}
++
++func (x *ScheduledInvocation) GetScheduledRunId() string {
++	if x != nil {
++		return x.ScheduledRunId
++	}
++	return ""
++}
++
++func (x *ScheduledInvocation) GetExecutionId() string {
++	if x != nil {
++		return x.ExecutionId
++	}
++	return ""
++}
++
++func (x *ScheduledInvocation) GetScheduledTime() *timestamppb.Timestamp {
++	if x != nil {
++		return x.ScheduledTime
++	}
++	return nil
++}
++
++func (x *ScheduledInvocation) GetDeadline() *timestamppb.Timestamp {
++	if x != nil {
++		return x.Deadline
++	}
++	return nil
++}
++
+@@ -512 +671 @@ func (x *TaskStoreServiceSettleTaskRequest) Reset() {
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
+@@ -524 +683 @@ func (x *TaskStoreServiceSettleTaskRequest) ProtoReflect() protoreflect.Message
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
+@@ -537 +696 @@ func (*TaskStoreServiceSettleTaskRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{9}
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{12}
+@@ -569 +728 @@ func (x *TaskStoreServiceSettleTaskResponse) Reset() {
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[13]
+@@ -581 +740 @@ func (x *TaskStoreServiceSettleTaskResponse) ProtoReflect() protoreflect.Message
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[13]
+@@ -594 +753 @@ func (*TaskStoreServiceSettleTaskResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{10}
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{13}
+@@ -601 +760 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+-	"\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1bbuf/validate/validate.proto\"K\n" +
++	"\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"K\n" +
+@@ -639 +798,12 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+-	"\x06result\x18\x01 \x01(\v2\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\x91\x01\n" +
++	"\x06result\x18\x01 \x01(\v2\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\\\n" +
++	"-TaskStoreServiceGetScheduledInvocationRequest\x12+\n" +
++	"\fexecution_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\vexecutionId\"x\n" +
++	".TaskStoreServiceGetScheduledInvocationResponse\x12F\n" +
++	"\n" +
++	"invocation\x18\x01 \x01(\v2&.kagent.runtime.v1.ScheduledInvocationR\n" +
++	"invocation\"\xdd\x01\n" +
++	"\x13ScheduledInvocation\x12(\n" +
++	"\x10scheduled_run_id\x18\x01 \x01(\tR\x0escheduledRunId\x12!\n" +
++	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12A\n" +
++	"\x0escheduled_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rscheduledTime\x126\n" +
++	"\bdeadline\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\"\x91\x01\n" +
+@@ -645 +815 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+-	"\"TaskStoreServiceSettleTaskResponse2\xed\x04\n" +
++	"\"TaskStoreServiceSettleTaskResponse2\x8d\x06\n" +
+@@ -652 +822,2 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+-	"\tListTasks\x123.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a4.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12y\n" +
++	"\tListTasks\x123.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a4.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12\x9d\x01\n" +
++	"\x16GetScheduledInvocation\x12@.kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationRequest\x1aA.kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse\x12y\n" +
+@@ -668 +839 @@ func file_kagent_runtime_v1_task_store_proto_rawDescGZIP() []byte {
+-var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
++var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+@@ -670,15 +841,19 @@ var file_kagent_runtime_v1_task_store_proto_goTypes = []any{
+-	(*StoredTask)(nil),                         // 0: kagent.runtime.v1.StoredTask
+-	(*TaskStoreServiceCreateTaskRequest)(nil),  // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
+-	(*TaskStoreServiceCreateTaskResponse)(nil), // 2: kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
+-	(*TaskStoreServiceGetTaskRequest)(nil),     // 3: kagent.runtime.v1.TaskStoreServiceGetTaskRequest
+-	(*TaskStoreServiceGetTaskResponse)(nil),    // 4: kagent.runtime.v1.TaskStoreServiceGetTaskResponse
+-	(*TaskStoreServiceUpdateTaskRequest)(nil),  // 5: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
+-	(*TaskStoreServiceUpdateTaskResponse)(nil), // 6: kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
+-	(*TaskStoreServiceListTasksRequest)(nil),   // 7: kagent.runtime.v1.TaskStoreServiceListTasksRequest
+-	(*TaskStoreServiceListTasksResponse)(nil),  // 8: kagent.runtime.v1.TaskStoreServiceListTasksResponse
+-	(*TaskStoreServiceSettleTaskRequest)(nil),  // 9: kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
+-	(*TaskStoreServiceSettleTaskResponse)(nil), // 10: kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
+-	(*v1.Task)(nil),              // 11: lf.a2a.v1.Task
+-	(*v1.StreamResponse)(nil),    // 12: lf.a2a.v1.StreamResponse
+-	(*v1.ListTasksRequest)(nil),  // 13: lf.a2a.v1.ListTasksRequest
+-	(*v1.ListTasksResponse)(nil), // 14: lf.a2a.v1.ListTasksResponse
++	(*StoredTask)(nil),                                     // 0: kagent.runtime.v1.StoredTask
++	(*TaskStoreServiceCreateTaskRequest)(nil),              // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
++	(*TaskStoreServiceCreateTaskResponse)(nil),             // 2: kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
++	(*TaskStoreServiceGetTaskRequest)(nil),                 // 3: kagent.runtime.v1.TaskStoreServiceGetTaskRequest
++	(*TaskStoreServiceGetTaskResponse)(nil),                // 4: kagent.runtime.v1.TaskStoreServiceGetTaskResponse
++	(*TaskStoreServiceUpdateTaskRequest)(nil),              // 5: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
++	(*TaskStoreServiceUpdateTaskResponse)(nil),             // 6: kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
++	(*TaskStoreServiceListTasksRequest)(nil),               // 7: kagent.runtime.v1.TaskStoreServiceListTasksRequest
++	(*TaskStoreServiceListTasksResponse)(nil),              // 8: kagent.runtime.v1.TaskStoreServiceListTasksResponse
++	(*TaskStoreServiceGetScheduledInvocationRequest)(nil),  // 9: kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationRequest
++	(*TaskStoreServiceGetScheduledInvocationResponse)(nil), // 10: kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse
++	(*ScheduledInvocation)(nil),                            // 11: kagent.runtime.v1.ScheduledInvocation
++	(*TaskStoreServiceSettleTaskRequest)(nil),              // 12: kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
++	(*TaskStoreServiceSettleTaskResponse)(nil),             // 13: kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
++	(*v1.Task)(nil),               // 14: lf.a2a.v1.Task
++	(*v1.StreamResponse)(nil),     // 15: lf.a2a.v1.StreamResponse
++	(*v1.ListTasksRequest)(nil),   // 16: lf.a2a.v1.ListTasksRequest
++	(*v1.ListTasksResponse)(nil),  // 17: lf.a2a.v1.ListTasksResponse
++	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
+@@ -687,2 +862,2 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
+-	11, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
+-	11, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
++	14, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
++	14, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
+@@ -690,19 +865,24 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
+-	11, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
+-	12, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
+-	13, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
+-	14, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
+-	1,  // 7: kagent.runtime.v1.TaskStoreService.CreateTask:input_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
+-	3,  // 8: kagent.runtime.v1.TaskStoreService.GetTask:input_type -> kagent.runtime.v1.TaskStoreServiceGetTaskRequest
+-	5,  // 9: kagent.runtime.v1.TaskStoreService.UpdateTask:input_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
+-	7,  // 10: kagent.runtime.v1.TaskStoreService.ListTasks:input_type -> kagent.runtime.v1.TaskStoreServiceListTasksRequest
+-	9,  // 11: kagent.runtime.v1.TaskStoreService.SettleTask:input_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
+-	2,  // 12: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
+-	4,  // 13: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
+-	6,  // 14: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
+-	8,  // 15: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
+-	10, // 16: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
+-	12, // [12:17] is the sub-list for method output_type
+-	7,  // [7:12] is the sub-list for method input_type
+-	7,  // [7:7] is the sub-list for extension type_name
+-	7,  // [7:7] is the sub-list for extension extendee
+-	0,  // [0:7] is the sub-list for field type_name
++	14, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
++	15, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
++	16, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
++	17, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
++	11, // 7: kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse.invocation:type_name -> kagent.runtime.v1.ScheduledInvocation
++	18, // 8: kagent.runtime.v1.ScheduledInvocation.scheduled_time:type_name -> google.protobuf.Timestamp
++	18, // 9: kagent.runtime.v1.ScheduledInvocation.deadline:type_name -> google.protobuf.Timestamp
++	1,  // 10: kagent.runtime.v1.TaskStoreService.CreateTask:input_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
++	3,  // 11: kagent.runtime.v1.TaskStoreService.GetTask:input_type -> kagent.runtime.v1.TaskStoreServiceGetTaskRequest
++	5,  // 12: kagent.runtime.v1.TaskStoreService.UpdateTask:input_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
++	7,  // 13: kagent.runtime.v1.TaskStoreService.ListTasks:input_type -> kagent.runtime.v1.TaskStoreServiceListTasksRequest
++	9,  // 14: kagent.runtime.v1.TaskStoreService.GetScheduledInvocation:input_type -> kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationRequest
++	12, // 15: kagent.runtime.v1.TaskStoreService.SettleTask:input_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
++	2,  // 16: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
++	4,  // 17: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
++	6,  // 18: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
++	8,  // 19: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
++	10, // 20: kagent.runtime.v1.TaskStoreService.GetScheduledInvocation:output_type -> kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse
++	13, // 21: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
++	16, // [16:22] is the sub-list for method output_type
++	10, // [10:16] is the sub-list for method input_type
++	10, // [10:10] is the sub-list for extension type_name
++	10, // [10:10] is the sub-list for extension extendee
++	0,  // [0:10] is the sub-list for field type_name
+@@ -724 +904 @@ func file_kagent_runtime_v1_task_store_proto_init() {
+-			NumMessages:   11,
++			NumMessages:   14,
+diff --git a/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go b/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
+index 8f1c086..94508a7 100644
+--- a/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
++++ b/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
+@@ -22,5 +22,6 @@ const (
+-	TaskStoreService_CreateTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/CreateTask"
+-	TaskStoreService_GetTask_FullMethodName    = "/kagent.runtime.v1.TaskStoreService/GetTask"
+-	TaskStoreService_UpdateTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/UpdateTask"
+-	TaskStoreService_ListTasks_FullMethodName  = "/kagent.runtime.v1.TaskStoreService/ListTasks"
+-	TaskStoreService_SettleTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/SettleTask"
++	TaskStoreService_CreateTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/CreateTask"
++	TaskStoreService_GetTask_FullMethodName                = "/kagent.runtime.v1.TaskStoreService/GetTask"
++	TaskStoreService_UpdateTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/UpdateTask"
++	TaskStoreService_ListTasks_FullMethodName              = "/kagent.runtime.v1.TaskStoreService/ListTasks"
++	TaskStoreService_GetScheduledInvocation_FullMethodName = "/kagent.runtime.v1.TaskStoreService/GetScheduledInvocation"
++	TaskStoreService_SettleTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/SettleTask"
+@@ -42,0 +44,3 @@ type TaskStoreServiceClient interface {
++	// GetScheduledInvocation confirms an active cron execution associated with
++	// the authenticated Actor's Session.
++	GetScheduledInvocation(ctx context.Context, in *TaskStoreServiceGetScheduledInvocationRequest, opts ...grpc.CallOption) (*TaskStoreServiceGetScheduledInvocationResponse, error)
+@@ -96,0 +101,10 @@ func (c *taskStoreServiceClient) ListTasks(ctx context.Context, in *TaskStoreSer
++func (c *taskStoreServiceClient) GetScheduledInvocation(ctx context.Context, in *TaskStoreServiceGetScheduledInvocationRequest, opts ...grpc.CallOption) (*TaskStoreServiceGetScheduledInvocationResponse, error) {
++	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
++	out := new(TaskStoreServiceGetScheduledInvocationResponse)
++	err := c.cc.Invoke(ctx, TaskStoreService_GetScheduledInvocation_FullMethodName, in, out, cOpts...)
++	if err != nil {
++		return nil, err
++	}
++	return out, nil
++}
++
+@@ -120,0 +135,3 @@ type TaskStoreServiceServer interface {
++	// GetScheduledInvocation confirms an active cron execution associated with
++	// the authenticated Actor's Session.
++	GetScheduledInvocation(context.Context, *TaskStoreServiceGetScheduledInvocationRequest) (*TaskStoreServiceGetScheduledInvocationResponse, error)
+@@ -146,0 +164,3 @@ func (UnimplementedTaskStoreServiceServer) ListTasks(context.Context, *TaskStore
++func (UnimplementedTaskStoreServiceServer) GetScheduledInvocation(context.Context, *TaskStoreServiceGetScheduledInvocationRequest) (*TaskStoreServiceGetScheduledInvocationResponse, error) {
++	return nil, status.Error(codes.Unimplemented, "method GetScheduledInvocation not implemented")
++}
+@@ -242,0 +263,18 @@ func _TaskStoreService_ListTasks_Handler(srv interface{}, ctx context.Context, d
++func _TaskStoreService_GetScheduledInvocation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
++	in := new(TaskStoreServiceGetScheduledInvocationRequest)
++	if err := dec(in); err != nil {
++		return nil, err
++	}
++	if interceptor == nil {
++		return srv.(TaskStoreServiceServer).GetScheduledInvocation(ctx, in)
++	}
++	info := &grpc.UnaryServerInfo{
++		Server:     srv,
++		FullMethod: TaskStoreService_GetScheduledInvocation_FullMethodName,
++	}
++	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
++		return srv.(TaskStoreServiceServer).GetScheduledInvocation(ctx, req.(*TaskStoreServiceGetScheduledInvocationRequest))
++	}
++	return interceptor(ctx, in, info, handler)
++}
++
+@@ -283,0 +322,4 @@ var TaskStoreService_ServiceDesc = grpc.ServiceDesc{
++		{
++			MethodName: "GetScheduledInvocation",
++			Handler:    _TaskStoreService_GetScheduledInvocation_Handler,
++		},
+diff --git a/go/api/scheduledrun/message.go b/go/api/scheduledrun/message.go
+new file mode 100644
+index 0000000..e49a7c4
+--- /dev/null
++++ b/go/api/scheduledrun/message.go
+@@ -0,0 +1,24 @@
++package scheduledrun
++
++import (
++	"strings"
++
++	"github.com/google/uuid"
++)
++
++// MessageIDPrefix is reserved for messages sent by the scheduler.
++const MessageIDPrefix = "scheduled-run/"
++
++// ExecutionIDFromMessage returns the canonical execution ID carried by a
++// scheduler message ID. It does not authenticate the message or execution.
++func ExecutionIDFromMessage(messageID string) string {
++	value, ok := strings.CutPrefix(messageID, MessageIDPrefix)
++	if !ok {
++		return ""
++	}
++	id, err := uuid.Parse(value)
++	if err != nil || id.String() != value {
++		return ""
++	}
++	return value
++}
+diff --git a/go/core/internal/grpcserver/policy.go b/go/core/internal/grpcserver/policy.go
+index 3141f01..0f92eeb 100644
+--- a/go/core/internal/grpcserver/policy.go
++++ b/go/core/internal/grpcserver/policy.go
+@@ -141,8 +141,9 @@ func runtimeMethodPolicies() MethodPolicies {
+-		runtimev1.TaskStoreService_CreateTask_FullMethodName:   auth.AccessRuntime,
+-		runtimev1.TaskStoreService_GetTask_FullMethodName:      auth.AccessRuntime,
+-		runtimev1.TaskStoreService_UpdateTask_FullMethodName:   auth.AccessRuntime,
+-		runtimev1.TaskStoreService_SettleTask_FullMethodName:   auth.AccessRuntime,
+-		runtimev1.TaskStoreService_ListTasks_FullMethodName:    auth.AccessRuntime,
+-		runtimev1.MemoryService_AddSession_FullMethodName:      auth.AccessRuntime,
+-		runtimev1.MemoryService_AddSessionBatch_FullMethodName: auth.AccessRuntime,
+-		runtimev1.MemoryService_Search_FullMethodName:          auth.AccessRuntime,
++		runtimev1.TaskStoreService_CreateTask_FullMethodName:             auth.AccessRuntime,
++		runtimev1.TaskStoreService_GetTask_FullMethodName:                auth.AccessRuntime,
++		runtimev1.TaskStoreService_UpdateTask_FullMethodName:             auth.AccessRuntime,
++		runtimev1.TaskStoreService_SettleTask_FullMethodName:             auth.AccessRuntime,
++		runtimev1.TaskStoreService_ListTasks_FullMethodName:              auth.AccessRuntime,
++		runtimev1.TaskStoreService_GetScheduledInvocation_FullMethodName: auth.AccessRuntime,
++		runtimev1.MemoryService_AddSession_FullMethodName:                auth.AccessRuntime,
++		runtimev1.MemoryService_AddSessionBatch_FullMethodName:           auth.AccessRuntime,
++		runtimev1.MemoryService_Search_FullMethodName:                    auth.AccessRuntime,
+diff --git a/go/core/internal/grpcserver/task_store.go b/go/core/internal/grpcserver/task_store.go
+index 1096430..5fd18c5 100644
+--- a/go/core/internal/grpcserver/task_store.go
++++ b/go/core/internal/grpcserver/task_store.go
+@@ -26,0 +27,4 @@ func (s *taskStoreServer) GetTask(ctx context.Context, req *runtimev1.TaskStoreS
++func (s *taskStoreServer) GetScheduledInvocation(ctx context.Context, req *runtimev1.TaskStoreServiceGetScheduledInvocationRequest) (*runtimev1.TaskStoreServiceGetScheduledInvocationResponse, error) {
++	return s.service.GetScheduledInvocation(ctx, req)
++}
++
+diff --git a/go/core/internal/grpcserver/task_store_test.go b/go/core/internal/grpcserver/task_store_test.go
+index 24082a0..4c5f0c0 100644
+--- a/go/core/internal/grpcserver/task_store_test.go
++++ b/go/core/internal/grpcserver/task_store_test.go
+@@ -4,0 +5 @@ import (
++	"crypto/sha256"
+@@ -41,0 +43 @@ import (
++	"github.com/kagent-dev/kagent/go/api/scheduledrun"
+@@ -182,0 +185,67 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
++
++	t.Run("Given native and manual executions, when their Actors request provenance, assert that only the exact active cron execution is confirmed", func(t *testing.T) {
++		ctx := t.Context()
++		hash := sha256.Sum256([]byte("actor schedule proof"))
++		config := scheduledrun.Normalize(&apiv1.ScheduledRunConfig{
++			Schedule: "* * * * *",
++			Prompt:   "private schedule prompt",
++		})
++		schedule, err := store.CreateScheduledRun(ctx, &apiv1.ScheduledRun{
++			Creator: session.GetCreator(),
++			Agent:   session.GetAgent().GetRef(),
++			Config:  config,
++		}, "actor-schedule-proof", hash[:])
++		require.NoError(t, err)
++		_, err = store.TriggerScheduledRun(ctx, uuid.MustParse(schedule.Id), schedule.Creator, "manual-proof")
++		require.NoError(t, err)
++		_, err = db.Exec(ctx, "UPDATE scheduled_run SET next_execution_time = clock_timestamp() - interval '1 second' WHERE id = $1", schedule.Id)
++		require.NoError(t, err)
++		require.NoError(t, store.ReserveDueScheduledRuns(ctx, 10))
++		executions, err := store.LeaseScheduledRunExecutions(ctx, 10)
++		require.NoError(t, err)
++		require.Len(t, executions, 2)
++
++		for _, queued := range executions {
++			execution, err := store.ReserveScheduledRunExecutionSession(ctx, queued.Lease.ExecutionID, schedule.Creator)
++			require.NoError(t, err)
++			sessionID := execution.GetSessionId()
++			operation, err := store.BeginSessionOperation(ctx, sessionID, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE, false)
++			require.NoError(t, err)
++			executor := uuid.New()
++			claimed, err := store.ClaimSessionOperation(ctx, sessionID, operation.ID, executor)
++			require.NoError(t, err)
++			require.True(t, claimed)
++			_, err = store.FinishSessionOperation(ctx, sessionID, operation.ID, executor,
++				substrate.ActorHost("team-a", substrate.ActorName(sessionID), ""), "scheduled-actor", "")
++			require.NoError(t, err)
++			require.NoError(t, store.ClaimScheduledRunDispatch(ctx, queued.Lease))
++			token := issuer.Token(t, issuer.Claims("team-a", substrate.ActorName(sessionID), "scheduled-actor"))
++			actor := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token))
++			request := &runtimev1.TaskStoreServiceGetScheduledInvocationRequest{ExecutionId: execution.Id}
++			_, err = private.GetScheduledInvocation(forged, request)
++			require.Equal(t, codes.PermissionDenied, status.Code(err))
++			result, err := private.GetScheduledInvocation(actor, request)
++			require.NoError(t, err)
++			if execution.GetManualRequestId() != "" {
++				require.Nil(t, result.GetInvocation())
++				continue
++			}
++			proof := result.GetInvocation()
++			require.NotNil(t, proof)
++			require.Equal(t, schedule.GetId(), proof.GetScheduledRunId())
++			require.Equal(t, execution.GetId(), proof.GetExecutionId())
++			require.True(t, proto.Equal(execution.GetScheduledTime(), proof.GetScheduledTime()))
++			require.True(t, proto.Equal(execution.GetDeadline(), proof.GetDeadline()))
++			unrelated, err := private.GetScheduledInvocation(authenticated, request)
++			require.NoError(t, err)
++			require.Nil(t, unrelated.GetInvocation())
++
++			require.NoError(t, store.UpdateScheduledRunExecution(ctx, queued.Lease, database.ScheduledRunExecutionProgress{
++				State: apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED,
++			}))
++			finished, err := private.GetScheduledInvocation(actor, request)
++			require.NoError(t, err)
++			require.Nil(t, finished.GetInvocation())
++		}
++	})
++
+diff --git a/go/core/internal/scheduling/message.go b/go/core/internal/scheduling/message.go
+index d08b385..c5229a7 100644
+--- a/go/core/internal/scheduling/message.go
++++ b/go/core/internal/scheduling/message.go
+@@ -3,0 +4,2 @@ package scheduling
++import "github.com/kagent-dev/kagent/go/api/scheduledrun"
++
+@@ -6 +8 @@ package scheduling
+-const MessageIDPrefix = "scheduled-run/"
++const MessageIDPrefix = scheduledrun.MessageIDPrefix
+diff --git a/go/core/internal/service/taskstore/service.go b/go/core/internal/service/taskstore/service.go
+index 852b26d..c25e244 100644
+--- a/go/core/internal/service/taskstore/service.go
++++ b/go/core/internal/service/taskstore/service.go
+@@ -14,0 +15 @@ import (
++	"github.com/google/uuid"
+@@ -27,0 +29 @@ type Store interface {
++	GetScheduledRunExecution(context.Context, uuid.UUID, string) (*apiv1.ScheduledRunExecution, error)
+@@ -83,0 +86,39 @@ func (s *Service) GetTask(ctx context.Context, input *runtimev1.TaskStoreService
++// GetScheduledInvocation verifies that an active, clock-triggered execution is
++// bound to the calling Actor's own Session. The response omits the prompt and
++// account information.
++func (s *Service) GetScheduledInvocation(ctx context.Context, input *runtimev1.TaskStoreServiceGetScheduledInvocationRequest) (*runtimev1.TaskStoreServiceGetScheduledInvocationResponse, error) {
++	session, err := runtimeauth.Session(ctx, s.store)
++	if err != nil {
++		return nil, storageError(err)
++	}
++	id, err := uuid.Parse(input.GetExecutionId())
++	if err != nil {
++		return nil, status.Error(codes.InvalidArgument, "invalid scheduled execution ID")
++	}
++	response := &runtimev1.TaskStoreServiceGetScheduledInvocationResponse{}
++	execution, err := s.store.GetScheduledRunExecution(ctx, id, session.GetCreator())
++	if errors.Is(err, database.ErrNotFound) {
++		return response, nil
++	}
++	if err != nil {
++		return nil, storageError(err)
++	}
++	if execution.GetSessionId() != session.GetId() || execution.GetManualRequestId() != "" ||
++		execution.GetState() != apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING {
++		return response, nil
++	}
++	when, deadline := execution.GetScheduledTime(), execution.GetDeadline()
++	now := time.Now()
++	if when.CheckValid() != nil || deadline.CheckValid() != nil ||
++		when.AsTime().After(now) || !deadline.AsTime().After(now) {
++		return response, nil
++	}
++	response.Invocation = &runtimev1.ScheduledInvocation{
++		ScheduledRunId: execution.GetScheduledRunId(),
++		ExecutionId:    execution.GetId(),
++		ScheduledTime:  when,
++		Deadline:       deadline,
++	}
++	return response, nil
++}
++
+diff --git a/go/harness/claude/cmd/main.go b/go/harness/claude/cmd/main.go
+index 630c99d..b48c945 100644
+--- a/go/harness/claude/cmd/main.go
++++ b/go/harness/claude/cmd/main.go
+@@ -18,0 +19 @@ import (
++	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+@@ -87 +88,9 @@ func run(ctx context.Context, check bool, getenv func(string) string, environmen
+-	exec, closer, err := executor.New(ctx, executor.Config{ConfigJSON: configJSON, DataDir: dataDir, Environment: environment})
++	var controller *controllerclient.Client
++	if !check {
++		controller, err = controllerclient.New(controllerclient.Config{APIURL: cfg.ControlPlaneURL, AgentName: card.Name})
++		if err != nil {
++			return fmt.Errorf("construct controller client: %w", err)
++		}
++		defer controller.Close()
++	}
++	exec, closer, err := executor.New(ctx, executor.Config{ConfigJSON: configJSON, DataDir: dataDir, Environment: environment, Controller: controller})
+@@ -96 +105 @@ func run(ctx context.Context, check bool, getenv func(string) string, environmen
+-		AgentCard: card, Port: privatePort, AppName: card.Name, ControlPlaneURL: cfg.ControlPlaneURL, MaxContentLength: cfg.MaxContentLength,
++		AgentCard: card, Port: privatePort, AppName: card.Name, ControllerClient: controller, MaxContentLength: cfg.MaxContentLength,
+diff --git a/go/harness/claude/executor/executor.go b/go/harness/claude/executor/executor.go
+index 6113544..a85f461 100644
+--- a/go/harness/claude/executor/executor.go
++++ b/go/harness/claude/executor/executor.go
+@@ -13,0 +14 @@ import (
++	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+@@ -27,0 +29,2 @@ type Config struct {
++	// Controller shares the runtime's authenticated TaskStore channel.
++	Controller *controllerclient.Client
+@@ -37,0 +41 @@ func New(ctx context.Context, cfg Config) (a2asrv.AgentExecutor, io.Closer, erro
++		Controller:   cfg.Controller,
+diff --git a/go/harness/claude/internal/adapter/adapter.go b/go/harness/claude/internal/adapter/adapter.go
+index c130b54..0c50ac3 100644
+--- a/go/harness/claude/internal/adapter/adapter.go
++++ b/go/harness/claude/internal/adapter/adapter.go
+@@ -13,0 +14 @@ import (
++	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+@@ -32,0 +34 @@ type Input struct {
++	Controller   *controllerclient.Client
+@@ -151 +153 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
+-		PluginDirs: pluginDirs, Environment: environment,
++		PluginDirs: pluginDirs, Environment: environment, Controller: input.Controller,
+diff --git a/go/harness/claude/internal/driver/process.go b/go/harness/claude/internal/driver/process.go
+index cce04fa..45701fa 100644
+--- a/go/harness/claude/internal/driver/process.go
++++ b/go/harness/claude/internal/driver/process.go
+@@ -19,0 +20 @@ import (
++	"google.golang.org/protobuf/encoding/protojson"
+@@ -20,0 +22 @@ import (
++	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
+@@ -41,0 +44 @@ type ProcessConfig struct {
++	Controller             *controllerclient.Client
+@@ -189 +192,3 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
+-	cmd.Env = environment
++	// The last value wins in os/exec. Overwrite inherited values even when
++	// this turn has no controller proof.
++	cmd.Env = append(environment, "KAGENT_SCHEDULED_INVOCATION="+d.scheduledInvocation(ctx, turn.ScheduledExecutionID))
+@@ -312,0 +318,17 @@ func traceEnvironment(ctx context.Context, environment []string) []string {
++func (d *ProcessDriver) scheduledInvocation(ctx context.Context, executionID string) string {
++	if executionID == "" || d.config.Controller == nil {
++		return ""
++	}
++	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
++	defer cancel()
++	proof, err := d.config.Controller.GetScheduledInvocation(ctx, executionID)
++	if err != nil || proof.GetExecutionId() != executionID {
++		return ""
++	}
++	data, err := protojson.Marshal(proof)
++	if err != nil {
++		return ""
++	}
++	return string(data)
++}
++
+diff --git a/go/harness/claude/internal/driver/process_test.go b/go/harness/claude/internal/driver/process_test.go
+index 57d160b..eebe518 100644
+--- a/go/harness/claude/internal/driver/process_test.go
++++ b/go/harness/claude/internal/driver/process_test.go
+@@ -4,0 +5 @@ import (
++	"net"
+@@ -11,0 +13 @@ import (
++	"github.com/stretchr/testify/require"
+@@ -12,0 +15,5 @@ import (
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/metadata"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/encoding/protojson"
+@@ -13,0 +21,2 @@ import (
++	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
++	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
+@@ -174,0 +184,71 @@ func TestProcessDriverArgumentsAndStream(t *testing.T) {
++func TestProcessDriverSchedulerInvocationEnvironment(t *testing.T) {
++	const scheduled = "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
++	verified := &runtimev1.ScheduledInvocation{ExecutionId: scheduled, ScheduledRunId: "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"}
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	require.NoError(t, err)
++	server := grpc.NewServer()
++	t.Cleanup(server.Stop)
++	runtimev1.RegisterTaskStoreServiceServer(server, invocationTaskStore{invocation: verified})
++	go func() { _ = server.Serve(listener) }()
++	controller, err := controllerclient.New(controllerclient.Config{APIURL: "http://" + listener.Addr().String()})
++	require.NoError(t, err)
++	t.Cleanup(func() { require.NoError(t, controller.Close()) })
++	for _, scenario := range []struct {
++		name        string
++		executionID string
++		want        *runtimev1.ScheduledInvocation
++	}{
++		{"Given an inherited hint, when an ordinary turn starts, assert that the child cannot see it", "", nil},
++		{"Given an inbound execution, when the controller confirms it, assert that the child sees the proof", scheduled, verified},
++		{"Given an inbound execution, when the controller returns no proof, assert that the child sees no proof", "019a4620-b570-4f70-8ca9-c4f3e51a0ce3", nil},
++	} {
++		t.Run(scenario.name, func(t *testing.T) {
++			dir := t.TempDir()
++			capture := filepath.Join(dir, "invocation")
++			executable := filepath.Join(dir, "claude")
++			script := `#!/bin/sh
++printf '%s' "$KAGENT_SCHEDULED_INVOCATION" > "$CAPTURE"
++IFS= read -r line
++printf '%s\n' '{"type":"system","subtype":"init","session_id":"11111111-1111-4111-8111-111111111111"}'
++printf '%s\n' '{"type":"result","subtype":"success","session_id":"11111111-1111-4111-8111-111111111111"}'
++cat >/dev/null
++`
++			require.NoError(t, os.WriteFile(executable, []byte(script), 0o700))
++			driver := NewProcessDriver(ProcessConfig{
++				Executable: executable, Workspace: dir,
++				Environment:   []string{"CAPTURE=" + capture, "KAGENT_SCHEDULED_INVOCATION=inherited"},
++				Controller:    controller,
++				MaxEventBytes: 4096, MaxStderrBytes: 1024, InterruptGrace: time.Second,
++			})
++			_, err := driver.Run(t.Context(), runtime.Turn{Prompt: "hello", ScheduledExecutionID: scenario.executionID}, &recordingSink{})
++			require.NoError(t, err)
++			content, err := os.ReadFile(capture)
++			require.NoError(t, err)
++			if scenario.want == nil {
++				require.Empty(t, content)
++				return
++			}
++			var proof runtimev1.ScheduledInvocation
++			require.NoError(t, protojson.Unmarshal(content, &proof))
++			require.Equal(t, scenario.want.GetExecutionId(), proof.GetExecutionId())
++			require.Equal(t, scenario.want.GetScheduledRunId(), proof.GetScheduledRunId())
++		})
++	}
++}
++
++type invocationTaskStore struct {
++	runtimev1.UnimplementedTaskStoreServiceServer
++	invocation *runtimev1.ScheduledInvocation
++}
++
++func (s invocationTaskStore) GetScheduledInvocation(ctx context.Context, req *runtimev1.TaskStoreServiceGetScheduledInvocationRequest) (*runtimev1.TaskStoreServiceGetScheduledInvocationResponse, error) {
++	if !slices.Equal(metadata.ValueFromIncomingContext(ctx, "authorization"), []string{"Bearer placeholder"}) {
++		return nil, status.Error(codes.Unauthenticated, "missing egress placeholder")
++	}
++	response := &runtimev1.TaskStoreServiceGetScheduledInvocationResponse{}
++	if req.GetExecutionId() == s.invocation.GetExecutionId() {
++		response.Invocation = s.invocation
++	}
++	return response, nil
++}
++
+diff --git a/go/harness/runtime/a2a/executor.go b/go/harness/runtime/a2a/executor.go
+index 759ffe4..d894cc5 100644
+--- a/go/harness/runtime/a2a/executor.go
++++ b/go/harness/runtime/a2a/executor.go
+@@ -21,0 +22 @@ import (
++	"github.com/kagent-dev/kagent/go/api/scheduledrun"
+@@ -869 +870,4 @@ func validateRequest(reqCtx *a2asrv.ExecutorContext) (runtime.Turn, error) {
+-	return runtime.Turn{Prompt: text}, nil
++	return runtime.Turn{
++		Prompt:               text,
++		ScheduledExecutionID: scheduledrun.ExecutionIDFromMessage(string(reqCtx.Message.ID)),
++	}, nil
+diff --git a/go/harness/runtime/a2a/executor_test.go b/go/harness/runtime/a2a/executor_test.go
+index b55fab3..142f5b1 100644
+--- a/go/harness/runtime/a2a/executor_test.go
++++ b/go/harness/runtime/a2a/executor_test.go
+@@ -31,0 +32,21 @@ const (
++func TestScheduledInvocationUsesInboundMessageID(t *testing.T) {
++	const executionID = "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
++	for _, scenario := range []struct {
++		name string
++		id   string
++		want string
++	}{
++		{"Given an initial turn, when the inbound ID is a scheduler UUID, assert that the turn carries its execution ID", "scheduled-run/" + executionID, executionID},
++		{"Given an initial turn, when only its text mentions a scheduled ID, assert that the turn carries no execution ID", "user-message", ""},
++		{"Given an initial turn, when the scheduler ID is malformed, assert that the turn carries no execution ID", "scheduled-run/invalid", ""},
++	} {
++		t.Run(scenario.name, func(t *testing.T) {
++			message := a2atype.NewMessage(a2atype.MessageRoleUser, a2atype.NewTextPart("scheduled-run/"+executionID))
++			message.ID = scenario.id
++			turn, err := validateRequest(&a2asrv.ExecutorContext{TaskID: "task", ContextID: testContextID, Message: message})
++			require.NoError(t, err)
++			require.Equal(t, scenario.want, turn.ScheduledExecutionID)
++		})
++	}
++}
++
+diff --git a/go/harness/runtime/runtime.go b/go/harness/runtime/runtime.go
+index acb954c..9b307f8 100644
+--- a/go/harness/runtime/runtime.go
++++ b/go/harness/runtime/runtime.go
+@@ -25,6 +25,9 @@ type Turn struct {
+-	TaskID         string
+-	ContextID      string
+-	Origin         TraceOrigin
+-	Prompt         string
+-	ContinuationID string
+-	InputResponse  InputResponse
++	TaskID    string
++	ContextID string
++	// ScheduledExecutionID is a hint from a reserved inbound A2A message ID.
++	// A consumer must resolve it with the controller before relying on it.
++	ScheduledExecutionID string
++	Origin               TraceOrigin
++	Prompt               string
++	ContinuationID       string
++	InputResponse        InputResponse
+diff --git a/proto/kagent/runtime/v1/task_store.proto b/proto/kagent/runtime/v1/task_store.proto
+index 74a1cc2..dbcdc69 100644
+--- a/proto/kagent/runtime/v1/task_store.proto
++++ b/proto/kagent/runtime/v1/task_store.proto
+@@ -6,0 +7 @@ import "buf/validate/validate.proto";
++import "google/protobuf/timestamp.proto";
+@@ -19,0 +21,3 @@ service TaskStoreService {
++  // GetScheduledInvocation confirms an active cron execution associated with
++  // the authenticated Actor's Session.
++  rpc GetScheduledInvocation(TaskStoreServiceGetScheduledInvocationRequest) returns (TaskStoreServiceGetScheduledInvocationResponse);
+@@ -87,0 +92,17 @@ message TaskStoreServiceListTasksResponse {
++message TaskStoreServiceGetScheduledInvocationRequest {
++  string execution_id = 1 [(buf.validate.field).string.uuid = true];
++}
++
++message TaskStoreServiceGetScheduledInvocationResponse {
++  // Absent if the execution is manual, terminal, expired, unknown, or belongs
++  // to a different Session.
++  ScheduledInvocation invocation = 1;
++}
++
++message ScheduledInvocation {
++  string scheduled_run_id = 1;
++  string execution_id = 2;
++  google.protobuf.Timestamp scheduled_time = 3;
++  google.protobuf.Timestamp deadline = 4;
++}
++

@@ -1,10 +1,15 @@
+---
 name: Validate Coroot Security Progress
 
-on:
+"on":
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/validate-coroot-security-progress.yaml
+      - .github/scripts/find-testkube-merge-proof.sh
+      - .github/scripts/scope-coroot-testkube.sh
+      - k8s/bases/infrastructure/tests/coroot-security/**
+      - scripts/tests/test-coroot-testkube.sh
       - k8s/bases/infrastructure/coroot/components/security-progress/**
       - k8s/bases/infrastructure/coroot/coroot.yaml
       - k8s/providers/hetzner/infrastructure/coroot/patches/enable-ha.yaml
@@ -13,11 +18,17 @@ on:
       - scripts/tests/security-progress-metrics/**
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
+      - tests/testkube/install-runner.sh
+      - tests/testkube/runner-values.yaml
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   push:
     branches: [main]
     paths:
       - .github/workflows/validate-coroot-security-progress.yaml
+      - .github/scripts/find-testkube-merge-proof.sh
+      - .github/scripts/scope-coroot-testkube.sh
+      - k8s/bases/infrastructure/tests/coroot-security/**
+      - scripts/tests/test-coroot-testkube.sh
       - k8s/bases/infrastructure/coroot/components/security-progress/**
       - k8s/bases/infrastructure/coroot/coroot.yaml
       - k8s/providers/hetzner/infrastructure/coroot/patches/enable-ha.yaml
@@ -26,21 +37,54 @@ on:
       - scripts/tests/security-progress-metrics/**
       - scripts/generate-coroot-security-config/**
       - scripts/check-kubescape-result-coverage.sh
+      - tests/testkube/install-runner.sh
+      - tests/testkube/runner-values.yaml
       - k8s/providers/hetzner/infrastructure/kustomization.yaml
   merge_group:
+    types: [checks_requested]
 
 permissions: {}
 
 jobs:
+  scope:
+    name: Select Coroot checks for the queued change
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      relevant: ${{ steps.scope.outputs.relevant }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the queued revision and its base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check whether Coroot inputs changed
+        id: scope
+        env:
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: bash .github/scripts/scope-coroot-testkube.sh "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" >> "$GITHUB_OUTPUT"
+
   runtime-tools:
     name: Exercise pinned security dashboard helpers
+    needs: scope
+    if: always() && !cancelled() && needs.scope.outputs.relevant != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -49,11 +93,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify the Coroot Testkube workflow wiring
+        run: bash scripts/tests/test-coroot-testkube.sh
+
       - name: Exercise the collector and loopback metrics server
         shell: bash
         env:
-          COLLECTOR_IMAGE: docker.io/alpine/k8s:1.37.1@sha256:712dc5385d1c1a3f83b747fa9e40f64d433a97f72ff42f9755ff7dd1f62846e4
-          SERVER_IMAGE: docker.io/library/busybox:1.38.0-musl@sha256:ea2b9914a16a4ac1981994af97b318f7c7d4db76b580c56177f08bf76f4a0be8
+          COLLECTOR_IMAGE: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+          SERVER_IMAGE: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
         run: |
           set -euo pipefail
           component=k8s/bases/infrastructure/coroot/components/security-progress
@@ -92,7 +139,7 @@ jobs:
       - name: Exercise the reconciler toolchain and Prometheus configuration
         shell: bash
         env:
-          RECONCILER_IMAGE: docker.io/badouralix/curl-jq:latest@sha256:1e7c0284e24572ace7170df9fc91f15fd3b79ebf056d4dde17244d5d74bbfabc
+          RECONCILER_IMAGE: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
           PROMETHEUS_IMAGE: ghcr.io/coroot/prometheus:2.55.1-ubi9-0@sha256:c2a4f92f728411b834b7abd07764cf587e28749c377b157443569dea4f81f833
         run: |
           set -euo pipefail
@@ -140,19 +187,27 @@ jobs:
 
   native-coroot:
     name: Exercise released Coroot dashboards and capture browser evidence
-    # Playwright 1.56.1 supports Noble; ubuntu-latest is moving to Ubuntu 26.04.
+    needs: scope
+    if: always() && !cancelled() && needs.scope.outputs.relevant != 'false'
+    # The merge-group and main jobs can get a runner in either order. The
+    # second job checks the first job's retained report after it releases the lock.
+    concurrency:
+      group: coroot-testkube-${{ github.sha }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
+      actions: read
     env:
-      COROOT_IMAGE: ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.1-27c6c840e2006076c0ff5ed7dabe15daa1c38477@sha256:9a2782f405f9ee673301912b3b2cf85a4a154fbfeb1542df2d4937d6600396f1
+      COROOT_IMAGE: ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.4-1ced73529e32d1269bfbb474d3887edbe52bd7f3@sha256:349e38658eda82fb8d4e605d649bd4777f6c664ed1791920500254feed00786d
       PROMETHEUS_IMAGE: ghcr.io/coroot/prometheus:2.55.1-ubi9-0@sha256:c2a4f92f728411b834b7abd07764cf587e28749c377b157443569dea4f81f833
-      SERVER_IMAGE: docker.io/library/busybox:1.38.0-musl@sha256:ea2b9914a16a4ac1981994af97b318f7c7d4db76b580c56177f08bf76f4a0be8
-      PLAYWRIGHT_VERSION: 1.56.1
+      SERVER_IMAGE: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
+      KUBE_CONTEXT: kind-platform-testkube
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -161,36 +216,60 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Find a retained Coroot result for this revision
+        if: github.event_name == 'push' || github.event_name == 'merge_group'
+        id: merge-proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/find-testkube-merge-proof.sh coroot
+
       - name: Verify the native API contract matches the versioned Coroot image
+        if: steps.merge-proof.outputs.reusable != 'true'
         shell: bash
         run: |
-          # The checkpoint-only patch retains the reviewed v1.28.1 API/browser
+          # The checkpoint and alert repairs retain the reviewed v1.28.1 API/browser
           # contract; this fixture exercises the exact proposed production image.
           # Update the source audit and real startup-version assertion together.
-          if [ "$COROOT_IMAGE" != ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.1-27c6c840e2006076c0ff5ed7dabe15daa1c38477@sha256:9a2782f405f9ee673301912b3b2cf85a4a154fbfeb1542df2d4937d6600396f1 ] ||
+          if [ "$COROOT_IMAGE" != ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.4-1ced73529e32d1269bfbb474d3887edbe52bd7f3@sha256:349e38658eda82fb8d4e605d649bd4777f6c664ed1791920500254feed00786d ] ||
              [ "$(grep -Fxc "      name: $COROOT_IMAGE" k8s/bases/infrastructure/coroot/coroot.yaml)" != 1 ]; then
             echo 'Native Coroot contract/image differs from communityEdition.image.name; review compatibility before updating the fixture.' >&2
             exit 1
           fi
 
-      - name: Install the pinned browser CLI and Chromium
-        shell: bash
+      - name: Start the disposable Kubernetes cluster
+        if: steps.merge-proof.outputs.reusable != 'true'
+        env:
+          KUBECONFIG: ${{ runner.temp }}/platform-testkube/kubeconfig
         run: |
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/coroot-native-browsers"
-          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\nNATIVE_ARTIFACT_DIR=%s\n' \
-            "$PLAYWRIGHT_BROWSERS_PATH" "$RUNNER_TEMP/coroot-security-native" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/coroot-security-native"
-          npx --yes "playwright@$PLAYWRIGHT_VERSION" install --with-deps chromium
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
+          kind create cluster --name platform-testkube --kubeconfig "$KUBECONFIG" \
+            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
+
+      - name: Set up the Testkube CLI
+        if: steps.merge-proof.outputs.reusable != 'true'
+        uses: kubeshop/setup-testkube@da4b4be0ae108ecdb0d1a7a546438b97c244acd0 # v1.0.13
+        with:
+          version: "2.16.0"
+          namespace: testkube
 
       - name: Exercise the real binary, persisted dashboards and browser rendering
+        if: steps.merge-proof.outputs.reusable != 'true'
+        id: native-runtime
         shell: bash
+        env:
+          NATIVE_ARTIFACT_DIR: ${{ runner.temp }}/coroot-security-native
         run: bash scripts/tests/coroot-security-native/run.sh
 
       - name: Preserve synthetic native API and browser evidence
-        if: always()
+        if: always() && steps.native-runtime.conclusion != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coroot-security-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/coroot-security-native/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Delete the disposable Kubernetes cluster
+        if: always() && steps.merge-proof.outputs.reusable != 'true'
+        run: kind delete cluster --name platform-testkube

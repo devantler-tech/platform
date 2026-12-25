@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: healthchecks
+  labels:
+    # The healthchecks tenant holds Crossplane Check resources, their
+    # ProviderConfig and credential Secrets (the provider runs in
+    # crossplane-system). The only pods here are the cluster-heartbeat CronJob's,
+    # which ping a Check. Restricted PSS is enforced.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

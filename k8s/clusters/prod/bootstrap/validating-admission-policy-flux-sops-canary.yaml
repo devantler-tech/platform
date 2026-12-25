@@ -1,0 +1,21 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-flux-sops-canary-token
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["serviceaccounts/token"]
+        scope: Namespaced
+  matchConditions:
+    - name: flux-sops-canary
+      expression: request.namespace == 'flux-system' && request.name == 'flux-sops-canary'
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:flux-system:kustomize-controller' &&
+        object.spec.audiences == ['https://openbao-arc.openbao.svc.cluster.local:8204']
+      message: Only Flux may request a token for the SOPS canary at the approved OpenBao address.

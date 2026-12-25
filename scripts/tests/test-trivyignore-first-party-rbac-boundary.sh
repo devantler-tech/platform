@@ -45,7 +45,7 @@ readonly kro_tenant='k8s/bases/infrastructure/resource-graph-definitions/tenant/
 readonly kro_webapp='k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
 readonly kro_release='k8s/bases/infrastructure/controllers/kro/helm-release.yaml'
 readonly kyverno_role='k8s/bases/infrastructure/controllers/kyverno/role.yaml'
-readonly vault_config_role='k8s/bases/infrastructure/vault-config/role.yaml'
+readonly vault_config_role='k8s/bases/infrastructure/openbao/config/role.yaml'
 
 status=0
 
@@ -100,14 +100,23 @@ readonly reviewed_pairs=(
   "KSV-0048:$kyverno_role"
   "KSV-0048:$kro_webapp"
   "KSV-0113:$vault_config_role"
+  # Premises asserted in section 6 below.
+  "KSV-0113:k8s/bases/infrastructure/substrate/role.yaml"
+  "KSV-0113:k8s/bases/apps/customer-identity/role.yaml"
+  "KSV-0113:k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml"
+  "KSV-0113:k8s/bases/infrastructure/github-credentials/crossplane/role.yaml"
+  "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
+  "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
+  "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
+  "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
+  "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
+  # Premises asserted in section 7 below.
+  "KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml"
+  "KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml"
+  "KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml"
 )
-readonly vendored_cdi='k8s/bases/infrastructure/controllers/cdi/cdi-operator.yaml'
-readonly vendored_kubevirt='k8s/bases/infrastructure/controllers/kubevirt/kubevirt-operator.yaml'
 while IFS= read -r pair; do
   [ -n "$pair" ] || continue
-  pair_path="${pair#*:}"
-  [ "$pair_path" = "$vendored_cdi" ] && continue
-  [ "$pair_path" = "$vendored_kubevirt" ] && continue
   known=0
   for rp in "${reviewed_pairs[@]}"; do
     if [ "$pair" = "$rp" ]; then
@@ -326,6 +335,110 @@ while IFS= read -r rule; do
   IFS="$old_ifs"
   set +f
 done < <(yq -N '.rules[] | ((.resourceNames // []) | join(",")) + "|" + ((.verbs // []) | join(","))' "$repo_root/$vault_config_role")
+
+# 6. The single-rule namespaced Roles dispositioned after #2990 (Longhorn retrofit, orphan alert,
+#    World at Ruin trial). Each disposition rests on the same three facts as the umami Kyverno role
+#    above: a namespaced Role, exactly one rule over the reviewed group/resources, pinned to the
+#    reviewed resourceNames, with verbs drawn only from the reviewed set. A whitelist under
+#    `set -f`, for the reason the vault-config check gives: a literal `*` must not glob away.
+# args: <check> <role path> <namespace> <group/resources> <resourceNames csv, empty = unpinned> <verbs>
+assert_single_rule_role() {
+  local check="$1" role="$2" want_ns="$3" want_shape="$4" want_names="$5" allowed="$6"
+  local kind ns rules shape names verb
+  kind="$(yq -N '.kind // ""' "$repo_root/$role" 2>/dev/null || printf '')"
+  ns="$(yq -N '.metadata.namespace // ""' "$repo_root/$role" 2>/dev/null || printf '')"
+  rules="$(yq -N '.rules | length' "$repo_root/$role" 2>/dev/null || printf '0')"
+  if [ "$kind" != "Role" ] || [ "$ns" != "$want_ns" ] || [ "${rules:-0}" -ne 1 ]; then
+    printf 'PREMISE BROKEN: %s is a %s in %s with %s rule(s); the %s disposition assumes one rule in a Role in %s\n' \
+      "$role" "${kind:-unset}" "${ns:-unset}" "${rules:-unset}" "$check" "$want_ns" >&2
+    status=1
+    return
+  fi
+  shape="$(yq -N '.rules[0] | ((.apiGroups // []) | join(",")) + "/" + ((.resources // []) | join(","))' "$repo_root/$role")"
+  names="$(yq -N '.rules[0] | ((.resourceNames // []) | join(","))' "$repo_root/$role")"
+  if [ "$shape" != "$want_shape" ] || [ "$names" != "$want_names" ]; then
+    printf 'PREMISE BROKEN: %s targets [%s] pinned to [%s]; the %s disposition assumes [%s] pinned to [%s]\n' \
+      "$role" "$shape" "${names:-<unpinned>}" "$check" "$want_shape" "${want_names:-<unpinned>}" >&2
+    status=1
+  fi
+  set -f
+  while IFS= read -r verb; do
+    [ -n "$verb" ] || continue
+    case " $allowed " in
+      *" $verb "*) ;;
+      *)
+        printf 'PREMISE BROKEN: %s grants verb %s; the %s disposition assumes only: %s\n' "$role" "$verb" "$check" "$allowed" >&2
+        status=1
+        ;;
+    esac
+  done < <(yq -N '.rules[0].verbs[]' "$repo_root/$role")
+  set +f
+}
+
+readonly longhorn_dir='k8s/providers/hetzner/infrastructure/controllers/longhorn'
+assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-csi-sidecars.yaml" longhorn-system \
+  'apps/deployments' 'csi-attacher,csi-provisioner,csi-resizer,csi-snapshotter' 'get patch update'
+assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-longhorn-csi-plugin.yaml" longhorn-system \
+  'apps/daemonsets' 'longhorn-csi-plugin' 'get patch update'
+assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-longhorn-engine-image.yaml" longhorn-system \
+  'apps/daemonsets' 'engine-image-ei-493e04e7' 'get patch update'
+assert_single_rule_role KSV-0049 'k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml' observability \
+  '/configmaps' 'prune-protected-orphan-alert-state' 'get patch'
+assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/substrate/role.yaml' ate-system '/secrets' \
+  'substrate-actor-id-ca,substrate-actor-id-jwt,substrate-egress-mitm-ca,substrate-service-dns-ca,substrate-pod-identity-ca,substrate-postgres-ca' 'get'
+assert_single_rule_role KSV-0113 'k8s/bases/apps/customer-identity/role.yaml' customer-identity '/secrets' \
+  'customer-dex-zitadel-client,business-portal-zitadel-token,crossplane-zitadel-token' 'get patch'
+assert_single_rule_role KSV-0113 'k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml' agentic-engineer '/secrets' \
+  'brokered-github-token' 'patch'
+assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/github-credentials/crossplane/role.yaml' github-config '/secrets' \
+  'brokered-github-credentials' 'patch'
+readonly war_role='k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
+assert_single_rule_role KSV-0053 "$war_role" world-at-ruin '/pods/portforward,pods/exec' '' 'create'
+
+# 7. KHoist's deploy account holds exactly its two reviewed roles: one in its own namespace without a
+#    wildcard or an exec-family subresource, and a cluster-wide one that reaches none of the
+#    dispositioned kinds. test-isolated-chart-namespace-rules.sh covers what the chart itself renders.
+if ! khoist="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/infrastructure/khoist" | yq ea -o=json '[.]' | jq -c .)" ||
+  ! jq -e '
+    def names: [.subjects[]? | "\(.kind)/\(.namespace)/\(.name)"];
+    "data-product-controller-deploy" as $n |
+    ([.[] | select(.kind == "Role" and .metadata.name == $n)] |
+      length == 1 and .[0].metadata.namespace == "data-product-controller" and
+      all(.[0].rules[]; all(.apiGroups[], .resources[], .verbs[]; . != "*") and all(.resources[]; contains("/") | not))) and
+    ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") |
+        select((.roleRef.kind == "Role" and .roleRef.name == $n) or any(.subjects[]?; .name == $n))] |
+      map([.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, names]) | sort ==
+      [["ClusterRoleBinding", null, "ClusterRole", $n, ["ServiceAccount/data-product-controller/\($n)"]],
+       ["RoleBinding", "data-product-controller", "Role", $n, ["ServiceAccount/data-product-controller/\($n)"]]]) and
+    all(.[] | select((.kind == "Role" or .kind == "ClusterRole") and .metadata.name == $n) | .rules[];
+      all(.verbs[]; IN("escalate", "bind", "impersonate") | not)) and
+    ([.[] | select(.kind == "ClusterRole")] | length == 1 and .[0].metadata.name == $n and
+      ([.[0].rules[].resources[]] | unique) == ["clusterrolebindings", "clusterroles", "customresourcedefinitions",
+        "dataproducts", "dataproducts/status"] and
+      all(.[0].rules[]; all(.apiGroups[], .verbs[]; . != "*"))) and
+    all(.[] | select(.kind == "Deployment"); .spec.template.spec.serviceAccountName != $n)' <<<"$khoist" >/dev/null; then
+  printf 'PREMISE BROKEN: the KHoist deploy account reaches beyond its reviewed roles; the KSV-0048, KSV-0056 and KSV-0113 dispositions assume exactly two bindings, no wildcard and no exec\n' >&2
+  status=1
+fi
+
+# The World at Ruin exception is owner-only: every binding of the role names exactly one subject,
+# the owner's OIDC user. A ServiceAccount or group subject would extend exec beyond the owner.
+# Read the rendered production layers, so a binding or a subject patch from any directory counts.
+war_subjects=''
+for layer in apps infrastructure infrastructure/controllers infrastructure/khoist infrastructure/operations; do
+  if ! rendered="$(kubectl kustomize "$repo_root/k8s/providers/hetzner/$layer")"; then
+    printf 'PREMISE UNREAD: could not render k8s/providers/hetzner/%s\n' "$layer" >&2
+    exit 1
+  fi
+  war_subjects+="$(yq -N 'select(.kind == "RoleBinding" and .roleRef.name == "world-at-ruin-zone-trial-operator")
+    | .subjects[] | .kind + ":" + .name' <<<"$rendered")"
+done
+# The literal Flux substitution placeholder is the reviewed subject, so it must not expand here.
+# shellcheck disable=SC2016
+if [ "$war_subjects" != 'User:oidc:${admin_email}' ]; then
+  printf 'PREMISE BROKEN: %s is bound to [%s]; the KSV-0053 disposition assumes the owner OIDC user alone\n' "$war_role" "${war_subjects:-<unbound>}" >&2
+  status=1
+fi
 
 [ "$status" -eq 0 ] || exit 1
 printf 'first-party RBAC dispositions hold: tenant role never cluster-bound, cluster-reader read-only, KRO aggregation-scoped, kyverno grant pinned to one Deployment, vault-config unscoped only for create\n'

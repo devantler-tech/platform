@@ -4,20 +4,23 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 workflow="$root/.github/workflows/publish-kyverno-background-hotfix.yaml"
 patch="$root/k8s/bases/infrastructure/controllers/kyverno/background-v1.19.2-downstream-cleanup.patch"
 dockerfile="$root/k8s/bases/infrastructure/controllers/kyverno/BackgroundDownstreamCleanup.Dockerfile"
-fail() { printf 'FAIL: background hotfix: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: background hotfix: %s\n' "$1" >&2
+  exit 1
+}
 [[ -f "$workflow" && -f "$patch" && -f "$dockerfile" ]] || fail 'publisher inputs missing'
 [[ "$(yq -r '.permissions|length' "$workflow")" == 0 ]] || fail 'deny permissions by default'
 [[ "$(yq -r '.jobs.verify.permissions|length' "$workflow")" == 1 &&
-   "$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
+"$(yq -r '.jobs.verify.permissions.contents' "$workflow")" == read ]] || fail 'verification must remain read-only'
 [[ "$(yq -r '.jobs.publish.permissions|length' "$workflow")" == 3 &&
-   "$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
-   "$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
-   "$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
+"$(yq -r '.jobs.publish.permissions.contents' "$workflow")" == read &&
+"$(yq -r '.jobs.publish.permissions.packages' "$workflow")" == write &&
+"$(yq -r '.jobs.publish.permissions."id-token"' "$workflow")" == write ]] || fail 'publisher permissions changed'
 [[ "$(yq -r '.jobs.publish.if' "$workflow")" == "github.event_name == 'push' && github.ref == 'refs/heads/main'" &&
-   "$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'publish only tested main pushes'
+"$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'publish only tested main pushes'
 [[ "$(yq -r '.env.SOURCE_COMMIT' "$workflow")" == e63308f1e16c05cd009ac4864be6ec25c66b49be &&
-   "$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 52bd71206733efbd2a2ce86595315c9706ada94a &&
-   "$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-background ]] || fail 'source or destination changed'
+"$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 1cdd81f6b07450c0e7993bd98a41ea878ec9fd21 &&
+"$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-background ]] || fail 'source or destination changed'
 # This expression belongs to GitHub, not the shell.
 # shellcheck disable=SC2016
 [[ "$(yq -r '.env.IMAGE_TAG' "$workflow")" == 'v1.19.2-downstream-cleanup.1-${{ github.sha }}' ]] || fail 'immutable source tag missing'
@@ -64,9 +67,9 @@ grep -Fq 'go test -mod=readonly -race ./pkg/background/... ./cmd/internal/...' "
 grep -Fq './pkg/image/... ./pkg/tracing/... ./pkg/metrics/...' "$dockerfile" || fail 'dependency compatibility coverage missing'
 grep -Fxq 'COPY third_party/docker-credential-acr-env/ ./third_party/docker-credential-acr-env/' "$dockerfile" || fail 'local security dependency missing before module download'
 grep -Fxq '    github.com/chrismellard/docker-credential-acr-env/pkg/credhelper' "$dockerfile" || fail 'credential entry boundary regressions missing'
-grep -Fxq 'FROM docker.io/library/golang:1.26.10-bookworm@sha256:23ce71337b726608afb1bc00986e630a05034a87a87ea1fc2cd1ae5cf33387eb AS builder' "$dockerfile" || fail 'builder must use the reviewed patched Go release'
+grep -Fxq 'FROM docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder' "$dockerfile" || fail 'builder must use the reviewed patched Go release'
 # shellcheck disable=SC2016
-grep -Fq 'test "$(go version /out/background-controller)" = "/out/background-controller: go1.26.10"' "$dockerfile" || fail 'compiled controller toolchain proof missing'
+grep -Fq 'test "$(go version /out/background-controller)" = "/out/background-controller: go1.26.12"' "$dockerfile" || fail 'compiled controller toolchain proof missing'
 if grep -Eq -- '-ldflags="[^"]*-[sw][ "]' "$dockerfile"; then fail 'stripped symbols defeat the binary scan'; fi
 grep -Fq 'github\.com/kyverno/kyverno[[:space:]]+v1\.19\.2[[:space:]]' "$dockerfile" || fail 'executable release identity proof missing'
 grep -Fq 'vcs\.modified=false$' "$dockerfile" || fail 'clean source proof missing'
@@ -79,7 +82,7 @@ grep -Fq "grep -Eq '\"scan_level\": *\"symbol\"' /tmp/binary-scan.json" "$docker
 grep -Fq 'timeout 300s govulncheck -mode=extract /out/background-controller > /tmp/binary-extract.json' "$dockerfile" || fail 'symbol extraction proof missing'
 grep -Fq "grep -Eq '\"pkgSymbols\": *\\[[^]]+\\]' /tmp/binary-extract.json" "$dockerfile" || fail 'non-empty symbol proof missing'
 # shellcheck disable=SC2016
-grep -Fq "test \"\$(tr '\\n' ' ' < /tmp/binary-findings)\" = 'GO-2025-3615 GO-2026-5337 GO-2026-5594 GO-2026-5932 '" "$dockerfile" || fail 'accepted advisories changed'
+grep -Fq "test \"\$(tr '\\n' ' ' < /tmp/binary-findings)\" = 'GO-2025-3615 '" "$dockerfile" || fail 'accepted advisories changed'
 grep -Fq 'FROM reg.kyverno.io/kyverno/background-controller:v1.19.2@sha256:c46e124f21ef8a6bb4b48de57106808b1007edcd5ddd4ff7df5d23b9efa60ce2' "$dockerfile" || fail 'runtime release pin changed'
 grep -Fq 'RUN ["/ko-app/background-controller", "--help"]' "$dockerfile" || fail 'real executable check missing'
 grep -Fq 'scripts/tests/test-kyverno-background-hotfix.sh' "$root/.github/workflows/ci.yaml" || fail 'required CI does not run this guard'

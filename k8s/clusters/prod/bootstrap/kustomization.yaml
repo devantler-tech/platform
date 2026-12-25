@@ -3,8 +3,12 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../providers/hetzner/bootstrap
+  - flux-instance/
   - config-map.yaml
+  - service-account-flux-sops-canary.yaml
+  - validating-admission-policy-flux-sops-canary.yaml
+  - validating-admission-policy-binding-flux-sops-canary.yaml
   - secret.enc.yaml
-  - secret-heartbeat.enc.yaml
   - secret-wedding-db-backup-r2.enc.yaml
   - secret-variables-gateway-receiver.enc.yaml
+  - secret-variables-private-mail.enc.yaml

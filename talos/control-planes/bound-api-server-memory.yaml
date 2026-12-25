@@ -1,0 +1,17 @@
+# Keep a burst in the API server from freezing a control plane node (#4592).
+#
+# Go lets the API server's heap grow to twice what is live before it collects. On
+# these 8 GB nodes that reached 5.3 GB on 30 November 2026, left 44 MB for
+# everything else, and the node stopped answering. With a soft limit Go collects
+# earlier as memory grows, with CPU the API server has spare. It does not bound
+# live data, so it is no hard limit and kills nothing.
+#
+# The rest of the node needs about 2.6 GB, so 4000MiB leaves about 1.3 GB.
+#
+# scripts/tests/test-oidc-issuer.sh lets a patch set this one variable of the API
+# server and no other.
+---
+cluster:
+  apiServer:
+    env:
+      GOMEMLIMIT: 4000MiB

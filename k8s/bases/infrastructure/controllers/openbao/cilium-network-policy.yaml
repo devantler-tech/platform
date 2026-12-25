@@ -42,6 +42,11 @@ spec:
         - matchLabels:
             app: auth-proxy
             k8s:io.kubernetes.pod.namespace: oauth2-proxy
+        # upbound-provider-vault, which reconciles OpenBao policies from Git
+        # (providers/hetzner/apps/openbao/).
+        - matchLabels:
+            pkg.crossplane.io/provider: upbound-provider-vault
+            k8s:io.kubernetes.pod.namespace: crossplane-system
       toPorts:
         - ports:
             - port: "8200"

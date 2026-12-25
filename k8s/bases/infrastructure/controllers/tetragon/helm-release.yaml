@@ -5,13 +5,12 @@ metadata:
   name: tetragon
   namespace: kube-system
   labels:
-    helm.toolkit.fluxcd.io/crds: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   chart:
     spec:
       chart: tetragon
-      version: 1.7.1
+      version: 1.8.0
       sourceRef:
         kind: HelmRepository
         name: cilium
@@ -43,11 +42,21 @@ spec:
     # This applies only to the DaemonSet; the operator keeps ordinary priority.
     # Do not lower resource requests to make the scheduling refusal disappear.
     priorityClassName: platform-critical
-    # CRDs (TracingPolicy, ...) are rendered by the chart and applied by Flux
-    # (the helm.toolkit.fluxcd.io/crds label above) at release install, instead
-    # of the chart default of the operator installing them at runtime. This
-    # makes the CRD deterministically present before the `infrastructure` Flux
-    # layer (dependsOn infrastructure-controllers, wait:true) applies the
+    # Coroot's cluster agent collects metrics only from pods that ask for it with
+    # these annotations; without them nothing reads the agent's endpoint. Its
+    # tetragon_events_total counter shows which workload and program the exported
+    # events come from, which is what sizing the log volume needs (#6143). The
+    # agent uses host networking, so the collector also needs port 2112 open in
+    # the nodes' own firewall: talos/{control-planes,workers}/
+    # allow-internal-nodepod-ingress.yaml.
+    podAnnotations:
+      coroot.com/scrape-metrics: "true"
+      coroot.com/metrics-port: "2112"
+    # CRDs (TracingPolicy, ...) are ordinary templates of the chart, so Helm
+    # installs and updates them with the release, instead of the chart default of
+    # the operator installing them at runtime. This makes the CRD
+    # deterministically present before the `infrastructure` Flux layer
+    # (dependsOn infrastructure-controllers, wait:true) applies the
     # enforce-protect-system-files TracingPolicy -- avoiding a CRD-not-found
     # race on first reconcile.
     crds:
@@ -64,7 +73,7 @@ spec:
     # C-0211 baseline context (#3239). kube-system is excluded from
     # add-security-context, so the two fields it would supply are declared on
     # both workloads here: fsGroupChangePolicy on each pod, and seLinuxOptions
-    # on each container (tetragon.securityContext, export.securityContext and
+    # on each container (tetragon.securityContext and
     # tetragonOperator.containerSecurityContext below). Helm merges these maps
     # over the chart's defaults, so the agent keeps `privileged: true` and the
     # operator keeps its non-root, no-escalation, drop-ALL context.
@@ -116,7 +125,7 @@ spec:
       enableProcessCred: true
       enableProcessNs: true
       # Command-line arguments are excluded from every exported event. The
-      # export sidecar's JSON reaches Coroot's log store, which has a broader
+      # exported JSON reaches Coroot's log store, which has a broader
       # access boundary and a longer retention window than the pod that ran the
       # process, so an argument passed by any workload -- including workloads
       # this repo does not own and cannot change -- is otherwise durably
@@ -135,13 +144,28 @@ spec:
       # deployed for is unchanged. Redaction filters were the alternative; they
       # keep arguments but only for argument spellings someone has enumerated in
       # advance, which leaves the unbounded residual this is meant to remove.
+      #
+      # The other two filters only remove details that another event already
+      # holds; they drop no event (#6143). Every process writes one event when
+      # it starts and one when it exits, and each repeated the pod, container,
+      # namespaces, user IDs and capabilities of both the process and its
+      # parent. Now only the start event of the process itself carries them.
+      # `exec_id` links an exit, or a parent, to that start event. Exit events
+      # keep the pod's name, namespace and workload, so they stay searchable.
+      # This halves the size of a start and exit pair (about 14 KB to 6 KB).
       fieldFilters: |-
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
+        {"fields": "parent.pod,parent.cap,parent.ns,parent.process_credentials", "action": "EXCLUDE"}
+        {"event_set": ["PROCESS_EXIT"], "fields": "process.cap,process.ns,process.process_credentials,process.pod.container,process.pod.pod_labels", "action": "EXCLUDE"}
       prometheus:
         enabled: true
+        # The default labels include the pod that ran the process, which adds a
+        # new set of series for every pod ever started. Workload and program
+        # answer the question; Coroot adds the agent's own pod as `pod`, which
+        # identifies the node.
+        metricsLabelFilter: namespace,workload,binary
         # The prometheus-operator ServiceMonitor CRD left with
-        # kube-prometheus-stack. The agent metrics endpoint (:2112) stays up;
-        # Coroot's node-agent observes the pod instead of a ServiceMonitor.
+        # kube-prometheus-stack. The podAnnotations above replace it.
         serviceMonitor:
           enabled: false
     tetragonOperator:
@@ -175,22 +199,13 @@ spec:
       prometheus:
         serviceMonitor:
           enabled: false
-    # The export-stdout sidecar is on by default (export.mode: stdout), so
-    # Tetragon's JSON events go to the pod's stdout -- where Coroot's node-agent
-    # ingests them, making them searchable in the Coroot UI with no extra wiring.
+    # Events reach Coroot once, from the agent's own export file. The agent
+    # writes every event to /var/log/tetragon/tetragon.log, and Coroot's
+    # node-agent already reads that file (it records `log.source` as the file
+    # path). The chart's default export-stdout sidecar printed the same file a
+    # second time, so every event was stored twice -- about 15 % of all log
+    # messages in the cluster (#6143). "" turns the sidecar off; the agent's
+    # file export is configured separately (tetragon.exportFilename) and is
+    # unchanged, so no event is lost.
     export:
-      # C-0211 baseline context (#3239), explained at the top of these values.
-      securityContext:
-        seLinuxOptions: {}
-      # The sidecar declares no resources in the chart, so today it takes both
-      # kube-system default-limitrange defaults: request 15m, limit "2".
-      # Declaring the same pair keeps a fresh cluster from starting it uncapped
-      # before that LimitRange exists (#3790). The request must be pinned too:
-      # Kubernetes defaults a missing request to the limit, which would turn
-      # 15m:2 into 2:2 and the prod VPA would then shrink the limit to the
-      # request.
-      resources:
-        requests:
-          cpu: 15m
-        limits:
-          cpu: "2"
+      mode: ""

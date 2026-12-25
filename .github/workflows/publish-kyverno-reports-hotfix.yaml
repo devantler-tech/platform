@@ -1,6 +1,7 @@
+---
 name: Publish Kyverno Reports Hotfix
 
-on:
+"on":
   pull_request:
     branches: [main]
     paths:
@@ -23,7 +24,7 @@ concurrency:
 
 env:
   SOURCE_COMMIT: e63308f1e16c05cd009ac4864be6ec25c66b49be
-  PATCHED_SOURCE_TREE: bb6b1b1c14b27fe1c752ca001555907590011d67
+  PATCHED_SOURCE_TREE: 2f78c4e761acd903000ec117f0f508f41da04186
   IMAGE: ghcr.io/devantler-tech/platform-kyverno-reports
   IMAGE_TAG: v1.19.2-watch-plan.2-${{ github.sha }}
 
@@ -36,7 +37,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -104,11 +105,11 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write # publish the tested image at an immutable source tag
-      id-token: write # sign through this protected main workflow identity
+      packages: write
+      id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -152,7 +153,7 @@ jobs:
           driver: docker-container
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

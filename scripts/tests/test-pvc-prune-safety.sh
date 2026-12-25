@@ -30,9 +30,20 @@ render_protected_resources() {
   local tree="$1"
   local output="$2"
   local overlay overlay_slug rendered
+  local -a overlays=(bootstrap infrastructure/controllers infrastructure infrastructure/tenants apps)
+  if [[ -d "${tree}/k8s/providers/hetzner/infrastructure/services" ]]; then
+    overlays+=(infrastructure/services)
+  elif [[ -d "${tree}/k8s/providers/hetzner/infrastructure/stalwart" ]]; then
+    overlays+=(infrastructure/stalwart)
+  fi
 
   : >"${output}"
-  for overlay in bootstrap infrastructure/controllers infrastructure apps; do
+  for overlay in "${overlays[@]}"; do
+    # Older base revisions reconciled infrastructure tenants under apps.
+    if [[ "${tree}" == "${temp_dir}/base" && "${overlay}" == infrastructure/tenants &&
+      ! -d "${tree}/k8s/providers/hetzner/${overlay}" ]]; then
+      continue
+    fi
     overlay_slug="${overlay//\//-}"
     rendered="${temp_dir}/$(basename "${tree}")-${overlay_slug}.yaml"
     kubectl kustomize "${tree}/k8s/providers/hetzner/${overlay}" >"${rendered}"
@@ -122,6 +133,19 @@ readonly current_resources="${temp_dir}/current-resources.tsv"
 render_protected_resources "${temp_dir}/base" "${base_resources}"
 render_protected_resources "${root_dir}" "${current_resources}"
 
+# The infrastructure tenants hold credentials, namespaces and policies that Flux must not delete when
+# one leaves a stage. Their transformers list object kinds, so a new kind starts without protection.
+for bundle in providers/hetzner/infrastructure/tenants bases/infrastructure/openbao/provider-credentials; do
+  rendered="${temp_dir}/protected-bundle.yaml"
+  kubectl kustomize "${root_dir}/k8s/${bundle}" >"${rendered}"
+  [[ -s "${rendered}" ]] || fail "${bundle} rendered no objects"
+  unprotected="$(yq -o=json -I=0 '.' "${rendered}" | jq -r '
+    select(.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] != "disabled") |
+    "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name)"')"
+  [[ -z "${unprotected}" ]] ||
+    fail "${bundle} objects need prune protection: ${unprotected//$'\n'/, }"
+done
+
 unprotected_current="$(awk -F '\t' '
   NF >= 3 && $4 != "disabled" {print $1 " " $2 "/" $3}
 ' "${current_resources}")"
@@ -164,6 +188,9 @@ if [[ -n "${PVC_PRUNE_LIVE_CONTEXT:-}" ]]; then
       .items[] |
       select(
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "apps" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-tenants" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-stalwart" or
+        .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-services" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure" or
         .metadata.labels["kustomize.toolkit.fluxcd.io/name"] == "infrastructure-controllers"
       ) |

@@ -1,0 +1,796 @@
+diff --git a/go/core/internal/controller/scheduledrun/controller.go b/go/core/internal/controller/scheduledrun/controller.go
+index c73aa954e9cf7d10656d7da29626369f66768e89..95b1b0a2afcf12bcb508b30ed361b5ca3a0886bc 100644
+--- a/go/core/internal/controller/scheduledrun/controller.go
++++ b/go/core/internal/controller/scheduledrun/controller.go
+@@ -17,0 +18 @@ import (
++	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
+@@ -33,0 +35 @@ type controllerWorkflow interface {
++	DeleteUnstarted(context.Context, *apiv1.Session, database.ScheduledRunExecutionLease) (*apiv1.Session, error)
+@@ -81,2 +83,5 @@ func (c *Controller) tick(ctx context.Context) error {
+-			// Leave room in the 30-second lease for persisting the result.
+-			attemptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
++			timeout := 10 * time.Second
++			if lease.Execution.GetTaskId() == "" {
++				timeout = scheduling.DispatchAttemptTimeout
++			}
++			attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+@@ -104 +109,6 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-	expired := !time.Now().Before(execution.GetDeadline().AsTime())
++	now := time.Now()
++	deadline := execution.GetDeadline().AsTime()
++	expired := !now.Before(deadline)
++	// Past the grace period a run that ignored cancellation is ended by
++	// deleting its session.
++	graceExpired := !now.Before(deadline.Add(scheduling.DeadlineCancelGrace))
+@@ -124 +134,10 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, "Session was deleted")
++		if graceExpired && execution.GetTaskId() != "" {
++			// The forced deletion finished before its outcome was persisted.
++			finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, "Execution deadline elapsed")
++			return nil
++		}
++		reason := execution.GetFailureReason()
++		if reason == "" {
++			reason = "Session was deleted"
++		}
++		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, reason)
+@@ -138,0 +158 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
++		execution.FailureReason = ""
+@@ -143,0 +164,22 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
++	// The session is reserved when preparation begins, independently of time
++	// in the execution queue. Only a claimed send can enter startup recovery.
++	started := session.GetCreatedAt()
++	if started == nil {
++		started = execution.GetCreatedAt()
++	}
++	dispatchClaimed := execution.GetState() == apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING
++	startupExpired := started != nil && !now.Before(started.AsTime().Add(scheduling.StartupTimeout))
++	if dispatchClaimed && execution.GetTaskId() == "" && (startupExpired || execution.GetFailureReason() == startupRefusedReason) {
++		reason := execution.GetFailureReason()
++		if reason == "" {
++			reason = startupDeadlineReason
++		}
++		execution.FailureReason = reason
++		// Reuse the durable session deletion workflow. Its admission checks
++		// fence a late save and refuse to discard any session with history.
++		if _, err := c.workflow.DeleteUnstarted(ctx, session, leased.Lease); err != nil {
++			return fmt.Errorf("reclaim unstarted scheduled session: %w", err)
++		}
++		finishExecution(execution, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, reason)
++		return nil
++	}
+@@ -145 +187 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-		stopped, err := c.stop(ctx, execution, session, task)
++		stopped, err := c.stop(ctx, execution, session, task, graceExpired)
+@@ -148,0 +191,5 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
++		if stopped != nil && !graceExpired && stopped.Status.State != a2atype.TaskStateInputRequired && stopped.Status.State != a2atype.TaskStateAuthRequired && !stopped.Status.State.Terminal() {
++			// The turn is still active after the request. Keep asking until
++			// it settles or the grace period ends.
++			return nil
++		}
+@@ -158 +205 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-	if execution.GetTaskId() != "" || execution.GetState() == apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING {
++	if execution.GetTaskId() != "" || dispatchClaimed {
+@@ -162 +209 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-		// or the deadline expires; sending again could duplicate native work.
++		// or startup recovery is due; sending again could duplicate native work.
+@@ -165 +212 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
+-	dispatchCtx, cancel := context.WithDeadline(ctx, execution.GetDeadline().AsTime())
++	dispatchCtx, cancel := context.WithDeadline(ctx, deadline)
+@@ -193,0 +241,3 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
++		if execution.GetTaskId() == "" && errors.Is(err, sessionsvc.ErrSendNotAccepted) {
++			execution.FailureReason = startupRefusedReason
++		}
+@@ -198,0 +249,5 @@ func (c *Controller) reconcile(ctx context.Context, leased database.LeasedSchedu
++const (
++	startupRefusedReason  = "Scheduled input was not accepted"
++	startupDeadlineReason = "Scheduled startup expired before accepting a task"
++)
++
+@@ -231 +286 @@ func (c *Controller) executionTask(ctx context.Context, execution *apiv1.Schedul
+-func (c *Controller) stop(ctx context.Context, execution *apiv1.ScheduledRunExecution, session *apiv1.Session, task *a2atype.Task) (*a2atype.Task, error) {
++func (c *Controller) stop(ctx context.Context, execution *apiv1.ScheduledRunExecution, session *apiv1.Session, task *a2atype.Task, graceExpired bool) (*a2atype.Task, error) {
+@@ -235,0 +291,11 @@ func (c *Controller) stop(ctx context.Context, execution *apiv1.ScheduledRunExec
++		if graceExpired {
++			// Cancellation went unanswered for the whole grace period, and one
++			// more unanswered request would use up this attempt. Forced
++			// deletion ends the turn without the runtime's cooperation and
++			// releases its worker.
++			_, err := c.workflow.Delete(ctx, session, true)
++			if errors.Is(err, database.ErrNotFound) {
++				err = nil
++			}
++			return nil, err
++		}
+diff --git a/go/core/internal/controller/scheduledrun/deadline_test.go b/go/core/internal/controller/scheduledrun/deadline_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..72e17526fbe7b0064e13b79bb358ca0591a15d71
+--- /dev/null
++++ b/go/core/internal/controller/scheduledrun/deadline_test.go
+@@ -0,0 +1,204 @@
++package scheduledrun
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	a2a "github.com/a2aproject/a2a-go/v2/a2a"
++	"github.com/stretchr/testify/require"
++	"google.golang.org/protobuf/types/known/timestamppb"
++
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
++	"github.com/kagent-dev/kagent/go/core/internal/database"
++	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
++)
++
++// deadlineRuntime is both the gateway and the session workflow. A nil cancel
++// result with no error models a runtime that never answers.
++type deadlineRuntime struct {
++	controllerTestCleanup
++	task      *a2a.Task
++	canceled  *a2a.Task
++	cancelErr error
++	deleteErr error
++	cancels   int
++	forced    []bool
++}
++
++func (r *deadlineRuntime) GetTask(context.Context, *a2a.GetTaskRequest) (*a2a.Task, error) {
++	if r.task == nil {
++		return nil, a2a.ErrTaskNotFound
++	}
++	return r.task, nil
++}
++
++func (r *deadlineRuntime) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
++	return &a2a.ListTasksResponse{}, nil
++}
++
++func (r *deadlineRuntime) CancelTask(ctx context.Context, _ *a2a.CancelTaskRequest) (*a2a.Task, error) {
++	r.cancels++
++	if r.cancelErr != nil {
++		return nil, r.cancelErr
++	}
++	if r.canceled != nil {
++		return r.canceled, nil
++	}
++	<-ctx.Done()
++	return nil, ctx.Err()
++}
++
++func (r *deadlineRuntime) Delete(_ context.Context, session *apiv1.Session, force bool) (*apiv1.Session, error) {
++	r.forced = append(r.forced, force)
++	return session, r.deleteErr
++}
++
++func deadlineExecution(sinceDeadline time.Duration) *apiv1.ScheduledRunExecution {
++	return &apiv1.ScheduledRunExecution{
++		Id: "execution", SessionId: "session", TaskId: "task",
++		State:    apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING,
++		Deadline: timestamppb.New(time.Now().Add(-sinceDeadline)),
++	}
++}
++
++func workingTask() *a2a.Task {
++	return &a2a.Task{ID: "task", Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
++}
++
++func reconcileDeadline(t *testing.T, runtime *deadlineRuntime, execution *apiv1.ScheduledRunExecution, session *apiv1.Session) error {
++	t.Helper()
++	// The same budget the tick gives an execution that has a task.
++	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
++	defer cancel()
++	controller := NewController(controllerTestStore{session: session}, runtime, runtime, time.Second)
++	return controller.reconcile(ctx, database.LeasedScheduledRunExecution{Execution: execution})
++}
++
++const (
++	withinGrace = scheduling.DeadlineCancelGrace - time.Minute
++	pastGrace   = scheduling.DeadlineCancelGrace + time.Minute
++)
++
++func TestScheduledDeadlineKeepsCancelingWithinGrace(t *testing.T) {
++	cancelErr := errors.New("runtime did not answer")
++	for _, tc := range []struct {
++		name    string
++		runtime *deadlineRuntime
++		wantErr error
++	}{
++		{"failing cancel", &deadlineRuntime{task: workingTask(), cancelErr: cancelErr}, cancelErr},
++		{"missing task", &deadlineRuntime{cancelErr: a2a.ErrTaskNotFound}, a2a.ErrTaskNotFound},
++		{"task still working after cancel", &deadlineRuntime{task: workingTask(), canceled: workingTask()}, nil},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			execution := deadlineExecution(withinGrace)
++			err := reconcileDeadline(t, tc.runtime, execution, &apiv1.Session{Id: "session"})
++			require.ErrorIs(t, err, tc.wantErr)
++			require.Equal(t, 1, tc.runtime.cancels)
++			require.Empty(t, tc.runtime.forced)
++			require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, execution.GetState())
++		})
++	}
++}
++
++func TestScheduledDeadlineForceDeletesSessionAfterGrace(t *testing.T) {
++	for _, tc := range []struct {
++		name    string
++		runtime *deadlineRuntime
++	}{
++		{"cancel would hang", &deadlineRuntime{task: workingTask()}},
++		{"cancel would fail", &deadlineRuntime{task: workingTask(), cancelErr: errors.New("runtime did not answer")}},
++		{"missing task", &deadlineRuntime{cancelErr: a2a.ErrTaskNotFound}},
++		{"task still working after cancel", &deadlineRuntime{task: workingTask(), canceled: workingTask()}},
++		{"session deleted meanwhile", &deadlineRuntime{task: workingTask(), deleteErr: database.ErrNotFound}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				execution := deadlineExecution(pastGrace)
++				require.NoError(t, reconcileDeadline(t, tc.runtime, execution, &apiv1.Session{Id: "session"}))
++				require.Equal(t, []bool{true}, tc.runtime.forced)
++				require.Zero(t, tc.runtime.cancels, "an unanswered cancel would use up the attempt")
++				require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, execution.GetState())
++				require.Equal(t, "Execution deadline elapsed", execution.GetFailureReason())
++				require.Equal(t, "task", execution.GetTaskId())
++			})
++		})
++	}
++}
++
++func TestScheduledDeadlineRetriesRefusedForcedDeletion(t *testing.T) {
++	runtime := &deadlineRuntime{task: workingTask(), deleteErr: database.ErrConflict}
++	execution := deadlineExecution(pastGrace)
++	session := &apiv1.Session{Id: "session"}
++
++	require.ErrorIs(t, reconcileDeadline(t, runtime, execution, session), database.ErrConflict)
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, execution.GetState())
++	runtime.deleteErr = nil
++	require.NoError(t, reconcileDeadline(t, runtime, execution, session))
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, execution.GetState())
++	require.Equal(t, []bool{true, true}, runtime.forced)
++	require.Zero(t, runtime.cancels)
++}
++
++func TestScheduledDeadlineMissingSessionOutcome(t *testing.T) {
++	for _, tc := range []struct {
++		name          string
++		sinceDeadline time.Duration
++		want          apiv1.ScheduledRunExecutionState
++		reason        string
++	}{
++		{"within grace", withinGrace, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, "Session was deleted"},
++		{"after grace", pastGrace, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, "Execution deadline elapsed"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			runtime := &deadlineRuntime{}
++			execution := deadlineExecution(tc.sinceDeadline)
++			require.NoError(t, reconcileDeadline(t, runtime, execution, nil))
++			require.Equal(t, tc.want, execution.GetState())
++			require.Equal(t, tc.reason, execution.GetFailureReason())
++			require.Empty(t, runtime.forced)
++			require.Zero(t, runtime.cancels)
++		})
++	}
++}
++
++func TestScheduledDeadlineObservesSettledTaskAfterGrace(t *testing.T) {
++	beforeDeadline := time.Now().Add(-pastGrace - time.Minute)
++	afterDeadline := time.Now().Add(-time.Minute)
++	for _, tc := range []struct {
++		name   string
++		status a2a.TaskStatus
++		want   apiv1.ScheduledRunExecutionState
++	}{
++		{"completed before the deadline", a2a.TaskStatus{State: a2a.TaskStateCompleted, Timestamp: &beforeDeadline}, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_SUCCEEDED},
++		{"failed before the deadline", a2a.TaskStatus{State: a2a.TaskStateFailed, Timestamp: &beforeDeadline}, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED},
++		{"canceled during the grace period", a2a.TaskStatus{State: a2a.TaskStateCanceled, Timestamp: &afterDeadline}, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT},
++		{"waiting for input", a2a.TaskStatus{State: a2a.TaskStateInputRequired}, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			runtime := &deadlineRuntime{task: &a2a.Task{ID: "task", Status: tc.status}}
++			execution := deadlineExecution(pastGrace)
++			require.NoError(t, reconcileDeadline(t, runtime, execution, &apiv1.Session{Id: "session"}))
++			require.Equal(t, tc.want, execution.GetState())
++			require.Empty(t, runtime.forced)
++			require.Zero(t, runtime.cancels)
++		})
++	}
++}
++
++func TestScheduledDeadlineWithoutTaskStillSuspendsAfterGrace(t *testing.T) {
++	runtime := &deadlineRuntime{}
++	execution := deadlineExecution(pastGrace)
++	execution.TaskId = ""
++	execution.State = apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_PENDING
++	session := &apiv1.Session{Id: "session", State: apiv1.RuntimeState_RUNTIME_STATE_READY}
++
++	require.NoError(t, reconcileDeadline(t, runtime, execution, session))
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, execution.GetState())
++	require.Equal(t, 1, runtime.expires, "the unstarted session is suspended as before")
++	require.Empty(t, runtime.forced)
++	require.Zero(t, runtime.cancels)
++}
+diff --git a/go/core/internal/controller/scheduledrun/startup_test.go b/go/core/internal/controller/scheduledrun/startup_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1efe70de91bb0ff360daabfbd7ae9fe50b305e89
+--- /dev/null
++++ b/go/core/internal/controller/scheduledrun/startup_test.go
+@@ -0,0 +1,196 @@
++package scheduledrun
++
++import (
++	"context"
++	"errors"
++	"iter"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	a2a "github.com/a2aproject/a2a-go/v2/a2a"
++	"github.com/stretchr/testify/require"
++	"google.golang.org/protobuf/types/known/timestamppb"
++
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
++	"github.com/kagent-dev/kagent/go/core/internal/database"
++	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
++	sessionsvc "github.com/kagent-dev/kagent/go/core/internal/service/session"
++)
++
++type startupGateway struct {
++	taskLookupGateway
++	delay time.Duration
++	err   error
++	sends int
++}
++
++func (g *startupGateway) SendStreamingMessage(ctx context.Context, _ *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
++	return func(yield func(a2a.Event, error) bool) {
++		g.sends++
++		timer := time.NewTimer(g.delay)
++		defer timer.Stop()
++		select {
++		case <-ctx.Done():
++			yield(nil, ctx.Err())
++		case <-timer.C:
++			if g.err != nil {
++				yield(nil, g.err)
++				return
++			}
++			yield(&a2a.Task{ID: "accepted-task", Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}, nil)
++		}
++	}
++}
++
++type startupStore struct {
++	scopedControllerStore
++	execution *apiv1.ScheduledRunExecution
++	progress  database.ScheduledRunExecutionProgress
++}
++
++func (s *startupStore) LeaseScheduledRunExecutions(context.Context, int) ([]database.LeasedScheduledRunExecution, error) {
++	return []database.LeasedScheduledRunExecution{{Execution: s.execution}}, nil
++}
++
++func (s *startupStore) UpdateScheduledRunExecution(_ context.Context, _ database.ScheduledRunExecutionLease, progress database.ScheduledRunExecutionProgress) error {
++	s.progress = progress
++	return nil
++}
++
++type startupCleanup struct {
++	controllerTestCleanup
++	calls int
++	err   error
++}
++
++func (w *startupCleanup) DeleteUnstarted(_ context.Context, session *apiv1.Session, _ database.ScheduledRunExecutionLease) (*apiv1.Session, error) {
++	w.calls++
++	return session, w.err
++}
++
++func newStartupTest() (*startupStore, *startupGateway, *startupCleanup) {
++	store := &startupStore{
++		scopedControllerStore: scopedControllerStore{session: &apiv1.Session{
++			Id: "session", State: apiv1.RuntimeState_RUNTIME_STATE_READY,
++			Operation: apiv1.RuntimeOperation_RUNTIME_OPERATION_NONE,
++			CreatedAt: timestamppb.Now(),
++		}},
++		execution: &apiv1.ScheduledRunExecution{
++			Id: "execution", Creator: "owner", SessionId: "session", Prompt: "maintenance",
++			State:     apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_PENDING,
++			CreatedAt: timestamppb.Now(),
++			Deadline:  timestamppb.New(time.Now().Add(24 * time.Hour)),
++		},
++	}
++	gateway := &startupGateway{taskLookupGateway: taskLookupGateway{
++		listTasks: func(*a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
++			return &a2a.ListTasksResponse{}, nil
++		},
++	}}
++	return store, gateway, &startupCleanup{}
++}
++
++func TestScheduledColdStartHasTimeToAcceptTask(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		store, gateway, workflow := newStartupTest()
++		gateway.delay = 19 * time.Second
++		c := NewController(store, workflow, gateway, time.Second)
++
++		require.NoError(t, c.tick(t.Context()))
++		require.Equal(t, "accepted-task", store.progress.TaskID)
++		require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, store.progress.State)
++		require.Zero(t, workflow.calls)
++		require.Equal(t, 1, gateway.sends)
++	})
++}
++
++func TestScheduledPendingExecutionStillDispatchesAfterQueueDelay(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		store, gateway, workflow := newStartupTest()
++		store.execution.CreatedAt = timestamppb.New(time.Now().Add(-time.Hour))
++		store.session.CreatedAt = timestamppb.New(time.Now().Add(-time.Hour))
++		gateway.delay = 19 * time.Second
++		c := NewController(store, workflow, gateway, time.Second)
++
++		require.NoError(t, c.tick(t.Context()))
++		require.Equal(t, "accepted-task", store.progress.TaskID)
++		require.Equal(t, 1, gateway.sends)
++		require.Zero(t, workflow.calls)
++	})
++}
++
++func TestScheduledQueueDelayDoesNotExpireNewlyReservedRuntime(t *testing.T) {
++	store, gateway, workflow := newStartupTest()
++	store.execution.CreatedAt = timestamppb.New(time.Now().Add(-time.Hour))
++	gateway.err = errors.New("response lost")
++	c := NewController(store, workflow, gateway, time.Second)
++	lease := database.LeasedScheduledRunExecution{Execution: store.execution}
++
++	require.ErrorIs(t, c.reconcile(t.Context(), lease), gateway.err)
++	require.NoError(t, c.reconcile(t.Context(), lease))
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, lease.Execution.GetState())
++	require.Equal(t, 1, gateway.sends)
++	require.Zero(t, workflow.calls)
++}
++
++func TestScheduledRefusalReclaimsWorkerWithoutResending(t *testing.T) {
++	store, gateway, workflow := newStartupTest()
++	gateway.err = sessionsvc.ErrSendNotAccepted
++	workflow.err = database.ErrConflict
++	c := NewController(store, workflow, gateway, time.Second)
++	lease := database.LeasedScheduledRunExecution{Execution: store.execution}
++
++	require.Error(t, c.reconcile(t.Context(), lease))
++	require.NotEmpty(t, lease.Execution.GetFailureReason())
++	require.ErrorIs(t, c.reconcile(t.Context(), lease), database.ErrConflict)
++	workflow.err = nil
++	require.NoError(t, c.reconcile(t.Context(), lease))
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, lease.Execution.GetState())
++	require.Empty(t, lease.Execution.GetTaskId())
++	require.Equal(t, 2, workflow.calls)
++	require.Equal(t, 1, gateway.sends)
++}
++
++func TestScheduledAmbiguousStartWaitsForFencedCleanup(t *testing.T) {
++	store, gateway, workflow := newStartupTest()
++	gateway.err = errors.New("response lost")
++	c := NewController(store, workflow, gateway, time.Second)
++	lease := database.LeasedScheduledRunExecution{Execution: store.execution}
++
++	require.ErrorIs(t, c.reconcile(t.Context(), lease), gateway.err)
++	require.NoError(t, c.reconcile(t.Context(), lease))
++	require.Zero(t, workflow.calls)
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, lease.Execution.GetState())
++
++	store.session.CreatedAt = timestamppb.New(time.Now().Add(-5 * time.Minute))
++	workflow.err = database.ErrConflict
++	require.ErrorIs(t, c.reconcile(t.Context(), lease), database.ErrConflict)
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, lease.Execution.GetState())
++	workflow.err = nil
++	require.NoError(t, c.reconcile(t.Context(), lease))
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_FAILED, lease.Execution.GetState())
++	require.Equal(t, 1, gateway.sends)
++}
++
++func TestScheduledAcceptedHistoryWinsAfterStartupDeadline(t *testing.T) {
++	store, gateway, workflow := newStartupTest()
++	gateway.err = errors.New("response lost")
++	c := NewController(store, workflow, gateway, time.Second)
++	lease := database.LeasedScheduledRunExecution{Execution: store.execution}
++	require.ErrorIs(t, c.reconcile(t.Context(), lease), gateway.err)
++
++	store.session.CreatedAt = timestamppb.New(time.Now().Add(-5 * time.Minute))
++	gateway.listTasks = func(*a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
++		return &a2a.ListTasksResponse{Tasks: []*a2a.Task{{
++			ID:      "recovered-task",
++			Status:  a2a.TaskStatus{State: a2a.TaskStateWorking},
++			History: []*a2a.Message{{ID: scheduling.MessageIDPrefix + "execution"}},
++		}}}, nil
++	}
++	require.NoError(t, c.reconcile(t.Context(), lease))
++	require.Equal(t, "recovered-task", lease.Execution.GetTaskId())
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_RUNNING, lease.Execution.GetState())
++	require.Zero(t, workflow.calls)
++	require.Equal(t, 1, gateway.sends)
++}
+diff --git a/go/core/internal/database/scheduled_runs.go b/go/core/internal/database/scheduled_runs.go
+index 6f372545e2be9e2e8622e1740bc69a86886626d8..86c83c3a260aabaed09bc5ba7cf4996b93ff8aa8 100644
+--- a/go/core/internal/database/scheduled_runs.go
++++ b/go/core/internal/database/scheduled_runs.go
+@@ -19,0 +20 @@ import (
++	"github.com/kagent-dev/kagent/go/core/internal/scheduling"
+@@ -519 +520,2 @@ func (c *Client) LeaseScheduledRunExecutions(ctx context.Context, limit int) ([]
+-		SET lease_token = $2::uuid, next_attempt_at = clock_timestamp() + interval '30 seconds'
++		SET lease_token = $2::uuid, next_attempt_at = clock_timestamp() +
++		    CASE WHEN e.task_id IS NULL THEN $3::int * interval '1 second' ELSE interval '30 seconds' END
+@@ -521 +523 @@ func (c *Client) LeaseScheduledRunExecutions(ctx context.Context, limit int) ([]
+-	`, pgx.RowToStructByName[scheduledRunExecutionRow], int32(limit), token)
++	`, pgx.RowToStructByName[scheduledRunExecutionRow], int32(limit), token, int32(scheduling.DispatchLease/time.Second))
+@@ -542 +544 @@ func (c *Client) LeaseScheduledRunExecutions(ctx context.Context, limit int) ([]
+-// dispatch. A crash before sending therefore waits for the execution deadline.
++// dispatch. They may reclaim an unstarted runtime after the startup window.
+diff --git a/go/core/internal/database/scheduled_startup_test.go b/go/core/internal/database/scheduled_startup_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d66da9a28310b6330bf4cdba2c36da1ab9e3a60d
+--- /dev/null
++++ b/go/core/internal/database/scheduled_startup_test.go
+@@ -0,0 +1,157 @@
++package database
++
++import (
++	"testing"
++
++	"github.com/a2aproject/a2a-go/v2/a2a"
++	"github.com/google/uuid"
++	"github.com/stretchr/testify/require"
++
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
++)
++
++func TestScheduledStartupCleanupFencesLateInputAndPreservesHistory(t *testing.T) {
++	db := setupTestDB(t)
++	ctx := t.Context()
++	client := NewClient(db, "public")
++	schedule, _ := createTestSchedule(t, client)
++	reserveSession := func(request string) (string, ScheduledRunExecutionLease) {
++		t.Helper()
++		execution, err := client.TriggerScheduledRun(ctx, uuid.MustParse(schedule.Id), schedule.Creator, request)
++		require.NoError(t, err)
++		leases, err := client.LeaseScheduledRunExecutions(ctx, 1)
++		require.NoError(t, err)
++		require.Len(t, leases, 1)
++		require.Equal(t, execution.Id, leases[0].Execution.Id)
++		linked, err := client.ReserveScheduledRunExecutionSession(ctx, uuid.MustParse(execution.Id), schedule.Creator)
++		require.NoError(t, err)
++		create, err := client.BeginSessionOperation(ctx, linked.SessionId, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE, false)
++		require.NoError(t, err)
++		executor := uuid.New()
++		claimed, err := client.ClaimSessionOperation(ctx, linked.SessionId, create.ID, executor)
++		require.NoError(t, err)
++		require.True(t, claimed)
++		_, err = client.FinishSessionOperation(ctx, linked.SessionId, create.ID, executor, "actor.team", uuid.NewString(), "")
++		require.NoError(t, err)
++		_, err = client.BeginUnstartedSessionDeletion(ctx, linked.SessionId, leases[0].Lease)
++		require.ErrorIs(t, err, ErrConflict, "a pending execution is still eligible for its first dispatch")
++		require.NoError(t, client.ClaimScheduledRunDispatch(ctx, leases[0].Lease))
++		return linked.SessionId, leases[0].Lease
++	}
++
++	unused, lease := reserveSession("unused")
++	stale := lease
++	stale.Token = uuid.New()
++	_, err := client.BeginUnstartedSessionDeletion(ctx, unused, stale)
++	require.ErrorIs(t, err, ErrConflict, "an expired lease holder cannot claim cleanup")
++	dispatch := uuid.New()
++	require.NoError(t, client.ReserveSessionDispatch(ctx, unused, dispatch, "late"))
++	_, err = client.BeginUnstartedSessionDeletion(ctx, unused, lease)
++	require.Error(t, err, "a live dispatch still owns admission")
++	_, err = db.Exec(ctx, `UPDATE session SET dispatch_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, unused)
++	require.NoError(t, err)
++
++	op, err := client.BeginUnstartedSessionDeletion(ctx, unused, lease)
++	require.NoError(t, err)
++	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_DELETING, op.Instance.GetState())
++	_, err = client.CreateRuntimeTask(ctx, unused, taskMutationHash("late"), &a2a.Task{
++		ID: "late-task", ContextID: unused,
++		Status:  a2a.TaskStatus{State: a2a.TaskStateSubmitted},
++		History: []*a2a.Message{{ID: "late", Role: a2a.MessageRoleUser}},
++	}, dispatch.String())
++	require.Error(t, err, "cleanup must fence a late first task save")
++
++	used, usedLease := reserveSession("used")
++	task := &a2a.Task{
++		ID: "accepted-task", ContextID: used,
++		Status:  a2a.TaskStatus{State: a2a.TaskStateSubmitted},
++		History: []*a2a.Message{{ID: "accepted", Role: a2a.MessageRoleUser}},
++	}
++	_, err = client.CreateRuntimeTask(ctx, used, taskMutationHash("accepted"), task, "")
++	require.NoError(t, err)
++	task.Status.State = a2a.TaskStateCompleted
++	require.NoError(t, saveRuntimeTask(t, client, used, task, task, &SessionTaskSnapshot{
++		Atespace: "team-a", URI: "s3://snapshots/accepted", Fidelity: "SNAPSHOT_FIDELITY_VOLUMES",
++	}))
++	_, err = client.BeginUnstartedSessionDeletion(ctx, used, usedLease)
++	require.ErrorIs(t, err, ErrConflict, "a completed task still protects its session")
++	saved, err := client.GetSessionTask(ctx, used, string(task.ID), nil)
++	require.NoError(t, err)
++	require.Equal(t, a2a.TaskStateCompleted, saved.Status.State)
++}
++
++func TestScheduledStartupLeaseOutlivesColdRestoreAndResultWrite(t *testing.T) {
++	db := setupTestDB(t)
++	client := NewClient(db, "public")
++	schedule, _ := createTestSchedule(t, client)
++	execution, err := client.TriggerScheduledRun(t.Context(), uuid.MustParse(schedule.Id), schedule.Creator, "cold-start")
++	require.NoError(t, err)
++	leases, err := client.LeaseScheduledRunExecutions(t.Context(), 1)
++	require.NoError(t, err)
++	require.Len(t, leases, 1)
++	var seconds float64
++	err = db.QueryRow(t.Context(), `SELECT EXTRACT(EPOCH FROM next_attempt_at - clock_timestamp())::double precision FROM scheduled_run_execution WHERE id = $1`, execution.Id).Scan(&seconds)
++	require.NoError(t, err)
++	require.Greater(t, seconds, float64(80))
++}
++
++func TestScheduledDeadlineForcedDeletionEndsActiveTurnUnderExecutionLease(t *testing.T) {
++	db := setupTestDB(t)
++	ctx := t.Context()
++	client := NewClient(db, "public")
++	schedule, _ := createTestSchedule(t, client)
++	execution, err := client.TriggerScheduledRun(ctx, uuid.MustParse(schedule.Id), schedule.Creator, "ignores-cancel")
++	require.NoError(t, err)
++	leases, err := client.LeaseScheduledRunExecutions(ctx, 1)
++	require.NoError(t, err)
++	require.Len(t, leases, 1)
++	lease := leases[0].Lease
++	linked, err := client.ReserveScheduledRunExecutionSession(ctx, uuid.MustParse(execution.Id), schedule.Creator)
++	require.NoError(t, err)
++	session := linked.SessionId
++	create, err := client.BeginSessionOperation(ctx, session, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE, false)
++	require.NoError(t, err)
++	executor := uuid.New()
++	claimed, err := client.ClaimSessionOperation(ctx, session, create.ID, executor)
++	require.NoError(t, err)
++	require.True(t, claimed)
++	_, err = client.FinishSessionOperation(ctx, session, create.ID, executor, "actor.team", uuid.NewString(), "")
++	require.NoError(t, err)
++
++	// The run was dispatched and accepted, and its turn is still active.
++	require.NoError(t, client.ClaimScheduledRunDispatch(ctx, lease))
++	dispatch := uuid.New()
++	require.NoError(t, client.ReserveSessionDispatch(ctx, session, dispatch, "scheduled"))
++	task := &a2a.Task{
++		ID: "stuck-task", ContextID: session,
++		Status:  a2a.TaskStatus{State: a2a.TaskStateWorking},
++		History: []*a2a.Message{{ID: "scheduled", Role: a2a.MessageRoleUser}},
++	}
++	_, err = client.CreateRuntimeTask(ctx, session, taskMutationHash("scheduled"), task, dispatch.String())
++	require.NoError(t, err)
++
++	row, err := readSession(ctx, db, session)
++	require.NoError(t, err)
++	_, err = client.BeginSessionOperation(ctx, session, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, false)
++	require.ErrorIs(t, err, ErrConflict, "ordinary deletion does not interrupt an active turn")
++	operation, err := client.BeginSessionOperation(ctx, session, apiv1.RuntimeOperation_RUNTIME_OPERATION_DELETE, true)
++	require.NoError(t, err, "the execution's own dispatch claim and active task do not block forced deletion")
++	require.Equal(t, apiv1.RuntimeState_RUNTIME_STATE_DELETING, operation.Instance.GetState())
++	finishAdmittedDeletion(t, client, operation)
++
++	_, err = client.GetSession(ctx, session, schedule.Creator)
++	require.ErrorIs(t, err, ErrNotFound)
++	stored, err := readSessionTask(ctx, db, row.HistoryID, string(task.ID))
++	require.NoError(t, err)
++	canceled, err := unmarshalSessionTask(stored.Data)
++	require.NoError(t, err)
++	require.Equal(t, a2a.TaskStateCanceled, canceled.Status.State)
++	// The lease holder still records the outcome after its session is gone.
++	require.NoError(t, client.UpdateScheduledRunExecution(ctx, lease, ScheduledRunExecutionProgress{
++		State: apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, TaskID: string(task.ID), FailureReason: "Execution deadline elapsed",
++	}))
++	finished, err := client.GetScheduledRunExecution(ctx, uuid.MustParse(execution.Id), schedule.Creator)
++	require.NoError(t, err)
++	require.Equal(t, apiv1.ScheduledRunExecutionState_SCHEDULED_RUN_EXECUTION_STATE_TIMED_OUT, finished.GetState())
++	require.NotNil(t, finished.GetCompletedAt())
++}
+diff --git a/go/core/internal/database/session_deletion.go b/go/core/internal/database/session_deletion.go
+index 7b7b22dd467b2c622cac102e7661f81729c13628..e96c87919abdf669deb6d014017df0a725d609f2 100644
+--- a/go/core/internal/database/session_deletion.go
++++ b/go/core/internal/database/session_deletion.go
+@@ -4,0 +5 @@ import (
++	"errors"
+@@ -21,0 +23,43 @@ const (
++// BeginUnstartedSessionDeletion closes dispatch admission only for a session
++// that has never accepted work. The check and deletion claim share the lock
++// used by the first task save, so a concurrent or late input cannot be lost.
++func (c *Client) BeginUnstartedSessionDeletion(ctx context.Context, sessionID string, lease ScheduledRunExecutionLease) (*SessionOperation, error) {
++	var operation *SessionOperation
++	err := c.withTx(ctx, func(tx pgx.Tx) error {
++		// Follow execution/session lock order used by session reservation.
++		_, err := queryOne(ctx, tx, `
++			SELECT true FROM scheduled_run_execution
++			WHERE id = $1 AND session_id = $2 AND lease_token = $3
++			    AND next_attempt_at > clock_timestamp() AND task_id IS NULL
++			    AND state = 'SCHEDULED_RUN_EXECUTION_STATE_RUNNING'
++			FOR UPDATE
++		`, pgx.RowTo[bool], lease.ExecutionID, sessionID, lease.Token)
++		if err != nil {
++			if errors.Is(err, pgx.ErrNoRows) {
++				return ErrConflict
++			}
++			return err
++		}
++		row, err := lockSession(ctx, tx, sessionID)
++		if err != nil {
++			return notFoundOr(err)
++		}
++		used, err := queryOne(ctx, tx, `
++			SELECT EXISTS (SELECT 1 FROM session_task WHERE history_id = $1)
++			    OR EXISTS (SELECT 1 FROM session_task_event WHERE history_id = $1)
++			    OR EXISTS (SELECT 1 FROM session_checkpoint WHERE source_session_id = $2)
++		`, pgx.RowTo[bool], row.HistoryID, row.ID)
++		if err != nil {
++			return err
++		}
++		if used {
++			return fmt.Errorf("session has task or checkpoint history: %w", ErrConflict)
++		}
++		// Keep the tombstone, as for explicit deletion. The scheduled
++		// execution retains the reason that its startup failed.
++		operation, err = beginSessionDeletion(ctx, tx, row, sessionDeletionUserRequested, false)
++		return err
++	})
++	return operation, err
++}
++
+diff --git a/go/core/internal/grpcserver/scheduledrun_controller_test.go b/go/core/internal/grpcserver/scheduledrun_controller_test.go
+index 244ad99763fa4d41fa11732430afbefe029268c1..7bddb5e6920530c5abfe8f213cfcd05c351eba6f 100644
+--- a/go/core/internal/grpcserver/scheduledrun_controller_test.go
++++ b/go/core/internal/grpcserver/scheduledrun_controller_test.go
+@@ -87,0 +88,4 @@ func (w *scheduledControllerWorkflow) Delete(ctx context.Context, session *apiv1
++func (w *scheduledControllerWorkflow) DeleteUnstarted(ctx context.Context, session *apiv1.Session, _ database.ScheduledRunExecutionLease) (*apiv1.Session, error) {
++	return w.Delete(ctx, session, false)
++}
++
+diff --git a/go/core/internal/scheduling/startup.go b/go/core/internal/scheduling/startup.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..161f4acac4137353db8cc803a0c00cfea616b4a3
+--- /dev/null
++++ b/go/core/internal/scheduling/startup.go
+@@ -0,0 +1,18 @@
++package scheduling
++
++import "time"
++
++const (
++	// DispatchAttemptTimeout covers the router's cold-restore budget and
++	// admission overhead. It only bounds reconciliation before a task ID.
++	DispatchAttemptTimeout = 75 * time.Second
++	// DispatchLease reserves time to persist the result after the attempt.
++	DispatchLease = DispatchAttemptTimeout + 20*time.Second
++	// StartupTimeout lets a lost response settle before cleanup is attempted.
++	// Cleanup still checks the session's own dispatch reservation.
++	StartupTimeout = 3 * time.Minute
++	// DeadlineCancelGrace is how long cancellation is retried after the
++	// execution deadline, so a healthy run can stop and save its results,
++	// before the session is deleted to end a run that did not stop.
++	DeadlineCancelGrace = 10 * time.Minute
++)
+diff --git a/go/core/internal/service/session/workflow.go b/go/core/internal/service/session/workflow.go
+index 14e3c617839fc626be1328c79e8635bbccfc1daf..e5864ce899fd57b067f0060365644fe27781f5c3 100644
+--- a/go/core/internal/service/session/workflow.go
++++ b/go/core/internal/service/session/workflow.go
+@@ -17,0 +18 @@ type workflowStore interface {
++	BeginUnstartedSessionDeletion(context.Context, string, database.ScheduledRunExecutionLease) (*database.SessionOperation, error)
+@@ -114,0 +116,11 @@ func (w *ActorWorkflow) Delete(ctx context.Context, session *apiv1.Session, forc
++// DeleteUnstarted is scheduler cleanup for a session with no accepted work.
++func (w *ActorWorkflow) DeleteUnstarted(ctx context.Context, session *apiv1.Session, lease database.ScheduledRunExecutionLease) (*apiv1.Session, error) {
++	ctx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
++	defer cancel()
++	operation, err := w.store.BeginUnstartedSessionDeletion(ctx, session.GetId(), lease)
++	if err != nil {
++		return nil, err
++	}
++	return w.execute(ctx, operation)
++}
++

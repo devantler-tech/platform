@@ -16,17 +16,26 @@ resources:
   - best-practices/auto-vpa-statefulset.yaml
   - best-practices/audit-privileged-rbac.yaml
   - best-practices/disable-default-sa-automount.yaml
-  - best-practices/disallow-latest-tag.yaml
+  - best-practices/disallow-floating-image-tags.yaml
   - best-practices/propagate-reloader-to-flagger-primary.yaml
+  - best-practices/require-homepage-href-for-non-root-routes.yaml
+  - best-practices/restrict-business-site-preview-namespace.yaml
+  - best-practices/restrict-business-site-ses-token-requests.yaml
+  - best-practices/bind-business-site-ses-token-request-policy.yaml
   - best-practices/restrict-github-team-external-identity.yaml
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
   - best-practices/restrict-arc-openbao-listener-settings.yaml
   - best-practices/restrict-arc-retirement.yaml
   - best-practices/restrict-explicit-dns-records.yaml
+  - best-practices/restrict-business-site-ses-workload.yaml
+  - best-practices/bind-business-site-ses-workload-policy.yaml
   - best-practices/restrict-homepage-service-groups.yaml
+  - best-practices/restrict-kro-deletion-policy.yaml
   - best-practices/restrict-tenant-issuer-refs.yaml
+  - best-practices/restrict-tenant-image-repositories.yaml
   - best-practices/restrict-tenant-network-policies.yaml
+  - best-practices/restrict-tenant-previews.yaml
   - best-practices/restrict-tenant-route-hostnames.yaml
   - best-practices/restrict-tenant-secret-stores.yaml
   - best-practices/restrict-tenant-webapps.yaml
@@ -36,6 +45,14 @@ resources:
   - best-practices/restrict-unifi-apply-management-policies.yaml
   - best-practices/restrict-unifi-observe-only.yaml
   - best-practices/restrict-unifi-prune-management-policies.yaml
+  # Both guards hold devantler-tech/cloudflare ADR 0003: Crossplane never deletes a
+  # Cloudflare object.
+  - best-practices/restrict-cloudflare-apply-management-policies.yaml
+  - best-practices/restrict-cloudflare-prune-management-policies.yaml
+  - best-practices/bind-customer-identity-ses-token-request-policy.yaml
+  - best-practices/bind-customer-identity-ses-workload-policy.yaml
+  - best-practices/restrict-customer-identity-ses-token-requests.yaml
+  - best-practices/restrict-customer-identity-ses-workload.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml
@@ -46,11 +63,11 @@ resources:
   - flux/enforce-flux-best-practices.yaml
   - flux/helm-release-enable-tests.yaml
   - flux/helm-release-install-crds.yaml
-  - flux/helm-release-remediation-retries.yaml
   # Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
   # platform#4257: the upstream paths stopped resolving, so the nightly sync was
-  # retired. The upstream files are kept verbatim; the platform changes stay in
-  # the patches below so they remain easy to review.
+  # retired. The first two files are kept verbatim; their platform changes stay
+  # in the patches below so they remain easy to review. spread-pods is written
+  # out in full since its move to a MutatingPolicy (#4997).
   - best-practices/add-ns-quota.yaml
   - best-practices/create-pod-antiaffinity.yaml
   - best-practices/spread-pods-across-topology.yaml
@@ -149,8 +166,8 @@ patches:
       # so add-default-limitrange adopts them with no gap.
       - op: remove
         path: /spec/rules/1
-      # Skip namespaces that are being deleted. A terminating namespace (e.g.
-      # cdi/kubevirt after the prod disable) rejects new ResourceQuota/LimitRange
+      # Skip namespaces that are being deleted. A terminating namespace
+      # rejects new ResourceQuota/LimitRange
       # with "forbidden: namespace is being terminated", which Kyverno surfaces
       # as PolicyError Warning events that trip the merge-queue event gate.
       - op: add
@@ -187,51 +204,3 @@ patches:
       - op: replace
         path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(affinity)/+(podAntiAffinity)/+(preferredDuringSchedulingIgnoredDuringExecution)/0/podAffinityTerm/labelSelector/matchExpressions/0/values/0
         value: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
-  # --- Topology spread: remove label gate, add StatefulSet, hostname key, DoNotSchedule, exclude kube-system ---
-  - target:
-      kind: ClusterPolicy
-      name: spread-pods
-    patch: |
-      - op: replace
-        path: /spec/rules/0/match/any
-        value:
-          - resources:
-              kinds:
-                - Deployment
-                - StatefulSet
-      - op: add
-        path: /spec/rules/0/exclude
-        value:
-          resources:
-            namespaces:
-              - kube-system
-      - op: add
-        path: /spec/rules/0/preconditions
-        value:
-          all:
-            - key: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\" || ''}}"
-              operator: NotEquals
-              value: ""
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/topologyKey
-        value: "kubernetes.io/hostname"
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/whenUnsatisfiable
-        value: "DoNotSchedule"
-      # Scope skew per ReplicaSet revision so rolling updates don't deadlock under
-      # DoNotSchedule (surge pods of the new revision would otherwise count against
-      # the old revision's skew). Requires k8s >=1.27 (GA in 1.34). For StatefulSets
-      # the pod-template-hash key is absent, so k8s ignores it and falls back to the
-      # labelSelector — fine, since StatefulSet updates roll one pod at a time.
-      - op: add
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/matchLabelKeys
-        value:
-          - pod-template-hash
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(topologySpreadConstraints)/0/labelSelector
-        value:
-          matchExpressions:
-            - key: "app.kubernetes.io/name"
-              operator: In
-              values:
-                - "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"

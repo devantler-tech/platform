@@ -133,6 +133,7 @@ results:
       - pod-seccomp-unconfined
       - insecure
       - lookalike-namespace
+      - former-chaos-namespace
   - policy: validate-pod-security
     kind: Pod
     result: skip
@@ -144,11 +145,10 @@ results:
       - exempt-longhorn-system
       - exempt-local-path-storage
       - exempt-kubescape
-      - exempt-kubevirt
-      - exempt-cdi
       - exempt-observability
       - exempt-velero
-      - exempt-chaos-mesh
+      - exempt-ate-system
+      - exempt-agentic-engineer
   - policy: validate-pod-security
     kind: Deployment
     result: pass

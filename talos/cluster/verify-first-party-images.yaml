@@ -1,3 +1,4 @@
+---
 # Container image signature verification (Talos 1.13+, ImageVerificationConfig).
 #
 # STATUS — Talos evaluates these rules on this cluster.
@@ -34,16 +35,12 @@
 #
 # Enumerated 2026-08-26 — of the four first-party images running on the
 # cluster, ksail and provider-upjet-unifi verify against the exact keyless
-# identity their rules require. wedding-app and ascoachingogvaner are PRIVATE
-# packages: an unauthenticated cosign verify returns DENIED, which is an ACCESS
-# result and NOT evidence that a signature is absent. Settling those two needs
-# an AUTHENTICATED read, and this repository already stages one: the
-# `🔑 Stage the GHCR pull credential` step in
-# .github/workflows/validate-image-verifier-liveness.yaml decrypts the cluster's
-# own Flux GHCR pull credential into DOCKER_CONFIG before it runs
-# scripts/inventory-first-party-image-signatures.sh, so no ADDITIONAL
-# `read:packages` token has to be minted. What is missing is a recorded RUN of
-# that authenticated inventory against the fleet — the newest run of that
+# identity their rules require. wedding-app and ascoachingogvaner were PRIVATE
+# packages then; they are public since platform#6272, so the anonymous
+# scripts/inventory-first-party-image-signatures.sh run by
+# .github/workflows/validate-image-verifier-liveness.yaml can settle them with no
+# token at all. What is missing is a recorded RUN of that inventory against the
+# fleet — the newest run of that
 # workflow (2026-08-11) executed only its unit-test job — so until one is on
 # record their signature state stays UNKNOWN, and they are the two images the
 # catch-all rule governs.
@@ -57,13 +54,16 @@
 # pods, a compromised registry serving a tampered image).
 #
 # Scope: FIRST-PARTY images (ghcr.io/devantler-tech/*). All are keyless-cosign
-# signed through eleven image routes:
+# signed through repository-specific image routes:
 #   1. ghcr.io/devantler-tech/ksail — the ksail-operator image — is signed by
 #      ksail's OWN release pipeline (devantler-tech/ksail .github/workflows/
 #      cd.yaml; see that repo's GoReleaser `docker_signs` step), at a release tag.
 #   2. ghcr.io/devantler-tech/provider-upjet-* — the Crossplane provider packages
 #      — are signed by each provider repo's own publish-provider-package.yml, at
-#      a release tag (that workflow rejects any non-tag ref).
+#      a release tag (that workflow rejects any non-tag ref). The native
+#      ghcr.io/devantler-tech/provider-umami, provider-healthchecks,
+#      provider-anthropic, provider-cloudflare and provider-stalwart packages
+#      are signed the same way.
 #   3. ghcr.io/devantler-tech/platform-kubescape-storage — the compatibility
 #      image — is signed by this repository's dedicated main-only
 #      publish-kubescape-storage-hotfix.yaml workflow.
@@ -75,14 +75,15 @@
 #      dedicated main-only publish-ksail-analysis-runner.yaml workflow.
 #   7. the private World at Ruin zone is signed by that repository's server-cd
 #      workflow on stable release tags only.
-#   8. the mail bootstrap image is signed by this repository's dedicated
-#      publish-private-mail-bootstrap.yaml workflow on main.
-#   9. the app images (wedding-app, ascoachingogvaner, …) are signed by the
-#      shared publish-app.yaml workflow: legacy full-commit compatibility or an
-#      explicitly reviewed maintained revision, matching the app admission rule.
+#   8. the serving and staged mail bootstrap images are signed by this
+#      repository's dedicated publish-private-mail-bootstrap.yaml workflow on main.
+#   9. the app images (wedding-app, ascoachingogvaner, …) are signed by their
+#      first-party repository's own release workflow on a release tag (ADR 0017,
+#      #6265), matching the app admission rule. The shared reusable publishers
+#      are no longer accepted at any revision (#6266).
 # The two checkpoint compatibility images use the main-only
 # publish-coroot-checkpoint-hotfix.yaml workflow, separately from the node agent.
-# Talos evaluates rules in order, first match wins, so the ten specific rules
+# Talos evaluates rules in order, first match wins, so the specific rules
 # MUST precede the ghcr.io/devantler-tech/* catch-all.
 #
 # FAIL-OPEN by design for everything else: an image matching NO rule is pulled
@@ -114,7 +115,7 @@ rules:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/ksail/\.github/workflows/publish-ksail-analysis-runner\.yaml@refs/heads/main$
   # ksail-operator image — signed by ksail's OWN release pipeline (cd.yaml),
-  # a different keyless identity than publish-app.yaml. MUST precede the
+  # a different keyless identity than the app catch-all. MUST precede the
   # catch-all below (first-match-wins). Requires ksail >= the first release
   # that ships the GoReleaser docker_signs cosign step (devantler-tech/ksail
   # #5165) AND the ksail-operator HelmRelease pinned to that signed image tag.
@@ -132,11 +133,11 @@ rules:
       subjectRegex: ^https://github\.com/devantler-tech/ksail/\.github/workflows/cd\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
   # Crossplane PROVIDER package images (ghcr.io/devantler-tech/provider-upjet-*)
   # are signed by each provider repo's OWN publish-provider-package.yml — a
-  # different keyless identity than publish-app.yaml, because the upstream
-  # crossplane-contrib publish reusable workflow can't run publish-app.yaml.
+  # different keyless identity than the app catch-all, because the upstream
+  # crossplane-contrib publish reusable workflow signs them.
   # Mirrors the verify-app-images ImageValidatingPolicy provider-upjet-*
   # attestor (#2382). MUST precede the catch-all below (first-match-wins) or the
-  # catch-all's publish-app.yaml identity rejects these (ImagePullBackOff).
+  # catch-all's app identity rejects these (ImagePullBackOff).
   # The ref is pinned to release tags: publish-provider-package.yml rejects
   # any non-tag ref before it checks anything out, so a v* tag is the sole
   # legitimate signing ref. Pinning it rejects a package signed from an
@@ -157,7 +158,7 @@ rules:
   - image: ghcr.io/devantler-tech/provider-upjet-*
     keyless:
       issuer: https://token.actions.githubusercontent.com
-      subjectRegex: ^https://github\.com/devantler-tech/provider-upjet-[a-z0-9-]+/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
   # Kubescape storage compatibility image — signed by this repository's
   # dedicated main-only publisher. This exact repository rule must precede the
   # first-party catch-all: Talos evaluates the first matching rule, and the
@@ -198,6 +199,11 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-private-mail-bootstrap\.yaml@refs/heads/main$
+  # The staged runtime uses the same publisher, scoped to its exact repository.
+  - image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-private-mail-bootstrap\.yaml@refs/heads/main$
   # Reports-controller repair: exact repository before the generic app rule.
   - image: ghcr.io/devantler-tech/platform-kyverno-reports
     keyless:
@@ -213,11 +219,79 @@ rules:
     keyless:
       issuer: https://token.actions.githubusercontent.com
       subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kyverno-background-hotfix\.yaml@refs/heads/main$
-  # First-party APP images retain legacy full-commit verification and accept the
-  # two reviewed maintained publisher revisions during the v8 transition (#5213).
-  # Mutable refs, tags and other maintained commits are refused, as in the app
-  # admission policy.
+  # Source-built Dex: exact repository before the generic app rule (#5811).
+  - image: ghcr.io/devantler-tech/platform-dex
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-dex-security-image\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-kagent-controller
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-controller\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-kagent-portfolio-memory
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-kagent-claude-harness\.yaml@refs/heads/main$
+  # The migration images have separate, exact main-branch publishers.
+  - image: ghcr.io/devantler-tech/platform-longhorn-instance-manager
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-v1-retirement\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-longhorn-manager
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-v2-only\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-longhorn-fio
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-longhorn-fio\.yaml@refs/heads/main$
+  # The mail alert publisher has a dedicated workflow on reviewed main.
+  - image: ghcr.io/devantler-tech/platform-alert-publisher
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-alert-publisher\.yaml@refs/heads/main$
+  - image: ghcr.io/devantler-tech/platform-zitadel-ses-relay
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/platform/\.github/workflows/publish-zitadel-ses-relay\.yaml@refs/heads/main$
+  # The Umami, Healthchecks, Anthropic, Cloudflare and Stalwart Crossplane
+  # provider packages are native providers, not upjet ones, so the glob above
+  # does not name them. Each carries the same provider identity, which names
+  # every provider repository: its own publish-provider-package.yml at a
+  # release tag (platform#7332, platform#7310, platform#7417, cloudflare#128,
+  # monorepo#5328). Every rule must precede the catch-all below.
+  - image: ghcr.io/devantler-tech/provider-umami
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+  - image: ghcr.io/devantler-tech/provider-healthchecks
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+  - image: ghcr.io/devantler-tech/provider-anthropic
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+  - image: ghcr.io/devantler-tech/provider-cloudflare
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+  - image: ghcr.io/devantler-tech/provider-stalwart
+    keyless:
+      issuer: https://token.actions.githubusercontent.com
+      subjectRegex: ^https://github\.com/devantler-tech/(provider-upjet-[a-z0-9-]+|provider-umami|provider-healthchecks|provider-anthropic|provider-cloudflare|provider-stalwart)/\.github/workflows/publish-provider-package\.yml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$
+  # First-party APP images accept exactly what the app admission policy accepts:
+  # a first-party repository's own release workflow on a release tag (ADR 0017,
+  # #6265). The shared reusable publishers are no longer accepted at any revision
+  # (#6266). Only the workflow a product releases from is trusted (#6306): by
+  # convention `cd.yaml`, business-site's runtime `publish-runtime.yaml` and
+  # bookkeeper's `publish.yaml` by name. One repository path segment in the
+  # organisation's naming rule
+  # (lowercase letters, digits and hyphens), so `.github`, which hosts reusable
+  # workflows, is excluded; and the same strict OCI-semver tag grammar as the
+  # ksail rule above. The deleted publisher's commit-pinned identities stay
+  # refused.
   - image: ghcr.io/devantler-tech/*
     keyless:
       issuer: https://token.actions.githubusercontent.com
-      subjectRegex: ^https://github\.com/devantler-tech/(actions/\.github/workflows/publish-app\.yaml@[0-9a-f]{40}|\.github/\.github/workflows/publish-app\.yaml@(0c7b6c3509b73adbc7537e030935bb01987e625b|467f07582436a26b62cf4aa756423512f85ba0c0))$
+      subjectRegex: ^https://github\.com/devantler-tech/([a-z0-9][a-z0-9-]*/\.github/workflows/cd\.yaml|business-site/\.github/workflows/publish-runtime\.yaml|bookkeeper/\.github/workflows/publish\.yaml)@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$

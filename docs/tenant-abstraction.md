@@ -12,17 +12,18 @@
 Every tenant used to duplicate a near-identical control-plane skeleton under `k8s/bases/apps/<tenant>/`
 (namespace, Flux-impersonated `edit` ServiceAccount + RoleBinding, a cosign-verified `OCIRepository`
 + Flux `Kustomization`, a `ghcr-auth` `ExternalSecret`, and a `NetworkPolicy`), plus a provider patch,
-with optional per-tenant branches (external-dns RBAC, SOPS-decrypted secrets). Onboarding a tenant was
+with optional per-tenant external-dns RBAC. Onboarding a tenant was
 a ~7-file copy, and the skeletons had begun to drift.
 
 The platform has **already adopted KRO** to collapse that copy into one small typed declaration:
 
 - `k8s/bases/infrastructure/controllers/kro/` installs the KRO controller.
 - `k8s/bases/infrastructure/resource-graph-definitions/tenant/` defines the `Tenant` RGD — the core
-  skeleton plus `externalDns` and `sops` `includeWhen` toggles.
+  skeleton plus the `externalDns` `includeWhen` toggle. The installed API still accepts the legacy
+  `sops` field for compatibility. Omit it from Tenant manifests.
 - `k8s/bases/infrastructure/resource-graph-definitions/webapp/` defines the `WebApp` RGD (Deployment +
   Service + HTTPRoute, with replicas/probe/resource inputs) that composes onto a `Tenant` namespace.
-- `k8s/providers/docker/apps/tenant-ascoachingogvaner.yaml` and `.../web-app-wedding-app.yaml` are the
+- `k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml` and `.../web-app-wedding-app.yaml` are the
   live tenant/app instances.
 
 Onboarding is now a ~5-line CR:
@@ -42,7 +43,7 @@ work as enhancing the KRO CRs. It does **not** reopen the technology choice.
 Any enhancement must preserve the isolation posture verbatim: cosign-verified OCI, the
 Flux-impersonated namespaced `tenant-edit` SA (aggregated `edit`-minus-`pods/exec`, so tenants do not
 trip Kubescape C-0002), the Kyverno-restricted namespaced Vault `SecretStore`, the default-deny
-network floor, and ESO/SOPS-sourced secrets (never inlined into a Tenant spec). It must satisfy
+network floor, and secrets delivered by External Secrets (never inlined into a Tenant spec). It must satisfy
 `enforce-flux-best-practices` (Enforce) and stay validatable by `ksail workload validate`.
 
 ## Options considered (historical — the decision is KRO)
@@ -100,16 +101,19 @@ and annotations; they cannot force orphaning by removing that finalizer.
 The existing platform-owned `flux-system/wedding-app` pilot is an exact
 exception, not a wildcard namespace exemption.
 
-KRO 0.9.2 identifies children through ApplySet and `kro.run/instance-*` labels,
-not WebApp owner references. Child admission therefore checks their complete
-placement/identity and refuses updates that would adopt an unlabelled or
+KRO 0.10.0 identifies children through ApplySet and `kro.run/instance-*` labels,
+not WebApp owner references, and its apply path adopts an existing unlabelled
+object. Child admission therefore checks their complete placement/identity and
+refuses updates that would adopt an unlabelled or
 foreign-owned Deployment, Service or HTTPRoute. Non-controller writers must
 preserve reserved ownership labels. Controller updates may change provenance
 such as `kro.run/kro-version`, while instance/node/ApplySet identity remains fixed.
 Existing hostname, secret-store and
 network admission remain in force; KRO has no hostname bypass.
 
-KRO's pinned deletion path does not itself verify child ownership. Deletion
+KRO's pinned deletion path does not itself verify child ownership: it deletes every
+object carrying the parent's ApplySet membership label, with a UID precondition that
+only guards against a recreate between listing and deleting. Deletion
 admission additionally requires complete old child ownership, a read of the
 labelled parent's matching UID, and that parent's deletion timestamp. This
 prevents failed collision/rollback from deleting an unowned workload or another
@@ -168,7 +172,7 @@ rejects duplicate members before jq can keep a last value; the maintained YAML
 decoder also checks the original source before conversion. Complete inputs are
 bounded to 1 MiB, with at most 1024 raw YAML documents. This is the platform's committed
 source gate, not proof of a future tenant publisher's input validation. The actual
-KRO 0.9.2 compiler/generated API tests admission, defaults, literal arguments and
+KRO 0.10.0 compiler/generated API tests admission, defaults, literal arguments and
 resolved children. Resolved deployments are separately scanned with Trivy 0.74.0;
 the writable-root and low-ID compatibility findings remain explicit rather than
 disappearing behind expressions. Both resolved states pass the actual container
@@ -191,12 +195,37 @@ a new production revocation mechanism.
 and `kubectl`-native with CRD-schema validation; no Helm/overlay stacking; the isolation posture is
 templated verbatim.
 
+### Public business-site staging hold
+
+The platform installed `business-site-staging-hold` before enabling the public
+business application, and lifted it once the signed application ran healthy
+behind it (devantler-tech/business-site#554). The name stays reserved, so only
+the platform can put the hold back. Tenant writers cannot create, update or
+delete that named Cilium policy in `business-site`, including through
+reconciliation or pruning.
+The existing trusted platform-controller carve-outs remain; a controller name
+in a tenant namespace does not grant the same authority. Other policy names and
+the same name in other namespaces retain their ordinary admission rules.
+
+Reserved policy names do not inherit an exception for an already noncompliant
+old object: platform creation is not permission for a tenant's later update.
+This ownership boundary is separate from the hold's actual traffic effect.
+Routing, projection and live hold/serve/isolate/recover acceptance remain
+under #5247 before exposure; the source-only baseline does not enable an
+application.
+
 ### Public business-site configuration identity
 
-The maintained `vault-config` Job declares the `business-site` Kubernetes auth
-role for the same-named service account in only that namespace. Its sole token
-policy reads the exact KV-v2 disclosure entry used by the source-owned
-SecretStore; it grants no value writes, metadata listing or other application
+The `business-site` Kubernetes auth role, a Crossplane `AuthBackendRole` in
+[`k8s/providers/hetzner/apps/openbao/`](../k8s/providers/hetzner/apps/openbao/),
+binds the same-named service account in only that namespace. Its sole token
+policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` there,
+like the other business-site reader policies. It
+reads five exact KV-v2 entries through the source-owned SecretStore: the
+public disclosure, the platform-written SES SMTP credential, the portal's
+Numina (`apps/business-site/numina`) and Stripe (`apps/business-site/stripe`)
+billing keys, and the portal's Google calendar credential
+(`apps/business-site/portal-calendar-google`). It grants no value writes, metadata listing or other application
 paths. The only other permissions are lookup and revocation of the token itself,
 which the pinned ESO client uses when reusing and closing its authenticated
 connection. These do not authorize lookup or revocation of another token. The
@@ -206,15 +235,16 @@ it does not guess a separate audience absent from that store. The pinned ESO
 2.13.0 Kubernetes connector passes the store's service-account audiences through
 to TokenRequest, without the `vault` default of its separate JWT connector.
 
-The tenant owner materializes and maintains the confirmed disclosure privately
-through the supported operator entry path. This role creates no value, enables
-no WebApp and grants no customer identity or payment access. Missing/unsafe
+The tenant owner materializes and maintains the confirmed disclosure and the
+billing keys privately through the supported operator entry path. This role
+creates no value, enables no WebApp and grants no customer identity access.
+Reading the billing keys does not switch on either portal billing flag. Missing/unsafe
 projection refusal, actual ESO authentication and rotation, HTTPS staging and
 private-route closure remain live acceptance under #5247. Normal production
 reconciliation owns installation; a suspended deployment is not manually bypassed.
 
 `bash scripts/tests/test-business-disclosure-reader.sh` checks the actual rendered
-role/policy payload and twenty-two invalid-payload controls without authenticating or
+role/policy payload and twenty-nine invalid-payload controls without authenticating or
 reading any value. OpenBao supports the policy's native
 [JSON syntax](https://openbao.org/docs/concepts/policies/); the
 [Kubernetes role API](https://openbao.org/docs/api/auth/kubernetes/) defines the
@@ -227,17 +257,18 @@ Static checks are not live authorization proof.
 in the platform chokepoint with explicit ordering; a CR of an RGD-defined kind cannot share a Flux
 Kustomization with the controller that installs its CRD (already handled by the layer split).
 
-**Follow-ups — enhance the KRO CRs (subsequent children of #1932).** Candidate gaps to close so the
-`Tenant`/`WebApp` archetypes cover *all* tenant and platform needs (each to be filed and prioritised as
-its own issue, behaviour-preservingly, render-diffed vs the current instances):
+**Follow-ups — enhance the KRO CRs (subsequent children of #1932).** Candidate gaps
+to close so the `Tenant` and `WebApp` archetypes cover all tenant and platform
+needs. Track each gap in its own issue and compare the rendered manifests with
+the current instances to verify that existing behaviour is preserved.
 
-- **Arbitrary per-tenant `ExternalSecret`s beyond `ghcr-auth`** — e.g. `wedding-app`'s object-store /
+- **Arbitrary per-tenant `ExternalSecret`s** — e.g. `wedding-app`'s object-store /
   db-backup secrets — via a typed `secrets` list on the `Tenant` schema, so no tenant hand-writes an
   ExternalSecret. Needs kro's `forEach` collections (one `ExternalSecret` per declared entry) plus a
   nested CEL `.map()` to build each one's `data:` list — kro has no offline CEL validator, so this
   needs a live-cluster verification pass before it ships (parked on #2521).
 - ~~**Namespace `ResourceQuota` / `LimitRange`**~~ — **done** (#2522): optional `resourceQuota` /
-  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`/`sops`
+  `limitRange` inputs, each with its own `enabled` toggle (mirrors the existing `externalDns`
   boolean pattern — no `forEach`/CEL `.map()` needed, so this one *is* safely static-validatable).
   Default `enabled: false` on both ⇒ no behaviour change for existing tenants.
 - **Stateful `WebApp` shapes** — CNPG-backed apps (e.g. `wedding-db`) so the `WebApp` archetype covers

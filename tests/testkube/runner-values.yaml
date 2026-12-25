@@ -1,0 +1,32 @@
+---
+installCRDs: true
+mongodb:
+  enabled: false
+postgresql:
+  enabled: true
+  primary:
+    extraEnvVars:
+      # The image entrypoint uses POSTGRES_DB; the chart supplies POSTGRES_DATABASE.
+      - name: POSTGRES_DB
+        value: $(POSTGRES_DATABASE)
+    customReadinessProbe:
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 6
+      exec:
+        command:
+          - /bin/sh
+          - -euc
+          - |
+            PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=3 exec psql \
+              --no-password --host=127.0.0.1 --username="$POSTGRES_USER" \
+              --dbname="$POSTGRES_DATABASE" --command='SELECT 1' >/dev/null
+testkube-api:
+  mongodb:
+    enabled: false
+  postgresql:
+    enabled: true
+global:
+  testWorkflows:
+    createOfficialTemplates: false

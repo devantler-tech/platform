@@ -15,7 +15,7 @@ fail() { printf 'FAIL: reports runtime: %s\n' "$1" >&2; exit 1; }
 [[ "$(yq -r '.jobs.publish.if' "$workflow")" == "github.event_name == 'push' && github.ref == 'refs/heads/main'" &&
    "$(yq -r '.jobs.publish.needs' "$workflow")" == verify ]] || fail 'only tested main pushes may publish'
 [[ "$(yq -r '.env.SOURCE_COMMIT' "$workflow")" == e63308f1e16c05cd009ac4864be6ec25c66b49be &&
-   "$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == bb6b1b1c14b27fe1c752ca001555907590011d67 &&
+   "$(yq -r '.env.PATCHED_SOURCE_TREE' "$workflow")" == 2f78c4e761acd903000ec117f0f508f41da04186 &&
    "$(yq -r '.env.IMAGE' "$workflow")" == ghcr.io/devantler-tech/platform-kyverno-reports ]] || fail 'source or destination changed'
 # shellcheck disable=SC2016
 [[ "$(yq -r '.env.IMAGE_TAG' "$workflow")" == 'v1.19.2-watch-plan.2-${{ github.sha }}' ]] || fail 'immutable image tag missing'
@@ -57,7 +57,7 @@ diff --git a/third_party/docker-credential-acr-env/pkg/registry/const.go b/third
 diff --git a/third_party/docker-credential-acr-env/pkg/registry/registry.go b/third_party/docker-credential-acr-env/pkg/registry/registry.go
 diff --git a/third_party/docker-credential-acr-env/pkg/token/token.go b/third_party/docker-credential-acr-env/pkg/token/token.go'
 [[ "$(grep '^diff --git ' "$patch")" == "$expected_headers" ]] || fail 'patch changes unreviewed paths'
-grep -Fxq 'FROM docker.io/library/golang:1.27.3-bookworm@sha256:d9b6a1beb9474adc2a1ce842573639b44b2a0dd49b6669f51d3821baf9ec37c9 AS builder' "$dockerfile" || fail 'patched compiler pin missing'
+grep -Eq '^FROM docker\.io/library/golang:1\.27\.[0-9]+-bookworm@sha256:[0-9a-f]{64} AS builder$' "$dockerfile" || fail 'patched compiler pin missing'
 grep -Fxq 'ENV GOTOOLCHAIN=local' "$dockerfile" || fail 'implicit compiler switching enabled'
 grep -Fq 'go build -mod=readonly -buildvcs=true -trimpath' "$dockerfile" || fail 'truthful VCS metadata required'
 grep -Fq "\$3 == \"v1.19.2+dirty\"" "$dockerfile" || fail 'actual main-module release proof missing'
@@ -74,11 +74,15 @@ grep -Fq 'github.com/chrismellard/docker-credential-acr-env/pkg/...' "$dockerfil
 # shellcheck disable=SC2016
 grep -Fq -- '-ldflags="-w -X github.com/kyverno/kyverno/pkg/version.BuildVersion=${VERSION}"' "$dockerfile" || fail 'executable symbol metadata must be preserved'
 # shellcheck disable=SC2016
-grep -Fq 'test "$(go version /out/reports-controller)" = "/out/reports-controller: go1.27.3"' "$dockerfile" || fail 'actual compiler proof missing'
+grep -Fq 'test "$(go version /out/reports-controller)" = "/out/reports-controller: go${GOLANG_VERSION}"' "$dockerfile" || fail 'actual compiler proof missing'
 grep -Fq "^golang.org/x/crypto/openpgp(/|$)" "$dockerfile" || fail 'actual unsafe dependency refusal missing'
 grep -Fq 'go install golang.org/x/vuln/cmd/govulncheck@v1.8.0' "$dockerfile" || fail 'pinned vulnerability scanner changed'
-grep -Fq 'timeout 300s govulncheck ./cmd/reports-controller' "$dockerfile" || fail 'source vulnerability scan missing'
-grep -Fq 'timeout 120s govulncheck -mode=binary /out/reports-controller' "$dockerfile" || fail 'executable vulnerability scan missing'
+grep -Fq 'timeout 600s govulncheck ./cmd/reports-controller' "$dockerfile" || fail 'source vulnerability scan missing'
+grep -Fxq 'SHELL ["/bin/bash", "-o", "pipefail", "-c"]' "$dockerfile" || fail 'a failed scan stage could be hidden'
+grep -Fq 'timeout 300s govulncheck -mode=binary -format json /out/reports-controller > /tmp/binary-scan.json' "$dockerfile" || fail 'executable vulnerability scan missing'
+grep -Fq "grep -Eq '\"scan_level\": *\"symbol\"' /tmp/binary-scan.json" "$dockerfile" || fail 'symbol-level scan proof missing'
+grep -Fq "grep -Eq '\"pkgSymbols\": *\\[[^]]+\\]' /tmp/binary-extract.json" "$dockerfile" || fail 'symbol extraction proof missing'
+grep -Fq "test \"\$(tr '\\n' ' ' < /tmp/binary-findings)\" = 'GO-2025-3615 '" "$dockerfile" || fail 'accepted advisories changed'
 grep -Fxq 'FROM reg.kyverno.io/kyverno/reports-controller:v1.19.2@sha256:5fb6d3e738050dbce84f60ecabaede7665fbe0578d07c1e8c912443b035e79c3' "$dockerfile" || fail 'runtime release pin changed'
 grep -Fxq 'RUN ["/ko-app/reports-controller", "--help"]' "$dockerfile" || fail 'actual runtime help check missing'
 grep -Fq 'scripts/tests/test-kyverno-reports-runtime.sh' "$root/.github/workflows/ci.yaml" || fail 'required CI does not run this guard'

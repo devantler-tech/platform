@@ -359,7 +359,7 @@ func TestInputMustBeOwnedAndUnambiguous(t *testing.T) {
 
 func TestRequestTimeoutIsBounded(t *testing.T) {
 	c := newCoroot()
-	c.override = func(w http.ResponseWriter, r *http.Request) bool {
+	c.override = func(_ http.ResponseWriter, r *http.Request) bool {
 		<-r.Context().Done()
 		return true
 	}
@@ -383,8 +383,8 @@ func TestBundledDashboardsRoundTrip(t *testing.T) {
 			t.Fatalf("bundled definitions failed: %v\n%s", err, output)
 		}
 	}
-	if len(c.dashboards) != 3 || len(c.posts) != 6 {
-		t.Fatalf("expected three dashboards and no second-run writes, got %d dashboards and %d writes", len(c.dashboards), len(c.posts))
+	if len(c.dashboards) != 4 || len(c.posts) != 8 {
+		t.Fatalf("expected four dashboards and no second-run writes, got %d dashboards and %d writes", len(c.dashboards), len(c.posts))
 	}
 }
 

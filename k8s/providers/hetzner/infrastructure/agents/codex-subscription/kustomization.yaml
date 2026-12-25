@@ -1,0 +1,7 @@
+# Retained storage from the standalone Codex canary.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - persistent-volume-claim-v2.yaml

@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/kyverno-auth-reviews.XXXXXX")"
 trap 'rm -rf -- "${scratch}"' EXIT
 release="${root_dir}/k8s/bases/infrastructure/controllers/kyverno/helm-release.yaml"
@@ -12,8 +14,9 @@ chart_url="$(yq -r '.spec.url' "${repository}")"
 yq -o yaml '.spec.values' "${release}" >"${scratch}/values.yaml"
 yq 'del(.config.matchConditions)' "${scratch}/values.yaml" >"${scratch}/before.yaml"
 
+helm_pull "${chart}" --repo "${chart_url}" --version "${version}" --destination "${scratch}" >/dev/null
 for variant in values before; do
-  helm template kyverno "${chart}" --repo "${chart_url}" --version "${version}" \
+  helm template kyverno "${scratch}/${chart}-${version}.tgz" \
     --namespace kyverno --values "${scratch}/${variant}.yaml" >"${scratch}/${variant}-rendered.yaml"
   yq ea -N -r 'select(.kind == "ConfigMap" and .metadata.name == "kyverno") | .data | to_json' \
     "${scratch}/${variant}-rendered.yaml" | jq -S . >"${scratch}/${variant}-config.json"
@@ -41,9 +44,12 @@ case "$(uname -s)/$(uname -m)" in
     asset=envtest-v1.36.2-darwin-arm64.tar.gz
     expected_sha=f344e7c70961b100471eeea4d2555006f282a6a27bece7f42fbede77b29b886e
     ;;
-  *) echo 'FAIL: unreviewed local API asset platform' >&2; exit 1 ;;
+  *)
+    echo 'FAIL: unreviewed local API asset platform' >&2
+    exit 1
+    ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
+curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 --retry 3 --retry-delay 5 \
   --fail --silent --show-error --connect-timeout 10 --max-time 180 \
   "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
   --output "${scratch}/envtest.tar.gz"
@@ -52,7 +58,10 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
   actual_sha="$(shasum -a 256 "${scratch}/envtest.tar.gz" | cut -d ' ' -f 1)"
 fi
-[[ "${actual_sha}" == "${expected_sha}" ]] || { echo 'FAIL: local API checksum changed' >&2; exit 1; }
+[[ "${actual_sha}" == "${expected_sha}" ]] || {
+  echo 'FAIL: local API checksum changed' >&2
+  exit 1
+}
 tar -xzf "${scratch}/envtest.tar.gz" -C "${scratch}"
 cd "${root_dir}/scripts/tests/kyverno-auth-reviews/api"
 KYVERNO_MATCH_CONDITIONS="${scratch}/conditions.json" \

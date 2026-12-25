@@ -1,5 +1,6 @@
+---
 name: Release
-on:
+"on":
   workflow_dispatch:
   push:
     branches:
@@ -9,11 +10,9 @@ permissions: {}
 
 jobs:
   release:
-    uses: devantler-tech/.github/.github/workflows/create-release.yaml@5b5777ddfcb1f0273eeece79eebf6ad01a5f3df9 # v19.0.1
+    uses: devantler-tech/.github/.github/workflows/create-release.yaml@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
     with:
       disable-issue-side-effects: true
     permissions:
       contents: write # create releases and tags
       id-token: write # provenance signing
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

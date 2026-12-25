@@ -1,0 +1,452 @@
+# Fixtures for restrict-tenant-image-repositories (platform#6080).
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: business-site
+  namespace: business-site-dev
+spec:
+  interval: 1m
+  url: oci://ghcr.io/devantler-tech/business-site/manifests
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/business\-site/\.github/workflows/publish-runtime\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: preview-wrong-source-name
+  namespace: business-site-dev
+spec:
+  interval: 1m
+  url: oci://ghcr.io/devantler-tech/business-site/manifests
+  verify:
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: '^https://token\.actions\.githubusercontent\.com$'
+        subject: '^https://github\.com/devantler-tech/business\-site/\.github/workflows/publish-runtime\.yaml@refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: preview-helm-source
+  namespace: business-site-dev
+spec:
+  interval: 1m
+  type: oci
+  url: oci://ghcr.io/devantler-tech/business-site/manifests
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: preview-release-image
+  namespace: business-site-dev
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/business-site@sha256:6f64cba41b8d545c927db23cff5f4fc82dfefca3cfa350ad1ce40757339d708e
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: preview-mutable-image
+  namespace: business-site-dev
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/business-site:3.18.3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: preview-wrong-repository-image
+  namespace: business-site-dev
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/business-site-dev@sha256:6f64cba41b8d545c927db23cff5f4fc82dfefca3cfa350ad1ce40757339d708e
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: own-digest-only
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app@sha256:eb7a67023db0e3cabf70cc6db72019e4a8f7498b6c391c27ae6da42d3bd971c8
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: own-tag-plus-third-party
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+  initContainers:
+    - name: extra
+      image: ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: own-subpath-image
+  namespace: ascoachingogvaner
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/ascoachingogvaner/worker:1.0.0
+    - name: extra
+      image: registry.k8s.io/external-dns/external-dns:v0.21.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: third-party-only
+  namespace: business-site
+spec:
+  containers:
+    - name: app
+      image: docker.io/library/nginx:1.27.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-tenant-image
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/ascoachingogvaner@sha256:345bf23fc430eebb528ba768d1ec780b3139d7784ac09c717202f54c8996444f
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lookalike-repository
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app-evil:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lookalike-prefix
+  namespace: ascoachingogvaner
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/ascoachingogvaner2@sha256:345bf23fc430eebb528ba768d1ec780b3139d7784ac09c717202f54c8996444f
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: foreign-init-container
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+  initContainers:
+    - name: extra
+      image: ghcr.io/devantler-tech/platform/tools:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: foreign-ephemeral-container
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+  ephemeralContainers:
+    - name: extra
+      image: ghcr.io/devantler-tech/business-site:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: uppercase-host-variant
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: GHCR.IO/devantler-tech/ascoachingogvaner:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: explicit-port-variant
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io:443/devantler-tech/ascoachingogvaner:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unlisted-tenant-first-party
+  namespace: future-tenant
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: platform-pod
+  namespace: platform-ns
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: own-manifests
+  namespace: wedding-app
+spec:
+  interval: 10m
+  url: oci://ghcr.io/devantler-tech/wedding-app/manifests
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: foreign-manifests
+  namespace: wedding-app
+spec:
+  interval: 10m
+  url: oci://ghcr.io/devantler-tech/platform/manifests
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: foreign-oci-charts
+  namespace: ascoachingogvaner
+spec:
+  interval: 10m
+  url: oci://ghcr.io/devantler-tech/wedding-app/charts
+  type: oci
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: third-party-charts
+  namespace: ascoachingogvaner
+spec:
+  interval: 10m
+  url: https://charts.example.com
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: own-image-volume
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+  volumes:
+    - name: data
+      image:
+        reference: ghcr.io/devantler-tech/wedding-app/data:1.0.0
+    - name: scratch
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: foreign-image-volume
+  namespace: wedding-app
+spec:
+  containers:
+    - name: app
+      image: ghcr.io/devantler-tech/wedding-app:1.2.3
+  volumes:
+    - name: data
+      image:
+        reference: ghcr.io/devantler-tech/ascoachingogvaner/data:1.0.0
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-release
+  namespace: business-site
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-release
+  namespace: business-site-dev
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-tag
+  namespace: business-site-dev
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper:1.0.3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unowned-bookkeeper
+  namespace: business-site
+  labels:
+    app.kubernetes.io/name: bookkeeper
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-other-tenant
+  namespace: wedding-app
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-init-image
+  namespace: business-site
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/business-site
+  initContainers:
+    - name: setup
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-image-volume
+  namespace: business-site-dev
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/business-site@sha256:aa004b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+  volumes:
+    - name: other-artifact
+      image:
+        reference: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-mounted-token
+  namespace: business-site
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: true
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bookkeeper-ephemeral-image
+  namespace: business-site
+  labels:
+    app.kubernetes.io/name: bookkeeper
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: Job
+      name: bookkeeper-29941600
+      uid: 00000000-0000-4000-8000-000000000001
+      controller: true
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: bookkeeper
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711
+  ephemeralContainers:
+    - name: worker
+      image: ghcr.io/devantler-tech/bookkeeper@sha256:90904b258bed9c66b56d5c32b78d1b85f10c2bc2690a0210cc77f305059c6711

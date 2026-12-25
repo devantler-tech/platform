@@ -51,7 +51,9 @@ done
 # Cluster; checking the patch source text alone would miss an unwired override.
 fixture_dir="$(mktemp -d)"
 trap 'rm -r -- "${fixture_dir}"' EXIT
-cp "${script_dir}/fixtures/wedding-database-priority/cluster.yaml" "${fixture_dir}/cluster.yaml"
+# The source is not named cluster.yaml: MegaLinter's v8r matches that file name to the
+# unrelated RKE cluster schema. The copy keeps the name the kustomization lists.
+cp "${script_dir}/fixtures/wedding-database-priority/cnpg-cluster.yaml" "${fixture_dir}/cluster.yaml"
 printf '%s\n' "${tenant_patches}" >"${fixture_dir}/patches.yaml"
 PRIORITY_PATCHES="${fixture_dir}/patches.yaml" yq -n '.apiVersion = "kustomize.config.k8s.io/v1beta1" | .kind = "Kustomization" |
   .resources = ["cluster.yaml"] | .patches = load(strenv(PRIORITY_PATCHES))' \
@@ -84,3 +86,109 @@ if [[ -n "${missing_rollout}" ]]; then
   exit 1
 fi
 echo "OK: ${database_count} production databases declare the storage priority tier"
+
+# A store pinned to the baseline workers needs the tier even when its claim is
+# not hcloud (#7922). OpenBao's servers and Fleet's MySQL moved to longhorn-v2,
+# so prioritise-hcloud-volume-pods no longer matches them, but their pins still
+# keep them off every other node. At priority 0 they can neither preempt the
+# stateless Pods that fill the baseline workers nor resist a Pod in the tier:
+# on 2026-12-18 a rescheduled Coroot server preempted both. Render each release
+# as Flux deploys it (prod values, the real chart, then its own post-render
+# patches) and check the StatefulSet that results, so a value the chart ignores
+# or a patch that misses its target fails here.
+# shellcheck source=/dev/null
+source "${script_dir}/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${repo_root}/scripts/flux-render.shlib"
+kube_version="$(yq -e '.spec.cluster.kubernetesVersion' "${repo_root}/ksail.prod.yaml")"
+prod_variables="${repo_root}/k8s/clusters/prod/bootstrap/config-map.yaml"
+cluster_name="$(yq -e 'select(.kind == "ConfigMap" and .metadata.name == "variables-cluster") | .data.cluster_name' "${prod_variables}")"
+yq -e -o=json 'select(.kind == "ConfigMap" and .metadata.name == "variables-cluster") | .data' "${prod_variables}" |
+  jq -er 'to_entries[] | "\(.key)\t\(.value | tostring)"' >"${fixture_dir}/variables.tsv"
+
+# Prints one release's rendered StatefulSet as JSON.
+render_store() { # <overlay> <namespace> <release> <statefulset>
+  local overlay="$1" namespace="$2" release="$3" statefulset="$4"
+  local dir="${fixture_dir}/${release}" source_name url tgz
+  mkdir -p "${dir}/chart" "${dir}/post"
+  kubectl kustomize "${repo_root}/${overlay}" >"${dir}/overlay.yaml"
+  NAME="${release}" NAMESPACE="${namespace}" yq ea \
+    'select(.kind == "HelmRelease" and .metadata.name == strenv(NAME) and .metadata.namespace == strenv(NAMESPACE))' \
+    "${dir}/overlay.yaml" >"${dir}/release.raw.yaml"
+  # Flux substitutes the cluster's variables, and their inline defaults, before Helm reads the values.
+  flux_render_substitute "${fixture_dir}/variables.tsv" "${dir}/release.raw.yaml" >"${dir}/release.yaml"
+  [[ "$(yq ea '[.] | length' "${dir}/release.yaml")" == 1 ]] || {
+    echo "FAIL: ${overlay} must render exactly one HelmRelease ${namespace}/${release}" >&2
+    return 1
+  }
+  source_name="$(yq -e '.spec.chart.spec.sourceRef.name' "${dir}/release.yaml")"
+  url="$(NAME="${source_name}" NAMESPACE="${namespace}" yq ea \
+    'select(.kind == "HelmRepository" and .metadata.name == strenv(NAME) and .metadata.namespace == strenv(NAMESPACE)) | .spec.url' \
+    "${dir}/overlay.yaml")"
+  [[ "${url}" == https://* ]] || {
+    echo "FAIL: ${overlay} has no https HelmRepository ${namespace}/${source_name}" >&2
+    return 1
+  }
+  helm_pull "$(yq -e '.spec.chart.spec.chart' "${dir}/release.yaml")" --repo "${url}" \
+    --version "$(yq -e '.spec.chart.spec.version' "${dir}/release.yaml")" --destination "${dir}/chart" >/dev/null
+  tgz="$(find "${dir}/chart" -maxdepth 1 -name '*.tgz' -print)"
+  [[ -n "${tgz}" && "${tgz}" != *$'\n'* ]] || {
+    echo "FAIL: expected one pulled chart for ${release}" >&2
+    return 1
+  }
+  yq '.spec.values' "${dir}/release.yaml" >"${dir}/values.yaml"
+  helm template "${release}" "${tgz}" --namespace "${namespace}" --kube-version "${kube_version}" \
+    --values "${dir}/values.yaml" >"${dir}/rendered.yaml"
+  NAME="${statefulset}" yq ea 'select(.kind == "StatefulSet" and .metadata.name == strenv(NAME))' \
+    "${dir}/rendered.yaml" >"${dir}/post/statefulset.yaml"
+  [[ "$(yq ea '[.] | length' "${dir}/post/statefulset.yaml")" == 1 ]] || {
+    echo "FAIL: the ${release} chart must render exactly one StatefulSet ${statefulset}" >&2
+    return 1
+  }
+  # The release's post-render patches, applied as the controller applies them.
+  # A patch aimed at another object matches nothing here.
+  yq '{"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
+    "resources": ["statefulset.yaml"],
+    "patches": [(.spec.postRenderers // []) | .[] | (.kustomize.patches // []) | .[]]}' \
+    "${dir}/release.yaml" >"${dir}/post/kustomization.yaml"
+  kubectl kustomize "${dir}/post" | yq -o=json -I=0 '.'
+}
+
+# The pin is what makes the tier necessary, so an unpinned render must not pass.
+store_is_tiered() { # <pin: selector|hostnames>, the StatefulSet on stdin
+  jq -e -s --arg n "${class_name}" --arg pin "$1" --arg cluster "${cluster_name}" '
+    (.[0].spec.template.spec // {}) as $pod |
+    length == 1 and .[0].kind == "StatefulSet" and
+    $pod.priorityClassName == $n and
+    ($pod.preemptionPolicy // "PreemptLowerPriority") == "PreemptLowerPriority" and
+    (if $pin == "selector" then
+      $pod.nodeSelector["platform.devantler.tech/baseline-worker"] == "true"
+    else
+      [$pod.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchExpressions[]?
+        | select(.key == "kubernetes.io/hostname" and .operator == "In") | .values[]]
+        | length > 0 and all(startswith($cluster + "-worker-"))
+    end)' >/dev/null
+}
+
+check_store() { # <label> <pin> <overlay> <namespace> <release> <statefulset>
+  local label="$1" pin="$2" rendered="${fixture_dir}/$5.json" mutation
+  render_store "$3" "$4" "$5" "$6" >"${rendered}"
+  store_is_tiered "${pin}" <"${rendered}" || {
+    echo "FAIL: ${label} renders without its baseline pin or ${class_name}" >&2
+    exit 1
+  }
+  for mutation in \
+    'del(.spec.template.spec.priorityClassName)' \
+    '.spec.template.spec.priorityClassName = "platform-critical"' \
+    '.spec.template.spec.preemptionPolicy = "Never"' \
+    'del(.spec.template.spec.nodeSelector, .spec.template.spec.affinity.nodeAffinity)'; do
+    if jq "${mutation}" "${rendered}" | store_is_tiered "${pin}"; then
+      echo "FAIL: the ${label} check accepted mutation: ${mutation}" >&2
+      exit 1
+    fi
+  done
+}
+
+check_store 'OpenBao' hostnames k8s/providers/hetzner/infrastructure/controllers openbao openbao openbao
+check_store 'Fleet MySQL' selector k8s/providers/hetzner/infrastructure/fleetdm fleetdm fleetdm fleetdm-mysql
+echo "OK: baseline-pinned OpenBao and Fleet MySQL render with ${class_name}"

@@ -24,7 +24,6 @@ var chartSources = []chartSource{
 	{"k8s/bases/infrastructure/controllers/flux-operator", "flux-operator", "flux-system", "oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator", ""},
 	{"k8s/bases/infrastructure/controllers/kro", "kro", "kro-system", "oci://registry.k8s.io/kro/charts/kro", ""},
 	{"k8s/bases/apps/homepage", "homepage", "homepage", "oci://ghcr.io/m0nsterrr/helm-charts/homepage", ""},
-	{"k8s/providers/hetzner/infrastructure/controllers/origin-ca-issuer", "origin-ca-issuer", "cert-manager", "oci://ghcr.io/cloudflare/origin-ca-issuer-charts/origin-ca-issuer", ""},
 	{"k8s/bases/infrastructure/controllers/ksail-operator", "ksail-operator", "ksail-operator", "oci://ghcr.io/devantler-tech/charts/ksail-operator", "k8s/bases/infrastructure/ksail-operator"},
 }
 

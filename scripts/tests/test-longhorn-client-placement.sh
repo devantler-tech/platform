@@ -3,6 +3,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/helm-pull.shlib"
 release_dir="${root}/k8s/providers/hetzner/infrastructure/controllers/longhorn"
 work="$(mktemp -d)"
 completed=0
@@ -14,14 +16,16 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
 for tool in kubectl helm yq jq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
-[[ "$(helm version --template '{{.Version}}')" == v4.2.4 ]] || fail 'the audited Helm v4.2.4 chart puller is required'
+[[ "$(helm version --template '{{.Version}}')" == v4.3.1 ]] || fail 'the audited Helm v4.3.1 chart puller is required'
 [[ -n "${CONTROLLER_HELM:-}" && -x "${CONTROLLER_HELM}" ]] || fail 'the audited controller SDK renderer is required'
-[[ "$("${CONTROLLER_HELM}" version --template '{{ printf "%#v" . }}')" == \
-  'version.BuildInfo{Version:"v4.2", GitCommit:"", GitTreeState:"", GoVersion:"go1.26.8", KubeClientVersion:"v1.36"}' ]] ||
+[[ "$("${CONTROLLER_HELM}" version --template '{{ printf "%#v" . }}')" == 'version.BuildInfo{Version:"v4.3", GitCommit:"", GitTreeState:"", GoVersion:"go1.27.3", KubeClientVersion:"v1.37"}' ]] ||
   fail 'controller SDK renderer metadata does not match Flux 2.9.6'
 kube_version="$(yq -er '.spec.cluster.kubernetesVersion | select(tag == "!!str" and . != "")' "${root}/ksail.prod.yaml")"
 
@@ -49,7 +53,7 @@ jq '.defaultSettings |= (del(.createDefaultDiskLabeledNodes) |
   .longhornManager.nodeSelector = {"node.longhorn.io/create-default-disk":"true"}' \
   "${work}/fixed-values.json" >"${work}/legacy-values.json"
 chart_repo="$(yq -r '.spec.url' "${release_dir}/helm-repository.yaml")"
-helm pull longhorn --repo "${chart_repo}" --version 1.13.0 --destination "${work}"
+helm_pull longhorn --repo "${chart_repo}" --version 1.13.0 --destination "${work}"
 
 render() {
   local mode="$1" phase="$2" index count

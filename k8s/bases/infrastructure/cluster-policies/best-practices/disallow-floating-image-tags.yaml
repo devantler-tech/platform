@@ -1,0 +1,82 @@
+---
+# Every container image must carry a SHA-256 digest or name a version-shaped
+# tag: digits separated by dots, optionally led by `v` and followed by a `-` or
+# `+` suffix (`1.27.0`, `v2.0.0-rc.1`, `17.2-alpine`). Every other tag is a
+# moving reference (`main`, `latest`, `stable`, ...), and an image with no tag
+# is `latest`. This is an allow-list of shapes, not a deny-list of names.
+#
+# CI evaluates the same policy with Deny against the effective Flux and Helm
+# render. The cluster uses Audit during rollout (platform#6271).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-floating-image-tags
+  annotations:
+    policies.kyverno.io/title: Disallow Floating Image Tags
+    policies.kyverno.io/category: Best Practices, Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/minversion: 1.17.0
+    policies.kyverno.io/description: >-
+      Requires every container image to carry a sha256 digest or a
+      version-shaped tag, so an upstream push cannot change what production
+      runs without a reviewed change (platform#3515, platform#3755).
+spec:
+  # Audit first: a Deny that refuses a replacement DaemonSet Pod mid-rollout
+  # could strand a node.
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  # Match all supported workload kinds directly. Kyverno's Pod autogeneration
+  # omits ReplicationControllers. Background scans cover stored ephemeral containers.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    - name: podSpec
+      expression: >-
+        object.kind == 'Pod' ? object.spec :
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+        object.spec.template.spec
+    # Helm can render an absent optional container list as an explicit null.
+    - name: images
+      expression: >-
+        variables.podSpec.containers.map(c, c.image) +
+        (has(variables.podSpec.initContainers) && variables.podSpec.initContainers != null
+          ? variables.podSpec.initContainers.map(c, c.image) : []) +
+        (has(variables.podSpec.ephemeralContainers) && variables.podSpec.ephemeralContainers != null
+          ? variables.podSpec.ephemeralContainers.map(c, c.image) : [])
+    # A digest must be a full SHA-256. Otherwise the tag is everything after
+    # the first colon of the last path segment (a registry port such as
+    # host:5000/app is not a tag) and must be version-shaped; a missing tag is
+    # `latest`.
+    - name: floating
+      expression: >-
+        variables.images.filter(i,
+        !(i.contains('@')
+          ? i.matches('@sha256:[0-9a-f]{64}$')
+          : (i.substring(i.lastIndexOf('/') + 1).contains(':') &&
+             i.substring(i.lastIndexOf('/') + 1)
+              .substring(i.substring(i.lastIndexOf('/') + 1).indexOf(':') + 1)
+              .matches('^v?[0-9]+([.][0-9]+)*([-+][0-9A-Za-z][0-9A-Za-z.+_-]*)?$'))))
+  validations:
+    - expression: "size(variables.floating) == 0"
+      messageExpression: >-
+        'A container image must carry a sha256 digest or a version-shaped tag; floating: ' +
+        variables.floating.join(', ')

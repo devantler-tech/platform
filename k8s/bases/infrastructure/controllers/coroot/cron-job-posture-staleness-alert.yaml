@@ -39,14 +39,14 @@
 #
 # Lives in the observability namespace to reuse the allow-coroot
 # CiliumNetworkPolicy (endpointSelector: {}), which already permits
-# kube-apiserver, hooks.slack.com:443 and DNS egress — the same reason
+# kube-apiserver and DNS egress — the same reason
 # cron-job-cnpg-degraded-alert.yaml sits here despite being a CNPG concern. It
 # reads the Kubescape API through the kube-apiserver, so no egress to the
 # kubescape namespace is involved.
 #
-# The webhook is injected by Flux substitution from the per-cluster SOPS secret.
-# Unset (local/CI) it defaults to the reserved example.invalid host, which the
-# script matches explicitly and skips, so local/CI stays quiet by design.
+# A finding fails the Job (#4683): the platform alert publisher reads this
+# CronJob's last run and opens or updates one GitHub issue, while the details
+# stay in the in-cluster Job log.
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -73,7 +73,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      # Four paginated API reads plus DNS resolution and curl's retry budget.
+      # Four paginated API reads plus DNS resolution.
       activeDeadlineSeconds: 300
       template:
         metadata:
@@ -89,10 +89,8 @@ spec:
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
-            # fsGroup is what makes the mounted webhook readable at all: secret
-            # volume files are owned root:fsGroup, never uid:fsGroup, so an
-            # owner-only mode would be unreadable by this container's own
-            # non-root user. Same rationale as cnpg-degraded-alert.
+            # fsGroup gives this container's non-root user group access to the
+            # pod's volumes: the projected service-account token and /tmp.
             fsGroup: 65532
             # fsGroupChangePolicy and seLinuxOptions are the two non-privilege C-0211
             # fields the cluster-wide add-security-context mutation cannot supply
@@ -105,7 +103,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: check
-              image: docker.io/badouralix/curl-jq:latest@sha256:1e7c0284e24572ace7170df9fc91f15fd3b79ebf056d4dde17244d5d74bbfabc
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
               imagePullPolicy: IfNotPresent
               env:
                 # 48h: two full daily scan intervals, so a single missed or slow
@@ -122,44 +120,12 @@ spec:
                   SA=/var/run/secrets/kubernetes.io/serviceaccount
                   BASE="$API/apis/spdx.softwarecomposition.kubescape.io/v1beta1/workloadconfigurationscans"
 
-                  # Read from the mounted Secret rather than an env var
-                  # (checkov CKV_K8S_35): an env value sits in /proc/self/environ
-                  # for the pod's whole life and is inherited by every child
-                  # process; the file is mounted 0440 and read once, here.
-                  WEBHOOK_URL=$(cat /etc/posture-staleness-alert/url)
-
-                  # The value becomes a curl CONFIG directive below, where a
-                  # newline starts a SECOND directive — so an LF in the Secret
-                  # could redirect the request. A valid URL cannot contain a
-                  # control character, so rejecting them turns a malformed Secret
-                  # into a loud failure instead of a silently reconfigured POST.
-                  if [ "$(printf '%s' "$WEBHOOK_URL" | tr -d '[:cntrl:]')" != "$WEBHOOK_URL" ]; then
-                    echo "ERROR: webhook URL contains control characters" >&2
-                    exit 1
-                  fi
-                  # The payload carries the webhook token in its path, and the
-                  # network policy allows TCP/443 by port, not by scheme — an
-                  # `http://…:443` value would send it in the clear. Only an
-                  # https:// destination is delivered to; the placeholder below
-                  # is https too, so local/CI stays inert by the same rule.
-                  case "$WEBHOOK_URL" in
-                    https://*) ;;
-                    *)
-                      echo "ERROR: webhook URL must use https://" >&2
-                      exit 1
-                      ;;
-                  esac
-
                   # VALIDATE THE THRESHOLD BEFORE USING IT. `set -u` catches an
                   # UNSET variable, but Flux envsubst produces an EMPTY one — and
                   # `[ "$age" -le "" ]` errors inside an `if` CONDITION, where
                   # `set -e` cannot fire. The else branch would then be taken, so
-                  # a blanked threshold posts a false "posture is stale" alert for
-                  # fresh data and still exits 0, recording lastSuccessfulTime.
-                  # That is strictly worse than the sibling's failure mode: its
-                  # blanked ${GRACE_SECONDS} reached `jq --argjson grace ""`,
-                  # which exits 1 — and that loudness is how its own death was
-                  # eventually discovered. Fail closed instead.
+                  # a blanked threshold reports a false "posture is stale" finding
+                  # for fresh data. Fail closed with an error instead.
                   case "${MAX_AGE_SECONDS}" in
                     ''|*[!0-9]*)
                       echo "ERROR: MAX_AGE_SECONDS must be a positive integer, got '${MAX_AGE_SECONDS}'" >&2
@@ -207,13 +173,12 @@ spec:
                     # API has GONE AWAY: posture data has stopped existing, which
                     # is precisely what this Job exists to report.
                     #
-                    # So do not exit 0 here. Route it through the alert path and
-                    # let the placeholder-webhook branch below decide: local and
-                    # CI clusters point at the reserved `example.invalid` host and
-                    # stay silent there, while a real webhook gets the alert. That
-                    # keeps local quiet WITHOUT making prod report success for a
-                    # vanished scanner — the exact silent-healthy reading this
-                    # check was built to catch.
+                    # So do not exit 0 here. Route it through the firing path
+                    # below, so prod never reports success for a vanished scanner —
+                    # the exact silent-healthy reading this check was built to
+                    # catch. A local cluster with coroot but no scanner fails this
+                    # Job too; only the platform alert publisher turns a failed
+                    # run into an alert.
                     if [ "$code" = "404" ]; then
                       api_absent=1
                       break
@@ -264,39 +229,12 @@ spec:
                   fi
 
                   echo "Posture scan data is stale: $detail"
-
-                  text=$(printf '*Kubescape posture data is stale*\n\n%s\n\n_Posture has stopped updating, so every consumer now reads "no findings" whether or not the cluster is compliant. The scan scheduler reports success even when the scan itself aborts, and the CI gate scans manifests rather than the cluster, so neither will show this. Check the kubescape scanner pod logs for the abort reason._' \
-                    "$detail")
-                  jq -n --arg t "$text" '{text: $t}' > /tmp/payload.json
-
-                  # Only the known placeholder host skips delivery.
-                  # example.invalid is RFC 2606 reserved, so it can never be a
-                  # real endpoint — matching it explicitly keeps local/CI inert
-                  # without swallowing a REAL prod delivery failure.
-                  case "$WEBHOOK_URL" in
-                    https://example.invalid/*)
-                      echo "No Slack webhook configured; alert not delivered."
-                      exit 0
-                      ;;
-                  esac
-
-                  # No `|| true`. Nothing outside this Job notices a failed POST,
-                  # so swallowing it would record a successful run having sent
-                  # nothing — the same silent zero, at the other end of the check.
-                  #
-                  # The URL reaches curl on stdin as a config file rather than as
-                  # an argument: an argv copy is readable from /proc/<pid>/cmdline
-                  # for the life of the request, which would relocate the exposure
-                  # CKV_K8S_35 names instead of removing it. The value is unquoted
-                  # because curl reads an unquoted config value as everything to
-                  # end of line, with no escape syntax; the control-character
-                  # guard above is what makes that total.
-                  printf 'url = %s\n' "$WEBHOOK_URL" |
-                    curl -sf --max-time 15 \
-                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      -H 'Content-Type: application/json' \
-                      --data @/tmp/payload.json \
-                      --config -
+                  # A finding fails the Job (#4683). The platform alert publisher
+                  # reads this CronJob's last run and opens or updates one GitHub
+                  # issue with a fixed public message. The details above stay in
+                  # this in-cluster Job log.
+                  echo "ALERT_STATE=firing"
+                  exit 1
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -310,12 +248,9 @@ spec:
                     - ALL
               volumeMounts:
                 # readOnlyRootFilesystem: true, so give the script a writable
-                # scratch dir for the paged responses and the webhook payload.
+                # scratch dir for the paged responses.
                 - name: tmp
                   mountPath: /tmp
-                - name: webhook
-                  mountPath: /etc/posture-staleness-alert
-                  readOnly: true
               resources:
                 requests:
                   cpu: 5m
@@ -328,12 +263,3 @@ spec:
           volumes:
             - name: tmp
               emptyDir: {}
-            # 288 is 0440: readable by root and by the pod's fsGroup (65532),
-            # rather than by anything else that lands in this pod. Written in
-            # DECIMAL deliberately — an unquoted `0440` is read as octal 288 by
-            # Kubernetes' own YAML 1.1 parser and as decimal 440 (mode 0670) by
-            # every YAML 1.2 reader, and nothing validates the difference.
-            - name: webhook
-              secret:
-                secretName: posture-staleness-alert-webhook
-                defaultMode: 288

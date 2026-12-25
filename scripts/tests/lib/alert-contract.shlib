@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Shared diagnostics and prerequisites for the offline alert contracts.
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  exit 1
+}
+
+pass() {
+  printf 'ok — %s\n' "$1"
+}
+
+require_alert_contract_tools() {
+  local tool
+  for tool in yq jq; do
+    command -v "${tool}" >/dev/null 2>&1 || {
+      printf '::error::%s is required to run this contract test.\n' "${tool}" >&2
+      exit 64
+    }
+  done
+}
+
+read_alert_job_command() {
+  local script
+  script="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' "$1")" || return
+  [ -n "$script" ] && [ "$script" != null ] || fail 'could not extract the check script'
+  printf '%s\n' "$script"
+}
+
+read_alert_job_env() {
+  local job_manifest=$1 name=$2
+  ALERT_ENV_NAME="$name" yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[]
+    | select(.name == strenv(ALERT_ENV_NAME)) | .value' "$job_manifest"
+}
+
+require_alert_job_result_only() {
+  local job_manifest=$1 script=$2
+  if [ "$(yq eval '[.spec.jobTemplate.spec.template.spec.volumes[] | select(.secret != null)] | length' "$job_manifest")" != 0 ]; then
+    fail 'the check must mount no Secret: it reports through its Job result (#4683)'
+  fi
+  if grep -Eiq 'webhook|slack|--config -|--data @|payload' <<<"$script"; then
+    fail 'the check must not post to a chat webhook (#4683)'
+  fi
+  grep -Fq 'echo "ALERT_STATE=firing"' <<<"$script" ||
+    fail 'a finding must print the fixed ALERT_STATE=firing line'
+  [ "$(yq eval '.spec.jobTemplate.spec.backoffLimit' "$job_manifest")" = 0 ] ||
+    fail 'a finding must fail the Job on its first run, not be retried away'
+}
+
+prepare_alert_fixture() {
+  local dir=$1
+  mkdir -p "$dir/bin" "$dir/sa" "$dir/tmp"
+  printf fake-ca >"$dir/sa/ca.crt"
+  printf fake-token >"$dir/sa/token"
+}
+
+run_alert_fixture() {
+  local dir=$1 shell=$2 script=$3
+  shift 3
+  local patched="$dir/script.sh"
+  rm -f "$dir/delivered"
+  {
+    printf 'export %q\n' "SCENARIO_DIR=$dir" "$@"
+    printf 'SA_OVERRIDE=%q\n' "$dir/sa"
+    # The fixture supplies SA_OVERRIDE when the extracted command runs.
+    # shellcheck disable=SC2016
+    printf '%s\n' "$script" |
+      sed -e 's#^\( *\)SA=/var/run/secrets/kubernetes.io/serviceaccount$#\1SA="$SA_OVERRIDE"#' \
+        -e 's#/tmp/#'"$dir"'/tmp/#g'
+  } >"$patched"
+  PATH="$dir/bin:$PATH" SCENARIO_DIR="$dir" \
+    "$shell" "$patched" >"$dir/stdout" 2>"$dir/stderr"
+}
+
+# Each suite supplies run_scenario with its schedule and API fixtures.
+expect_firing() {
+  local dir=$1 shell=$2 description=$3 needle
+  shift 3
+  if run_scenario "$dir" "$shell"; then
+    fail "$description ($shell): the check exited zero, so the publisher would read it as healthy: $(cat "$dir/stdout")"
+  fi
+  grep -Fxq 'ALERT_STATE=firing' "$dir/stdout" ||
+    fail "$description ($shell): no ALERT_STATE=firing line: $(cat "$dir/stderr")"
+  [ ! -f "$dir/delivered" ] || fail "$description ($shell): the check attempted a webhook delivery"
+  for needle in "$@"; do
+    grep -Fq -- "$needle" "$dir/stdout" || fail "$description ($shell): the Job log does not say: $needle"
+  done
+  pass "$description ($shell)"
+}
+
+expect_quiet() {
+  local dir=$1 shell=$2 description=$3
+  run_scenario "$dir" "$shell" || fail "$description ($shell): the check failed: $(cat "$dir/stderr")"
+  if grep -Fq 'ALERT_STATE=' "$dir/stdout"; then
+    fail "$description ($shell): a finding was reported: $(cat "$dir/stdout")"
+  fi
+  [ ! -f "$dir/delivered" ] || fail "$description ($shell): the check attempted a webhook delivery"
+  pass "$description ($shell)"
+}
+
+expect_error() {
+  local dir=$1 shell=$2 description=$3 needle=$4
+  if run_scenario "$dir" "$shell"; then fail "$description ($shell): the check exited zero"; fi
+  if grep -Fq 'ALERT_STATE=' "$dir/stdout"; then
+    fail "$description ($shell): reported a finding instead of failing"
+  fi
+  [ ! -f "$dir/delivered" ] || fail "$description ($shell): the check attempted a webhook delivery"
+  grep -Fq -- "$needle" "$dir/stderr" || fail "$description ($shell): stderr does not say: $needle"
+  pass "$description ($shell)"
+}

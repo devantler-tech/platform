@@ -62,9 +62,9 @@ spec:
     # maxNodesTotal is the HARD CEILING ON TOTAL CLUSTER NODES, INCLUDING the
     # static baseline. 9 = the Hetzner account cap (10) MINUS ONE RESERVED SLOT:
     # Normally 6 static (3 control-planes + 3 workers) + up to 3 autoscaler nodes.
-    # During #5582, 2 fixed migration-pool workers use 2 of those slots,
-    # leaving room for 1 compute overflow node. The Image Factory builder slot
-    # stays reserved. KSail
+    # During #5582, 3 fixed migration-pool workers use those slots. Existing
+    # compute overflow must be gone before adding the V2 migration worker.
+    # The Image Factory builder slot stays reserved. KSail
     # passes it to cluster-autoscaler --max-nodes-total, which counts every node,
     # so this total framing already matches the runtime. The general pools each
     # allow 4 nodes; the isolated organization runner pool allows 1. Any mix shares the
@@ -134,6 +134,70 @@ spec:
             max: 2
             labels:
               storage.platform.devantler.tech/migration-pool: v1
+            # Preserve the prepared layout when cluster update reapplies the
+            # worker config. The preparation and this patch are tested together.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 40GiB
+                  maxSize: -152GiB
+                  grow: false
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn
+                provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 144GiB
+                  maxSize: 144GiB
+                  grow: false
+          # Fresh raw-disk capacity; created after the worker layout changed.
+          # Together with rebuilt permanent workers 1 and 2, this provides three
+          # V2 targets while V1 retains worker 3 and its two migration workers.
+          - name: autoscale-longhorn-v2
+            serverType: cpx42
+            location: fsn1
+            min: 1
+            max: 1
+            labels:
+              storage.platform.devantler.tech/migration-pool: v2
+            # The base worker config still owns the retained longhorn extent.
+            # This separate declaration keeps the staged extent open.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 40GiB
+                  maxSize: 44GiB
+                  grow: false
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn-stage
+                provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 144GiB
+                  maxSize: 144GiB
+                  grow: false
+                encryption:
+                  provider: luks2
+                  keys:
+                    - slot: 0
+                      nodeID: {}
+                      lockToState: true
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
@@ -239,8 +303,12 @@ spec:
         - siderolabs/iscsi-tools
         - siderolabs/util-linux-tools
         - siderolabs/qemu-guest-agent
+    # The root manifests package is public (platform#6272), so Flux pulls it
+    # anonymously: no credential here means KSail sets no FluxInstance
+    # spec.sync.pullSecret and writes no root pull Secret. `workload push`
+    # gets the Actions write token from run-ksail-prod.sh.
     localRegistry:
-      registry: "devantler:${GHCR_TOKEN}@ghcr.io/devantler-tech/platform/manifests"
+      registry: "ghcr.io/devantler-tech/platform/manifests"
   provider:
     hetzner:
       # Hetzner account hard cap: at most 10 servers total. This mirrors the
@@ -251,7 +319,16 @@ spec:
       # reservation is load-bearing (platform#2419). If this cap is ever raised,
       # keep maxNodesTotal strictly below it.
       serverLimit: 10
-      controlPlaneServerType: cx33
+      # Control planes on cpx42 (8c/16G). On cx33 (4c/8G) the API server
+      # (~4.2-4.7 GB), etcd (~1 GB), controller manager, Talos services and the
+      # per-node agents peaked at 7.5-8.3 GB, so a deploy's load ran the nodes
+      # out of memory and every leader-elected controller lost its lease
+      # (platform#7896). cx43 costs less but had no capacity in fsn1, nbg1 or
+      # hel1 on 2026-12-18; move back once it has (platform#7976). A server-type
+      # change is a KSail rolling replace, which needs `cluster update --yes`:
+      # dispatch resize-control-planes.yaml with this type while the merge queue
+      # is empty, before this value reaches main.
+      controlPlaneServerType: cpx42
       # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
       # static workers carry the platform's full memory footprint plus the
       # ~2 GB/node fixed per-node agent tax (Cilium, Longhorn, coroot/kubescape
@@ -260,8 +337,7 @@ spec:
       # usage sat ~50%, leaving no reschedule headroom and forcing ~2-3m
       # autoscaler cold-boots on every reschedule (the page-timeout flap). 16 GB
       # workers amortize the fixed tax over more capacity and let VPA apply its
-      # requests without eviction churn. Control planes stay cx33 (their load
-      # is steady and well within 8 GB).
+      # requests without eviction churn.
       workerServerType: cx43
       location: fsn1
       # Stable API endpoint (#2120): provision a Hetzner floating IP and render
@@ -299,7 +375,7 @@ spec:
       # url/ref/interval/provider/secretRef) while KSail's only field-manager
       # entry is the reconcile-trigger annotation. The control that reaches a
       # RUNNING cluster is therefore the kustomize patch in
-      #   k8s/providers/hetzner/infrastructure/controllers/flux-instance/flux-instance.yaml
+      #   k8s/clusters/prod/bootstrap/flux-instance/
       # which has the operator itself write spec.verify. Keep the two matcher
       # lists identical; scripts/validate-flux-verify asserts both halves on
       # every pull request.
@@ -343,6 +419,7 @@ spec:
       # the effective Helm render, including controller RBAC emitted by charts.
       # `rules:` requires ksail >= 7.166.3 (the workflows pin 7.180.0).
       rules: scripts/tests/production-authorization-rules.yaml
+      kyvernoApiCallResponses: scripts/tests/kyverno-api-responses.yaml
       # Parity with ksail.yaml: the prod kustomization pulls the same shared
       # bases (Coroot + Flagger), so `ksail --config ksail.prod.yaml workload
       # validate` hits the identical CRDs whose CRD-catalog schemas kubeconform
@@ -373,9 +450,7 @@ spec:
         - Canary
         - ResourceGraphDefinition
         - Tenant
-      # The public CRD catalogue's Cilium 1.20.2 update (its commit 8f08f38d)
-      # uses a `\u` regular expression that kubeconform's Go engine cannot
-      # compile, which it reports as a missing schema. So stay on the revision
-      # just before it, in both configs. Remove once the catalogue compiles again.
+      # Consulted before the default CRD catalogue.
       schemaLocations:
-        - https://raw.githubusercontent.com/datreeio/CRDs-catalog/6ec4c804fcb9b0a90fec9dd468aa57b984be150a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+        # Generated one-field correction from the pinned Kubescape Rules CRD.
+        - schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json

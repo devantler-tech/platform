@@ -1,0 +1,39 @@
+# The drift check holds a read-only API key and reaches only the private adapter.
+# Denies take precedence over namespace-wide grants, including DNS.
+# Cilium applies them to the server's pod, not to the Service address in front.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: private-mail-drift-check
+  namespace: private-mail
+spec:
+  endpointSelector:
+    matchLabels:
+      app: private-mail-drift-check
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app: private-mail
+      toPorts:
+        - ports:
+            - port: "8082"
+              protocol: TCP
+  egressDeny:
+    # Everything that is not a pod.
+    - toEntities:
+        - world
+        - host
+        - remote-node
+        - kube-apiserver
+        - ingress
+        - health
+        - init
+        - unmanaged
+    # Every pod of every other namespace.
+    - toEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values:
+                - private-mail

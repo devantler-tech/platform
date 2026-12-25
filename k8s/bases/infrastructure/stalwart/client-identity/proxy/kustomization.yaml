@@ -1,0 +1,123 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../administration
+configMapGenerator:
+  - name: email-client-proxy
+    namespace: private-mail
+    # KSail publishes only YAML and JSON files, so a separate Caddyfile would not
+    # reach production. Keeping it here retains the generator's content-hashed name.
+    # Kubescape flags the literal word Bearer in a ConfigMap as a credential.
+    # The single-character class keeps the authorization scheme match exact.
+    literals:
+      - |
+        Caddyfile={
+          admin off
+          persist_config off
+          auto_https off
+          log default {
+            level WARN
+            format filter {
+              wrap json
+              fields {
+                request delete
+              }
+            }
+          }
+          servers {
+            trusted_proxies static private_ranges
+            # The gateway writes the one address in this header on every route, and
+            # the GitHub sign-on passes it through. X-Forwarded-For cannot carry it
+            # there: each proxy adds its own address or drops the header.
+            client_ip_headers X-Mail-Client-Address
+            protocols h1
+          }
+        }
+        http://:8081 {
+          # This network check supplements the required gateway-only Cilium identity.
+          # Other private pods still have no network-policy access to this listener.
+          @untrusted not remote_ip private_ranges
+          respond @untrusted 403
+          # The placeholder joins duplicate fields. Equality to the parsed canonical
+          # client rejects a missing/malformed address, a chain and duplicate values.
+          @invalid not expression {header.X-Mail-Client-Address} == {client_ip}
+          respond @invalid 400
+          reverse_proxy http://127.0.0.1:18081 {
+            header_up -Forwarded
+            header_up -X-Forwarded-For
+            header_up -X-Mail-Client-Address
+            header_up -X-Real-IP
+            transport http {
+              proxy_protocol v2
+              # A connection carries one client's identity. Never pool it across users.
+              keepalive off
+              versions 1.1
+              dial_timeout 1s
+              response_header_timeout 60s
+              network_proxy none
+            }
+          }
+        }
+        http://:8082 {
+          # Only the drift check's Cilium identity can reach this listener.
+          # Stalwart receives these calls on loopback and still verifies the API key.
+          @drift expression `
+            (method('POST') && path('/jmap') && {header.Authorization}.matches('^[B]earer API_[A-Za-z0-9_-]+$')) ||
+            (method('GET') && path_regexp('^/api/discover/mail-sso-probe@[A-Za-z0-9.-]+$'))
+          `
+          route {
+            reverse_proxy @drift http://127.0.0.1:8080 {
+              header_up -Forwarded
+              header_up -X-Forwarded-For
+              header_up -X-Mail-Client-Address
+              header_up -X-Real-IP
+              transport http {
+                dial_timeout 1s
+                response_header_timeout 10s
+                network_proxy none
+              }
+            }
+            respond 404
+          }
+        }
+# The adapter uses the same signed bootstrap publication as the native process.
+# Inheriting a parent image transformer alone does not pin a newly added sidecar.
+replacements:
+  - source:
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+      fieldPath: spec.template.spec.containers.[name=private-mail].image
+    targets:
+      - select:
+          kind: StatefulSet
+          name: private-mail
+          namespace: private-mail
+        fieldPaths:
+          - spec.template.spec.containers.[name=client-proxy].image
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: private-mail
+      namespace: private-mail
+    path: patches/configure-proxy-transport.yaml
+  - path: patches/add-client-proxy.yaml
+  - path: patches/isolate-client-proxy.yaml
+  - target:
+      version: v1
+      kind: Service
+      name: private-mail
+      namespace: private-mail
+    path: patches/target-client-proxy.yaml
+  - target:
+      kind: HTTPRoute
+      name: private-mail
+      namespace: private-mail
+    path: patches/trusted-client-header.yaml
+  - target:
+      kind: HTTPRoute
+      name: private-mail
+      namespace: private-mail
+    path: patches/use-direct-email-dns.yaml

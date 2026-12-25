@@ -39,8 +39,24 @@ spec:
     #     AWS identity APIs used by provider-aws-iam. The provider calls STS
     #     GetCallerIdentity before reconciling IAM resources, then uses the
     #     global IAM endpoint for the managed OIDC provider and role.
+    #   email.eu-central-1.amazonaws.com — the SES v2 API used by
+    #     provider-aws-sesv2 for company Email's sending identity, in the
+    #     account's existing region (platform#5481).
     #   api.ui.com — the UniFi Cloud Connector endpoint used by
     #     provider-upjet-unifi for every managed-resource request.
+    #   healthchecks.io — the Healthchecks Management API used by
+    #     devantler-tech-provider-healthchecks for the external uptime check
+    #     (platform#7310).
+    #   api.anthropic.com — the Anthropic Admin API and token exchange used by
+    #     devantler-tech-provider-anthropic for the organization's workspaces,
+    #     service accounts and federation (platform#7417).
+    #   api.cloudflare.com — the Cloudflare API used by
+    #     devantler-tech-provider-cloudflare for the zone's settings and bot
+    #     management (cloudflare#128).
+    #   accounts.devantler.tech — ZITADEL's public issuer, used by
+    #     loafoe-provider-zitadel for the customer sign-in service's settings
+    #     (platform#7306). ZITADEL picks its instance by host, so the provider
+    #     reaches it through the platform Gateway, as the portal does.
     - toFQDNs:
         - matchName: "ghcr.io"
         - matchName: "pkg-containers.githubusercontent.com"
@@ -49,7 +65,12 @@ spec:
         - matchName: "d3qrbvrml4iuq4.cloudfront.net"
         - matchName: "sts.eu-central-1.amazonaws.com"
         - matchName: "iam.amazonaws.com"
+        - matchName: "email.eu-central-1.amazonaws.com"
         - matchName: "api.ui.com"
+        - matchName: "healthchecks.io"
+        - matchName: "api.anthropic.com"
+        - matchName: "api.cloudflare.com"
+        - matchName: "accounts.devantler.tech"
       toPorts:
         - ports:
             - port: "443"
@@ -77,5 +98,47 @@ spec:
               - matchName: "d3qrbvrml4iuq4.cloudfront.net"
               - matchName: "sts.eu-central-1.amazonaws.com"
               - matchName: "iam.amazonaws.com"
+              - matchName: "email.eu-central-1.amazonaws.com"
               - matchName: "api.ui.com"
+              - matchName: "healthchecks.io"
+              - matchName: "api.anthropic.com"
+              - matchName: "api.cloudflare.com"
+              - matchName: "accounts.devantler.tech"
               - matchPattern: "*.cluster.local"
+    # OpenBao's API, for upbound-provider-vault's policy management
+    # (platform#7304). In-cluster because the public OpenBao route is
+    # browser-only behind SSO; OpenBao's own ingress policy admits only that
+    # provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: openbao
+            app.kubernetes.io/name: openbao
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+    # Umami's API, in-cluster, for devantler-tech-provider-umami's management
+    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami
+    # Service sends to the primary pods on 3000; Umami's own ingress policy
+    # admits only that provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: umami
+            app.kubernetes.io/name: umami-primary
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    # The mail server's private adapter, in-cluster, for
+    # devantler-tech-provider-stalwart's management of the server's settings
+    # (monorepo#5328). The adapter forwards only authenticated API calls to
+    # the management listener; the mail server's own ingress policy admits
+    # only that provider's pods from this namespace.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: private-mail
+            app: private-mail
+      toPorts:
+        - ports:
+            - port: "8082"
+              protocol: TCP

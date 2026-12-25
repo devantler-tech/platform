@@ -1,0 +1,44 @@
+# The refresher reaches the token broker and the Kubernetes API, and nothing
+# reaches it. It never talks to GitHub itself.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-github-token-refresher
+  namespace: kagent-credentials
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: github-token-refresher
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toFQDNs:
+        - matchName: sts.${domain}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: sts.${domain}
+              # Two stars: one star does not cross a dot.
+              - matchPattern: "**.cluster.local"

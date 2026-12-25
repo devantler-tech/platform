@@ -60,10 +60,6 @@ rules:
       - tenant-external-dns-global
       - tenant-webapp-edit
     verbs: ["bind"]
-  # ghcr-auth pull secret.
-  - apiGroups: ["external-secrets.io"]
-    resources: ["externalsecrets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Default-deny NetworkPolicy.
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]

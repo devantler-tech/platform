@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../openbao/infrastructure-access/
+  - ../../openbao/provider-config/
+patches:
+  - target:
+      group: vault.m.upbound.io
+      kind: ProviderConfig
+      name: default
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: infrastructure-tenants

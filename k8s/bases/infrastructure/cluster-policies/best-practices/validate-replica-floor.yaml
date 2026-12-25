@@ -33,8 +33,8 @@
 #     crossplane-system (external-state single-writer controllers whose provider
 #     Deployment names carry changing ProviderRevision hashes);
 #   * single-replica-only controllers: external-dns (chart has no replicaCount;
-#     >1 = duplicate Cloudflare writes), origin-ca-issuer (disabled) and
-#     flagger-loadtester (ephemeral per-canary test helper);
+#     >1 = duplicate Cloudflare writes) and flagger-loadtester (ephemeral
+#     per-canary test helper);
 #   * lean leader-election controllers: VPA recommender/updater and kyverno
 #     reports/cleanup -- off every serving path, so they default to a single
 #     replica (a SPOF here only delays reconciliation/reporting, never user
@@ -100,14 +100,16 @@ spec:
     # whose outage delays only an idempotent loop (production may still opt
     # them into HA); and components single by design from the June 2026 HA
     # sweep -- SPIRE needs an external datastore for real HA, CNPG-I exposes
-    # its gRPC readiness endpoint only on the elected leader.
+    # its gRPC readiness endpoint only on the elected leader. Testkube's API
+    # server embeds its message queue and its MinIO keeps files on one disk; a
+    # drain only delays a test run.
     - name: namedExempt
       expression: >-
         object.metadata.name in [
           'actual-budget-actualbudget', 'fleet', 'whoami',
           'hubble-ui', 'longhorn-ui', 'homepage', 'umami-umami'] ||
         object.metadata.name in [
-          'external-dns', 'origin-ca-issuer', 'flagger-loadtester'] ||
+          'external-dns', 'flagger-loadtester'] ||
         object.metadata.name in [
           'vertical-pod-autoscaler-vpa-recommender',
           'vertical-pod-autoscaler-vpa-updater',
@@ -115,7 +117,9 @@ spec:
         object.metadata.name in [
           'cluster-autoscaler-hetzner-cluster-autoscaler',
           'keda-operator-metrics-apiserver', 'longhorn-driver-deployer',
-          'spire-server', 'plugin-barman-cloud']
+          'spire-server', 'plugin-barman-cloud'] ||
+        object.metadata.name in [
+          'testkube-api-server', 'testkube-minio-testkube']
     - name: exempt
       expression: >-
         variables.workloadExempt || variables.templateExempt ||
