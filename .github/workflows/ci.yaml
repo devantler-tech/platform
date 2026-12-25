@@ -407,6 +407,9 @@ jobs:
               - 'scripts/tests/test-data-product-controller-trial.sh'
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-production-data-product-test.sh'
+              - 'scripts/tests/test-testkube-gitops-wiring.sh'
+              - 'scripts/tests/test-github-broker-testkube.sh'
+              - '.github/chainguard/github-broker-smoke.sts.yaml'
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
@@ -727,6 +730,7 @@ jobs:
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
+              - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -1249,6 +1253,11 @@ jobs:
           bash scripts/tests/test-prod-stranded-gate.sh
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
+
+      - name: 💶 Validate the control-plane price watch
+        run: |
+          shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
+          bash scripts/tests/test-find-cheaper-control-plane-types.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
@@ -2028,6 +2037,11 @@ jobs:
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The next test starts the deployed Actual Budget server. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900).
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: 🚦 Validate Actual Budget user namespaces
         # Exercise the permanent setting and its rollback on both the PR and the
@@ -5066,10 +5080,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
-        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces on main
         # Same reason as the RGD scan above, for the other gate this job's

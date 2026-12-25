@@ -57,4 +57,9 @@ for name in isolated-chart-namespace-rules production-authorization-rules; do
     fail "${name} must not call ksail workload validate directly"
   fi
 done
+
+# Neither does a workflow step, on main and on a production deploy included.
+if grep -nE '^[^#]*ksail (--config .* )?workload validate' "${root_dir}"/.github/workflows/*.yaml; then
+  fail 'a workflow must validate with ksail_validate'
+fi
 printf 'PASS: refused schema downloads are retried twice, and every other result is returned at once\n'

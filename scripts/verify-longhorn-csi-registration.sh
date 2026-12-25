@@ -26,7 +26,7 @@ image="$(jq -er '
     any(.status.conditions[]; .type == "Ready" and .status == "True")) |
   .spec.values.image.longhorn.manager |
   select(.registry == "ghcr.io" and .repository == "devantler-tech/platform-longhorn-manager" and
-    (.tag | test("^v1\\.13\\.0-platform\\.[0-9]+@sha256:[a-f0-9]{64}$"))) |
+    (.tag | test("^v1\\.13\\.[01]-platform\\.[0-9]+@sha256:[a-f0-9]{64}$"))) |
   "\(.registry)/\(.repository):\(.tag)"
 ' "$scratch/helm.json")" || unverified
 
