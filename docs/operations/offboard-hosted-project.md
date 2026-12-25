@@ -299,7 +299,7 @@ Devantler Tech is not part of the project. The privacy notice covers it.
 | Databases, files, secrets in the cluster | deleted at `D` | the tool, step 4 |
 | Secrets in OpenBao | deleted at `D` | by hand, step 4 |
 | Backups of databases and volumes | expire by `D + 30 days` | steps 5 and 6 |
-| The project's GitHub repository, its packages and its issues | handed over at the end of the period | Transfer it to the customer, as the proposal promises the code. A site's repository holds its text and pictures, which can show people. If the customer does not want it, delete it and tell the maintainer first: GitHub can restore a deleted repository for 90 days. Archiving is not enough, because it keeps the data |
+| The project's GitHub repository, its packages and its issues | handed over at the end of the period | Transfer it to the customer, as the proposal promises the code. It holds the site's text and pictures, which can show people. If the customer does not want it, tell the maintainer, then delete it. GitHub can restore it for 90 days. Archiving keeps the data |
 | Accounts of the project's own users | deleted at `D` | They are in the project's database. If the project uses the shared sign-in service, delete its application and the users that belong to it alone |
 | Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity |
 | Domain and DNS | handed over or deleted | A customer's own domain stays with the customer: tell them which records to remove. Delete the records of a name under our domain |
