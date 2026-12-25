@@ -33,3 +33,15 @@ spec:
               protocol: UDP
             - port: "53"
               protocol: TCP
+  # Substrate 1.1.0 gives the workers its own NetworkPolicy, which allows DNS
+  # without naming a server. Policies add up, so this deny keeps lookups on the
+  # cluster's DNS.
+  egressDeny:
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
