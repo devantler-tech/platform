@@ -13,7 +13,11 @@
 # exact constructor below is what binds that segment to the tenant.
 tenant_source_default_subject() (
   set -o pipefail
-  local file="$1" observed="${2:-}" ref expected_subject default_subject source_type lifecycle digest_type publisher_type name_type
+  local file="$1" observed="${2:-}" ref semver_pin expected_subject default_subject source_type lifecycle digest_type publisher_type name_type
+  # shellcheck disable=SC2016 # Literal CEL, never shell expansion.
+  # The range follows every stable release. An emergency pin holds one named tenant at one
+  # exact stable release and leaves every other tenant on the range (docs/TENANTS.md).
+  semver_pin='^[$][{]schema[.]spec[.]name == "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" [?] "(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)" : ">=0[.]0[.]0"[}]$'
   # shellcheck disable=SC2016 # Literal CEL, never shell expansion.
   ref='{"semver":">=0.0.0","semverFilter":"^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"}'
   # shellcheck disable=SC2016 # Literal CEL, never shell expansion.
@@ -32,7 +36,7 @@ tenant_source_default_subject() (
     return 1
   fi
   if ! yq -o=json -I=0 '.' "$file" | jq -se \
-    --argjson ref "$ref" --arg subject "$expected_subject" --arg source_type "$source_type" \
+    --argjson ref "$ref" --arg semver_pin "$semver_pin" --arg subject "$expected_subject" --arg source_type "$source_type" \
     --arg lifecycle "$lifecycle" --arg name_type "$name_type" \
     --arg digest_type "$digest_type" --arg publisher_type "$publisher_type" '
       [ .[] | select(.apiVersion == "kro.run/v1alpha1" and .kind == "ResourceGraphDefinition" and .metadata.name == "tenant.kro.run") ] as $graphs
@@ -45,7 +49,9 @@ tenant_source_default_subject() (
         .apiVersion == "source.toolkit.fluxcd.io/v1" and .kind == "OCIRepository"
         and .metadata.name == "${schema.spec.name}" and .metadata.namespace == "${tenantNamespace.metadata.name}"
         and .spec.url == "oci://ghcr.io/devantler-tech/${schema.spec.name}/manifests"
-        and .spec.ref == $ref and .spec.verify == {provider: "cosign", matchOIDCIdentity: [{
+        and (.spec.ref == $ref or (.spec.ref == ($ref + {semver: .spec.ref.semver})
+          and (.spec.ref.semver | type == "string" and (contains("\n") | not) and test($semver_pin))))
+        and .spec.verify == {provider: "cosign", matchOIDCIdentity: [{
           issuer: "^https://token\\.actions\\.githubusercontent\\.com$", subject: $subject
         }]})
       and ([.[] | .. | objects | select(has("subject")) | select(.subject == $subject)] | length) == 1

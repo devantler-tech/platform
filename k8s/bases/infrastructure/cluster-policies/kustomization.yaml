@@ -65,9 +65,9 @@ resources:
   - flux/helm-release-install-crds.yaml
   # Adopted from upstream kyverno/policies (Apache-2.0) and owned here since
   # platform#4257: the upstream paths stopped resolving, so the nightly sync was
-  # retired. The first two files are kept verbatim; their platform changes stay
-  # in the patches below so they remain easy to review. spread-pods is written
-  # out in full since its move to a MutatingPolicy (#4997).
+  # retired. The first file is kept verbatim; its platform changes stay in the
+  # patches below so they remain easy to review. The other two are written out
+  # in full since their move to a MutatingPolicy (#4997).
   - best-practices/add-ns-quota.yaml
   - best-practices/create-pod-antiaffinity.yaml
   - best-practices/spread-pods-across-topology.yaml
@@ -177,30 +177,3 @@ patches:
             - key: "{{ request.object.metadata.deletionTimestamp || '' }}"
               operator: Equals
               value: ""
-  # --- Anti-affinity: add StatefulSet match, use app.kubernetes.io/name, exclude kube-system ---
-  - target:
-      kind: ClusterPolicy
-      name: insert-pod-antiaffinity
-    patch: |
-      - op: replace
-        path: /spec/rules/0/match/any
-        value:
-          - resources:
-              kinds:
-                - Deployment
-                - StatefulSet
-      - op: add
-        path: /spec/rules/0/exclude
-        value:
-          resources:
-            namespaces:
-              - kube-system
-      - op: replace
-        path: /spec/rules/0/preconditions/all/0/key
-        value: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\" || ''}}"
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(affinity)/+(podAntiAffinity)/+(preferredDuringSchedulingIgnoredDuringExecution)/0/podAffinityTerm/labelSelector/matchExpressions/0/key
-        value: "app.kubernetes.io/name"
-      - op: replace
-        path: /spec/rules/0/mutate/patchStrategicMerge/spec/template/spec/+(affinity)/+(podAntiAffinity)/+(preferredDuringSchedulingIgnoredDuringExecution)/0/podAffinityTerm/labelSelector/matchExpressions/0/values/0
-        value: "{{request.object.spec.template.metadata.labels.\"app.kubernetes.io/name\"}}"
