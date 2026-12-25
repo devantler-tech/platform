@@ -19,6 +19,10 @@
             kind: Deployment
             metadata:
               name: actual-budget-actualbudget
+              annotations:
+                # The server reads this credential only at startup. Sessions survive
+                # the restart, and Dex restarts for the same change.
+                secret.reloader.stakater.com/reload: actual-budget-oidc-v1
             spec:
               template:
                 spec:

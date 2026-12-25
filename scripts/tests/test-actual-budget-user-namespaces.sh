@@ -196,6 +196,21 @@ jq -e --arg client "${dex_client}" --arg secret "${app_secret}" '[.[] | select(.
         "items": [{"key": "client-secret", "path": "client-secret"}]}])] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'production must sign in through its own Dex client and credential'
+# Both read the credential only at startup, so both must restart when it changes, and
+# within minutes of each other: a new sign-in fails while they disagree.
+readonly reload='secret.reloader.stakater.com/reload'
+jq -e --arg key "${reload}" --arg secret "${app_secret}" '[.[] | select(.kind == "Deployment") |
+  .metadata.annotations[$key] // "" | split(",") | index($secret) != null] == [true]' \
+  "${scratch_dir}/on-workload.json" >/dev/null ||
+  fail 'Actual Budget must restart when its sign-in credential changes'
+kubectl kustomize "${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers" | yq ea -o=json '[.]' |
+  jq -e --arg key "${reload}" --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
+    [.[] | select(.kind == "HelmRelease" and .metadata.name == "dex" and .metadata.namespace == "dex") |
+      .spec.values.deploymentAnnotations[$key] // "" | split(",") | index($secret) != null] == [true]' >/dev/null ||
+  fail "Dex must restart when Actual Budget's sign-in credential changes"
+[[ "$(yq -r '.spec.refreshInterval' "${app_credential}")" == 5m &&
+"$(yq -r '.spec.refreshInterval' "${dex_credential}")" == 5m ]] ||
+  fail 'Actual Budget and Dex must both pick up a new credential within 5 minutes'
 jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'the production chart must use its existing V2 claim without provisioning a claim'
 
