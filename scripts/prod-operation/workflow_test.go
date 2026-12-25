@@ -697,7 +697,6 @@ var secretReference = regexp.MustCompile(`(?i)\bsecrets\s*[.\[]`)
 // talosCallers names the only workflows that may take the Talos administrator
 // credential, each with its one program.
 var talosCallers = map[string]string{
-	"observe-registry-logins.yaml": "scripts/observe-registry-logins",
 	"retire-registry-sign-in.yaml": "scripts/retire-registry-sign-in",
 }
 

@@ -1053,14 +1053,6 @@ When a pull fails with 401 or 403:
    rolling procedure (Scenario 2). Once every node has rebooted after #6272
    deployed, no node can present it.
 
-   A restart does not help a node that was created while the credential was
-   still written in the older `machine.registries.config` block. KSail carries
-   that block over from the running configuration on every update and does not
-   show it, so the node reads the retired credential again when it starts.
-   Dispatch `observe-registry-logins.yaml` to see which nodes hold one, then
-   `retire-registry-sign-in.yaml` to take it out of one worker without a
-   restart. Then test a pull, and reboot the node if it is still refused.
-
 ## Related documents
 
 - [Cryptographic custody](./crypto-custody.md) — per-artifact threat model for SOPS keys, Talos PKI, OpenBao seal, cosign identity

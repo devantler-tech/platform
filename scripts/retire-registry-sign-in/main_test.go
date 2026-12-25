@@ -18,6 +18,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
+	machineconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
@@ -36,10 +37,25 @@ type fake struct {
 	listError, dryRunError, applyError error
 	afterDryRun, afterApply            func(*fake)
 	ignoreApply, panicOnRead           bool
+	configErrors                       map[string]error
 }
 
 func (f *fake) servers(context.Context) ([]server, error) {
 	return slices.Clone(f.nodes), f.listError
+}
+
+func (f *fake) config(_ context.Context, s server, id string) (machineconfig.Provider, error) {
+	if f.panicOnRead {
+		panic(syntheticSecret)
+	}
+	if err := f.configErrors[s.name+" "+id]; err != nil {
+		return nil, err
+	}
+	raw := f.settings[s.name].running
+	if id == config.PersistentID {
+		raw = f.settings[s.name].saved
+	}
+	return configloader.NewFromBytes(raw)
 }
 
 func (f *fake) read(_ context.Context, s server) (settings, error) {
@@ -96,6 +112,7 @@ var allowed = regexp.MustCompile(`^(` + strings.Join([]string{
 	`prod-worker-3 removes only: machine\.registries`,
 	`prod-worker-3 accepts the change without a restart`,
 	`prod-worker-3 old-block=no document=(yes|no) restarted=no`,
+	`[a-z0-9-]+ (active    |persistent) (machine=(yes|no) document=(yes|no) mirror=(yes|no) other=(yes|no)|unknown [A-Za-z]+) *`,
 	`[a-zA-Z' ,;-]+`,
 }, "|") + `)$`)
 
@@ -106,7 +123,7 @@ func operate(t *testing.T, f *fake, action func(operation) error) (int, string) 
 	code := exitCode(guarded(func() error {
 		return action(operation{cluster: f, out: &out, poll: time.Microsecond})
 	}), &out)
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
 		if !allowed.MatchString(line) || strings.Contains(line, "synthetic") {
 			t.Fatalf("a line outside the reviewed output was printed: %q", line)
 		}
@@ -302,7 +319,7 @@ func TestApplyNeverAllowsARestart(t *testing.T) {
 	}{
 		"accepted":     {&fakeMachine{response: answer(noReboot)}, true},
 		"refused":      {&fakeMachine{err: errLeaky}, false},
-		"would reboot": {&fakeMachine{response: answer(machine.ApplyConfigurationRequest_REBOOT)}, false},
+		"another mode": {&fakeMachine{response: answer(machine.ApplyConfigurationRequest_STAGED)}, false},
 		"no answer":    {&fakeMachine{response: answer()}, false},
 		"two answers":  {&fakeMachine{response: answer(noReboot, noReboot)}, false},
 	} {

@@ -14,6 +14,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
+	machineconfig "github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"google.golang.org/grpc"
@@ -112,6 +113,40 @@ func fromNode(node corev1.Node) server {
 	return s
 }
 
+// config proves the hardware first, so that no other machine can answer.
+func (p *production) config(ctx context.Context, s server, id string) (machineconfig.Provider, error) {
+	if s.address == "" || s.hardware == "" {
+		return nil, errServer
+	}
+	ctx, cancel := context.WithTimeout(talos.WithNode(ctx, s.address), requestTimeout)
+	defer cancel()
+	return readConfig(ctx, p.talos.COSI, s.hardware, id)
+}
+
+func readConfig(ctx context.Context, resources state.State, identity, id string) (machineconfig.Provider, error) {
+	if err := proveHardware(ctx, resources, identity); err != nil {
+		return nil, err
+	}
+	found, err := safe.StateGetByID[*config.MachineConfig](ctx, resources, id)
+	if err != nil {
+		return nil, err
+	}
+	return found.Provider(), nil
+}
+
+// proveHardware hides a missing resource, which a caller could otherwise take for
+// a missing saved copy. It keeps the status of a server that does not answer.
+func proveHardware(ctx context.Context, resources state.State, identity string) error {
+	host, err := safe.StateGetByID[*hardware.SystemInformation](ctx, resources, hardware.SystemInformationID)
+	if err != nil && !state.IsNotFoundError(err) {
+		return err
+	}
+	if err != nil || !strings.EqualFold(host.TypedSpec().UUID, identity) {
+		return errServer
+	}
+	return nil
+}
+
 func (p *production) read(ctx context.Context, s server) (settings, error) {
 	if s.address == "" || s.hardware == "" {
 		return settings{}, errServer
@@ -141,8 +176,7 @@ func readBoot(ctx context.Context, client *talos.Client) (string, error) {
 }
 
 func readSettings(ctx context.Context, resources state.State, identity string) (settings, error) {
-	host, err := safe.StateGetByID[*hardware.SystemInformation](ctx, resources, hardware.SystemInformationID)
-	if err != nil || !strings.EqualFold(host.TypedSpec().UUID, identity) {
+	if proveHardware(ctx, resources, identity) != nil {
 		return settings{}, errServer
 	}
 	running, err := safe.StateGetByID[*config.MachineConfig](ctx, resources, config.ActiveID)

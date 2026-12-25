@@ -10,10 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	registryHost     = "ghcr.io"
-	registryDocument = "RegistryAuthConfig"
-)
+const registryHost = "ghcr.io"
 
 // signInPath leads to the retired sign-in inside the v1alpha1 document.
 var signInPath = []string{"machine", "registries", "config", registryHost, "auth"}
@@ -25,43 +22,30 @@ var (
 	errScope  = errors.New("the sign-in cannot be removed without changing something else")
 )
 
-// findings says which forms of a sign-in a configuration holds.
-type findings struct{ oldBlock, document bool }
-
-func inspect(raw []byte) (findings, error) {
+func inspectText(raw []byte) (finding, error) {
 	provider, err := configloader.NewFromBytes(raw)
 	if err != nil {
-		return findings{}, errConfig
+		return finding{}, errConfig
 	}
-	v1 := provider.RawV1Alpha1()
-	if v1 == nil || v1.MachineConfig == nil {
-		return findings{}, errConfig
+	if v1 := provider.RawV1Alpha1(); v1 == nil || v1.MachineConfig == nil {
+		return finding{}, errConfig
 	}
-	var found findings
-	//nolint:staticcheck // The deprecated block is what this program retires.
-	if entry := v1.MachineConfig.MachineRegistries.RegistryConfig[registryHost]; entry != nil {
-		found.oldBlock = entry.RegistryAuth != nil
-	}
-	for _, document := range provider.Documents() {
-		if document.Kind() == registryDocument {
-			found.document = true
-		}
-	}
-	return found, nil
+	return inspect(provider), nil
 }
 
 // withoutSignIn cuts the lines of the retired sign-in out of raw. Every other
-// byte stays as it is. A parent that held only the sign-in goes with it, so no
-// empty block remains. It returns the dotted path of what was cut.
+// byte stays as it is, also a comment just above or below. A parent that held only
+// the sign-in goes with it, so no empty block remains. It returns the dotted path
+// of what was cut.
 //
 // The cut is proven on the parsed result: the new text must equal the old one
 // with exactly that path deleted. Any other shape is refused.
 func withoutSignIn(raw []byte) ([]byte, string, error) {
-	before, err := inspect(raw)
+	before, err := inspectText(raw)
 	if err != nil {
 		return nil, "", err
 	}
-	if !before.oldBlock {
+	if !before.machine {
 		return nil, "", errScope
 	}
 	nodes, trees, err := parse(raw)
@@ -120,8 +104,9 @@ func withoutSignIn(raw []byte) ([]byte, string, error) {
 	if err != nil || !reflect.DeepEqual(result, trees) {
 		return nil, "", errScope
 	}
-	after, err := inspect(out)
-	if err != nil || after.oldBlock || after.document != before.document {
+	after, err := inspectText(out)
+	before.machine = false
+	if err != nil || after != before {
 		return nil, "", errScope
 	}
 	path := signInPath[0]

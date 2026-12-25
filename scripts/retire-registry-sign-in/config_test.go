@@ -80,17 +80,17 @@ func TestInspectTellsTheTwoFormsApart(t *testing.T) {
 		name      string
 		block     string
 		documents []string
-		want      findings
+		want      finding
 	}{
-		{"neither", "", []string{otherDocument}, findings{}},
-		{"old block", signIn, []string{otherDocument}, findings{oldBlock: true}},
-		{"document", "", []string{otherDocument, authDocument}, findings{document: true}},
-		{"both", signIn, []string{authDocument}, findings{oldBlock: true, document: true}},
-		{"mirror only", mirror, nil, findings{}},
-		{"another registry", otherHost, nil, findings{}},
+		{"neither", "", []string{otherDocument}, finding{}},
+		{"old block", signIn, []string{otherDocument}, finding{machine: true}},
+		{"document", "", []string{otherDocument, authDocument}, finding{document: true}},
+		{"both", signIn, []string{authDocument}, finding{machine: true, document: true}},
+		{"mirror only", mirror, nil, finding{mirror: true}},
+		{"another registry", otherHost, nil, finding{other: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := inspect(workerConfig(t, tc.block, tc.documents...))
+			got, err := inspectText(workerConfig(t, tc.block, tc.documents...))
 			if err != nil || got != tc.want {
 				t.Fatalf("got %+v, %v", got, err)
 			}
@@ -101,7 +101,7 @@ func TestInspectTellsTheTwoFormsApart(t *testing.T) {
 		"unknown field":   "version: v1alpha1\nmachine:\n  " + syntheticSecret + ": 1\n",
 		"no machine part": otherDocument,
 	} {
-		if _, err := inspect([]byte(raw)); err != errConfig {
+		if _, err := inspectText([]byte(raw)); err != errConfig {
 			t.Errorf("%s: want the fixed error, got %v", name, err)
 		}
 	}
@@ -127,7 +127,8 @@ func TestRemovalCutsOnlyTheSignIn(t *testing.T) {
 			if err != nil || path != tc.path || !bytes.Equal(got, want) {
 				t.Fatalf("path %q, error %v, exact cut %t", path, err, bytes.Equal(got, want))
 			}
-			if found, err := inspect(got); err != nil || found != (findings{document: true}) {
+			left := finding{document: true, other: strings.Contains(tc.after, "registry.example")}
+			if found, err := inspectText(got); err != nil || found != left {
 				t.Fatalf("after the cut: %+v, %v", found, err)
 			}
 		})

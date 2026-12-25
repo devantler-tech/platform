@@ -1,10 +1,11 @@
-// Command retire-registry-sign-in removes a retired registry sign-in from one
-// worker. KSail carries it over from the running Talos configuration on every
-// update, so no deploy can remove it. observe-registry-logins finds it.
+// Command retire-registry-sign-in finds a retired registry sign-in in the Talos
+// configuration of the servers and removes it from one worker. KSail carries it
+// over from the running configuration on every update, so no deploy removes it.
 //
-// It changes the worker only when Talos accepts the change without a restart. It
-// never prints a value, a length or a library's error text, because those can
-// quote the configuration.
+// It changes the worker only when Talos accepts the change without a restart. The
+// worker keeps presenting the sign-in until it is restarted, which this program
+// does not do. It never prints a value, a length or a library's error text,
+// because those can quote the configuration.
 package main
 
 import (
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/siderolabs/talos/pkg/machinery/config"
 )
 
 const (
@@ -32,9 +35,9 @@ var removable = map[string]string{
 }
 
 // errAfterWrite has its own exit code, because the output is encrypted and the
-// public log shows only the code. Exit 1 means that nothing changed. Treat every
-// other failure, also a cancelled run, like this one.
-var errAfterWrite = errors.New("the server may have changed; run observe-registry-logins before anything else")
+// public log shows only the code. In a removal, exit 1 means that nothing
+// changed; treat every other failure, also a cancelled run, like this one.
+var errAfterWrite = errors.New("the server may have changed; run check-registry-sign-in before anything else")
 
 type server struct {
 	name, address, hardware string
@@ -51,6 +54,8 @@ type settings struct {
 // cluster is the production API surface, replaced in tests.
 type cluster interface {
 	servers(context.Context) ([]server, error)
+	// config returns the running or the saved copy, by its Talos ID.
+	config(ctx context.Context, s server, id string) (config.Provider, error)
 	// read returns the settings after proving that the address answers for the
 	// hardware Kubernetes names.
 	read(context.Context, server) (settings, error)
@@ -84,8 +89,8 @@ func exitCode(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(stderr, err)
-	if errors.Is(err, errAfterWrite) {
+	_, _ = fmt.Fprintln(stderr, err)
+	if errors.Is(err, errAfterWrite) || errors.Is(err, errUnknown) {
 		return 3
 	}
 	return 1
@@ -96,7 +101,7 @@ func run() error {
 	target, known := removable[name]
 	if len(os.Args) != 1 || os.Getenv("GITHUB_WORKFLOW_REF") != workflow ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_RUN_ATTEMPT") != "1" ||
-		!known || os.Getenv("PROD_OPERATION_CONFIRM") != name {
+		!known && name != checkOperation || os.Getenv("PROD_OPERATION_CONFIRM") != name {
 		return errors.New("retiring a registry sign-in requires its protected first-attempt dispatch")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -107,6 +112,9 @@ func run() error {
 	}
 	defer production.close()
 	o := operation{cluster: production, out: os.Stdout, poll: 5 * time.Second}
+	if name == checkOperation {
+		return o.check(ctx)
+	}
 	return o.remove(ctx, target)
 }
 
@@ -122,14 +130,14 @@ func (o operation) remove(ctx context.Context, name string) error {
 	if err != nil {
 		return errors.New("the server could not be read; nothing changed")
 	}
-	found, err := inspect(before.running)
+	found, err := inspectText(before.running)
 	if err != nil {
 		return errors.New("the server's settings could not be read; nothing changed")
 	}
 	if !sameSettings(before.running, before.saved) {
 		return errors.New("the server has a pending change; nothing changed")
 	}
-	if !found.oldBlock {
+	if !found.machine {
 		o.print("%s old-block=no; nothing to remove", name)
 		return nil
 	}
@@ -165,9 +173,9 @@ func (o operation) verify(ctx context.Context, target server, want []byte, boot 
 	for range 12 {
 		current, err := o.cluster.read(ctx, target)
 		if err == nil && sameSettings(current.running, want) && sameSettings(current.saved, want) {
-			found, err := inspect(current.running)
+			found, err := inspectText(current.running)
 			now, findErr := o.find(ctx, target.name)
-			if err != nil || found.oldBlock || current.boot != boot || findErr != nil || now != target {
+			if err != nil || found.machine || current.boot != boot || findErr != nil || now != target {
 				return errAfterWrite
 			}
 			o.print("%s old-block=no document=%s restarted=no", target.name, yesNo(found.document))
@@ -195,7 +203,7 @@ func (o operation) find(ctx context.Context, name string) (server, error) {
 }
 
 func (o operation) print(format string, values ...any) {
-	fmt.Fprintln(o.out, strings.TrimSpace(fmt.Sprintf(format, values...)))
+	_, _ = fmt.Fprintln(o.out, strings.TrimSpace(fmt.Sprintf(format, values...)))
 }
 
 func yesNo(value bool) string {
