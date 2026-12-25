@@ -1,0 +1,47 @@
+---
+name: Check Deploy Sign-Ins
+
+# Deploys stop when a certificate in KUBE_CONFIG or TALOS_CONFIG expires. Once a
+# week this reads their end dates and fails from 60 days before. It contacts
+# neither the cluster nor its nodes.
+"on":
+  schedule:
+    - cron: "23 7 * * 1" # Mondays at 07:23 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: check-deploy-sign-ins
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: 📅 Check when the deploy sign-ins expire
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: prod
+    permissions:
+      contents: read # checkout repository
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Build first, so that no build step sees the sign-ins.
+      - name: 🔨 Build the check
+        run: go build -o "${RUNNER_TEMP}/check-deploy-sign-ins" ./scripts/check-deploy-sign-ins
+
+      - name: 📅 Check the end dates
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+        run: '"${RUNNER_TEMP}/check-deploy-sign-ins"'
