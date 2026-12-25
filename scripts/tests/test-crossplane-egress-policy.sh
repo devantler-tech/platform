@@ -925,6 +925,40 @@ for target in wildcard-scope source-kind missing-condition no-label condition-si
     'reject-cel-policy-producers'
 done
 
+# #4997: four more mutation policies whose whole spec is the reviewed exception.
+# Each must be accepted as committed and refused after any single change below.
+for reviewed_policy in add-recommended-labels add-resource-defaults disable-default-sa-automount propagate-reloader-to-flagger-primary; do
+  reviewed_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/${reviewed_policy}.yaml")"
+  assert_helm_rules_accept \
+    "${reviewed_policy}" "${reviewed_fixture}" \
+    "the complete reviewed ${reviewed_policy} policy must be accepted"
+  for target in network-policy-kind extra-kind missing-condition condition-side-effect other-path patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+    reviewed_candidate="${test_temp_root}/${reviewed_policy}-${target}.yaml"
+    printf '%s\n' "${reviewed_fixture}" >"${reviewed_candidate}"
+    case "${target}" in
+      network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${reviewed_candidate}" ;;
+      extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["configmaps"]' "${reviewed_candidate}" ;;
+      missing-condition) yq -i 'del(.spec.matchConditions[0])' "${reviewed_candidate}" ;;
+      condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${reviewed_candidate}" ;;
+      other-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("path: [^,]+,"; "path: \"/spec/template/metadata/labels\",")' "${reviewed_candidate}" ;;
+      patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${reviewed_candidate}" ;;
+      second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${reviewed_candidate}" ;;
+      background) yq -i '.spec.evaluation.background.enabled = true' "${reviewed_candidate}" ;;
+      # Only the ServiceAccount policy may touch existing objects.
+      mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled |= (. == true | not)' "${reviewed_candidate}" ;;
+      target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${reviewed_candidate}" ;;
+      variables) yq -i '.spec.variables += [{"name":"effect","expression":"true"}]' "${reviewed_candidate}" ;;
+      beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${reviewed_candidate}" ;;
+    esac
+    changed_reviewed_fixture="$(cat "${reviewed_candidate}")"
+    [ "${changed_reviewed_fixture}" != "${reviewed_fixture}" ] || fail "${reviewed_policy}/${target} control did not change its policy"
+    assert_helm_rules_reject \
+      "${reviewed_policy}-${target}" "${changed_reviewed_fixture}" \
+      "an altered ${reviewed_policy} policy cannot inherit the reviewed approval" \
+      'reject-cel-policy-producers'
+  done
+done
+
 # #4997: the Coroot resolver policy only adds resolver options to Pods created
 # in the observability namespace. Its whole spec is the reviewed exception.
 resolver_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/set-observability-dns-ndots.yaml")"
@@ -986,6 +1020,38 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
   assert_helm_rules_reject \
     "spread-policy-${target}" "${changed_spread_fixture}" \
     'an altered node-spread policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the anti-affinity policy only adds a preferred pod anti-affinity to the
+# pod template of Deployments and StatefulSets. Its whole spec is the reviewed
+# exception too.
+antiaffinity_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/create-pod-antiaffinity.yaml")"
+assert_helm_rules_accept \
+  'antiaffinity-policy' "${antiaffinity_fixture}" \
+  'the complete reviewed anti-affinity policy must be accepted'
+for target in network-policy-kind extra-kind missing-condition condition-side-effect label-patch patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  antiaffinity_candidate="${test_temp_root}/antiaffinity-${target}.yaml"
+  printf '%s\n' "${antiaffinity_fixture}" >"${antiaffinity_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${antiaffinity_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${antiaffinity_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[1])' "${antiaffinity_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${antiaffinity_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/affinity"; "/spec/template/metadata/labels")' "${antiaffinity_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${antiaffinity_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${antiaffinity_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${antiaffinity_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${antiaffinity_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${antiaffinity_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${antiaffinity_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${antiaffinity_candidate}" ;;
+  esac
+  changed_antiaffinity_fixture="$(cat "${antiaffinity_candidate}")"
+  [ "${changed_antiaffinity_fixture}" != "${antiaffinity_fixture}" ] || fail "antiaffinity/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "antiaffinity-policy-${target}" "${changed_antiaffinity_fixture}" \
+    'an altered anti-affinity policy cannot inherit the reviewed approval' \
     'reject-cel-policy-producers'
 done
 
