@@ -44,9 +44,12 @@ connection, so it kept receiving requests
   must not take a server out.
 - **Accepted answers:** everything below 500. Envoy sends the redirect to HTTPS,
   but answers `400` or `426` when a check carries no host name or uses HTTP/1.0.
+  The provider sends no host name unless a domain is set, and none is set here.
   Without `4??`, that could take out every server at once.
-- **PROXY protocol:** the check carries the PROXY header while
-  `uses-proxyprotocol` is `"true"`. The provider doesn't document this; it was
+- **PROXY protocol:** the check must carry the PROXY header while
+  `uses-proxyprotocol` is `"true"`. This is expected but not proven yet: see
+  [ksail#9259](https://github.com/devantler-tech/ksail/issues/9259). The provider
+  doesn't document it; it was
   [seen on a real load balancer](https://github.com/deutschland-schild/schild/pull/106)
   by another project. Envoy refuses a check without the header. Before switching
   PROXY protocol on or off, go back to the TCP check first, or every server is
@@ -63,8 +66,9 @@ Cloudflare.
 
 1. In an outage, open the `platform-gateway` load balancer in the provider
    console and set the health check of both services to TCP. This works at once.
-2. It is temporary: the controller writes the Git settings back whenever a server
-   changes state or the controller restarts. Check it again until step 3 is live.
+2. It is temporary: the controller writes the Git settings back when a server is
+   added or removed, when the Service changes, or when the controller restarts.
+   Check it again until step 3 is live.
 3. In Git, set `health-check-protocol: tcp` and deploy. The controller then only
    opens each listener's port and ignores the path and the status codes.
 

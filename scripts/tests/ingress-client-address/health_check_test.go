@@ -71,7 +71,7 @@ func gatewayHealthCheck(t *testing.T) healthCheck {
 		t.Fatal("the health check must follow each listener's own port")
 	}
 	if n := len(gateway.Spec.Infrastructure.Annotations); n > 8 {
-		t.Fatalf("Gateway API refuses more than 8 infrastructure annotations, got %d", n)
+		t.Fatalf("the installed Gateway API refuses more than 8 infrastructure annotations, got %d", n)
 	}
 	if value("uses-proxyprotocol") != "true" {
 		t.Fatal("the health check carries the PROXY header only while the service does")
@@ -188,8 +188,8 @@ func connects(address string) error {
 	return conn.Close()
 }
 
-// What the provider sends besides the PROXY header isn't documented, so each of
-// these must count as healthy.
+// Without a domain the provider documents that it sends no host name. The HTTP
+// version isn't documented, so each of these must count as healthy.
 const (
 	proxied  = "PROXY TCP4 192.0.2.7 192.0.2.9 4242 80\r\n"
 	withHost = " HTTP/1.1\r\nHost: 192.0.2.9\r\nConnection: close\r\n\r\n"
