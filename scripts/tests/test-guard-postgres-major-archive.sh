@@ -62,6 +62,7 @@ expect 2 'a file without CloudNativePG' '.apiVersion = "v1"' 'No CloudNativePG m
 # An image the guard cannot judge together with its archive is refused.
 expect 1 'an upgrade in a strategic-merge patch' "$to19 | del(.spec.plugins, .spec.storage)" 'sets the PostgreSQL image of demo-db in a patch'
 expect 1 'an upgrade in a patch that also sets the instances' "$to19 | del(.spec.plugins, .spec.storage) | .spec.instances = 3" 'sets the PostgreSQL image of demo-db in a patch'
+expect 1 'an upgrade in a patch that also sets the storage class' "$to19 | del(.spec.plugins) | .spec.storage = {\"storageClass\": \"x\"}" 'sets the PostgreSQL image of demo-db in a patch'
 expect 1 'an archiver switched by a Flux variable' "$to19 | .spec.plugins[0].isWALArchiver = \"\${on:=true}\"" 'demo-db runs PostgreSQL 19 but archives to'
 expect 1 'an upgrade in an inline JSON patch' "$to19 | {\"kind\": \"Kustomization\", \"spec\": {\"patches\": [{\"patch\": (. | to_json)}]}}" 'sets a PostgreSQL image in an inline patch'
 expect 0 'a patch that leaves the image alone' 'del(.spec.plugins, .spec.storage, .spec.imageName) | .spec.priorityClassName = "x"'

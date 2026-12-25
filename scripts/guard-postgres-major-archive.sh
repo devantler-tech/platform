@@ -17,7 +17,7 @@
 #
 # It reads files, not rendered output, so it refuses the usual ways to set an
 # image by a patch: the image and the archive must be visible together in the
-# Cluster itself, which is the document that has `storage`. It cannot see a Cluster that a tenant's own repository declares (`wedding-db`).
+# Cluster itself, which is the document that has `storage.size`. It cannot see a Cluster that a tenant's own repository declares (`wedding-db`).
 #
 # Usage: guard-postgres-major-archive.sh [<file or directory> ...]   (default: k8s/)
 # Exit: 0 every Cluster passes; 1 a Cluster is refused; 2 nothing could be judged.
@@ -57,7 +57,7 @@ while IFS= read -r file; do
   # One line per Cluster: name|complete|image|catalog|catalog major|archivers|serverName.
   rows="$(yq -N e '(., .items[]?) | select(tag == "!!map") |
     select((.apiVersion // "" | test("^postgresql\.cnpg\.io/")) and .kind == "Cluster") |
-    [.metadata.name // "unnamed", (.spec | has("storage")), .spec.imageName // "",
+    [.metadata.name // "unnamed", (.spec.storage.size // "" | tostring != ""), .spec.imageName // "",
      (.spec | has("imageCatalogRef")), .spec.imageCatalogRef.major // "",
      (([.spec.plugins[]? | select((.isWALArchiver // false | tostring) != "false")] | length) +
       ([.spec.backup.barmanObjectStore | select(. != null)] | length)),
