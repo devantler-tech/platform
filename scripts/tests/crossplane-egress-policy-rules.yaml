@@ -719,6 +719,9 @@ rules:
   # compared as written, like the resolver policy's.
   # The anti-affinity policy (#4997) acts on the same workloads, and only adds a
   # preferred pod anti-affinity to their pod template. It is compared the same way.
+  # The Coroot baseline policy (#4997) acts only on workloads the Coroot operator
+  # manages, in namespaces that opt in, and only adds two security-context fields
+  # to their pod template. It is compared the same way.
   - name: reject-cel-policy-producers
     expression: >-
       !has(object.apiVersion) ||
@@ -839,6 +842,33 @@ rules:
            'patchType': 'JSONPatch',
            'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/affinity", value: { "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [{ "weight": dyn(1), "podAffinityTerm": dyn({ "topologyKey": dyn("kubernetes.io/hostname"), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})})}]}}}]"""}
          }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {
+             'pod-security.devantler.tech/baseline-context-coroot': 'enabled'
+           }},
+           'objectSelector': {'matchLabels': {
+             'app.kubernetes.io/managed-by': 'coroot-operator'
+           }},
+           'resourceRules': [{
+             'apiGroups': ['apps'], 'apiVersions': ['v1'],
+             'operations': ['CREATE', 'UPDATE'],
+             'resources': ['deployments', 'statefulsets', 'daemonsets']
+           }]
+         },
+         'mutations': [
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.fsGroupChangePolicy) ? [] : [has(object.spec.template.spec.securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/securityContext/fsGroupChangePolicy", value: "OnRootMismatch"} : JSONPatch{op: "add", path: "/spec/template/spec/securityContext", value: {"fsGroupChangePolicy": "OnRootMismatch"}}]"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.template.spec.containers)).filter(i, !has(object.spec.template.spec.containers[i].?securityContext.seLinuxOptions)).map(i, has(object.spec.template.spec.containers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.template.spec.?initContainers.orValue([]))).filter(i, !has(object.spec.template.spec.initContainers[i].?securityContext.seLinuxOptions)).map(i, has(object.spec.template.spec.initContainers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}}
+         ]
        }) ||
       (object.kind == 'MutatingPolicy' &&
        has(object.spec) &&

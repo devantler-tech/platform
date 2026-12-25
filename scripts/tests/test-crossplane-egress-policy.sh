@@ -1021,6 +1021,41 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
     'reject-cel-policy-producers'
 done
 
+# #4997: the Coroot baseline policy only adds two security-context fields to the
+# workloads the Coroot operator manages, in namespaces that opt in. Its whole
+# spec is the reviewed exception too.
+coroot_baseline_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-coroot-baseline-context.yaml")"
+assert_helm_rules_accept \
+  'coroot-baseline-policy' "${coroot_baseline_fixture}" \
+  'the complete reviewed Coroot baseline policy must be accepted'
+for target in network-policy-kind extra-kind missing-namespace-selector missing-object-selector operations condition label-patch patch-side-effect fourth-mutation missing-mutation background mutate-existing target-constraints variables beta-version; do
+  coroot_baseline_candidate="${test_temp_root}/coroot-baseline-${target}.yaml"
+  printf '%s\n' "${coroot_baseline_fixture}" >"${coroot_baseline_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${coroot_baseline_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["replicasets"]' "${coroot_baseline_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${coroot_baseline_candidate}" ;;
+    missing-object-selector) yq -i 'del(.spec.matchConstraints.objectSelector)' "${coroot_baseline_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations = ["CREATE", "DELETE"]' "${coroot_baseline_candidate}" ;;
+    condition) yq -i '.spec.matchConditions = [{"name":"effect","expression":"http.Get(\"https://example.test\") != null"}]' "${coroot_baseline_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/securityContext/fsGroupChangePolicy"; "/spec/template/metadata/labels/app")' "${coroot_baseline_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[2].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${coroot_baseline_candidate}" ;;
+    fourth-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${coroot_baseline_candidate}" ;;
+    missing-mutation) yq -i 'del(.spec.mutations[1])' "${coroot_baseline_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${coroot_baseline_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${coroot_baseline_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${coroot_baseline_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${coroot_baseline_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${coroot_baseline_candidate}" ;;
+  esac
+  changed_coroot_baseline_fixture="$(cat "${coroot_baseline_candidate}")"
+  [ "${changed_coroot_baseline_fixture}" != "${coroot_baseline_fixture}" ] || fail "coroot-baseline/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "coroot-baseline-policy-${target}" "${changed_coroot_baseline_fixture}" \
+    'an altered Coroot baseline policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # The variants below edit a reviewed fixture with ${fixture/pattern/replacement}.
 # Bash 3.2 (macOS /bin/bash) keeps a backslash in the replacement half and bash 5
 # removes it, so the replacement halves carry none: a slash needs no escape

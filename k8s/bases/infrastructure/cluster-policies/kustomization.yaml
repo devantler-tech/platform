@@ -3,6 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   # Custom policies (no upstream equivalent)
+  - best-practices/add-coroot-baseline-context.yaml
   - best-practices/add-default-deny.yaml
   - best-practices/add-default-limitrange.yaml
   - best-practices/add-recommended-labels.yaml

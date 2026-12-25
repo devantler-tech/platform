@@ -1,0 +1,225 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operator-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: operator-deploy
+  template:
+    metadata:
+      labels:
+        app: operator-deploy
+    spec:
+      initContainers:
+        - name: init
+          image: ghcr.io/coroot/coroot-operator:1.9.5
+          securityContext:
+            seLinuxOptions: {}
+      containers:
+        - name: operator
+          image: ghcr.io/coroot/coroot-operator:1.9.5
+          securityContext:
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: server-sts
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  serviceName: server-sts
+  selector:
+    matchLabels:
+      app: server-sts
+  template:
+    metadata:
+      labels:
+        app: server-sts
+    spec:
+      containers:
+        - name: server
+          image: ghcr.io/coroot/coroot:1.22.2
+          securityContext:
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: manager-ds
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: manager-ds
+  template:
+    metadata:
+      labels:
+        app: manager-ds
+    spec:
+      containers:
+        - name: manager
+          image: longhornio/longhorn-manager:v1.9.0
+          securityContext:
+            privileged: true
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podlevel-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+          level: s9
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podlevel-partial-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-partial-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-partial-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-override-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: empty-override-deploy
+  template:
+    metadata:
+      labels:
+        app: empty-override-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+          level: s9
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions: {}
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions: {}
+        - name: plain
+          image: velero/velero:v1.16.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+  name: preset-deploy
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      app: preset-deploy
+  template:
+    metadata:
+      labels:
+        app: preset-deploy
+    spec:
+      containers:
+        - image: velero/velero:v1.16.0
+          name: velero
+          securityContext:
+            seLinuxOptions:
+              level: s9
+      initContainers:
+        - image: velero/velero:v1.16.0
+          name: init
+          securityContext:
+            seLinuxOptions:
+              level: s9
+      securityContext:
+        fsGroupChangePolicy: Always
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+  name: empty-pod-deploy
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-deploy
+    spec:
+      containers:
+        - image: velero/velero:v1.16.0
+          name: velero
+      initContainers:
+        - image: velero/velero:v1.16.0
+          name: init
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+        seLinuxOptions: {}
