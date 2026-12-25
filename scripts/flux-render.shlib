@@ -355,12 +355,45 @@ flux_render_pull_chart() { # <reason-file> <puller> <ref> <repo-url or ""> <vers
   find "$dir" -maxdepth 1 -name '*.tgz'
 }
 
+# Proves that a chart does not read the release revision with this release's values. Every plain
+# .Release.Revision in a copy of the chart becomes a call that aborts the render, so a copy that
+# renders as an install and as an upgrade never evaluated one. Returns 1 when the proof does not
+# hold: the render aborts, or the chart reads the revision in any other form. Needs
+# flux_render_values to have run for this release.
+flux_render_revision_unused() { # <record> <work> <chart description>
+  local record="$1" work="$2" chart_desc="$3" probe="$2/revision-probe" file name release namespace mode args
+  mkdir "$probe" && cp -R "$work/chart" "$probe/chart" || return 1
+  grep -R -l -E '\.Release\.Revision' "$probe/chart" >"$probe/files" || return 1
+  while IFS= read -r file; do
+    sed -E 's/(\$[A-Za-z0-9_]*)?\.Release\.Revision/(fail "reads the release revision")/g' "$file" >"$probe/edited" &&
+      cp "$probe/edited" "$file" || return 1
+  done <"$probe/files"
+  grep -R -E -q "$flux_render_revision_read" "$probe/chart" "$work/dependencies" "$work/template-inputs"
+  [ "$?" = 1 ] || return 1
+  # Packed again, because Helm drops .helmignore matches from a directory but not from an archive.
+  name="$(ls -A "$probe/chart")" || return 1
+  COPYFILE_DISABLE=1 tar -czf "$probe/chart.tgz" -C "$probe/chart" "$name" || return 1
+  release="$(flux_render_release_name "$record" "$chart_desc")" || return 1
+  namespace="$(jq -r '.release.spec.targetNamespace // .release.metadata.namespace' "$record")" || return 1
+  flux_render_ensure_renderer
+  for mode in install upgrade; do
+    args=(--namespace "$namespace" "${flux_render_value_args[@]}")
+    [ "$mode" = install ] || args+=(--is-upgrade)
+    [ -z "$kube_version" ] || args+=(--kube-version "$kube_version")
+    "$controller_helm" template "$release" "$probe/chart.tgz" "${args[@]}" >/dev/null 2>"$probe/$mode.err" || return 1
+  done
+}
+
+# Any read of a property named Revision, including through a raw-string key.
+readonly flux_render_revision_read="\\.[[:space:]]*Revision|[\"'\`]Revision[\"'\`]"
+
 # Refuses a chart whose render depends on the release revision. An offline `helm template
 # --is-upgrade` still renders revision 1, not the deployed one, so such a chart cannot be rendered
 # the way the cluster runs it. The chart, its packaged dependencies (nested ones too, without
 # running chart code or fetching anything) and the release's template values (inline, and the
 # selected ConfigMap values, which `tpl` can evaluate) are inspected. Returns 1 with the reason in
 # <reason-file> when the chart is refused or cannot be inspected: a failed inspection is never clean.
+# A chart that names the revision only in templates these values never reach is accepted.
 flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description> <reason-file>
   local record="$1" tgz="$2" work="$3" chart_desc="$4" reason_file="$5" dependency pending inspected=0
   refuse() {
@@ -391,10 +424,13 @@ flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description
   if ! jq -r '[.release.spec.values // {}, [.valuesRefs[].value]] | .. | strings' "$record" >"$work/template-inputs"; then
     refuse "cannot inspect its template values" && return 1
   fi
-  # Revision anywhere, including raw-string property keys.
-  grep -R -E -q "\.[[:space:]]*Revision|[\"'\`]Revision[\"'\`]" "$work/chart" "$work/dependencies" "$work/template-inputs"
+  grep -R -E -q "$flux_render_revision_read" "$work/chart" "$work/dependencies" "$work/template-inputs"
   case $? in
-    0) refuse "revision-dependent chart $chart_desc needs release history this guard cannot render" && return 1 ;;
+    0)
+      if ! flux_render_revision_unused "$record" "$work" "$chart_desc"; then
+        refuse "revision-dependent chart $chart_desc needs release history this guard cannot render" && return 1
+      fi
+      ;;
     1) ;;
     *) refuse "cannot inspect revision inputs in $chart_desc" && return 1 ;;
   esac

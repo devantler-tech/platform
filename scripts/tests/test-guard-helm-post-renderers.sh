@@ -864,6 +864,30 @@ new_tree
 yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
 run_guard "$TREE"
 assert_rc 'revision-dependent charts cannot be proven by --is-upgrade revision one' 2
+# A read behind a feature the release leaves off changes nothing, at any revision.
+rev="$scratch/charts/revision-sensitive/templates/revision.yaml"
+cp "$rev" "$scratch/revision.yaml.orig"
+printf '%s\n' '{{ if .Values.revisionSensitive }}' "$(cat "$scratch/revision.yaml.orig")" '{{ end }}' >"$rev"
+run_guard "$TREE"
+assert_rc 'a gated revision read that the values reach is refused' 2
+pr_3580 | release
+yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
+run_guard "$TREE"
+assert_rc 'a revision read that the values never reach is accepted' 0
+# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
+for read in '{{ if .Release.IsUpgrade }}{{ $x := .Release.Revision }}{{ end }}' '{{ $x := $.Release.Revision }}' \
+  '{{ $root := . }}{{ $x := $root.Release.Revision | int }}' '{{ $x := default 1 .Release.Revision }}'; do
+  printf '%s\n' "$read" >"$rev"
+  run_guard "$TREE"
+  assert_rc "a reached read is refused: $read" 2
+  assert_contains "says why: $read" 'revision-dependent chart'
+done
+# A plain read that is never reached must not hide another form that is.
+# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
+printf '%s\n' '{{ if false }}{{ .Release.Revision }}{{ end }}{{ $r := .Release }}{{ $x := $r.Revision }}' >"$rev"
+run_guard "$TREE"
+assert_rc 'an unreached plain read does not excuse an aliased one' 2
+cp "$scratch/revision.yaml.orig" "$rev"
 # shellcheck disable=SC2016 # Helm template variables, not shell expansions.
 printf '%s\n' '{{ $r := .Release }}{{ if eq $r.Revision 1 }}' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: revision-one' '{{ end }}' \
   >"$scratch/charts/revision-sensitive/templates/revision.yaml"
