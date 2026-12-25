@@ -102,7 +102,18 @@ These steps are only for one failed permanent worker, which carries the label
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user
    path, not only its health endpoint.
-7. Release the merge queue.
+7. Check that no database has two members on the same server. The operator only
+   prefers different servers, so a rebuilt member can land beside another one:
+
+   ```bash
+   kubectl get pods -A -l cnpg.io/podRole=instance --no-headers \
+     -o custom-columns='DATABASE:.metadata.labels.cnpg\.io/cluster,SERVER:.spec.nodeName' |
+     sort | uniq -d
+   ```
+
+   No output means that every member has its own server. Run it once without
+   `uniq -d` too, because an empty list there means that nothing was read.
+8. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
 rebuild workflow for a single worker.
