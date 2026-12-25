@@ -12,6 +12,15 @@ spec:
       selector: {}
       template:
         spec:
+          # Not on the baseline workers: they need the room for pods that can run
+          # nowhere else, such as the databases pinned to them (#7922).
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: platform.devantler.tech/baseline-worker
+                        operator: DoesNotExist
           # validate-pod-security's require-seccomp-profile asserts the POD-level
           # path, and Crossplane's package manager creates this Deployment
           # directly, so the container-level value below does not satisfy it and
