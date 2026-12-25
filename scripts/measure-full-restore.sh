@@ -284,6 +284,15 @@ empty_volume() {
   sudo find "$1" -mindepth 1 -delete
 }
 
+# What an application that started before the restore may have written: one file
+# with a name from the backup, one with a new name.
+write_own_files() {
+  sudo bash -euc '
+    cd "$1"
+    mkdir -p nested
+    printf "written before the restore\n" | tee nested/file-0 >own-file' _ "$1"
+}
+
 list_volume() {
   sudo bash -euc '
     cd "$1"
@@ -295,12 +304,13 @@ list_files() {
   each_volume list_volume | sort
 }
 
-# compare <before> <after>: sets listed, missing and changed.
+# compare <before> <after>: sets listed, missing, changed and extra.
 compare() {
   cut -f1 "$1" | sort >"$1.names"
   cut -f1 "$2" | sort >"$2.names"
   listed=$(wc -l <"$1.names")
   missing=$(comm -23 "$1.names" "$2.names" | wc -l)
+  extra=$(comm -13 "$1.names" "$2.names" | wc -l)
   changed=$(comm -23 "$1" "$2" | cut -f1 | sort | comm -12 - "$2.names" | wc -l)
   comm -23 "$1.names" "$2.names" | cut -d/ -f1 | sort | uniq -c | sort -rn | head -10
   comm -23 "$1" "$2" | cut -f1 | cut -d/ -f1 | sort | uniq -c | sort -rn | head -10
@@ -329,20 +339,29 @@ YAML
   errors=$(kubectl -n velero get restore "$name" -o json | jq '.status.errors // 0')
   restarts=$(kubectl -n velero get pods -l name=velero -o json |
     jq -r '[.items[].status.containerStatuses[]?] | "\(map(.restartCount) | add // 0) \(map(.lastState.terminated.reason // empty) | join(","))"')
+  count_restored "$name"
+}
+
+# run_restore's count of volumes, and of the pods it created that still exist.
+count_restored() {
+  volumes=$(kubectl -n velero get podvolumerestores -l "velero.io/restore-name=$1" -o json |
+    jq -r '"\([.items[] | select(.status.phase == "Completed")] | length) of \(.items | length) started"')
+  pods=$(kubectl get pods -A -l "velero.io/restore-name=$1,app" -o json |
+    jq -r '"\([.items[] | select(.status.phase == "Running")] | length) running of \(.items | length)"')
 }
 
 # record <what>: one table row, after compare for objects and files.
 record() {
-  printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$1" \
+  printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$1" \
     "${phase:-no end} ($warnings warnings, $errors errors)" "$seconds" \
     "$(peak velero 3)" "$(peak velero 2)" "$(peak node-agent 2)" "$(peak helper 2)" "$restarts" \
-    "$object_result" "$file_result" | tee -a "$report"
+    "$object_result" "$file_result" "${volumes:--}" "${pods:--}" | tee -a "$report"
 }
 
 printf '### %s objects, restore with a limit of %s\n\n' "$object_count" "$limit" | tee -a "$report"
 {
-  printf '| Run | Velero says | Seconds | Server, program MiB | Server, peak MiB | Node agent, peak MiB | Helpers, peak MiB | Restarts | Objects missing / changed / listed | File entries missing / changed / listed |\n'
-  printf '|---|---|---|---|---|---|---|---|---|---|\n'
+  printf '| Run | Velero says | Seconds | Server, program MiB | Server, peak MiB | Node agent, peak MiB | Helpers, peak MiB | Restarts | Objects missing / changed / listed | File entries missing / changed / extra / listed | Volumes restored | Restored pods still there |\n'
+  printf '|---|---|---|---|---|---|---|---|---|---|---|---|\n'
 } | tee -a "$report"
 
 step 'Start the first cluster and the storage'
@@ -399,16 +418,18 @@ object_result="$missing / $changed / $listed" lost=$((missing + changed))
 if ((missing == 0)); then
   list_files >"$work/files-after"
   compare "$work/files-before" "$work/files-after"
-  file_result="$missing / $changed / $listed" lost=$((lost + missing + changed))
+  file_result="$missing / $changed / $extra / $listed" lost=$((lost + missing + changed))
 else
   file_result='not compared'
 fi
 record 'Restore, empty cluster'
 first_phase=$phase
 
-# restore_over_existing <name> <what>: the volumes are empty, everything else exists.
+# restore_over_existing <name> <what> [function]: the volumes are empty, everything
+# else exists. The function can write to each volume first.
 restore_over_existing() {
   each_volume empty_volume
+  [[ -z ${3:-} ]] || each_volume "$3"
   kubectl -n velero rollout restart deployment/velero
   kubectl -n velero rollout status deployment/velero --timeout=5m
   start_watch "$1"
@@ -419,7 +440,7 @@ restore_over_existing() {
   object_result="$missing / $changed / $listed"
   list_files >"$work/files-after"
   compare "$work/files-before" "$work/files-after"
-  file_result="$missing / $changed / $listed"
+  file_result="$missing / $changed / $extra / $listed"
   record "$2"
 }
 
@@ -431,7 +452,7 @@ if [[ $first_phase == Completed && $lost == 0 ]]; then
   step 'Replace the pods, empty the volumes and restore again'
   kubectl delete pods -A -l app --wait
   kubectl wait deployment -A -l example.test/stateful=true --for=condition=Available --timeout=5m >/dev/null
-  restore_over_existing new-pods 'Restore, applications exist, new pods'
+  restore_over_existing new-pods 'Restore, applications exist, new pods and own files' write_own_files
 fi
 
 if [[ ${EXPECT_TOO_SMALL:-false} == true ]]; then
