@@ -159,6 +159,7 @@ done
 # A journal that cannot be read refuses the request even where another condition would allow it.
 run_case unreadable-journal-zero-listener UPDATE '{broken' "$listener" error fence-listener-retirement
 run_case damaged-source-zero-listener UPDATE "$(jq -c '.baseline.sourceSHA=["x"]' <<<"$active")" "$listener" error fence-listener-retirement
+run_case damaged-boolean-zero-listener UPDATE "$(jq -c '.baseline.sourceSHA=true' <<<"$active")" "$listener" error fence-listener-retirement
 run_case damaged-proof-zero-listener CREATE "$(jq -c '.baseline.zeroSource.digest={a:1}' <<<"$active")" "$listener" error fence-listener-retirement
 run_case failed-lookup-zero-listener UPDATE 500 "$listener" error fence-listener-retirement
 run_case failed-lookup-neighboring-listener CREATE 500 "$listener | .spec.autoscalingRunnerSetName=\"other-pool\"" error fence-listener-retirement
