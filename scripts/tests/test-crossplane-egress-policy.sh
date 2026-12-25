@@ -1400,16 +1400,16 @@ assert_reviewed_generation_variant_rejected \
 
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
-# They keep one memory ceiling: only the Deployment policy lowers it for the two
-# AWS providers (#7922).
+# They keep one memory ceiling: only the Deployment policy lowers it, for
+# Crossplane and its three AWS providers (#7922).
 auto_vpa_catalog_ceiling_fixture="$(sed \
-  -e '/"memory": string/,/startsWith("upbound-/d' \
+  -e '/"memory": string/,/"6Gi"$/d' \
   -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \
   'auto-vpa-generating-policy-without-provider-ceiling' \
   "${auto_vpa_catalog_ceiling_fixture}" \
-  'the Deployment policy without the AWS provider ceiling is not the reviewed one'
+  'the Deployment policy without the Crossplane ceilings is not the reviewed one'
 auto_vpa_statefulset_fixture="${auto_vpa_catalog_ceiling_fixture/auto-vpa-deployment/auto-vpa-statefulset}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/resources: \[\"deployments\"\]/resources: [\"statefulsets\"]}"
 auto_vpa_statefulset_fixture="${auto_vpa_statefulset_fixture/\"-deployment\"/\"-statefulset\"}"
