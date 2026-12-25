@@ -209,3 +209,60 @@ func TestEverythingElseIsExported(t *testing.T) {
 		})
 	}
 }
+
+// Each program has its own line, so each condition is checked on every line.
+func TestEveryConditionIsNeededOnEveryLine(t *testing.T) {
+	filters := loadDenyList(t)
+	polling := map[string]event{
+		"nvme":          {"PROCESS_EXEC", longhorn, pod, nsenter, nvme, "list -o json", enter + "nvme list -o json"},
+		"lsblk":         {"PROCESS_EXEC", longhorn, pod, nsenter, lsblk, "-l -n -o NAME,MAJ:MIN", enter + "lsblk -l -n -o NAME,MAJ:MIN"},
+		"nsenter nvme":  {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "nvme list -o json", ""},
+		"nsenter lsblk": {"PROCESS_EXEC", longhorn, pod, manager, nsenter, enter + "lsblk -l -n -o NAME,MAJ:MIN", ""},
+		"nsenter -V":    {"PROCESS_EXEC", longhorn, pod, manager, nsenter, "-V", ""},
+	}
+	changes := map[string]func(*event){
+		"kernel function":        func(ev *event) { ev.kind = "PROCESS_KPROBE" },
+		"file access hook":       func(ev *event) { ev.kind = "PROCESS_LSM" },
+		"another namespace":      func(ev *event) { ev.namespace = "default" },
+		"another pod":            func(ev *event) { ev.pod = "longhorn-manager-abcde" },
+		"longer pod name":        func(ev *event) { ev.pod += "-x" },
+		"another directory":      func(ev *event) { ev.binary = "/tmp" + ev.binary },
+		"longer program name":    func(ev *event) { ev.binary += ".old" },
+		"another parent":         func(ev *event) { ev.parent = "/bin/bash" },
+		"parent directory":       func(ev *event) { ev.parent = "/tmp" + ev.parent },
+		"longer parent name":     func(ev *event) { ev.parent += ".old" },
+		"one more argument":      func(ev *event) { ev.arguments += " --verbose" },
+		"an argument in front":   func(ev *event) { ev.arguments = "--verbose " + ev.arguments },
+		"no arguments":           func(ev *event) { ev.arguments = "" },
+		"longer parent command":  func(ev *event) { ev.parentArguments += " --verbose" },
+		"parent command unknown": func(ev *event) { ev.parentArguments = "" },
+	}
+	for line, base := range polling {
+		if !dropped(t, filters, base) {
+			t.Fatalf("%s: the unchanged event is exported, so its changes prove nothing", line)
+		}
+		for name, change := range changes {
+			ev := base
+			change(&ev)
+			// Only the nvme and lsblk lines look at the parent's arguments.
+			if ev == base || (base.binary == nsenter && ev.parentArguments != base.parentArguments) {
+				continue
+			}
+			if dropped(t, filters, ev) {
+				t.Errorf("%s, %s: this event would be left out: %+v", line, name, ev)
+			}
+		}
+	}
+}
+
+// Only the chart's own namespaces are left out as a whole.
+func TestNoOtherNamespaceIsLeftOut(t *testing.T) {
+	for _, f := range loadDenyList(t) {
+		if f.HealthCheck || len(f.BinaryRegex) > 0 {
+			continue
+		}
+		if !slices.Equal(f.Namespace, []string{"", "cilium", "kube-system"}) {
+			t.Errorf("a line without a program leaves out namespaces %q", f.Namespace)
+		}
+	}
+}

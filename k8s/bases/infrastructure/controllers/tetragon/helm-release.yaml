@@ -174,10 +174,10 @@ spec:
       # nsenter) and any other namespace (the host's) is still exported.
       #
       # What this hides from someone who already controls the pod: the agent knows
-      # programs by path only, so a replaced nvme or lsblk started with exactly
-      # Longhorn's command is not seen starting. The nsenter that a shell uses for
-      # it is still exported, and so is anything the replaced file starts, except
-      # these same listings.
+      # programs by path only, so a replaced nsenter, nvme or lsblk is not seen
+      # starting when it is run with exactly Longhorn's command, whether by Longhorn
+      # or by hand. The program that replaces the file, and anything the replaced file
+      # starts, is still exported, except these same listings.
       #
       # Filters run before fieldFilters removes the arguments, so arguments can be
       # matched without being stored. An exported process whose parent was dropped
