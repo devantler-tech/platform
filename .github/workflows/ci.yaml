@@ -2022,6 +2022,7 @@ jobs:
 
       - name: 🔐 Validate the production authorization rule suite
         # The rendered-workloads job applies the rules to the complete overlays.
+        timeout-minutes: 10
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh

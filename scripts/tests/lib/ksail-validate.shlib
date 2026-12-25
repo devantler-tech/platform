@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # Run `ksail` with the given arguments and print its output, trying three times
-# when a schema download was refused. KSail gives up after three requests of its
-# own, and that dropped good changes from the merge queue (#5012). Every other
-# result, a rejected manifest included, is returned at once.
+# when a schema download was refused. KSail retries a refusal itself, but only for
+# some seconds, and longer refusals dropped good changes from the merge queue
+# (#5012). Every other result, a rejected manifest included, is returned at once.
 # Attempts are KSAIL_VALIDATE_RETRY_DELAY seconds apart (default 15).
 ksail_validate() {
   local attempt output status
