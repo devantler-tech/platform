@@ -29,7 +29,9 @@ backup_findings() {
     [[ "$project" != business-site ]] || continue
     documents="$(yq -o=json -I=0 '.' "$file")" || return 2
     jq -r --arg project "$project" '
-      select(type == "object")
+      # A list is a patch file, held to the same rules.
+      (if type == "array" then {patch: .} else . end)
+      | select(type == "object")
       | (.metadata.name // "") as $name
       # Every text value, so that inline patches count too.
       | [.. | strings] as $texts
@@ -145,60 +147,85 @@ patch infrastructure/backup/r2 | expect refused 'a patch to the common key' case
 patch apps/other/backup/r2 | expect refused "a patch to another project's key" case
 patch s3://other-db-backups/case | expect refused "a patch to another project's bucket" case
 patch 30d /spec/retentionPolicy | expect refused 'a patched window' case
+printf -- '- op: replace\n  path: /x\n  value: s3://other-db-backups/case\n' | expect refused "a patch file to another project's bucket" case
+printf -- '- op: replace\n  path: /spec/retentionPolicy\n  value: 60d\n' | expect refused 'a patch file with a longer window' case
 printf 'kind: ObjectStore\nmetadata: {name: db}\nspec: {retentionPolicy: 7d}\n' | expect refused 'no bucket' case
 printf 'kind: ObjectStore\n  bad: [\n' | expect error 'an unreadable manifest' case
 printf 'PASS: shared buckets, shared keys and windows the bucket would cut short are refused\n'
 
-# setup_findings <repository root>: prints what is missing before a hosted
-# project's database makes backups. Without any one of these it runs, and nobody
-# notices that it has none, or that server maintenance now refuses to start.
-# Returns 2 if a manifest cannot be read.
+# setup_findings <repository root>: prints what is missing before the databases
+# of the hosted projects make backups. Without any one of these a database runs,
+# and nobody notices that it has none, or that server maintenance now refuses to
+# start. It reads what production applies, so a file nobody lists and a patch
+# count for what they are. Returns 2 if a manifest cannot be read.
 setup_findings() {
-  local overlay="$1/k8s/providers/hetzner/apps" job="$1/k8s/bases/infrastructure/openbao/config/job.yaml"
-  local maintenance="$1/scripts/migrate-longhorn-v2/host_reboot.go" files documents project database policy path policies
-  files="$(find "$1/k8s" -type f -path '*/apps/tenants/*/*' \( -name '*.yaml' -o -name '*.yml' \) |
-    sed 's#.*/apps/tenants/\([^/]*\)/.*#\1#' | sort -u)" || return 2
+  local job="$1/k8s/bases/infrastructure/openbao/config/job.yaml" maintenance="$1/scripts/migrate-longhorn-v2/host_reboot.go"
+  local files file project rendered applied written policies policy databases database
+  files="$(find "$1/k8s" -type f -path '*/apps/tenants/*/*' \( -name '*.yaml' -o -name '*.yml' \))" || return 2
   policies="$(yq -er '.. | select(tag == "!!str")' "$job")" || return 2
+  rendered="$(kubectl kustomize "$1/k8s/providers/hetzner/apps")" || return 2
+  applied="$(yq -o=json -I=0 'select(. != null)' <<<"$rendered" | jq -s '.')" || return 2
   while IFS= read -r project; do
     # Devantler Tech's own portal, and Wedding, whose database is in its own repository.
     [[ -n "$project" && "$project" != business-site && "$project" != wedding-app ]] || continue
-    documents="$(find "$1/k8s" -type f -path "*/apps/tenants/$project/*" \( -name '*.yaml' -o -name '*.yml' \) \
-      -exec yq -o=json -I=0 'select(. != null)' {} +)" || return 2
-    database="$(jq -rs '[.[] | select(.kind == "ObjectStore") | .spec.configuration.destinationPath // "" | split("/") | .[3:] | join("/")][0] // ""' <<<"$documents")" || return 2
-    if [[ -z "$database" ]]; then
-      jq -rs --arg project "$project" '.[] | select(.kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/")))
-        | "\($project): the database \(.metadata.name) has no ObjectStore, so it makes no backups"' <<<"$documents" || return 2
-      continue
-    fi
-    [[ "$database" != "$project" ]] || printf '%s: the database has exactly the name of the project, so it never starts\n' "$project"
-    jq -rs --arg project "$project" --arg database "$database" '
+    written=''
+    while IFS= read -r file; do
+      [[ "$file" == */apps/tenants/"$project"/* ]] || continue
+      written+="$(yq -o=json -I=0 'select(. != null)' "$file")"$'\n' || return 2
+    done <<<"$files"
+    jq -rs --arg project "$project" --argjson applied "$applied" '
+      .[] | select(type == "object") | select(.kind | IN("Cluster", "ObjectStore", "ExternalSecret", "ScheduledBackup"))
+      | . as $object
+      | select(any($applied[]; .kind == $object.kind and .metadata.name == $object.metadata.name and .metadata.namespace == $project) | not)
+      | "\($project): \(.kind) \(.metadata.name) is not applied, so list it in the kustomizations"
+    ' <<<"$written" || return 2
+    databases="$(jq -r --arg project "$project" '
+      [.[] | select(.metadata.namespace == $project)
+        | if .kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/")) then .metadata.name
+          elif .kind == "ObjectStore" then (.spec.configuration.destinationPath // "") | split("/") | last // empty
+          else empty end] | unique[]' <<<"$applied")" || return 2
+    [[ -n "$databases" ]] || continue
+    jq -r --arg project "$project" '
       def missing(found; $text): if found then empty else "\($project): \($text)" end;
-      . as $all
-      | missing(any($all[]; .kind == "ExternalSecret" and any(.spec.data[]?.remoteRef.key; . == "apps/\($project)/backup/r2"));
-          "no ExternalSecret reads apps/\($project)/backup/r2"),
-        missing(any($all[]; .kind == "ScheduledBackup" and .spec.cluster.name == $database and .spec.suspend != true);
-          "no ScheduledBackup of \($database)"),
-        ([$all[] | select(.kind == "ObjectStore").metadata.name] as $stores
-          | $all[] | select(.kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/")))
-          | missing(.metadata.name == $database and
-              any(.spec.plugins[]?; .name == "barman-cloud.cloudnative-pg.io" and .isWALArchiver == true and
-                (.parameters.barmanObjectName as $used | $stores | index($used)));
-            "the database \(.metadata.name) does not archive to s3://\($project)-db-backups/\(.metadata.name) through its ObjectStore"))
-    ' <<<"$documents" || return 2
+      "barman-cloud.cloudnative-pg.io" as $plugin
+      | "apps/\($project)/backup/r2" as $key
+      | . as $everything
+      | [.[] | select(.metadata.namespace == $project)] as $all
+      | (
+          $all[] | select(.kind == "Cluster" and ((.apiVersion // "") | startswith("postgresql.cnpg.io/"))).metadata.name as $database
+          | (first($all[] | select(.kind == "Cluster" and .metadata.name == $database)).spec.plugins // []) as $plugins
+          | missing($database != $project; "the database has exactly the name of the project, so it never starts"),
+            missing(any($plugins[]; .name == $plugin and .isWALArchiver == true and .enabled != false and
+                (.parameters.barmanObjectName as $store | any($all[]; .kind == "ObjectStore" and .metadata.name == $store and
+                  .spec.configuration.destinationPath == "s3://\($project)-db-backups/\($database)")));
+              "the database \($database) does not archive to s3://\($project)-db-backups/\($database) through an ObjectStore"),
+            missing(any($all[]; .kind == "ScheduledBackup" and .spec.cluster.name == $database and .spec.suspend != true and
+                .spec.method == "plugin" and .spec.pluginConfiguration.name == $plugin);
+              "no ScheduledBackup of \($database) through the backup plugin")
+        ),
+        (
+          $all[] | select(.kind == "ObjectStore") | .metadata.name as $store | .spec.configuration.s3Credentials as $used
+          | missing(any($all[]; .kind == "ExternalSecret" and .spec.target.name as $secret
+              | .spec as $spec
+              | all([$used.accessKeyId, "access_key_id"], [$used.secretAccessKey, "secret_access_key"];
+                  . as [$field, $property] | $field.name == $secret and
+                  any($spec.data[]?; .secretKey == $field.key and .remoteRef.key == $key and .remoteRef.property == $property)));
+            "no ExternalSecret gives the ObjectStore \($store) the key at \($key)")
+        ),
+        missing(any($everything[]; .kind == "Policy" and .spec.forProvider.name == "app-\($project)-readonly" and
+            ((.spec.forProvider.policy // "") | test("path \"secret/data/\($key)\" \\{\\s*capabilities = \\[\"read\"\\]\\s*\\}")));
+          "no applied OpenBao policy app-\($project)-readonly lets the platform read \($key)")
+    ' <<<"$applied" || return 2
     policy="app-$project-readonly"
-    path="secret/data/apps/$project/backup/r2"
-    [[ -f "$overlay/openbao/policy-$policy.yaml" ]] &&
-      [[ "$(yq -r '.spec.forProvider.policy // ""' "$overlay/openbao/policy-$policy.yaml")" == *"path \"$path\""* ]] ||
-      printf '%s: no OpenBao policy %s for %s\n' "$project" "$policy" "$path"
-    FILE="policy-$policy.yaml" yq -e '.resources | any_c(. == strenv(FILE))' "$overlay/openbao/kustomization.yaml" >/dev/null 2>&1 ||
-      printf '%s: policy-%s.yaml is not in the OpenBao kustomization\n' "$project" "$policy"
     [[ "$policies" == *"path \"sys/policy/$policy\""* && "$policies" == *"path \"sys/policies/acl/$policy\""* ]] ||
       printf '%s: Crossplane may not write the policy %s\n' "$project" "$policy"
     grep -Eq "policies=([^ ]*,)?$policy(,|[[:space:]])" <<<"$(grep -A 6 'auth/kubernetes/role/external-secrets ' <<<"$policies" || true)" ||
       printf '%s: the external-secrets role lacks the policy %s\n' "$project" "$policy"
-    grep -Eq "^[[:space:]]*\"$project/$database\":" "$maintenance" ||
-      printf '%s: %s is not in hostDatabases in scripts/migrate-longhorn-v2/host_reboot.go\n' "$project" "$database"
-  done <<<"$files"
+    while IFS= read -r database; do
+      grep -Eq "^[[:space:]]*\"$project/$database\":" "$maintenance" ||
+        printf '%s: %s is not in hostDatabases in scripts/migrate-longhorn-v2/host_reboot.go\n' "$project" "$database"
+    done <<<"$databases"
+  done <<<"$(awk -F '/apps/tenants/' '{split($2, part, "/"); print part[1]}' <<<"$files" | sort -u)"
 }
 
 findings="$(setup_findings "$root")" || {
@@ -213,20 +240,27 @@ printf 'PASS: every hosted database is set up to make backups\n'
 
 # A complete made-up project from the generator, then one change at a time.
 complete="$work/complete"
-mkdir -p "$complete/k8s/providers/hetzner/apps/openbao" "$complete/k8s/bases/infrastructure/openbao/config" "$complete/scripts/migrate-longhorn-v2"
+apps=k8s/providers/hetzner/apps
+tenant=$apps/tenants/case
+bao=$apps/openbao
+job=k8s/bases/infrastructure/openbao/config/job.yaml
+mkdir -p "$complete/$bao" "$complete/${job%/*}" "$complete/scripts/migrate-longhorn-v2"
 bash "$root/scripts/new-hosted-backup.sh" case "$complete" >/dev/null
-cat >"$complete/k8s/providers/hetzner/apps/tenants/case/cluster.yaml" <<'YAML'
+cat >"$complete/$tenant/cluster.yaml" <<'YAML'
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
-metadata: {name: case-db}
+metadata: {name: case-db, namespace: case}
 spec:
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters: {barmanObjectName: case-db}
 YAML
-printf 'resources:\n  - policy-app-case-readonly.yaml\n' >"$complete/k8s/providers/hetzner/apps/openbao/kustomization.yaml"
-cat >"$complete/k8s/bases/infrastructure/openbao/config/job.yaml" <<'YAML'
+printf 'resources: [cluster.yaml, external-secret-db-backup.yaml, object-store.yaml, scheduled-backup.yaml]\n' >"$complete/$tenant/kustomization.yaml"
+printf 'resources: [case]\n' >"$complete/$apps/tenants/kustomization.yaml"
+printf 'resources: [policy-app-case-readonly.yaml]\n' >"$complete/$bao/kustomization.yaml"
+printf 'resources: [tenants, openbao]\n' >"$complete/$apps/kustomization.yaml"
+cat >"$complete/$job" <<'YAML'
 spec:
   args:
     - |
@@ -241,33 +275,46 @@ YAML
 printf 'var hostDatabases = map[string]int{\n\t"case/case-db": 1,\n}\n' >"$complete/scripts/migrate-longhorn-v2/host_reboot.go"
 
 # setup <expected text, or nothing> <description> <command run in a copy of the complete project>
+# Every finding must hold the expected text, so an unrelated one fails the case.
 setup() {
   local got
   rm -rf -- "$work/setup"
   cp -R "$complete" "$work/setup"
   (cd "$work/setup" && eval "$3")
   got="$(setup_findings "$work/setup" 2>/dev/null)" || got='cannot be read'
-  if [[ -z "$1" && -n "$got" ]] || [[ "$got" != *"$1"* || "$got" == *$'\n'* ]]; then
+  if [[ -z "$1" && -n "$got" ]] || [[ -n "$1" && -z "$got" ]] || { [[ -n "$1" ]] && grep -vqF -- "$1" <<<"$got"; }; then
     printf 'FAIL: %s: got "%s", want "%s"\n' "$2" "$got" "$1" >&2
     exit 1
   fi
 }
-tenant=k8s/providers/hetzner/apps/tenants/case
-bao=k8s/providers/hetzner/apps/openbao
-job=k8s/bases/infrastructure/openbao/config/job.yaml
+drop() { # <file in the project>: removes it and its entry
+  printf "rm %s/%s; yq -i '.resources -= [\"%s\"]' %s/kustomization.yaml" "$tenant" "$1" "$1" "$tenant"
+}
+second="for file in cluster object-store scheduled-backup; do sed 's/case-db\$/case-two-db/; s#/case-db\$#/case-two-db#; s/name: case-db,/name: case-two-db,/; s/barmanObjectName: case-db/barmanObjectName: case-two-db/; s/case-db-daily/case-two-db-daily/' $tenant/\$file.yaml >$tenant/two-\$file.yaml; yq -i \".resources += [\\\"two-\$file.yaml\\\"]\" $tenant/kustomization.yaml; done"
 setup '' 'the complete project' ':'
-setup '' 'a project without a database' "rm $tenant/*; printf 'kind: Tenant\n' >$tenant/tenant.yaml"
-setup '' 'a database in the project repository' "rm $tenant/cluster.yaml"
-setup 'has no ObjectStore' 'no backup location' "rm $tenant/object-store.yaml"
-setup 'exactly the name of the project' 'the name of the project' "sed -i.bak 's/case-db\$/case/; s/name: case-db}/name: case}/' $tenant/object-store.yaml $tenant/scheduled-backup.yaml $tenant/cluster.yaml; sed -i.bak 's#s3://case-db-backups/case-db#s3://case-db-backups/case#' $tenant/object-store.yaml; sed -i.bak 's/barmanObjectName: case-db/barmanObjectName: case/' $tenant/cluster.yaml; sed -i.bak 's#case/case-db#case/case#' scripts/migrate-longhorn-v2/host_reboot.go"
-setup 'no ExternalSecret reads' 'no key' "rm $tenant/external-secret-db-backup.yaml"
-setup 'no ScheduledBackup' 'no schedule' "rm $tenant/scheduled-backup.yaml"
+setup '' 'a project without a database' "rm $tenant/*; printf 'resources: []\n' >$tenant/kustomization.yaml"
+setup '' 'a database in the project repository' "$(drop cluster.yaml)"
+setup '' 'a list of patches beside the manifests' "mkdir $tenant/patches; printf -- '- op: add\n  path: /spec/instances\n  value: 2\n' >$tenant/patches/x.yaml"
+setup 'case-two-db is not in hostDatabases' 'a second complete database' "$second"
+setup 'does not archive' 'two databases in one place' "$second; sed -i.bak 's#/case-two-db\$#/case-db#' $tenant/two-object-store.yaml; sed -i.bak 's#\"case/case-db\": 1,#&\n\t\"case/case-two-db\": 1,#' scripts/migrate-longhorn-v2/host_reboot.go"
+setup 'is not applied' 'a project nobody lists' "printf 'resources: []\n' >$apps/tenants/kustomization.yaml"
+setup 'is not applied' 'an unlisted manifest beside a database in the project repository' "$(drop cluster.yaml); yq -i '.resources -= [\"scheduled-backup.yaml\"]' $tenant/kustomization.yaml"
+setup 'does not archive' 'no backup location' "$(drop object-store.yaml)"
+setup 'does not archive' 'no archiving' "yq -i 'del(.spec.plugins)' $tenant/cluster.yaml"
+setup 'does not archive' 'archiving switched off' "yq -i '.spec.plugins[0].enabled = false' $tenant/cluster.yaml"
+setup 'does not archive' 'archiving to an unknown place' "yq -i '.spec.plugins[0].parameters.barmanObjectName = \"other\"' $tenant/cluster.yaml"
+setup 'does not archive' 'archiving removed by a patch' "yq -i '.patches = [{\"target\": {\"kind\": \"Cluster\"}, \"patch\": \"- {op: remove, path: /spec/plugins}\"}]' $tenant/kustomization.yaml"
+setup 'exactly the name of the project' 'the name of the project' "sed -i.bak 's/{name: case-db, /{name: case, /' $tenant/cluster.yaml; sed -i.bak 's#s3://case-db-backups/case-db#s3://case-db-backups/case#' $tenant/object-store.yaml; yq -i '.spec.cluster.name = \"case\"' $tenant/scheduled-backup.yaml; sed -i.bak 's#case/case-db#case/case#' scripts/migrate-longhorn-v2/host_reboot.go"
+setup 'no ExternalSecret gives' 'no key' "$(drop external-secret-db-backup.yaml)"
+setup 'no ExternalSecret gives' 'a Secret nobody writes' "yq -i '.spec.target.name = \"other\"' $tenant/external-secret-db-backup.yaml"
+setup 'no ExternalSecret gives' 'half a key' "yq -i '.spec.data[1].remoteRef.key = \"apps/case/other\"' $tenant/external-secret-db-backup.yaml"
+setup 'no ScheduledBackup' 'no schedule' "$(drop scheduled-backup.yaml)"
 setup 'no ScheduledBackup' 'a schedule for another database' "yq -i '.spec.cluster.name = \"other\"' $tenant/scheduled-backup.yaml"
 setup 'no ScheduledBackup' 'a paused schedule' "yq -i '.spec.suspend = true' $tenant/scheduled-backup.yaml"
-setup 'does not archive' 'no archiving' "yq -i 'del(.spec.plugins)' $tenant/cluster.yaml"
-setup 'does not archive' 'archiving to an unknown place' "yq -i '.spec.plugins[0].parameters.barmanObjectName = \"other\"' $tenant/cluster.yaml"
-setup 'no OpenBao policy' 'a policy for another path' "sed -i.bak 's#apps/case/backup#apps/other/backup#' $bao/policy-app-case-readonly.yaml"
-setup 'not in the OpenBao kustomization' 'an unlisted policy' "printf 'resources: []\n' >$bao/kustomization.yaml"
+setup 'no ScheduledBackup' 'a schedule without the plugin' "yq -i 'del(.spec.method)' $tenant/scheduled-backup.yaml"
+setup 'no applied OpenBao policy' 'a policy for another path' "sed -i.bak 's#apps/case/backup#apps/other/backup#' $bao/policy-app-case-readonly.yaml"
+setup 'no applied OpenBao policy' 'a policy that refuses' "sed -i.bak 's/\"read\"/\"deny\"/' $bao/policy-app-case-readonly.yaml"
+setup 'no applied OpenBao policy' 'an unlisted policy' "printf 'resources: []\n' >$bao/kustomization.yaml"
 setup 'Crossplane may not write' 'no right to write the policy' "sed -i.bak 's#sys/policies/acl/app-case#sys/policies/acl/app-other#' $job"
 setup 'role lacks the policy' 'no right to read the key' "sed -i.bak 's/,app-case-readonly,/,app-case-readonly-2,/' $job"
 setup 'not in hostDatabases' 'an unregistered database' "sed -i.bak '/case-db/d' scripts/migrate-longhorn-v2/host_reboot.go"

@@ -114,6 +114,9 @@ load() {
 accessKeyId AWS_ACCESS_KEY_ID
 secretAccessKey AWS_SECRET_ACCESS_KEY
 FIELDS
+  # R2 takes the region "auto". The local store wants a real one.
+  name="$(yq -er '.spec.configuration.s3Credentials.region.key' "$object")"
+  [[ "$(NAME="$name" yq -er '.spec.target.template.data[strenv(NAME)]' "$external")" == auto ]] || fail "the Secret of $1 carries no region"
   printf 'AWS_DEFAULT_REGION=us-east-1\n' >>"$work/$1.env"
 }
 

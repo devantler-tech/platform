@@ -499,7 +499,9 @@ reach another's backups. Before the database goes live:
 
 1. **Write the manifests.** Run `scripts/new-hosted-backup.sh <project>`. It writes the `ExternalSecret`,
    the `ObjectStore` and the daily `ScheduledBackup` in the project's directory, and the OpenBao policy
-   that lets the platform read the key. It also prints the bucket and its rule for the next step.
+   that lets the platform read the key. List the three files in the project's `kustomization.yaml`, and the
+   project in [the tenants kustomization](../k8s/providers/hetzner/apps/tenants/kustomization.yaml). The
+   script also prints the bucket and its rule for the next step.
 2. **Bucket.** Add the printed `<project>-db-backups` and its rule to
    [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare). The rule deletes every
    object after 29 days, for running projects too, so keep the `retentionPolicy` at 21 days or less.
@@ -517,15 +519,17 @@ reach another's backups. Before the database goes live:
    The test project of [#8246](https://github.com/devantler-tech/platform/pull/8246) shows this, and the
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
 6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
-   it, the storage maintenance tool refuses to restart a server.
+   it, the storage maintenance tool refuses to restart a server. A new entry also needs a higher
+   `hostRebootRecordVersion`, as in #8246.
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
 CI checks this in two tests:
 
 - `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
-  a bucket with another name and a longer window. It also names each of steps 1 and 4 to 6 that is
-  missing for a database in a project's directory.
+  a bucket with another name and a longer window. It also reads what production would apply, and names
+  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups.
+  A project's database in its own repository is checked less: its schedule and archiving are not seen.
 - `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
   manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
   against a local object store, so step 7 is still needed for the real key.
@@ -533,8 +537,11 @@ CI checks this in two tests:
 ### What it costs
 
 A bucket and a key are free. Cloudflare charges for the stored backups: $0.015 per GB-month, and
-$0.0185 from 15 March 2027 ([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). At most 29
-daily copies are kept. For each GB that one compressed copy takes, that is at most 29 GB, or **$0.44 a
-month per project, and $0.54 from 15 March 2027**. The change log between the copies comes on top and
-grows with how much the database writes. The account's free 10 GB-month is shared by all buckets, so do
-not count on it.
+$0.0185 from 15 March 2027 ([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). A subscription
+that starts in 2027 pays the new price at once.
+
+At most 29 daily copies are kept. For each GB that one compressed copy takes, that is at most 29 GB, or
+**$0.44 a month per project, and $0.54 from 15 March 2027**. The change log between the copies comes on
+top and grows with how much the database writes, and so do requests beyond the free million a month.
+Cloudflare rounds the account's use up to a whole GB-month. All buckets share the account's free
+10 GB-month, so do not count on it.

@@ -190,5 +190,7 @@ spec:
 
 2. Create an R2 key that reads and writes objects in $project-db-backups only, and
    store it in OpenBao at apps/$project/backup/r2.
-3. Follow docs/TENANTS.md, section 10, from step 3. CI names every step that is missing.
+3. List the three new files in the kustomization.yaml of the project, and the project in
+   k8s/providers/hetzner/apps/tenants/kustomization.yaml.
+4. Follow docs/TENANTS.md, section 10, from step 4.
 TEXT
