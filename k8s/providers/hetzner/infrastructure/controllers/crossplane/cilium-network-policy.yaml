@@ -148,3 +148,14 @@ spec:
         - ports:
             - port: "8082"
               protocol: TCP
+    # kagent's API, in-cluster, for devantler-tech-provider-kagent's schedules
+    # (platform#8470). kagent's own ingress policy admits only that provider's
+    # pods from this namespace, and only the calls it needs.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports:
+            - port: "8083"
+              protocol: TCP
