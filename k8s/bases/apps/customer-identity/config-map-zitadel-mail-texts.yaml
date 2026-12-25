@@ -18,6 +18,8 @@
 #   logo ZITADEL itself adds.
 # - The portal's own emails share this look: server/internal/mail/html.go in
 #   devantler-tech/business-site.
+# - ZITADEL also sends password_change when a customer chooses the first password,
+#   and its button always opens the account settings, never the portal.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -72,7 +74,8 @@ data:
         ("Press the button below to confirm that this email address is yours." | p)
         + code
         + ("If you did not add this address, you can ignore this email." | p)),
-      message("password_change"; "Your password has changed"; "Open your account";
-        ("The password for your Devantler Tech account has just been changed." | p)
+      message("password_change"; "Your password is saved"; "Account settings";
+        ("A password was just chosen for your Devantler Tech account. If that was you, you are all set." | p)
+        + ("Your projects are at portal.devantler.tech. The button below opens your account settings." | p)
         + ("If this was not you, reset the password at once from the sign-in page and write to ned@devantler.tech." | p))
     ]
