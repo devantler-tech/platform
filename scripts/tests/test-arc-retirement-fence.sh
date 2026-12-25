@@ -94,7 +94,8 @@ done
 run_case drain-listener-pod CREATE '{"phase":"quiescing"}' "$listener_pod" pass fence-retired-listener-pod
 run_case neighbor-pool-listener-pod CREATE '{"phase":"restored"}' "$listener_pod | .metadata.labels[\"actions.github.com/scale-set-name\"]=\"neighbor\"" excluded fence-retired-listener-pod
 run_case legacy-listener-pod CREATE '{"phase":"restored"}' "$listener_pod | .metadata.labels[\"actions.github.com/scale-set-namespace\"]=\"arc-ksail-analysis\"" excluded fence-retired-listener-pod
-run_case runner-job-pod CREATE '{"phase":"restored"}' "$listener_pod | .metadata.namespace=\"arc-runners\" | .metadata.labels[\"app.kubernetes.io/component\"]=\"runner\"" skip fence-retired-listener-pod
+run_case runner-job-pod CREATE '{"phase":"restored"}' "$listener_pod | .metadata.namespace=\"arc-runners\" | .metadata.labels[\"app.kubernetes.io/component\"]=\"runner\"" excluded fence-retired-listener-pod
+run_case listener-pod-elsewhere CREATE '{"phase":"restored"}' "$listener_pod | .metadata.namespace=\"other-namespace\"" skip fence-retired-listener-pod
 eso='{apiVersion:"external-secrets.io/v1",kind:"ExternalSecret",metadata:{name:"arc-github-app",namespace:"arc-runners"},spec:{}}'
 run_case recreate-credential CREATE owned "$eso" fail fence-credential-recreation
 run_case ordinary-credential CREATE missing "$eso" pass fence-credential-recreation
@@ -148,8 +149,17 @@ run_case baseline-one-set-replacement UPDATE "$active" "$ars | .metadata.uid=\"r
 run_case baseline-namespace-replacement CREATE "$(jq -c '.namespaceUID="replacement"' <<<"$baseline")" '.' fail
 run_case baseline-schema-unknown CREATE "$(jq -c '.baseline.version=2' <<<"$baseline")" '.' fail
 run_case baseline-corrupt-zero CREATE "$(jq -c '.baseline.hrSpec0.values.maxRunners=1' <<<"$baseline")" '.spec.values.maxRunners=1' fail
+# One slot opens only from a complete record, and only with the recorded values.
+run_case baseline-one-listener CREATE "$active" "$listener | .spec.maxRunners=1" pass fence-listener-retirement
+run_case baseline-one-dropped-value UPDATE "$(jq -c '.baseline.hrSpec0.values.image="i"' <<<"$active")" '.metadata.uid="hr-1" | .spec.values.maxRunners=1' fail
+run_case baseline-one-dropped-set-field UPDATE "$(jq -c '.baseline.arsSpec0.template="t"' <<<"$active")" "$ars | .metadata.uid=\"ars-1\" | .spec.maxRunners=1" fail fence-scale-set-retirement
+for field in hrUID arsUID esoUID; do
+  run_case "baseline-one-unbound-$field" CREATE "$(jq -c --arg field "$field" '.baseline[$field]=""' <<<"$active")" "$listener | .spec.maxRunners=1" fail fence-listener-retirement
+done
 # A journal that cannot be read refuses the request even where another condition would allow it.
 run_case unreadable-journal-zero-listener UPDATE '{broken' "$listener" error fence-listener-retirement
+run_case damaged-source-zero-listener UPDATE "$(jq -c '.baseline.sourceSHA=["x"]' <<<"$active")" "$listener" error fence-listener-retirement
+run_case damaged-proof-zero-listener CREATE "$(jq -c '.baseline.zeroSource.digest={a:1}' <<<"$active")" "$listener" error fence-listener-retirement
 run_case failed-lookup-zero-listener UPDATE 500 "$listener" error fence-listener-retirement
 run_case failed-lookup-neighboring-listener CREATE 500 "$listener | .spec.autoscalingRunnerSetName=\"other-pool\"" error fence-listener-retirement
 run_case failed-lookup-listener-pod CREATE 500 "$listener_pod" error fence-retired-listener-pod

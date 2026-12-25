@@ -52,22 +52,28 @@ spec:
     - name: baseline
       expression: "type(variables.record.?baseline.orValue(null)) == map ? variables.record.baseline : dyn({})"
     # The recorded baseline belongs to this Namespace and names one exact publication.
+    # Read step by step, so a damaged value refuses the request instead of being hidden by a
+    # condition that already failed or holds.
     - name: authentic
       expression: >-
         variables.record.?namespaceUID.orValue(null) == variables.namespace.metadata.uid &&
         variables.baseline.?version.orValue(null) == 1 &&
-        (variables.baseline.?maximum.orValue(null) == 0 || variables.baseline.?maximum.orValue(null) == 1) &&
-        string(variables.baseline.?sourceSHA.orValue('')).matches('^[0-9a-f]{40}$') &&
-        string(variables.baseline.?digest.orValue('')).matches('^sha256:[0-9a-f]{64}$')
+        (variables.baseline.?maximum.orValue(null) == 0 || variables.baseline.?maximum.orValue(null) == 1)
+        ? (!(variables.baseline.?sourceSHA.orValue(null) in variables.unset) &&
+        variables.baseline.sourceSHA.matches('^[0-9a-f]{40}$')
+        ? !(variables.baseline.?digest.orValue(null) in variables.unset) &&
+        variables.baseline.digest.matches('^sha256:[0-9a-f]{64}$') : false) : false
     # One runner slot is open only after the zero-runner source was proven for known objects.
     - name: opened
       expression: >-
         variables.baseline.?maximum.orValue(null) == 1 &&
         !(variables.baseline.?hrUID.orValue(null) in variables.unset) &&
         !(variables.baseline.?arsUID.orValue(null) in variables.unset) &&
-        !(variables.baseline.?esoUID.orValue(null) in variables.unset) &&
-        string(variables.baseline.?zeroSource.?sha.orValue('')).matches('^[0-9a-f]{40}$') &&
-        string(variables.baseline.?zeroSource.?digest.orValue('')).matches('^sha256:[0-9a-f]{64}$')
+        !(variables.baseline.?esoUID.orValue(null) in variables.unset)
+        ? (!(variables.baseline.?zeroSource.?sha.orValue(null) in variables.unset) &&
+        variables.baseline.zeroSource.sha.matches('^[0-9a-f]{40}$')
+        ? !(variables.baseline.?zeroSource.?digest.orValue(null) in variables.unset) &&
+        variables.baseline.zeroSource.digest.matches('^sha256:[0-9a-f]{64}$') : false) : false
     # The journal is read before the pool is considered, so a failed read refuses every
     # listener in this namespace, as the ClusterPolicy did.
     - name: spec
@@ -76,25 +82,27 @@ spec:
       expression: >-
         variables.spec.?autoscalingRunnerSetNamespace.orValue('') == 'arc-runners' &&
         variables.spec.?autoscalingRunnerSetName.orValue('') == 'platform-linux'
+    - name: oneSlot
+      expression: "variables.phase == 'baseline' ? (variables.authentic ? variables.opened : false) : false"
     # The controller leaves a zero bound out of the spec.
     - name: zeroMinimum
       expression: "variables.spec.?minRunners.orValue(null) == 0 || variables.spec.?minRunners.orValue(null) in variables.unset"
     - name: zeroMaximum
       expression: "variables.spec.?maxRunners.orValue(null) == 0 || variables.spec.?maxRunners.orValue(null) in variables.unset"
   validations:
-    # The journal is judged before anything else, so one that cannot be read refuses the
-    # request instead of being hidden by another condition that happens to hold.
+    # The journal is judged before anything else, so one that cannot be read or is damaged
+    # refuses the request instead of being hidden by another condition that happens to hold.
     # A listener that is already being deleted must still be able to drop its finalizers, but
     # its spec cannot change on the way.
     - expression: >-
         !variables.present ? true : variables.phase != null && (!variables.ours ||
-        (variables.zeroMinimum && variables.zeroMaximum) ||
+        (type(variables.oneSlot) == bool &&
+        ((variables.zeroMinimum && variables.zeroMaximum) ||
         (request.operation == 'UPDATE' &&
         object.metadata.?deletionTimestamp.orValue(null) != null &&
         oldObject.metadata.?deletionTimestamp.orValue(null) != null &&
         variables.spec == oldObject.?spec.orValue(null)) ||
-        (variables.phase == 'baseline' && variables.authentic && variables.opened &&
-        variables.zeroMinimum && variables.spec.?maxRunners.orValue(null) == 1))
+        (variables.oneSlot && variables.zeroMinimum && variables.spec.?maxRunners.orValue(null) == 1))))
       message: "fence-listener-retirement: ARC retirement permits only a zero-capacity listener or unchanged deletion cleanup."
     - expression: >-
         !variables.present || !variables.ours || request.operation != 'CREATE' ||
