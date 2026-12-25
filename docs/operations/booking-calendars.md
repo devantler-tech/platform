@@ -9,7 +9,7 @@ calendars need at Google and Apple is set up by hand, and stays a recorded excep
 | By hand                                                                                      | Why it is not declared                                                                                         |
 |----------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------|
 | One Google Cloud project with the Calendar API enabled, and one service account with its key | Crossplane would need a Google credential of its own, also made by hand and with far more access than this one |
-| Sharing the Google calendar with the service account                                         | Only the calendar's owner can share it, from their own Google account                                          |
+| Sharing the Google calendar with the service account                                         | Someone who may manage its sharing does it, from their own Google account                                      |
 | Sharing the iCloud calendar with a separate Apple Account                                    | Only the calendar's owner can share it, from their own Apple Account                                           |
 | That Apple Account and its app-specific password                                             | Apple has no API to create either                                                                              |
 
@@ -43,8 +43,9 @@ calendars need at Google and Apple is set up by hand, and stays a recorded excep
    ```
 
 Starting a check says nothing about its result. Each command prints the address of the run that it
-started. A credential is verified only when that run succeeds. To wait for it, use the number at the
-end of the address:
+started; if it prints none, update `gh`, or open the newest run of the workflow and check its start
+time. A credential is verified only when that run succeeds. To wait for it, use the number at the end
+of the address:
 
 ```sh
 gh run watch <number> -R devantler-tech/platform --exit-status
