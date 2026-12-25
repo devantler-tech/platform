@@ -105,3 +105,20 @@ copy_volume() {
   restart_releases "$namespace" "$name-after"
   printf 'Files are back: %s (%s bytes).\n' "$3" "$(jq -r '.status.progress.totalBytes // 0' <<<"$copy")"
 }
+
+# read_volume_record <backup> <file>: writes the backup's own record of its
+# volumes to the file. Velero answers with a signed address, which stays out of
+# the log and the process list.
+read_volume_record() {
+  local request
+  request="$(jq -n --arg backup "$1" '{apiVersion: "velero.io/v1", kind: "DownloadRequest",
+    metadata: {generateName: "restore-files-", namespace: "velero"},
+    spec: {target: {kind: "BackupVolumeInfos", name: $backup}}}' | rv_kube create -f - -o name)"
+  rv_kube -n velero wait "$request" --for=jsonpath='{.status.phase}'=Processed --timeout=5m >/dev/null ||
+    rv_fail "Velero did not offer the backup's record of its volumes."
+  rv_kube -n velero get "$request" -o json |
+    jq -er '.status.downloadURL | strings | select(test("\\Ahttps?://[^\"\\\\\\s]+\\z")) | "url = \"\(.)\""' |
+    curl --silent --show-error --fail --retry 3 --max-time 120 --output "$2.gz" --config - 2>/dev/null ||
+    rv_fail "The backup's record of its volumes could not be downloaded."
+  gzip -dc "$2.gz" >"$2" || rv_fail "The backup's record of its volumes cannot be read."
+}
