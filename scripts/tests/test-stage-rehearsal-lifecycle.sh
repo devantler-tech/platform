@@ -33,6 +33,14 @@ case "$resource" in
     fi
     ;;
   "networks?name=$STAGE_NAME-network&per_page=2")
+    if [[ ${FIXTURE_MODE:-} == dead-read || (${FIXTURE_MODE:-} == flaky-read && ! -e "$RUNNER_TEMP/read-failed") ]]; then
+      touch "$RUNNER_TEMP/read-failed"
+      exit 28
+    fi
+    if [[ -e "$RUNNER_TEMP/cluster-deleted" ]]; then
+      echo '{"networks":[]}'
+      exit 0
+    fi
     owner=$STAGE_NAME
     if [[ ${FIXTURE_MODE:-} == foreign-network ]]; then owner=foreign; fi
     jq -n --arg name "$STAGE_NAME-network" --arg owner "$owner" '
@@ -48,6 +56,9 @@ case "$resource" in
         }}]}'
     fi
     ;;
+  'networks?per_page=1')
+    if [[ ${FIXTURE_MODE:-} == never-deleted ]]; then echo '{"networks":[{"id":10}]}'; else echo '{"networks":[]}'; fi
+    ;;
   'images/42') [[ "$*" == *'--request DELETE'* ]]; echo '{}' ;;
   *'?'*) jq -n --arg key "${resource%%\?*}" '{($key): []}' ;;
   *) exit 5 ;;
@@ -62,10 +73,17 @@ if [[ "$*" == *'cluster create'* ]]; then
   exit "$FIXTURE_STATUS"
 fi
 [[ "$*" == *'cluster delete'* && "$*" == *"--name $STAGE_NAME --provider Hetzner"* &&
-  "$*" == *'--force --delete-storage' ]]
+  "$*" == *'--force --delete-storage' &&
+  "$*" == *'--kill-after=30s 210s ksail'* ]]
 echo delete-cluster >>"$RUNNER_TEMP/calls"
+case "${FIXTURE_MODE:-}" in
+  never-deleted) exit 1 ;;
+  slow-delete) if [[ $(grep -c '^delete-cluster$' "$RUNNER_TEMP/calls") == 1 ]]; then exit 124; fi ;;
+esac
+touch "$RUNNER_TEMP/cluster-deleted"
 EOF
-chmod +x "$scratch/bin/curl" "$scratch/bin/timeout"
+printf '#!/usr/bin/env bash\n' >"$scratch/bin/sleep"
+chmod +x "$scratch/bin/curl" "$scratch/bin/timeout" "$scratch/bin/sleep"
 
 if GITHUB_ACTOR_ID=10 bash scripts/start-stage-rehearsal-cluster.sh fresh ||
   [[ -e "$scratch/calls" ]]; then
@@ -89,10 +107,43 @@ if FIXTURE_MODE=foreign-builder bash scripts/stop-stage-rehearsal-cluster.sh "$w
   echo 'The cleanup accepted an unrelated snapshot.' >&2
   exit 1
 fi
+rm -f -- "$scratch/cluster-deleted"
 bash scripts/stop-stage-rehearsal-cluster.sh "$work" fresh
 grep -q '^delete-cluster$' "$scratch/calls"
 grep -q '^api images/42$' "$scratch/calls"
 [[ ! -e "$work" ]]
+
+# The rehearsal cannot be repeated, so its cleanup must survive one lost answer and one failed deletion.
+stop_cluster() { # <fixture mode> <0 to pass, 1 to fail> <expected deletions>
+  local status=0 deletions
+  work=$(bash scripts/prepare-stage-rehearsal-cluster.sh fresh 203.0.113.1)
+  rm -f -- "$scratch/cluster-deleted" "$scratch/read-failed"
+  : >"$scratch/calls"
+  FIXTURE_MODE=$1 bash scripts/stop-stage-rehearsal-cluster.sh "$work" fresh >"$scratch/stop.log" 2>&1 || status=1
+  deletions=$(grep -c '^delete-cluster$' "$scratch/calls" || true)
+  if [[ $status != "$2" || $deletions != "$3" ]]; then
+    echo "$1: expected exit $2 after $3 deletions, got exit $status after $deletions." >&2
+    cat "$scratch/stop.log" >&2
+    exit 1
+  fi
+}
+reads() { grep -c "^api networks?name=" "$scratch/calls"; }
+stop_cluster flaky-read 0 1
+stop_cluster dead-read 1 0
+[[ $(reads) == 3 ]] || {
+  echo 'A read that keeps failing must be tried exactly three times.' >&2
+  exit 1
+}
+grep -q 'servers may still be running' "$scratch/stop.log"
+stop_cluster slow-delete 0 2
+[[ ! -e "$work" ]]
+stop_cluster never-deleted 1 2
+grep -q '^Stage teardown left infrastructure' "$scratch/stop.log"
+stop_cluster foreign-network 1 0
+[[ $(reads) == 1 ]] || {
+  echo 'A network of another owner must be refused at once.' >&2
+  exit 1
+}
 
 # A failed creation names the step and the kind of failure, and never repeats KSail's output.
 provisioning_failure() { # <exit status>, with KSail's output on stdin
