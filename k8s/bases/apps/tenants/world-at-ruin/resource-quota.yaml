@@ -9,7 +9,8 @@ spec:
   hard:
     requests.cpu: "500m"
     requests.memory: "256Mi"
-    limits.cpu: "1"
+    # Two servers run side by side while a new version starts.
+    limits.cpu: "2"
     limits.memory: "512Mi"
     pods: "2"
     persistentvolumeclaims: "0"
