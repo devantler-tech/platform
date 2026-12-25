@@ -1,0 +1,14 @@
+# Native Crossplane provider for kagent (devantler-tech/provider-kagent). It can
+# manage the schedules of the agents as `Schedule` resources (platform#8470).
+# This file only installs it: the schedule Job still owns the schedules.
+#
+# The name is the one Crossplane derives from the package (<org>-<repo>), as
+# scripts/guard-crossplane-provider-name-parity.sh requires of a new provider.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: devantler-tech-provider-kagent
+spec:
+  package: ghcr.io/devantler-tech/provider-kagent:v1.0.0
+  runtimeConfigRef:
+    name: provider-kagent

@@ -1678,9 +1678,9 @@ assert_egress_shape() {
       '.spec.egress[] | keys | map(select(. != "toPorts")) | .[]' \
       - <<<"${candidate_policy}"
   )" || fail 'Crossplane egress rule shapes could not be inspected'
-  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints\ntoEndpoints'
+  expected_rules=$'toEntities\ntoFQDNs\ntoEndpoints\ntoEndpoints\ntoEndpoints\ntoEndpoints\ntoEndpoints'
   [ "${actual_rules}" = "${expected_rules}" ] ||
-    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, Umami, and mail server rules'
+    fail 'Crossplane egress must contain only the reviewed Kubernetes API, HTTPS, DNS, OpenBao, Umami, mail server, and kagent rules'
 }
 
 dns_egress_contract() {
@@ -1763,6 +1763,23 @@ assert_mail_contract() {
     fail 'Crossplane mail server egress must remain the exact in-cluster adapter rule'
 }
 
+# The seventh rule reaches only kagent's controller, in-cluster, for
+# devantler-tech-provider-kagent (platform#8470). kagent's own ingress policy
+# narrows it to that provider and the calls it needs.
+expected_kagent_egress='{"toEndpoints":[{"matchLabels":{"app.kubernetes.io/component":"controller","k8s:io.kubernetes.pod.namespace":"kagent"}}],"toPorts":[{"ports":[{"port":"8083","protocol":"TCP"}]}]}'
+readonly expected_kagent_egress
+
+assert_kagent_contract() {
+  local candidate_policy="$1"
+  local actual_contract
+
+  actual_contract="$(
+    yq e -N -o=json -I=0 '.spec.egress[6]' - <<<"${candidate_policy}"
+  )" || fail 'Crossplane kagent egress could not be inspected'
+  [ "${actual_contract}" = "${expected_kagent_egress}" ] ||
+    fail 'Crossplane kagent egress must remain the exact in-cluster API rule'
+}
+
 assert_no_unrestricted_egress "${policy}"
 assert_direct_https_contract "${policy}"
 assert_kube_api_contract "${policy}"
@@ -1772,6 +1789,7 @@ assert_policy_scope "${policy}"
 assert_openbao_contract "${policy}"
 assert_umami_contract "${policy}"
 assert_mail_contract "${policy}"
+assert_kagent_contract "${policy}"
 
 # Prove the regression guard rejects scope, selector, resolver, transport,
 # proxy, and broad egress drift instead of merely checking that reviewed
@@ -1918,6 +1936,20 @@ mail_any_pod_policy="${policy/$'\n        app: private-mail'/}"
   fail 'the mail server any-pod mutation must change the rendered policy'
 if (assert_mail_contract "${mail_any_pod_policy}") >/dev/null 2>&1; then
   fail 'the regression guard must reject mail server egress to every pod in the namespace'
+fi
+
+kagent_port_policy="${policy/port: \"8083\"/port: \"8080\"}"
+[ "${kagent_port_policy}" != "${policy}" ] ||
+  fail 'the kagent port mutation must change the rendered policy'
+if (assert_kagent_contract "${kagent_port_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject kagent egress to another port'
+fi
+
+kagent_any_pod_policy="${policy/$'\n        app.kubernetes.io/component: controller'/}"
+[ "${kagent_any_pod_policy}" != "${policy}" ] ||
+  fail 'the kagent any-pod mutation must change the rendered policy'
+if (assert_kagent_contract "${kagent_any_pod_policy}") >/dev/null 2>&1; then
+  fail 'the regression guard must reject kagent egress to every pod in the namespace'
 fi
 
 wrong_namespace_policy="${policy/namespace: crossplane-system/namespace: other-system}"
