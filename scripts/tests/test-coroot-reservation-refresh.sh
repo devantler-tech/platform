@@ -24,11 +24,12 @@ yq -e '
   .spec.podAnnotations."secret.reloader.stakater.com/reload" == "coroot-db-app,coroot-mcp-agent" and
   .spec.replicas == 2 and
   .spec.resources.requests.memory == "1Gi" and
-  .spec.resources.limits.memory == "5Gi" and
+  .spec.resources.limits.memory == "4608Mi" and
+  (.spec.env[] | select(.name == "GOMEMLIMIT") | .value) == "4096MiB" and
   .spec.clickhouse.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-25-clickhouse-fixed-memory-limit" and
   .spec.clickhouse.replicas == 2 and
   .spec.clickhouse.resources.requests.memory == "512Mi" and
-  .spec.clickhouse.resources.limits.memory == "3584Mi" and
+  .spec.clickhouse.resources.limits.memory == "2560Mi" and
   (.spec.clickhouse.keeper.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not) and
   (.spec.prometheus.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not)
 ' "${scratch}/infrastructure.yaml" >/dev/null || {
