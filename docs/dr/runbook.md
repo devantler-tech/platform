@@ -1047,11 +1047,42 @@ When a pull fails with 401 or 403:
 2. **A stale credential is still being presented.** GHCR answers a revoked
    basic-auth credential with 403 even for a public package. Check the client:
    a local `~/.docker/config.json` login (use an empty `DOCKER_CONFIG`), or a
-   Talos node whose containerd still holds the retired node credential.
-   containerd reads registry auth only at start, so a node keeps the retired
-   credential until it next reboots. Reboot such a node through the normal
-   rolling procedure (Scenario 2). Once every node has rebooted after #6272
-   deployed, no node can present it.
+   Talos node that still holds a retired login. A node can hold one in two
+   places, and **a reboot clears only the second**:
+
+   - **Its machine configuration.** Talos reads the login there each time it
+     verifies an image signature. A login in the older
+     `machine.registries.config` block stays there after its patch file is
+     removed, and `ksail cluster update` reports no change
+     ([ksail#9249](https://github.com/devantler-tech/ksail/issues/9249)). A
+     `RegistryAuthConfig` document is removed as expected.
+   - **containerd's memory.** containerd reads registry logins only at start.
+
+   Repair the nodes in this order:
+
+   1. Run the read-only **Observe Registry Logins** workflow (#8634). It says
+      for each node, as yes or no, whether its configuration holds a login.
+      Never print the configuration itself: it contains secrets.
+   2. Remove the login from the configuration of every node that has it,
+      through a reviewed production operation. Remove only the login, because
+      the same block can hold registry mirrors. Run the check again: every node
+      must say no.
+   3. Allow no new pods on any affected node before you empty the first one.
+      Otherwise its pods can land on another node that cannot pull their image.
+   4. Reboot one node at a time through the normal rolling procedure
+      (Scenario 2).
+   5. Prove each node with the pull of a `ghcr.io` image it does not have yet.
+      Allow new pods on it only after that.
+
+**Before you delete a registry token**, check that nothing presents it any more.
+Deleting it cannot be undone, and an affected node then fails on every image
+from that registry, public ones included. The last-used date of a token does not
+show who uses it. All of these must hold:
+
+- **Observe Registry Logins** says no for every node, in the active and in the
+  saved configuration. One `unknown` means not checked.
+- Every node has booted after its configuration became clean.
+- No open issue says to keep the token.
 
 ## Related documents
 
