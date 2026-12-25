@@ -221,7 +221,7 @@ func TestRestartReportsABadReturn(t *testing.T) {
 					cancel()
 				}
 			}
-			f.afterOpen = func(f *fake) { cancel() }
+			f.afterOpen = func(*fake) { cancel() }
 			code, out := operate(t, f, func(o operation) error { return o.restart(ctx, target) })
 			if code != 3 || len(f.calls) != tc.calls || strings.Count(strings.Join(f.calls, "\n"), "restart") != 1 || !strings.Contains(out, tc.says) {
 				t.Fatalf("exit %d, calls %v, output:\n%s", code, f.calls, out)
