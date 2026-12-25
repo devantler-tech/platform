@@ -1,0 +1,72 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). Every
+# container and init container gets the default requests, limits or both, in a Pod
+# and in each kind with a pod template. Requests or limits that are set stay as
+# they are, also when they name only one resource. The five excluded namespaces
+# are left alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-resource-defaults
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-resource-defaults.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: add-resource-defaults
+    resources:
+      - shop/bare
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/web
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/queue
+    kind: StatefulSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/agent
+    kind: DaemonSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/copy
+    kind: ReplicaSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/legacy
+    kind: ReplicationController
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/once
+    kind: Job
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - shop/nightly
+    kind: CronJob
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-resource-defaults
+    resources:
+      - kube-system/left-alone
+      - kube-public/left-alone
+      - kube-node-lease/left-alone
+      - longhorn-system/left-alone
+      - kubescape/left-alone
+    kind: Deployment
+    result: skip
