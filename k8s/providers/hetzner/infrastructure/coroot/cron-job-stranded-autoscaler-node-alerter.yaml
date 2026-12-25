@@ -317,15 +317,15 @@ spec:
                     seen=0 page=0 next=""
                     while :; do
                       page=$((page + 1))
-                      if [ "$page" -gt 50 ]; then
-                        image_error="$2 did not end after 50 pages"
+                      if [ "$page" -gt 125 ]; then
+                        image_error="$2 did not end after 125 pages"
                         return 1
                       fi
                       code=$(curl -sS --retry 2 --retry-delay 1 --retry-all-errors \
                         --max-time 10 --retry-max-time 20 -o /tmp/page.json -w '%{http_code}' \
                         --cacert "$SA_DIR/ca.crt" \
                         -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
-                        "$KUBE_API$1&limit=50$next") || code=000
+                        "$KUBE_API$1&limit=20$next") || code=000
                       if [ "$code" != "200" ]; then
                         image_error="kube API returned HTTP $code reading $2"
                         return 1
@@ -354,11 +354,14 @@ spec:
                     | (.metadata.labels["pod-template-hash"] // "") as $hash
                     | (first(.metadata.ownerReferences[]? | select(.controller == true)) // null) as $owner
                     | ($owner != null and $owner.kind == "ReplicaSet" and $hash != "") as $revision
-                    | { ns: .metadata.namespace, pod: .metadata.name, created: .metadata.creationTimestamp,
-                        waiting: any((.status.initContainerStatuses[]?, .status.containerStatuses[]?);
-                          .state.waiting.reason as $r
+                    | [ (.status.initContainerStatuses[]?, .status.containerStatuses[]?)
+                        | select(.state.waiting.reason as $r
                           | any("ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
-                                "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)),
+                                "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)) ] as $stuck
+                    | { ns: .metadata.namespace, pod: .metadata.name, waiting: ($stuck | length > 0),
+                        # A container that ran before has waited only since it stopped.
+                        since: ([ .metadata.creationTimestamp,
+                          ($stuck | map(.lastState.terminated.finishedAt // "") | min // "") ] | max),
                         revision: $revision,
                         workload: (if $owner == null then .metadata.name
                           elif $revision then ($owner.name | rtrimstr("-" + $hash))
@@ -388,14 +391,15 @@ spec:
                         def generated: "[bcdfghjklmnpqrstvwxz2456789]";
                         def of($w; $revision): startswith($w + "-") and (.[($w | length) + 1:]
                           | test(if $revision then "^\(generated){7,10}-\(generated){5}$" else "^(\(generated){5}|[0-9]+)$" end));
-                        ($pods | map({key: "\(.ns)/\(.pod)", value: .waiting}) | from_entries) as $known
+                        ($pods | map({key: "\(.ns)/\(.pod)", value: {waiting, since}}) | from_entries) as $known
                         | [ $pods | map(select(.waiting)) | group_by([.ns, .workload])[]
                           | .[0].ns as $ns | .[0].workload as $w | .[0].revision as $rev | map(.pod) as $names
                           | ([ $pulls[] | select(.ns == $ns) | .pod as $p
                                | select(any($names[]; . == $p) or (($known["\($ns)/\($p)"] == null) and ($p | of($w; $rev))))
-                               | select($now - (.last | ts) <= $recent) | .first | ts ]
+                               | select($now - (.last | ts) <= $recent)
+                               | [(.first | ts), ($known["\($ns)/\($p)"].since // empty | ts)] | max ]
                              | if length > 0 then min else null end) as $first
-                          | ($first // (map(.created | ts) | min)) as $since
+                          | ($first // (map(.since | ts) | min)) as $since
                           | select($now - $since >= $wait)
                           | { labels: { alertname: "ImagePullFailing", severity: "warning", namespace: $ns, workload: $w },
                               annotations: {

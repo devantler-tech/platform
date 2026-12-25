@@ -98,13 +98,13 @@ case "$url" in
     [ ! -e "${CASE_DIR}/disk-unreachable" ] || exit 7
     cat "${CASE_DIR}/disks.json" >"$output"
     cat "${CASE_DIR}/disk-code" ;;
-  */api/v1/pods\?fieldSelector=*\&limit=50)
+  */api/v1/pods\?fieldSelector=*\&limit=20)
     cat "${CASE_DIR}/pods.json" >"$output"
     cat "${CASE_DIR}/pods-code" ;;
-  */api/v1/pods\?fieldSelector=*\&limit=50\&continue=next)
+  */api/v1/pods\?fieldSelector=*\&limit=20\&continue=next)
     cat "${CASE_DIR}/pods-2.json" >"$output"
     printf 200 ;;
-  */api/v1/events\?fieldSelector=reason%3DFailed\&limit=50)
+  */api/v1/events\?fieldSelector=reason%3DFailed\&limit=20)
     cat "${CASE_DIR}/events.json" >"$output"
     cat "${CASE_DIR}/events-code" ;;
   *alertmanager-*/api/v2/alerts)
@@ -375,6 +375,30 @@ list PodList "$(pod apps/db db-0 StatefulSet 900000 ImagePullBackOff)" >"${case_
 list EventList "$(pull apps db-0 300 60 'Failed to pull image "registry.example.invalid/db": timeout')" >"${case_dir}/events.json"
 run_case
 expect_images 'an old pod with a new fault stays quiet for 15 minutes'
+
+# Kubernetes keeps the first time of a repeated event, so an earlier fault that
+# ended when the container ran must not start the clock of a new one.
+new_case image-second-fault "${baseline[@]}"
+ran() { # pod-json stopped-seconds-ago
+  jq -c --arg t "$(ago "$2")" '.status.containerStatuses[0].lastState = {terminated: {finishedAt: $t}}' <<<"$1"
+}
+list PodList "$(ran "$(pod apps/db db-0 StatefulSet 900000 ImagePullBackOff)" 60)" >"${case_dir}/pods.json"
+list EventList "$(pull apps db-0 86400 20)" >"${case_dir}/events.json"
+run_case
+expect_images 'a second fault in an old pod gets its own 15 minutes'
+
+new_case image-second-fault-lasts "${baseline[@]}"
+list PodList "$(ran "$(pod apps/db db-0 StatefulSet 900000 ImagePullBackOff)" 1000)" >"${case_dir}/pods.json"
+list EventList "$(pull apps db-0 86400 20)" >"${case_dir}/events.json"
+run_case
+expect_images 'a second fault that lasts alerts' apps/db
+
+# Without events, the pod that has waited longest decides.
+new_case image-longest-wait "${baseline[@]}"
+list PodList "$(pod apps/agent agent-x2k4p DaemonSet 1000 ImagePullBackOff)" \
+  "$(pod apps/agent agent-b7b7b DaemonSet 10 ImagePullBackOff)" >"${case_dir}/pods.json"
+run_case
+expect_images 'a new pod must not restart the clock of its workload' apps/agent
 
 # Every kind of owner, one alert per workload, and init containers.
 new_case image-kinds "${baseline[@]}"
