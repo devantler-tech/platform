@@ -1,0 +1,38 @@
+---
+name: Release Stuck Database Member
+
+# Frees the portal database when its primary's pod is gone and the operator does
+# not recreate it because another member still waits for its first copy. The
+# program refuses in any other state. See scripts/release-stuck-database-member.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Observe the state only, or release the waiting member
+        required: true
+        type: choice
+        default: observe-stuck-database-member
+        options:
+          - observe-stuck-database-member
+          - release-stuck-database-member
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/release-stuck-database-member
+      timeout-minutes: 20
