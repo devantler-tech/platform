@@ -1074,6 +1074,8 @@ When a pull fails with 401 or 403:
       containerd still presents the login. The removal does not reboot anything.
    5. Prove the node with the pull of a `ghcr.io` image it does not have yet.
       Allow new pods on it only after that.
+   6. Run the check once more after the next deploy. `ksail cluster update` keeps a
+      login that a node still holds, but does not add one that is gone.
 
 **Before you delete a registry token**, check that nothing presents it any more.
 Deleting it cannot be undone, and an affected node then fails on every image
