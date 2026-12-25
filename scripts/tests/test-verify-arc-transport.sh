@@ -64,6 +64,9 @@ for file in k8s/providers/hetzner/infrastructure/cluster-policies/restrict-arc-o
   k8s/providers/hetzner/infrastructure/controllers/openbao/transport/config-map-listener.yaml; do
   mkdir -p "$scratch/source/$(dirname "$file")"
   cp "$file" "$scratch/source/$file"
+  if [[ "$file" == *restrict-arc-openbao-listener-settings* ]]; then
+    yq -i '.spec.failurePolicy = "Ignore"' "$scratch/source/$file"
+  fi
 done
 cat >"$scratch/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
