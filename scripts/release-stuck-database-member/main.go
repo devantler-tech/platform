@@ -47,7 +47,7 @@ const (
 
 	operatorNamespace = "cnpg-system"
 	operatorName      = "cloudnative-pg"
-	// The operator's order of work was checked in this version only. Check it again
+	// This program was rehearsed against this version only. Rehearse it again
 	// before accepting another one.
 	operatorImage = "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0"
 
