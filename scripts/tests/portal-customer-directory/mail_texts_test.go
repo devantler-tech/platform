@@ -50,7 +50,7 @@ func declaredMailTexts(t *testing.T) map[string]mailTexts {
 	return texts
 }
 
-// renderLikeZITADEL follows v4.20.8: it escapes the arguments, fills them into
+// renderLikeZITADEL follows v4.23.2: it escapes the arguments, fills them into
 // the text, renders the HTML template twice and unescapes the result once
 // (internal/notification/types and internal/notification/templates).
 func renderLikeZITADEL(t *testing.T, texts mailTexts, args map[string]string) string {

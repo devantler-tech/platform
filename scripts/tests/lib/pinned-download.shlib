@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+
+# Download URL to OUTPUT and check its SHA-256 digest. Further arguments go to
+# curl. A refused or lost download is tried again for about 50 seconds, so a
+# short outage does not fail a required check (#8513). A download that still
+# fails, or a file with another digest, stops the test and names the address. A
+# wrong digest is never downloaded again. A transfer that stands still for 30
+# seconds counts as lost. One download ends within about four minutes.
+# Usage: pinned_download URL SHA256 OUTPUT [CURL_ARGUMENT...]
+pinned_download() {
+  local url="${1:-}" expected="${2:-}" output="${3:-}" actual status=0
+  # `${2:?}` would end macOS's bash 3.2 with status 0 when the test has an EXIT trap.
+  if [ -z "${url}" ] || [ -z "${expected}" ] || [ -z "${output}" ]; then
+    printf 'FAIL: pinned_download needs an address, a digest and an output, not "%s" "%s" "%s"\n' \
+      "${url}" "${expected}" "${output}" >&2
+    return 2
+  fi
+  shift 3
+  curl --disable --fail --silent --show-error --location --tlsv1.2 \
+    --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
+    --speed-limit 1024 --speed-time 30 \
+    --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
+    "$@" --output "${output}" "${url}" || status=$?
+  if [ "${status}" -ne 0 ]; then
+    rm -f -- "${output}"
+    printf 'FAIL: could not download %s (curl status %s)\n' "${url}" "${status}" >&2
+    return "${status}"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "${output}" | cut -d ' ' -f 1)"
+  else
+    actual="$(shasum -a 256 "${output}" | cut -d ' ' -f 1)"
+  fi
+  if [ "${actual}" != "${expected}" ]; then
+    rm -f -- "${output}"
+    printf 'FAIL: %s has digest %s, not the reviewed %s\n' "${url}" "${actual}" "${expected}" >&2
+    return 1
+  fi
+}

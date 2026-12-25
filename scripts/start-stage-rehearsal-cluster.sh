@@ -26,10 +26,13 @@ printf 'directory=%s\n' "$work" >>"$GITHUB_OUTPUT"
 
 export KUBECONFIG="$work/kubeconfig.yaml" TALOSCONFIG="$work/talosconfig"
 umask 077
-if ! (cd -- "$work" &&
+status=0
+(cd -- "$work" &&
   timeout --signal=TERM --kill-after=30s 30m ksail --config "$work/ksail.yaml" cluster create \
-    --name "$cluster_name" --provider Hetzner --kubeconfig "$KUBECONFIG") >"$work/provision.log" 2>&1; then
+    --name "$cluster_name" --provider Hetzner --kubeconfig "$KUBECONFIG") >"$work/provision.log" 2>&1 || status=$?
+if ((status != 0)); then
   echo 'Stage Talos provisioning did not complete.' >&2
+  bash "$scripts/describe-stage-rehearsal-failure.sh" "$work/provision.log" "$status" >&2
   exit 1
 fi
 

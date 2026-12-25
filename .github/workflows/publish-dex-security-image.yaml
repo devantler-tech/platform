@@ -14,6 +14,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   push:
     branches: [main]
@@ -28,6 +29,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/DexSecurity.Dockerfile
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   workflow_dispatch:
 
@@ -54,6 +56,18 @@ jobs:
       binary_sha: ${{ steps.build.outputs.binary_sha }}
       patched_source_tree: ${{ steps.build.outputs.patched_source_tree }}
       artifact_name: ${{ steps.artifact.outputs.name }}
+    services:
+      postgres:
+        image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_PASSWORD: postgres # A throwaway database for this job's tests.
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -82,6 +96,8 @@ jobs:
           sudo apt-get install --yes musl-tools
       - name: Build, scan and exercise exact distribution
         id: build
+        env:
+          DEX_POSTGRES_HOST: localhost
         run: bash scripts/build-dex-security-image.sh upstream "${IMAGE}:${IMAGE_TAG}"
       - name: Name the verified archive
         id: artifact

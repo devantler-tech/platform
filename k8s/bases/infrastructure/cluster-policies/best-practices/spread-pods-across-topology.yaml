@@ -1,40 +1,67 @@
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Keeps the replicas of a Deployment or StatefulSet on different nodes, so one
+# lost node never takes every replica of a service with it.
+#
+# A workload that sets its own spread keeps it. That also makes the policy safe
+# to apply twice: once the field exists there is nothing left to add.
+#
+# matchLabelKeys counts each ReplicaSet revision by itself. Without it, the
+# extra pods of a rolling update would count against the old revision and the
+# hard DoNotSchedule rule would block the update. A StatefulSet's pods have no
+# pod-template-hash, so Kubernetes ignores the key there, which is fine because
+# a StatefulSet replaces one pod at a time.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: spread-pods
   annotations:
     policies.kyverno.io/title: Spread Pods Across Nodes
-    policies.kyverno.io/category: Sample
-    policies.kyverno.io/subject: Deployment, Pod
-    policies.kyverno.io/minversion: 1.6.0
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/subject: Deployment, StatefulSet, Pod
     policies.kyverno.io/description: >-
-      Deployments to a Kubernetes cluster with multiple availability zones often need to
-      distribute those replicas to align with those zones to ensure site-level failures
-      do not impact availability. This policy matches Deployments with the label
-      `distributed=required` and mutates them to spread Pods across zones.
+      Pods of one Deployment or StatefulSet that land on the same node are lost
+      together when that node is. This policy adds a rule that spreads them over
+      the nodes, unless the workload already sets a spread of its own.
 spec:
-  rules:
-    - name: spread-pods-across-nodes
-      # Matches any Deployment with the label `distributed=required`
-      match:
-        any:
-        - resources:
-            kinds:
-            - Deployment
-            selector:
-              matchLabels:
-                distributed: required
-      # Mutates the incoming Deployment.
-      mutate:
-        patchStrategicMerge:
-          spec:
-            template:
-              spec:
-                # Adds the topologySpreadConstraints field if non-existent in the request.
-                +(topologySpreadConstraints):
-                - maxSkew: 1
-                  topologyKey: zone
-                  whenUnsatisfiable: DoNotSchedule
-                  labelSelector:
-                    matchLabels:
-                      distributed: required
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the workloads this policy still has to change.
+  matchConditions:
+    - name: outside-kube-system
+      expression: object.metadata.?namespace.orValue('') != 'kube-system'
+    # The agent worker pool is capacity, not replicas of one service: each worker
+    # holds one run and drains it before it moves, so a lost node costs only the
+    # runs on it. One worker per node capped the pool at the nodes with room left
+    # and kept its fifth worker Pending while three nodes could hold it
+    # (platform#6903). The scheduler's default spread still prefers empty nodes.
+    - name: not-the-agent-worker-pool
+      expression: >-
+        !(object.kind == 'Deployment' &&
+        object.metadata.?namespace.orValue('') == 'agentic-engineer' &&
+        object.metadata.name == 'agent-workers')
+    - name: pods-carry-a-name-label
+      expression: object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''
+    - name: no-spread-of-its-own
+      expression: "!has(object.spec.template.spec.topologySpreadConstraints)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/template/spec/topologySpreadConstraints", value: [{
+          "maxSkew": dyn(1),
+          "topologyKey": dyn("kubernetes.io/hostname"),
+          "whenUnsatisfiable": dyn("DoNotSchedule"),
+          "matchLabelKeys": dyn(["pod-template-hash"]),
+          "labelSelector": dyn({"matchExpressions": [{
+          "key": dyn("app.kubernetes.io/name"),
+          "operator": dyn("In"),
+          "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})}]}]

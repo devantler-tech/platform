@@ -47,6 +47,7 @@ for provider in docker hetzner; do
         .spec.template.spec.tolerations ==
           [{key:"node-role.kubernetes.io/control-plane",operator:"Exists",effect:"NoSchedule"}] else true end)) and
     all(.[] | select(.kind == "Deployment" and .metadata.name == "kustomize-controller");
+      (.spec.template.spec.containers[0].args | index("--feature-gates=CancelHealthCheckOnNewRevision=true") != null) and
       (if $provider == "hetzner" then .spec.minReadySeconds == 30 and
         .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
           [{labelSelector:{matchLabels:{app:"kustomize-controller"}},topologyKey:"kubernetes.io/hostname"}] and
