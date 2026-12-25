@@ -316,7 +316,7 @@ spec:
                         return 1
                       fi
                       seen=$((seen + $(jq -r '.items | length' /tmp/page.json)))
-                      next=$(jq -r '.metadata.continue // ""' /tmp/page.json)
+                      next=$(jq -r '.metadata.continue // ""' /tmp/page.json) || return 1
                       [ -n "$next" ] || return 0
                       next="&continue=$next"
                     done

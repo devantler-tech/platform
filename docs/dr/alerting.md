@@ -282,7 +282,10 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   travels through the publisher.
 
   The CronJobs in its `WATCH` list have limits of their own and are also reported
-  when they stop finishing.
+  when they stop finishing. For any other CronJob only a failed run counts, so give
+  each one an `activeDeadlineSeconds`: a run that hangs then fails. All CronJobs
+  share the `cronjob-failure` issue, so read the Job log for the full list while it
+  is open.
   The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
   months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
   alerts on its first failed run and after 26 hours without a finished one.

@@ -301,6 +301,9 @@ spec:
                   elif [ -z "$disk_error" ]; then
                     echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
                   fi
+                  if [ -n "$disk_error" ]; then
+                    echo "ERROR: $disk_error"
+                  fi
 
                   # ---- Images a workload cannot download (#8667) ----
                   # Runs after the alerts above are delivered, so a failed read here
@@ -333,52 +336,63 @@ spec:
                         return 1
                       fi
                       seen=$((seen + $(jq -r '.items | length' /tmp/page.json)))
-                      next=$(jq -r '.metadata.continue // ""' /tmp/page.json)
+                      if ! next=$(jq -r '.metadata.continue // ""' /tmp/page.json); then
+                        image_error="unexpected response shape reading $2"
+                        return 1
+                      fi
                       [ -n "$next" ] || return 0
                       next="&continue=$next"
                     done
                   }
 
                   # A pod's workload is its controller. A Deployment's pods belong to a
-                  # ReplicaSet named after it, so the revision hash is cut off.
+                  # ReplicaSet named after it, so the revision hash is cut off. A Job keeps
+                  # its own name: runs that fail in a row are cronjob-failure-alert's. Pods
+                  # that have their image are kept too, to tell a past fault from this one.
                   PODS='.items[]
                     | select(.metadata.deletionTimestamp == null)
-                    | select(any((.status.initContainerStatuses[]?, .status.containerStatuses[]?);
-                        .state.waiting.reason as $r
-                        | any("ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
-                              "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)))
                     | (.metadata.labels["pod-template-hash"] // "") as $hash
                     | (first(.metadata.ownerReferences[]? | select(.controller == true)) // null) as $owner
+                    | ($owner != null and $owner.kind == "ReplicaSet" and $hash != "") as $revision
                     | { ns: .metadata.namespace, pod: .metadata.name, created: .metadata.creationTimestamp,
+                        waiting: any((.status.initContainerStatuses[]?, .status.containerStatuses[]?);
+                          .state.waiting.reason as $r
+                          | any("ImagePullBackOff", "ErrImagePull", "ErrImageNeverPull", "InvalidImageName",
+                                "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed"; . == $r)),
+                        revision: $revision,
                         workload: (if $owner == null then .metadata.name
-                          elif $owner.kind == "ReplicaSet" and $hash != "" then ($owner.name | rtrimstr("-" + $hash))
+                          elif $revision then ($owner.name | rtrimstr("-" + $hash))
                           else $owner.name end) }'
                   EVENTS='.items[]
                     | select(.involvedObject.kind == "Pod")
-                    | select((.message // "") | test("^Failed to pull image|^Error: [A-Za-z]*Image"))
+                    | select((.message // "")
+                        | test("^(\\(combined from similar events\\): )?(Failed to pull image|Error: [A-Za-z]*Image)"))
                     | { ns: .involvedObject.namespace, pod: .involvedObject.name,
                         first: (.firstTimestamp // .eventTime // .metadata.creationTimestamp),
                         last: (.lastTimestamp // .series.lastObservedTime // .eventTime // .metadata.creationTimestamp) }'
                   images="[]"
-                  if read_pages '/api/v1/pods?fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed' PodList "$PODS" /tmp/waiting.jsonl; then
+                  if read_pages '/api/v1/pods?fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed' PodList "$PODS" /tmp/pods.jsonl; then
                     pods=$seen
                     if [ "$pods" -eq 0 ]; then
                       image_error="the pod list is empty; that is not a real cluster read"
                     elif read_pages '/api/v1/events?fieldSelector=reason%3DFailed' EventList "$EVENTS" /tmp/pulls.jsonl; then
                       # The clock belongs to the workload: it starts at the first failed
-                      # pull of any of its pods, including one that was replaced since, as
-                      # long as that pod still failed within IMAGE_RECENT_SECONDS. Pod name
-                      # suffixes use the letters and digits Kubernetes generates them from.
-                      images=$(jq -nc --slurpfile waiting /tmp/waiting.jsonl --slurpfile pulls /tmp/pulls.jsonl \
+                      # pull of any of its waiting pods, or of one that was replaced since, as
+                      # long as that pod still failed within IMAGE_RECENT_SECONDS. A pod that has
+                      # its image by now was another fault. Pod name suffixes use the letters
+                      # and digits Kubernetes generates them from.
+                      images=$(jq -nc --slurpfile pods /tmp/pods.jsonl --slurpfile pulls /tmp/pulls.jsonl \
                         --argjson now "$(date -u +%s)" --argjson wait "$IMAGE_WAIT_SECONDS" \
                         --argjson recent "$IMAGE_RECENT_SECONDS" --arg e "$ENDS" '
                         def ts: sub("\\.[0-9]+Z$"; "Z") | fromdate;
-                        def of($w): . == $w or (startswith($w + "-") and
-                          (.[($w | length) + 1:] | test("^([bcdfghjklmnpqrstvwxz2456789]{1,10}-)?([bcdfghjklmnpqrstvwxz2456789]{5}|[0-9]+)$")));
-                        [ $waiting | group_by([.ns, .workload])[]
-                          | .[0].ns as $ns | .[0].workload as $w | map(.pod) as $names
+                        def generated: "[bcdfghjklmnpqrstvwxz2456789]";
+                        def of($w; $revision): startswith($w + "-") and (.[($w | length) + 1:]
+                          | test(if $revision then "^\(generated){7,10}-\(generated){5}$" else "^(\(generated){5}|[0-9]+)$" end));
+                        ($pods | map({key: "\(.ns)/\(.pod)", value: .waiting}) | from_entries) as $known
+                        | [ $pods | map(select(.waiting)) | group_by([.ns, .workload])[]
+                          | .[0].ns as $ns | .[0].workload as $w | .[0].revision as $rev | map(.pod) as $names
                           | ([ $pulls[] | select(.ns == $ns) | .pod as $p
-                               | select(any($names[]; . == $p) or ($p | of($w)))
+                               | select(any($names[]; . == $p) or (($known["\($ns)/\($p)"] == null) and ($p | of($w; $rev))))
                                | select($now - (.last | ts) <= $recent) | .first | ts ]
                              | if length > 0 then min else null end) as $first
                           | ($first // (map(.created | ts) | min)) as $since
@@ -401,9 +415,6 @@ spec:
                     fi
                   fi
 
-                  if [ -n "$disk_error" ]; then
-                    echo "ERROR: $disk_error"
-                  fi
                   if [ -n "$image_error" ]; then
                     echo "ERROR: $image_error"
                   fi

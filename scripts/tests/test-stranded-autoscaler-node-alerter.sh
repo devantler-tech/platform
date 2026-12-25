@@ -347,6 +347,27 @@ list EventList "$(pull apps web-6d5f8b7c9d-b7b7b 110 60)" "$(pull apps web-6d5f8
 run_case
 expect_images 'an earlier fault or a similarly named workload must not start the clock'
 
+# One copy that failed and has its image by now does not start the clock of another.
+new_case image-recovered-copy "${baseline[@]}"
+list PodList "$(pod apps/web web-6d5f8b7c9d-x2k4p Deployment 1100)" "$(pod apps/web web-6d5f8b7c9d-b7b7b Deployment 20 ErrImagePull)" >"${case_dir}/pods.json"
+list EventList "$(pull apps web-6d5f8b7c9d-x2k4p 1080 600)" "$(pull apps web-6d5f8b7c9d-b7b7b 10 5)" >"${case_dir}/events.json"
+run_case
+expect_images 'a copy that has recovered must not start the clock of a new one'
+
+# A DaemonSet called web-db is not a revision of the Deployment web.
+new_case image-similar-name "${baseline[@]}"
+list PodList "$(pod apps/web web-6d5f8b7c9d-b7b7b Deployment 120 ErrImagePull)" >"${case_dir}/pods.json"
+list EventList "$(pull apps web-db-x2k4p 3500 60)" "$(pull apps web-x2k4p 3500 60)" >"${case_dir}/events.json"
+run_case
+expect_images 'a similarly named workload must not start the clock'
+
+# Kubernetes may fold repeated events into one with a prefix.
+new_case image-combined-events "${baseline[@]}"
+list PodList "$(pod apps/agent agent-x2k4p DaemonSet 100 ImagePullBackOff)" >"${case_dir}/pods.json"
+list EventList "$(pull apps agent-b7b7b 1000 60 '(combined from similar events): Error: ImagePullBackOff')" >"${case_dir}/events.json"
+run_case
+expect_images 'a folded event counts' apps/agent
+
 # A container of a running pod that restarts on a missing image counts from its
 # first failed pull, not from the age of the pod.
 new_case image-restarted "${baseline[@]}"
