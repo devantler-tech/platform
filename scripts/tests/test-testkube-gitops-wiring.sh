@@ -143,14 +143,16 @@ shellcheck "$scratch/data-product-http.sh"
 # Ask the script's own fetch for one page. The answers are "<curl exit>:<HTTP
 # status>", one per request. $1 is the seconds left for a retry. Prints "<fetch exit>
 # <requests> <counted retries> <recorded cause>".
-public_fetch() (
-  retry_seconds=$1
+# Call it in a command substitution: it replaces curl and may exit.
+public_fetch() {
+  local retry_seconds=$1 script=$scratch/data-product-http.sh case_dir status=0
   shift
-  scratch=$(mktemp -d "$scratch/fetch.XXXXXX")
+  case_dir=$(mktemp -d "$scratch/fetch.XXXXXX")
+  local scratch=$case_dir
   printf '%s\n' "$@" >"$scratch/answers"
   : >"$scratch/requests"
   # shellcheck source=/dev/null
-  source "$scratch/../data-product-http.sh"
+  source "$script"
   # The sourced fetch reads these variables and calls these functions.
   # shellcheck disable=SC2034
   fetch_seconds=9
@@ -169,10 +171,9 @@ public_fetch() (
     printf '%s' "${answer#*:}"
     return "${answer%%:*}"
   }
-  status=0
   fetch https://example.invalid/ page || status=$?
   report "$status"
-)
+}
 report() {
   touch "$scratch/public-retries" "$scratch/public-failure"
   printf '%s %s %s %s\n' "$1" "$(grep -c . "$scratch/requests")" "$(grep -c . "$scratch/public-retries")" \
