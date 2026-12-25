@@ -211,8 +211,8 @@ setup_findings() {
         ),
         (
           $all[] | select(.kind == "ObjectStore") | .metadata.name as $store | .spec.configuration.s3Credentials as $used
-          | missing(any($all[]; .kind == "ExternalSecret" and .spec.target.name as $secret
-              | .spec as $spec
+          | missing(any($all[] | select(.kind == "ExternalSecret");
+              .spec.target.name as $secret | .spec as $spec
               | all([$used.accessKeyId, "access_key_id"], [$used.secretAccessKey, "secret_access_key"];
                   . as [$field, $property] | $field.name == $secret and
                   ($spec.target.template.data == null or ($spec.target.template.data[$field.key] // "" | contains($field.key))) and
