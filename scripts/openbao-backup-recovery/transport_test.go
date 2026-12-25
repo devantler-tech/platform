@@ -18,8 +18,8 @@ func TestLiveRecoveryHealthRequiresCandidateRelease(t *testing.T) {
 		version string
 		wantOK  bool
 	}{
-		{version: "2.7.3", wantOK: true},
-		{version: "2.7.2", wantOK: false},
+		{version: "2.7.4", wantOK: true},
+		{version: "2.7.3", wantOK: false},
 	} {
 		t.Run(test.version, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -119,7 +119,7 @@ run)
     if [[ $1 == --label ]]; then printf '%s' "${2#*=}" > "$FIXTURE_DIR/nonce"; fi
     shift
   done
-  if [[ $FIXTURE_CASE == valid-result-unreadable-cleanup ]]; then printf '%s\n' 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3'; exit 0; fi
+  if [[ $FIXTURE_CASE == valid-result-unreadable-cleanup ]]; then printf '%s\n' 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4'; exit 0; fi
   if [[ $FIXTURE_CASE == private-output ]]; then printf '%s\n' 'PRIVATE_SYNTHETIC_PAYLOAD'; exit 0; fi
   printf '%s\n' 'PRIVATE_SYNTHETIC_ERROR' >&2
   exit 1;;

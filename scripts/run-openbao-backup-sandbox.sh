@@ -78,7 +78,7 @@ docker "${arguments[@]}" "$image" "$mode" >"$proof_dir/sandbox-result" 2>"$proof
 result=$(cat "$proof_dir/sandbox-result")
 if [[ $rc == 0 && $fixture_mode == true && $result == OPENBAO_BACKUP_FIXTURE=PASS ]]; then
   validated_result=$result
-elif [[ $rc == 0 && $fixture_mode == false && $result == "OPENBAO_BACKUP_RESTORE=PASS records=$record_count version=2.7.3" ]]; then
+elif [[ $rc == 0 && $fixture_mode == false && $result == "OPENBAO_BACKUP_RESTORE=PASS records=$record_count version=2.7.4" ]]; then
   validated_result=$result
 else
   # All container and API diagnostics remain private. Only a fixed helper

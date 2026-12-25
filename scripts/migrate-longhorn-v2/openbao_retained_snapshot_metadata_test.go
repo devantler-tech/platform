@@ -40,7 +40,7 @@ func TestRetainedOpenBaoSnapshotRequiresExactDetachedProviderVolume(t *testing.T
 }
 
 func TestRetainedOpenBaoSnapshotRequiresOneActualRecoveryVerdict(t *testing.T) {
-	const marker = "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3"
+	const marker = "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4"
 	const timestamp = "2026-12-06T19:40:08.1964536Z "
 	for _, trial := range []struct {
 		name, log string
@@ -50,7 +50,7 @@ func TestRetainedOpenBaoSnapshotRequiresOneActualRecoveryVerdict(t *testing.T) {
 		{"runner echoed a script", timestamp + "echo " + marker + "\n", false},
 		{"missing authentication timestamp", marker + "\n", false},
 		{"duplicate verdict", strings.Repeat(timestamp+marker+"\n", 2), false},
-		{"a different restore result", timestamp + "OPENBAO_BACKUP_RESTORE=PASS records=2 version=2.7.3\n", false},
+		{"a different restore result", timestamp + "OPENBAO_BACKUP_RESTORE=PASS records=2 version=2.7.4\n", false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			if accepted := checkRetainedOpenBaoRecoveryLog([]byte(trial.log), nil) == nil; accepted != trial.want {
