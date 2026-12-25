@@ -211,6 +211,27 @@ kubectl kustomize "${scratch_dir}/k8s/providers/hetzner/infrastructure/controlle
 [[ "$(yq -r '.spec.refreshInterval' "${app_credential}")" == 5m &&
 "$(yq -r '.spec.refreshInterval' "${dex_credential}")" == 5m ]] ||
   fail 'Actual Budget and Dex must both pick up a new credential within 5 minutes'
+# A new credential is made on a schedule and replaces the stored one that both read.
+# Judge what production deploys, so a file that no overlay includes fails here.
+for secret in "${app_credential}" "${dex_credential}"; do
+  jq -e --argjson want "$(yq -o=json '.' "${secret}")" 'any(.[]; . == $want)' "${scratch_dir}/on.json" >/dev/null ||
+    fail "production must deploy $(basename "${secret}")"
+done
+kubectl kustomize "${scratch_dir}/k8s/providers/hetzner/infrastructure" | yq ea -o=json '[.]' | jq -e \
+  --arg key "$(yq -r '.spec.data[0].remoteRef.key' "${app_credential}")" \
+  --arg property "$(yq -r '.spec.data[0].remoteRef.property' "${app_credential}")" '
+  . as $all |
+  [.[] | select(.kind == "PushSecret" and any(.spec.data[]; .match.remoteRef.remoteKey == $key))] as $pushes |
+  ($pushes | length) == 1 and ($pushes[0] |
+    .spec.updatePolicy == "Replace" and .spec.refreshInterval == "1h" and
+    .spec.secretStoreRefs == [{name: "openbao", kind: "ClusterSecretStore"}] and
+    [.spec.data[].match] == [{secretKey: "password", remoteRef: {remoteKey: $key, property: $property}}]) and
+  ([$all[] | select(.kind == "ExternalSecret" and .metadata.namespace == $pushes[0].metadata.namespace and
+      .spec.target.name == $pushes[0].spec.selector.secret.name)] | length == 1 and (.[0] |
+    .spec.refreshPolicy == "Periodic" and .spec.refreshInterval == "2160h" and
+    (.spec.dataFrom[0].sourceRef.generatorRef as $made |
+      any($all[]; .kind == "Password" and .kind == $made.kind and .metadata.name == $made.name))))' >/dev/null ||
+  fail "Actual Budget's sign-in credential must be replaced on a schedule where both sides read it"
 jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'the production chart must use its existing V2 claim without provisioning a claim'
 

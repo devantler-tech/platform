@@ -20,7 +20,7 @@ This document covers the remaining rotation designs.
 - **Two sourcing paths coexist (mid-migration):**
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
     once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
-    FleetDM database and cache, actual-budget OIDC, cloudflare token, R2.
+    FleetDM database and cache, cloudflare token, R2.
   - **SOPS → Flux postBuild substitution** reads the cluster bootstrap Secret,
     which includes the Platform Dex client secret. The local sign-in proxy
     reads its cookie secret from the same source. Customer Dex's preview client
@@ -37,7 +37,8 @@ use `refreshInterval: "0"`, and the comment implies a non-zero value would rotat
 persists a `GeneratorState` (statemanager) and reuses the prior state, keeping
 generator output **stable** across reconciles. Empirically: generated values have
 been unchanged for days and there are no live `GeneratorState` instances.
-**Conclusion: rotation needs an explicit mechanism, not a config flip.**
+**Conclusion: rotation needs an explicit mechanism, not a config flip.** Actual Budget's sign-in credential has one:
+its `ExternalSecret`, not its `PushSecret`, makes a new value on a schedule, and the `PushSecret` replaces the old one.
 
 ## Feasibility by secret class
 
@@ -104,6 +105,18 @@ database and cache rotation separately from server initialization.
   secret back: it writes a new `dex_client_secret` only if it is running when
   the synced Secret changes. A rotation must check that sign-in to OpenBao
   through Dex still works (#7359).
+- **Actual Budget's sign-in credential** (Dex client `actual-budget-oidc-v1`) — replaced every 90 days without
+  anyone doing anything. ESO generates a new value and writes it to OpenBao within an hour. Dex and Actual Budget
+  each read it within 5 minutes, and Reloader restarts them. Check a fresh sign-in about 75 minutes after a change.
+  - A new sign-in can fail for a few minutes while only one of them has the new value. Signed-in sessions continue,
+    apart from Actual Budget's own short restart.
+  - If OpenBao cannot be reached, nothing changes until it can.
+  - Reloader does not replay a change it missed, for example while its leader changes. If Dex or Actual Budget started
+    before its Secret last changed and new sign-ins fail, restart that one.
+  - Actual Budget stores the credential at startup only if Dex answers. If new sign-ins still fail after both have
+    restarted, look for `OpenID configured!` in its startup log. If it is missing, restart Actual Budget.
+  - To replace it early, for example after a leak, change the annotation or the spec of
+    `generated-actual-budget-oidc-v1` in Git.
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 
