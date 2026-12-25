@@ -49,6 +49,7 @@ func TestGuard(t *testing.T) {
 		"package of the project":         {all, none, tenant + cluster + files + namespace + other, none, "orchard: this removes its Kustomization"},
 		"entry of another project":       {all, record("orchard", "2027-02-28", ""), namespace + pkg + other, none, "harbour: this removes"},
 		"preview":                        {all + preview, none, all, none, ""},
+		"only the preview is left":       {all + preview, over, preview + namespace + pkg + other, over, ""},
 		"preview instead of the project": {all, none, preview + cluster + files + namespace + pkg + other, none, "harbour: this removes its Tenant"},
 		"ended and offline":              {all, none, all + "---\n" + offline, record("harbour", "2027-03-30", ""), ""},
 		"ended, not offline":             {all, none, all, record("harbour", "2027-03-30", ""), "that takes it offline is missing"},
