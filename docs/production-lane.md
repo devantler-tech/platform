@@ -55,7 +55,8 @@ keeps the lock, so the next change waits for it. The wait for Flux is usually th
 `connection.timeout` in `ksail.prod.yaml` limits each attempt. When a deploy looks stuck, read which
 step of `deploy-prod` is running before you call it a stale turn. The heal then queues for the same
 lock, behind any deploy already waiting. If that change merges first, the heal refuses because
-`main` moved on, and `validate-main.yaml` redeploys `main` if production is still behind it.
+`main` moved on. If production still runs an artifact that `main` does not contain,
+`restore-stranded-prod.yaml` redeploys `main` at its next hourly run with an empty queue.
 
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only

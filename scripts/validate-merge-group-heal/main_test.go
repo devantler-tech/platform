@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -551,7 +552,7 @@ func TestProductionLocks(t *testing.T) {
 				{"      cancel-in-progress: false\n", "", "missing non-preempting production lock"},
 				{"      queue: max\n", "", "missing queued production lock"},
 			} {
-				t.Run(source+" "+label+" "+tc.wantError, func(t *testing.T) {
+				t.Run(source+" "+label+" "+strings.TrimSpace(tc.old)+" to "+strconv.Quote(strings.TrimSpace(tc.replacement)), func(t *testing.T) {
 					before, job, found := strings.Cut(workflow, "\n  "+key+":\n")
 					broken := strings.Replace(job, tc.old, tc.replacement, 1)
 					if !found || broken == job {
