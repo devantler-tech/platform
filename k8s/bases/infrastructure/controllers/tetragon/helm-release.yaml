@@ -166,10 +166,11 @@ spec:
       # store in less than a day, so the two-day history was never there.
       #
       # Every condition on a line must match: the instance manager's pod, the
-      # path of one program, the path of the program that started it, and one of
-      # the exact argument lists Longhorn uses to READ state. Longhorn starts
+      # path and arguments of one program, and the path of the program that started
+      # it. The arguments are the ones Longhorn uses to READ state. Longhorn starts
       # nsenter in the pod's own namespaces, and nsenter then becomes nvme or
-      # lsblk. Any other argument (connect, disconnect, discover, a shell through
+      # lsblk, so their whole nsenter command is checked too: a repeated option
+      # would override an earlier one. Any other argument (connect, a shell through
       # nsenter) and any other namespace (the host's) is still exported.
       #
       # What this hides from someone who already controls the pod: the agent knows
@@ -188,8 +189,8 @@ spec:
       exportDenyList: |-
         {"health_check": true}
         {"namespace": ["", "cilium", "kube-system"]}
-        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/sbin/nvme$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net "], "arguments_regex": ["^(--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"]}
-        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/lsblk$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net "], "arguments_regex": ["^(-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/sbin/nvme$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"], "arguments_regex": ["^(--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/lsblk$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"], "arguments_regex": ["^(-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
         {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nsenter$"], "parent_binary_regex": ["^/usr/local/bin/longhorn-instance-manager$"], "arguments_regex": ["^-V$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
       prometheus:
         enabled: true
