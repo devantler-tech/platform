@@ -138,7 +138,7 @@ for install in 'COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-cod
   'COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
   grep -Fxq "${install}" <<<"${codex_source}" || fail "the Codex image lacks: ${install}"
 done
-grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
+grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk:[^@]+@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
   fail 'the native target is not built on the pinned kagent runtime'
 for target in codex claude native; do
   target_source="$(awk -v target="${target}" '/^FROM / { active = ($NF == target) } active' "${dockerfile}")"

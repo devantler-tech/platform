@@ -70,7 +70,7 @@ grep -Fq 'bash scripts/tests/test-kyverno-1-20-cap.sh' <<<"${guards_job}" ||
 expect_pass_saying 'committed tree' 'Flux Kustomizations read other sources and were not examined'
 
 # 2. The cap is removed while a ClusterPolicy remains.
-no_caps="$(renovate_with no-caps 'del(.packageRules[] | select(has("allowedVersions") and ((.matchPackageNames // []) | (index("kyverno") or index("kyverno/kyverno")))))')"
+no_caps="$(renovate_with no-caps 'del(.packageRules[] | select(has("allowedVersions") and ((.matchPackageNames // []) | (index("kyverno") or index("kyverno/kyverno") or index("reg.kyverno.io/**")))))')"
 expect_fail 'cap removed' 'exactly one allowedVersions rule, found 0' "RENOVATE_CONFIG=${no_caps}"
 
 # 3. The chart cap is widened to the 1.20 chart line.
@@ -80,6 +80,12 @@ expect_fail 'chart cap widened' 'admits the Kyverno 1.20 chart line' "RENOVATE_C
 # 4. The CLI cap is widened to 1.20.
 wide_cli="$(renovate_with wide-cli '(.packageRules[] | select(.matchPackageNames == ["kyverno/kyverno"]) | .allowedVersions) = "<1.21.0"')"
 expect_fail 'CLI cap widened' 'admits Kyverno 1.20' "RENOVATE_CONFIG=${wide_cli}"
+
+# 4b. The cap on the images our own builds start from is widened, or missing.
+wide_image="$(renovate_with wide-image '(.packageRules[] | select(.matchPackageNames == ["reg.kyverno.io/**"]) | .allowedVersions) = "<1.21.0"')"
+expect_fail 'image cap widened' 'the reg.kyverno.io/** cap <1.21.0 admits Kyverno 1.20' "RENOVATE_CONFIG=${wide_image}"
+no_image="$(renovate_with no-image 'del(.packageRules[] | select(.matchPackageNames == ["reg.kyverno.io/**"]))')"
+expect_fail 'image cap removed' 'must hold reg.kyverno.io/** with exactly one allowedVersions rule, found 0' "RENOVATE_CONFIG=${no_image}"
 
 # 5. A cap in an unauditable form.
 regex_cli="$(renovate_with regex-cli '(.packageRules[] | select(.matchPackageNames == ["kyverno/kyverno"]) | .allowedVersions) = "/^1\\./"')"

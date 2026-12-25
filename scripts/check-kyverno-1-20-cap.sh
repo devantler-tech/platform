@@ -2,8 +2,8 @@
 # Hold Kyverno below 1.20 while any kyverno.io policy resource remains under k8s/.
 #
 # Kyverno 1.20 removes the kyverno.io ClusterPolicy and Policy APIs. While the platform
-# still has resources of that API group, the Kyverno chart and the CI policy CLI must
-# stay on the 1.19 line: Renovate must not propose 1.20, and nothing committed may
+# still has resources of that API group, the Kyverno chart, the CI policy CLI and the
+# Kyverno images our own builds start from must stay on the 1.19 line: Renovate must not propose 1.20, and nothing committed may
 # deploy or run it (#4994). Once the last such resource is migrated, this check fails
 # until the cap rules and the check itself are removed, so the cap cannot outlive its
 # reason. It reads only this repository, so that failure also asks for a check of every
@@ -34,6 +34,8 @@ readonly chart_package='kyverno'
 readonly chart_bound='3.10.0'
 readonly cli_package='kyverno/kyverno'
 readonly cli_bound='1.20.0'
+readonly image_package='reg.kyverno.io/**'
+readonly image_bound='1.20.0'
 
 # Kyverno chart HelmReleases the rendered Flux roots must contain: one in each provider's
 # controllers layer on 2026-10-17. A walk that finds fewer checked less than it should,
@@ -141,7 +143,7 @@ has_cap() {
 }
 
 if [[ "${legacy_count}" == '0' ]]; then
-  if has_cap "${chart_package}" || has_cap "${cli_package}"; then
+  if has_cap "${chart_package}" || has_cap "${cli_package}" || has_cap "${image_package}"; then
     fail "no kyverno.io resource remains under ${k8s_root#"${root_dir}"/} (${manifest_count} files read), but this check reads only this repository: first check every tenant source the platform deploys (each tenant repository its Flux Kustomizations read) for kyverno.io resources and Kyverno HelmReleases (#5017); then remove the Kyverno 1.20 cap rules from .github/renovate.json and this check with its CI step (#4994)"
   fi
   printf 'PASS: no kyverno.io resource remains in %s files and no Kyverno 1.20 cap is left\n' "${manifest_count}"
@@ -150,11 +152,14 @@ fi
 
 chart_cap="$(read_cap "${chart_package}")"
 cli_cap="$(read_cap "${cli_package}")"
+image_cap="$(read_cap "${image_package}")"
 
 version_lt "${chart_bound}" "${chart_cap}" &&
   fail "the ${chart_package} cap <${chart_cap} admits the Kyverno 1.20 chart line; it must be <${chart_bound} or lower"
 version_lt "${cli_bound}" "${cli_cap}" &&
   fail "the ${cli_package} cap <${cli_cap} admits Kyverno 1.20; it must be <${cli_bound} or lower"
+version_lt "${image_bound}" "${image_cap}" &&
+  fail "the ${image_package} cap <${image_cap} admits Kyverno 1.20; it must be <${image_bound} or lower"
 
 # The committed pins must be inside their caps, so a hand-edited bump cannot bypass them.
 cli_pin="$(sed -n 's/^KYVERNO_VERSION="\([^"]*\)"$/\1/p' "${cli_pin_file}")" ||
