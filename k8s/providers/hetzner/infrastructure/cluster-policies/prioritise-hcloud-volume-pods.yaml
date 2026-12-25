@@ -28,6 +28,12 @@
 # immutable on a running Pod, so an existing Pending Pod gets the priority only
 # when it is recreated.
 #
+# TEMPORARY EXCEPTION (platform#8632): the Coroot server and its ClickHouse stay at
+# priority 0 while the baseline workers are restarted one at a time. Each asks for
+# about 2 GiB, so on two remaining workers they would push out some thirty small Pods,
+# sign-in among them. At priority 0 they wait until their worker is back. Remove the
+# exclude block after the last restart, or a full baseline can keep them Pending again.
+#
 # FAILURE POLICY: Ignore. If Kyverno is down, Pods are created at priority 0 as
 # before rather than refused.
 apiVersion: kyverno.io/v1
@@ -60,6 +66,20 @@ spec:
                 - Pod
               operations:
                 - CREATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - observability
+              selector:
+                matchLabels:
+                  app.kubernetes.io/part-of: coroot
+                matchExpressions:
+                  - key: app.kubernetes.io/component
+                    operator: In
+                    values:
+                      - coroot
+                      - clickhouse
       preconditions:
         all:
           - key: "{{ request.object.spec.priorityClassName || '' }}"
