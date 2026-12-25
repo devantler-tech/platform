@@ -169,13 +169,10 @@ readonly coroot_node_agent_image
 [[ "${coroot_node_agent_image}" == 'ghcr.io/devantler-tech/platform-coroot-node-agent:v1.38.1-alerts.1-96d1430793015a59161241edef3707cca2bdfbab@sha256:914dcffceed9178446b43207c6137e4590b94c83228dd9c106bb54b8a6479509' ]] ||
   fail 'the Coroot node-agent must use the exact signed alert-remediation build'
 
-# From 1.38.6 the agent takes the size of its request buffer from the environment.
-# Its default of 64 pages is smaller than the 128 that dropped samples here, so a
-# newer build may only be deployed together with the reviewed 512 pages.
-if [[ "${coroot_node_agent_image}" != *:v1.38.1-alerts.* ]]; then
-  [[ "$(yq -r '.spec.nodeAgent.env[] | select(.name == "L7_EVENTS_BUFFER_PAGES") | .value' "${coroot}")" == '512' ]] ||
-    fail 'the Coroot node-agent must keep a 512-page request buffer'
-fi
+# The agent takes the size of its request buffer from the environment. Its default
+# of 64 pages is smaller than the 128 that dropped samples here.
+[[ "$(yq -r '.spec.nodeAgent.env[] | select(.name == "L7_EVENTS_BUFFER_PAGES") | .value' "${coroot}")" == '512' ]] ||
+  fail 'the Coroot node-agent must keep a 512-page request buffer'
 
 coroot_provider="$(yq -er '.spec.nodeAgent.env[] | select(.name == "PROVIDER") | .value' "${coroot}")" ||
   fail 'the Coroot node-agent provider is missing'

@@ -3459,8 +3459,7 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Talos does not expose journald, this cluster blocks its metadata
         # endpoint, and stripped Go binaries cannot accept TLS uprobes. Keep
-        # those optional limitations visible as warnings while increasing the
-        # L7 event buffer that protects actionable telemetry under bursts.
+        # those optional limitations visible as warnings.
         run: |
           shellcheck scripts/tests/test-coroot-node-agent-hotfix.sh
           bash scripts/tests/test-coroot-node-agent-hotfix.sh

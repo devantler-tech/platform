@@ -217,14 +217,16 @@ spec:
       # report the expected refusal as an application error.
       - name: PROVIDER
         value: Hetzner
-    # Exact signed compatibility build from upstream 1.38.1. It retains the
+      # Pages per CPU for the buffer that carries request events from the kernel
+      # to the agent (512 pages are 2 MiB per CPU). Upstream's default of 64 is
+      # smaller than the 128 that dropped samples here during a burst.
+      - name: L7_EVENTS_BUFFER_PAGES
+        value: "512"
+    # Exact signed compatibility build from upstream 1.38.6. It retains the
     # upstream behavior while classifying unavailable Talos journald, expected
     # non-AWS metadata, unsupported stripped-binary TLS uprobes, and collector
-    # reconnects as optional lifecycle warnings. Its original 128-page-per-CPU
-    # L7 ring reduced the upstream overflow rate but still dropped 164 samples
-    # during a production burst. This main-only-published and signed successor
-    # carries the reviewed 512-page-per-CPU patch (2 MiB per CPU) and retries a
-    # network metric dump the kernel interrupted, so no interface goes missing.
+    # reconnects as optional lifecycle warnings. It also retries a network
+    # metric dump the kernel interrupted, so no interface goes missing.
     # It leaves /var/log/audit/kube/ to the audit-log forwarder, which is
     # its only collector (#6143).
     image:
