@@ -31,8 +31,6 @@ assert_bilingual_guidance() {
     and (.initializeUserText.resendButtonText == "Send a new code / Send ny kode")
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))
-    and (.initMfaPromptText.description | contains("bekræfte dit login"))
-    and (.initMfaOtpText.descriptionOtp | contains("Scan the QR code") and contains("opsætningsnøglen"))
     and (.verifyMfaOtpText.description | contains("koden fra din godkendelsesapp"))
     and (.loginText | .loginNameLabel == "Email / E-mail" and .loginNamePlaceholder == "name@example.com"
       and .externalUserDescription == "Or sign in with / Eller log ind med")
@@ -46,6 +44,11 @@ assert_bilingual_guidance() {
       and .otpOption == "Authenticator app / Godkendelsesapp"
       and .u2fOption == "This device or a security key / Denne enhed eller en sikkerhedsnøgle")
     and (.initMfaDoneText.title == "Your account is protected / Din konto er beskyttet")
+    and (.initMfaPromptText.description | contains("press Next") and contains("tryk på Next"))
+    and (.initMfaOtpText | .title == "Connect your app / Forbind din app" and .secretLabel == "Key / Nøgle"
+      and .codeLabel == "6 digits from the app / 6 cifre fra appen"
+      and (.description | contains("You need an authenticator app") and contains("Du skal bruge en godkendelsesapp"))
+      and (.descriptionOtp | length <= 500 and contains("If the field is cleared") and contains("Hvis feltet bliver tømt")))
   ' <<<"$1" >/dev/null || fail 'Missing bilingual sign-in or recovery instructions'
 }
 api() {

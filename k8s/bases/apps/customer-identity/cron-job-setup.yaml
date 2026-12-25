@@ -1670,7 +1670,8 @@ spec:
                       "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
                     initMfaPromptText: {
                       title: "Protect your account / Beskyt din konto",
-                      description: "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login.",
+                      description: ("Pick one and press Next. An authenticator app works on all your devices. " +
+                        "Vælg en, og tryk på Next. En godkendelsesapp virker på alle dine enheder."),
                       otpOption: "Authenticator app / Godkendelsesapp",
                       u2fOption: "This device or a security key / Denne enhed eller en sikkerhedsnøgle"
                     },
@@ -1679,9 +1680,18 @@ spec:
                       description: ("Confirm your sign-in this way each time. Press Next to continue. " +
                         "Bekræft dit login på denne måde, hver gang du logger ind. Tryk på Next for at fortsætte.")
                     },
-                    initMfaOtpText: {descriptionOtp:
-                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
-                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
+                    initMfaOtpText: {
+                      title: "Connect your app / Forbind din app",
+                      description: ("You need an authenticator app, such as Google Authenticator or Microsoft Authenticator. " +
+                        "Du skal bruge en godkendelsesapp, for eksempel Google Authenticator eller Microsoft Authenticator."),
+                      # ZITADEL shows no message for a wrong code here. It only clears the field.
+                      descriptionOtp: ("Scan the code with the app. On your phone: copy the key and paste it in the app. " +
+                        "Then enter the 6 digits from the app. If the field is cleared, enter the newest digits. " +
+                        "Scan koden med appen. På telefonen: Kopiér nøglen, og indsæt den i appen. " +
+                        "Skriv så de 6 cifre fra appen. Hvis feltet bliver tømt, så skriv de nyeste cifre."),
+                      secretLabel: "Key / Nøgle",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen"
+                    },
                     verifyMfaOtpText: {description:
                       "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
                   }')
