@@ -3386,7 +3386,8 @@ jobs:
         # every namespace holding a HelmRelease. A namespace missing from that list
         # is invisible: the release fails, rolls back, reports Ready, and nothing
         # pages (ksail-operator, 2026-07-14). Drift is a build failure, not a
-        # comment. Go behavioral tests + Bash with the runner's kubectl/yq; no
+        # comment. The same goes for a Crossplane Provider or database that is not
+        # on Flux's list of health checks. Go behavioral tests + Bash with the runner's kubectl/yq; no
         # cluster or secrets required.
         run: |
           go test ./scripts/tests/validate-alert-coverage
