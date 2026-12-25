@@ -733,6 +733,9 @@ cl_run "$dir" 3
 dir="$({ cl_node a True 900; cl_node b True 900 | jq '.metadata.labels["ksail.io/autoscaled"] = "true"'; } | cl_setup autoscaled)"
 cl_run "$dir" 2
 [ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a server the autoscaler added must not stand in for a permanent one'
+dir="$({ cl_node a True 900; cl_node autoscale-pool-1a2b True 900; } | cl_setup autoscaled-unlabelled)"
+cl_run "$dir" 2
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'an autoscaler server without its label must not stand in for a permanent one'
 dir="$(cl_setup unread </dev/null)"
 cl_expect "$dir" '' 'an empty node list'
 rm "${dir}/nodes.json"

@@ -113,9 +113,9 @@ spec:
                   esac
 
                   # Prints true only when every listed server passes and none of the
-                  # permanent ones is missing. A server the autoscaler added
-                  # carries a label and may leave. An empty, cut-off or unreadable
-                  # list prints nothing.
+                  # permanent ones is missing. A server the autoscaler added,
+                  # known by its label or its name, may leave. An empty, cut-off or
+                  # unreadable list prints nothing.
                   ready=$(printf 'oauth2-bearer = "%s"\n' "$token" |
                     curl --disable --silent --fail --noproxy '*' --proto '=https' \
                       --connect-timeout 3 --max-time 10 --max-filesize 4194304 \
@@ -123,7 +123,8 @@ spec:
                       https://kubernetes.default.svc/api/v1/nodes |
                     jq -r --argjson now "$(date -u +%s)" --argjson permanent "$PERMANENT_SERVERS" '
                       select(.kind == "NodeList" and (.items | length) > 0)
-                      | ([.items[] | select(.metadata.labels["ksail.io/autoscaled"] != "true")] | length) >= $permanent
+                      | ([.items[].metadata
+                            | select(.labels["ksail.io/autoscaled"] != "true" and (.name | startswith("autoscale-") | not))] | length) >= $permanent
                         and all(.items[];
                           (.metadata.creationTimestamp | fromdateiso8601) as $created
                           | ([.status.conditions[]? | select(.type == "Ready")] | first) as $ready
