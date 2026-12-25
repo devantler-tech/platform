@@ -429,4 +429,79 @@ assert_rejected 'committed-default-deny-generator-emptied' "$(yq '
 assert_rejected 'committed-oauth2-proxy-default-deny-emptied' "$(yq '
   .spec.ingress = [] | .spec.egress = []' "${oauth2_proxy_default_deny}")" 'require-cilium-policy-rules'
 
-printf 'PASS: effective authorization rules reject privilege paths and rule-less Cilium policies, and accept the data-product controller RBAC and valid Cilium policies\n'
+# Memory limits stay below the size of a server (#8675).
+memory_workload() {
+  local kind="$1" namespace="$2" name="$3" request="$4" limit="$5"
+  cat <<YAML
+apiVersion: apps/v1
+kind: ${kind}
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: app
+          image: example.com/app:1.0.0
+          resources:
+            requests:
+              memory: ${request}
+            limits:
+              memory: ${limit}
+YAML
+}
+assert_accepted 'memory-limit-at-both-bounds' "$(memory_workload Deployment apps app 2Gi 8Gi)"
+assert_accepted 'memory-ratio-across-units' "$(memory_workload StatefulSet apps app 268435456 1024Mi)"
+assert_rejected 'memory-limit-above-bound' "$(memory_workload Deployment apps app 4Gi 8193Mi)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-decimal-unit' "$(memory_workload DaemonSet apps app 4G 9G)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-plain-bytes' "$(memory_workload StatefulSet apps app 4Gi 8589934593)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-unknown-unit' "$(memory_workload Deployment apps app 1Gi 1Ti)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-ratio-above-four' "$(memory_workload Deployment apps app 128Mi 513Mi)" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_accepted 'memory-ratio-daemonset' "$(memory_workload DaemonSet apps app 128Mi 1Gi)"
+assert_accepted 'memory-ratio-known-exception' "$(memory_workload Deployment velero velero 128Mi 2Gi)"
+assert_rejected 'memory-ratio-exception-elsewhere' "$(memory_workload Deployment apps velero 128Mi 2Gi)" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_rejected 'memory-limit-known-exception' "$(memory_workload Deployment velero velero 128Mi 12Gi)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-cronjob-init-container' 'apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: job
+  namespace: apps
+spec:
+  schedule: "0 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: init
+              image: example.com/init:1.0.0
+              resources:
+                limits:
+                  memory: 12Gi
+          containers:
+            - name: job
+              image: example.com/job:1.0.0' 'keep-memory-limits-below-a-server'
+for kind in deployment statefulset daemonset; do
+  auto_vpa_policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-${kind}.yaml"
+  assert_accepted "auto-vpa-${kind}-committed" "$(cat "${auto_vpa_policy}")"
+  [[ "${kind}" == daemonset ]] && continue
+  assert_rejected "auto-vpa-${kind}-higher-cap" "$(sed 's/"2Gi"/"6Gi"/' "${auto_vpa_policy}")" \
+    'keep-autoscaler-memory-cap'
+done
+
+printf 'PASS: effective authorization rules reject privilege paths and rule-less Cilium policies, accept the data-product controller RBAC and valid Cilium policies, and keep memory limits below the size of a server\n'
