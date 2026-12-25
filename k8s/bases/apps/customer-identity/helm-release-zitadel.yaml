@@ -46,6 +46,7 @@ metadata:
 spec:
   interval: 10m0s
   timeout: 10m
+  postRenderStrategy: nohooks
   chart:
     spec:
       chart: zitadel
