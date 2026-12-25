@@ -156,14 +156,14 @@ public_fetch() {
   # The sourced fetch reads these variables and calls these functions.
   # shellcheck disable=SC2034
   fetch_seconds=9
-  # shellcheck disable=SC2034,SC2329
+  # shellcheck disable=SC2034,SC2317,SC2329
   remaining() { if [[ -s "$scratch/requests" ]]; then left=$retry_seconds; else left=60; fi; }
-  # shellcheck disable=SC2329
+  # shellcheck disable=SC2317,SC2329
   fail() {
     report 9
     exit 9
   }
-  # shellcheck disable=SC2329
+  # shellcheck disable=SC2317,SC2329
   curl() {
     echo request >>"$scratch/requests"
     local answer
@@ -194,11 +194,13 @@ for lost in 7:000 28:000 52:000 56:000 0:520 0:521 0:522 0:523 0:524; do
 done
 # A second loss is refused with its numeric cause.
 expect_fetch '1 2 1 page transport_failed 000 56' 60 56:000 56:000 0:200
+expect_fetch '1 2 1 page request_timeout 000 28' 60 28:000 28:000 0:200
 expect_fetch '1 2 1 page http_status 520 0' 60 0:520 0:520 0:200
 # Without time for the retry, the first cause is still named.
 expect_fetch '9 1 1 page transport_failed 000 56' 1 56:000 0:200
 # Everything else is refused at once, also with its cause.
 expect_fetch '1 1 0 page dns_failed 000 6' 60 6:000 0:200
+expect_fetch '1 1 0 page tls_failed 000 35' 60 35:000 0:200
 expect_fetch '1 1 0 page tls_failed 000 60' 60 60:000 0:200
 expect_fetch '1 1 0 page http_status 404 0' 60 0:404 0:200
 expect_fetch '1 1 0 page http_status 503 0' 60 0:503 0:200
