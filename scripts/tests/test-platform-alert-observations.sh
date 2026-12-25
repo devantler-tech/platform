@@ -708,11 +708,17 @@ cl_expect() { # dir want what
   [ "$(cat "${1}/reports" 2>/dev/null || true)" = "$2" ] || fail "$3: got '$(cat "${1}/reports" 2>/dev/null || true)': $(cat "${1}/stdout" "${1}/stderr")"
 }
 
-dir="$({ cl_node a True 900; cl_node b True 5; } | cl_setup ready)"
+dir="$({
+  cl_node a True 900
+  cl_node b True 5
+} | cl_setup ready)"
 cl_expect "$dir" "$cl_ok" 'every server ready'
 # Each line: name, Ready status, seconds in that state, cordoned, age, taint, verdict.
 while IFS='|' read -r name ready ago cordoned age taint want; do
-  dir="$({ cl_node healthy True 900; cl_node secret-server-name "$ready" "$ago" "$cordoned" "$age" "$taint"; } | cl_setup "$name")"
+  dir="$({
+    cl_node healthy True 900
+    cl_node secret-server-name "$ready" "$ago" "$cordoned" "$age" "$taint"
+  } | cl_setup "$name")"
   if [ "$want" = ok ]; then cl_expect "$dir" "$cl_ok" "$name"; else cl_expect "$dir" "$cl_fail" "$name"; fi
 done <<'CASES'
 stopped|Unknown|90|false|900000||fail
@@ -727,13 +733,22 @@ other-taint|Unknown|90|false|900000|node.kubernetes.io/unreachable|fail
 joining|False|300|false|300||ok
 joining-too-long|False|700|false|700||fail
 CASES
-dir="$({ cl_node a True 900; cl_node b True 900; } | cl_setup gone)"
+dir="$({
+  cl_node a True 900
+  cl_node b True 900
+} | cl_setup gone)"
 cl_run "$dir" 3
 [ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a missing permanent server must be reported'
-dir="$({ cl_node a True 900; cl_node b True 900 | jq '.metadata.labels["ksail.io/autoscaled"] = "true"'; } | cl_setup autoscaled)"
+dir="$({
+  cl_node a True 900
+  cl_node b True 900 | jq '.metadata.labels["ksail.io/autoscaled"] = "true"'
+} | cl_setup autoscaled)"
 cl_run "$dir" 2
 [ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a server the autoscaler added must not stand in for a permanent one'
-dir="$({ cl_node a True 900; cl_node autoscale-pool-1a2b True 900; } | cl_setup autoscaled-unlabelled)"
+dir="$({
+  cl_node a True 900
+  cl_node autoscale-pool-1a2b True 900
+} | cl_setup autoscaled-unlabelled)"
 cl_run "$dir" 2
 [ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'an autoscaler server without its label must not stand in for a permanent one'
 dir="$(cl_setup unread </dev/null)"
