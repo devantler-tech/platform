@@ -107,6 +107,9 @@ spec:
   #
   # GOMEMLIMIT makes the Go runtime free memory before Coroot reaches the limit. It is
   # about 90% of the limit; change both together.
+  #
+  # RequestsOnly also leaves the CPU limit as written, so it is high enough for Coroot to
+  # catch up after an interruption.
   env:
     - name: GOMEMLIMIT
       value: 4096MiB
@@ -115,7 +118,7 @@ spec:
       cpu: 250m
       memory: 1Gi
     limits:
-      cpu: "2"
+      cpu: "4"
       memory: 4608Mi
   prometheus:
     # The bundled Prometheus (the metrics TSDB, also queried by Flagger and KEDA)
