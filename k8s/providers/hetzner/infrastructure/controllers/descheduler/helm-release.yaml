@@ -137,8 +137,8 @@ spec:
                 podProtections:
                   extraEnabled:
                     - PodsWithPVC
-                  # Several controllers mount an emptyDir. Such a pod cannot run
-                  # here, so its scratch data is of no use.
+                  # Several controllers mount an emptyDir. It is lost with the pod,
+                  # also when another container in the pod still runs.
                   defaultDisabled:
                     - PodsWithLocalStorage
             - name: PodLifeTime
@@ -147,6 +147,10 @@ spec:
                 namespaces:
                   exclude:
                     - longhorn-system
+                # An eviction counts as a failure and can end a Job.
+                ownerKinds:
+                  exclude:
+                    - Job
                 # Time spent unready, not pod age: an old pod that fails for a
                 # moment stays. Twice the default rollout deadline (10 minutes),
                 # because a replacement restarts that deadline: a rollout with a

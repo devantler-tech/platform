@@ -91,13 +91,14 @@ jq -e '
     .DefaultEvictor.podProtections.extraEnabled == ["PodsWithPVC"] and
     .DefaultEvictor.podProtections.defaultDisabled == ["PodsWithLocalStorage"] and
     .PodLifeTime.namespaces == {exclude: ["longhorn-system"]} and
+    .PodLifeTime.ownerKinds == {exclude: ["Job"]} and
     (.PodLifeTime.states | sort) == ["ErrImagePull", "ImagePullBackOff"] and
     (.PodLifeTime.conditions | length) == 1 and
     .PodLifeTime.conditions[0].type == "Ready" and
     .PodLifeTime.conditions[0].status == "False" and
     .PodLifeTime.conditions[0].minTimeSinceLastTransitionSeconds >= 1200))
 ' "${scratch}/policy.json" >/dev/null ||
-  fail 'replace-undownloadable must wait 20 unready minutes and spare storage and pods with volume claims'
+  fail 'replace-undownloadable must wait 20 unready minutes and spare storage, Jobs and pods with volume claims'
 jq -e '[.maxNoOfPodsToEvictPerNode, .maxNoOfPodsToEvictPerNamespace] |
   all(. != null and . >= 1 and . <= 2)' "${scratch}/policy.json" >/dev/null ||
   fail 'one cycle may evict at most 2 pods per node and 2 per namespace'
