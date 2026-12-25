@@ -9,8 +9,6 @@ trap 'echo "Native Coroot integration failed at line ${LINENO}" >&2' ERR
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${KUBE_CONTEXT:-}" == kind-platform-testkube && -s "${KUBECONFIG:-}" ]]
 test "$(kubectl --kubeconfig "$KUBECONFIG" config current-context)" = "$KUBE_CONTEXT"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-# shellcheck source=/dev/null
-source "$root/scripts/tests/lib/pinned-download.shlib"
 test "$(git -C "$root" rev-parse --verify HEAD)" = "$GITHUB_SHA"
 kube=(kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --namespace testkube --request-timeout=10s)
 bash "$root/tests/testkube/install-runner.sh" "$KUBE_CONTEXT"
@@ -51,7 +49,7 @@ printf '%s\n' 'SYNTHETIC INTEGRATION EVIDENCE ONLY: no production resources, cre
 # Verified against coroot/coroot v1.28.1 Dockerfile, config/flags.go,
 # config/bootstrap.go, main.go and front/src/main.js. Do not guess API routes.
 for image in "${COROOT_IMAGE}" "${PROMETHEUS_IMAGE}" "${SERVER_IMAGE}"; do
-  docker_download pull "${image}"
+  docker pull "${image}"
 done
 docker image inspect "${COROOT_IMAGE}" --format '{{json .Config.Entrypoint}}' |
   jq -e '. == ["/usr/bin/coroot"]' >/dev/null

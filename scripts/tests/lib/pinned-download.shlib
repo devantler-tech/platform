@@ -39,23 +39,27 @@ pinned_download() {
 }
 
 # Run `docker pull` or `docker build` with the given arguments and print its
-# output, trying four times when a download was refused or lost: a registry or
+# output, trying three times when a download was refused or lost: a registry or
 # file host that is down for a moment must not fail a required check (#6065).
 # Every other failure is returned at once, a file or layer with another digest
 # included. Attempts are DOCKER_DOWNLOAD_RETRY_DELAY seconds apart (default 15).
 docker_download() {
-  local attempt output status
-  local lost='status( code)?:? (429|5[0-9][0-9])|status from .*: (429|5[0-9][0-9]) |toomanyrequests|i/o timeout|TLS handshake timeout|deadline exceeded|connection (reset|refused|timed out)|temporary failure in name resolution|no such host|server misbehaving|unexpected EOF'
-  for attempt in 1 2 3 4; do
+  local attempt output status reason
+  local wrong='digest mismatch|failed (size|digest) validation|unexpected commit (size|digest)|layer verification failed'
+  local lost='status( code)?:? (429|5[0-9][0-9])|status (code|from) .*: (429|5[0-9][0-9]) |HTTP (429|5[0-9][0-9]) response|toomanyrequests'
+  lost+='|: EOF|unexpected EOF|i/o timeout|TLS handshake timeout|deadline exceeded|Client\.Timeout exceeded|connection (reset|refused|timed out)'
+  lost+='|broken pipe|closed network connection|client connection lost|stream error|GOAWAY|network is unreachable|no route to host'
+  lost+='|temporary failure in name resolution|no such host|server misbehaving'
+  for attempt in 1 2 3; do
     status=0
     output="$(docker "$@" 2>&1)" || status=$?
     [ "${status}" -ne 0 ] || break
-    if [ "${attempt}" -eq 4 ] || grep -qiE 'digest mismatch|failed (size|digest) validation|unexpected (commit )?digest' <<<"${output}" ||
-      ! grep -qiE "${lost}" <<<"${output}"; then
+    reason="$(grep -iE "${lost}" <<<"${output}" | tail -n 1)" || reason=''
+    if [ "${attempt}" -eq 3 ] || [ -z "${reason}" ] || grep -qiE "${wrong}" <<<"${output}"; then
       printf '%s\nFAIL: docker %s ended with status %s in run %s\n' "${output}" "${1:-}" "${status}" "${attempt}" >&2
       return "${status}"
     fi
-    printf 'A docker %s download failed. Trying again (run %s of 4).\n' "${1:-}" "$((attempt + 1))" >&2
+    printf 'A docker %s download failed. Trying again (run %s of 3): %s\n' "${1:-}" "$((attempt + 1))" "${reason}" >&2
     sleep "${DOCKER_DOWNLOAD_RETRY_DELAY:-15}"
   done
   printf '%s\n' "${output}"
