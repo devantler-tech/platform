@@ -311,6 +311,9 @@
         "ksail-operator"
       ],
       "groupName": "ksail",
+      "prBodyNotes": [
+        "**Before merging:**\n\n- [ ] While `check_image_hold` is in `scripts/tests/test-talos-version-pins.sh`, compare the server image ID and the machine configurations that the old and the new KSail version compute for production. A new KSail version can compute another image from the same files, and that check cannot see it. How to: https://github.com/devantler-tech/ksail/issues/9151#issuecomment-8059522534\n- [ ] Set every other KSail version to the same release: `go run ./scripts/validate-ksail-pins` reports a difference, and `git grep 'KSAIL_VERSION: ' .github` lists them all."
+      ],
       "schedule": ["before 6am on monday"]
     },
     {

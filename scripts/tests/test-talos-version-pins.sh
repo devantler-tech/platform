@@ -198,9 +198,9 @@ check_image_hold() {
     findings=$((findings + 1))
   done <<<"$files"
 
-  # KSail also reads any setting from the environment, over the files above.
+  # KSail also reads any setting from the environment or a flag, over the files above.
   rc=0
-  files="$(cd "$dir" && grep -rlE 'KSAIL_SPEC_CLUSTER_(TALOS_|DISTRIBUTIONCONFIG)' \
+  files="$(cd "$dir" && grep -rlE 'KSAIL_SPEC_CLUSTER_(TALOS_|DISTRIBUTIONCONFIG)|--distribution-(version|config)' \
     --exclude-dir=tests .github scripts)" || rc=$?
   if [ "$rc" -gt 1 ]; then
     echo 'cannot search .github and scripts for KSail settings'
@@ -208,7 +208,7 @@ check_image_hold() {
   fi
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    echo "$file sets a Talos setting through the environment, which replaces ksail.prod.yaml"
+    echo "$file sets a Talos setting through the environment or a flag, which replaces ksail.prod.yaml"
     findings=$((findings + 1))
   done <<<"$files"
 
@@ -360,6 +360,10 @@ expect_hold "$dir" 1 'talos/workers/quiet.yaml changes the install section'
 dir="$(hold_case environment)"
 printf 'KSAIL_SPEC_CLUSTER_TALOS_VERSION: v1.13.14\n' >"$dir/.github/deploy.yaml"
 expect_hold "$dir" 1 '.github/deploy.yaml sets a Talos setting through the environment'
+
+dir="$(hold_case flag)"
+printf 'ksail cluster update --distribution-version v1.13.14\n' >"$dir/scripts/update.sh"
+expect_hold "$dir" 1 'scripts/update.sh sets a Talos setting'
 
 # Changes that leave the image alone pass.
 dir="$(hold_case unchanged)"
