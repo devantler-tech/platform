@@ -28,7 +28,7 @@ they sit inside a wider set of controls:
 | Syscall filter | **seccomp `RuntimeDefault`** (mutated + enforced by [Kyverno](../k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml)) | Blocks the dangerous-syscall tail every container gets by default |
 | Kernel hardening | **sysctls** ([`talos/cluster/harden-kernel-sysctls.yaml`](../talos/cluster/harden-kernel-sysctls.yaml)) | `kptr_restrict`, `ptrace_scope`, unprivileged-eBPF off, etc. — shrinks the local-privesc surface |
 | Network | **Cilium + Hubble** | L3–L7 flow visibility and default-deny [CiliumNetworkPolicy](../k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml) per namespace |
-| Runtime detection | **Kubescape node-agent** | Learned-behaviour anomaly detection, correlated with config/CVE/compliance posture |
+| Runtime detection | **Kubescape node-agent** | Workload profiles and runtime alerts, next to the config/CVE/compliance results. Alert rules are [added in stages](#kubescape-node-agent--detection-tied-to-posture) |
 | Runtime enforcement | **Tetragon** | Declarative kernel-hook policies that **terminate the offending process** (SIGKILL) on a policy match |
 | Forensics | **API audit log** ([`talos/cluster/enable-audit-logging.yaml`](../talos/cluster/enable-audit-logging.yaml)) | Who-did-what record of control-plane mutations |
 
@@ -61,9 +61,9 @@ nodeAgent:
 
 Kubescape is a **posture platform** that happens to ship a runtime sensor. Its
 node-agent builds a learned profile of each workload's normal syscall/file/
-network behaviour and flags deviations — and, crucially, it reports those
-deviations **in the same pane as** the config-scan results, the image-CVE
-inventory, and the CIS/NSA/MITRE compliance frameworks. That correlation is the
+network behaviour. Rules decide what raises an alert, and they are added in
+stages (see below). Crucially, it reports its results **in the same pane as**
+the config-scan results, the image-CVE inventory, and the CIS/NSA/MITRE compliance frameworks. That correlation is the
 point: "this container is doing something unusual *and* it has a known-exploitable
 CVE *and* it violates control C-00xx" is a far stronger signal than any of those
 alone.
@@ -84,7 +84,8 @@ definitions and binding changes no RBAC, workload or CRD.
 
 This baseline is a first stage, not complete runtime coverage. Anomaly rules and
 other currently unbound rules need separate execution and alert-volume evidence
-before expanding the binding (#4968, #4978). A successful render is not evidence
+before expanding the binding (#4968, #4978); #8531 plans the next
+stage. A successful render is not evidence
 that an alert reached its destination: rollout acceptance needs non-zero live rule
 and binding readback, a controlled port-forward event, and observed delivery.
 
@@ -132,7 +133,7 @@ would duplicate Kubescape). It enforces the rules *you write*.
 
 | If we kept only… | We would lose |
 | --- | --- |
-| **Tetragon** | Compliance/CVE/posture correlation, learned-behaviour anomaly detection, the single-pane Kubescape view — i.e. *"is this CVE actually reachable at runtime?"* |
+| **Tetragon** | Compliance/CVE/posture correlation, the learned workload profiles that later alert rules build on, the single-pane Kubescape view — i.e. *"is this CVE actually reachable at runtime?"* |
 | **Kubescape node-agent** | **Enforcement** — killing an offending process (SIGKILL) on a match (with `Override` available for true syscall-blocking) — and expressive low-overhead kernel-hook policies for system-file integrity |
 
 They sit at opposite ends of the detect → enforce spectrum:
@@ -162,7 +163,7 @@ attacks (Kubescape-only) or give up **posture-correlated detection**
   right-sizing work for the budget context.
 - **Overlapping syscall visibility.** Both sensors can see `exec`/`open` events.
   We accept the duplication because each consumes those events for a different
-  purpose (anomaly baseline vs. policy match).
+  purpose (workload profiles vs. policy match).
 
 ---
 
@@ -180,7 +181,9 @@ if either becomes true:
    runtime becomes the simpler architecture.
 2. **Node memory pressure becomes acute.** Two sensors cost memory per node. The
    preferred lever is to trim **Tetragon** to only the enforcement policies in
-   active use — *not* to disable Kubescape's runtime detection, which is the
-   capability we lean on most (use Kubescape as much as possible).
+   active use — *not* to disable Kubescape's node-agent, whose profiles and
+   findings the other Kubescape results build on (use Kubescape as much as
+   possible).
 
-Until one of those holds, **both run: Kubescape detects, Tetragon enforces.**
+Until one of those holds, **both run: Kubescape profiles and alerts, with rules
+added in stages, and Tetragon enforces.**
