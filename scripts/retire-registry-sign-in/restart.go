@@ -239,7 +239,7 @@ func (o operation) reopen(ctx context.Context, name string) error {
 	}
 	problem := o.notReady(ctx, "", health.complete)
 	if problem == "" {
-		problem = "everything is healthy"
+		problem = "servers, databases, StatefulSets and volumes are healthy, Deployments were not compared"
 	}
 	o.print("%s is open; %s", name, problem)
 	return nil

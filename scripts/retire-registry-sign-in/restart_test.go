@@ -414,7 +414,7 @@ func TestReopenOnlyOpens(t *testing.T) {
 		opens  bool
 		says   string
 	}{
-		"closed and healthy":  {func(*fake) {}, 0, true, "everything is healthy"},
+		"closed and healthy":  {func(*fake) {}, 0, true, "Deployments were not compared"},
 		"closed, not healthy": {func(f *fake) { f.now.databases[0].ready = 2 }, 0, true, "database a/db is not healthy"},
 		"already open":        {func(f *fake) { f.nodes[2].closed = false }, 0, false, "is open"},
 		"not ready":           {func(f *fake) { f.nodes[2].ready = false }, 1, false, "nothing changed"},

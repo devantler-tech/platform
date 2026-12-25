@@ -72,6 +72,7 @@ closed:
 1. Wait until GitHub shows the run as ended, because it holds the deploy lock.
 2. If the worker is ready, run `open-worker-<n>`. It opens the worker, restarts
    nothing and names the first thing that is not healthy yet. Exit 0 means open.
+   It cannot tell which Deployments ran before, so compare them yourself.
 3. If it was not restarted, run `restart-worker-<n>` again once all is healthy.
 
 A worker that is not ready stays closed: `open-worker-<n>` refuses it.
