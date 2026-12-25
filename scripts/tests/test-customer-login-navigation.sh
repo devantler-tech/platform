@@ -34,6 +34,14 @@ assert_bilingual_guidance() {
     and (.initMfaPromptText.description | contains("bekræfte dit login"))
     and (.initMfaOtpText.descriptionOtp | contains("Scan the QR code") and contains("opsætningsnøglen"))
     and (.verifyMfaOtpText.description | contains("koden fra din godkendelsesapp"))
+    and (.loginText.loginNameLabel == "Email / E-mail")
+    and (.loginText.externalUserDescription == "Or sign in with / Eller log ind med")
+    and (.initializeUserText.description | contains("Already have a password?") and contains("Har du allerede en adgangskode?"))
+    and (.initializeDoneText.title == "Your account is ready / Din konto er klar")
+    and (.initializeDoneText.description | contains("Press Next") and contains("Tryk på Next"))
+    and (.initPasswordDoneText.title == "Password saved / Adgangskode gemt")
+    and (.initMfaPromptText.otpOption == "Authenticator app / Godkendelsesapp")
+    and (.initMfaDoneText.description | contains("each time you sign in") and contains("hver gang du logger ind"))
   ' <<<"$1" >/dev/null || fail 'Missing bilingual sign-in or recovery instructions'
 }
 api() {

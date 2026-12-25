@@ -1634,6 +1634,11 @@ spec:
                     changes+=("allowed only English and kept public organization registration off")
                   fi
                   guidance=$(jq -cn '{
+                    loginText: {
+                      loginNameLabel: "Email / E-mail",
+                      loginNamePlaceholder: "name@example.com",
+                      externalUserDescription: "Or sign in with / Eller log ind med"
+                    },
                     selectAccountText: {
                       otherUser: "Use another account / Brug en anden konto",
                       description: ("For GitHub or another email address, choose Use another account. " +
@@ -1642,18 +1647,38 @@ spec:
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
                     initializeUserText: {
-                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
-                        "No code? Press Send a new code at the bottom. " +
-                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
-                        "Har du ingen kode? Tryk på Send ny kode nederst."),
+                      description: ("Choose a password. The code is in your welcome email. No code? Press Send a new code. " +
+                        "Already have a password? Sign in from the website. " +
+                        "Vælg en adgangskode. Koden står i din velkomstmail. Ingen kode? Tryk på Send ny kode. " +
+                        "Har du allerede en adgangskode? Log ind fra hjemmesiden."),
+                      title: "Choose your password / Vælg din adgangskode",
                       resendButtonText: "Send a new code / Send ny kode"
+                    },
+                    initializeDoneText: {
+                      title: "Your account is ready / Din konto er klar",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Next for at logge ind med din nye adgangskode.")
+                    },
+                    initPasswordDoneText: {
+                      title: "Password saved / Adgangskode gemt",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Next for at logge ind med din nye adgangskode.")
                     },
                     initPasswordText: {description:
                       "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
                     passwordResetDoneText: {description:
                       "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
-                    initMfaPromptText: {description:
-                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
+                    initMfaPromptText: {
+                      title: "Protect your account / Beskyt din konto",
+                      description: "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login.",
+                      otpOption: "Authenticator app / Godkendelsesapp",
+                      u2fOption: "This device or a security key / Denne enhed eller en sikkerhedsnøgle"
+                    },
+                    initMfaDoneText: {
+                      title: "Your account is protected / Din konto er beskyttet",
+                      description: ("You will use this each time you sign in. Press Next to continue. " +
+                        "Du skal bruge den, hver gang du logger ind. Tryk på Next for at fortsætte.")
+                    },
                     initMfaOtpText: {descriptionOtp:
                       ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
                        "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
