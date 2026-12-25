@@ -2,8 +2,9 @@
 name: Release Stuck Database Member
 
 # Frees the portal database when its primary's pod is gone and the operator does
-# not recreate it because another member still waits for its first copy. The
-# program refuses in any other state. See scripts/release-stuck-database-member.
+# not recreate it because another member's pod is still waiting. The
+# program refuses in any other state, so a failed observe run (exit 1) normally
+# means "not stuck". Exit 3 or a cancelled run may have changed production.
 "on":
   # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
   workflow_dispatch:
