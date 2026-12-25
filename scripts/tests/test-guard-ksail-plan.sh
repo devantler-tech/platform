@@ -37,7 +37,10 @@ for version in 7.0.0 7.1.0; do
   git_test add .github/actions/deploy-prod/action.yml
   git_test commit -qm "${version}"
 done
-queue_event() { printf '{"merge_group":{"base_sha":"%s"}}' "$1" >"${tmp_dir}/event"; }
+# queue_event <base> [<head>]
+queue_event() { printf '{"merge_group":{"base_sha":"%s","head_sha":"%s"}}' "$1" "${2-$(git_test rev-parse HEAD)}" >"${tmp_dir}/event"; }
+pin() { printf 'spec:\n  cluster:\n    kubernetesVersion: %s\n    talos:\n      version: %s\n' "$1" "$2" >"${tmp_dir}/repo/ksail.prod.yaml"; }
+pin v1.36.4 v0.1.0
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -89,7 +92,20 @@ goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluste
 goes 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 retry='  Machine config fetch attempt 1/3 failed on 192.0.2.1 (retrying in 5s): failed to fetch: rpc error: code = Unavailable'
 goes 'a read that worked on a second attempt' "${none}" "${config}${retry}\n"
+goes 'a retried image check of a named server' "${none}" "${config}${retry/Machine config fetch attempt 1\/3 failed on 192.0.2.1/schematic check attempt 1/3 failed on worker-1}\n"
+goes 'a retried read of a hidden address' "${none}" "${config}${retry/192.0.2.1/<address hidden>}\n"
+goes 'a retried read after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text}${retry}\n"
 stops 'a read whose last attempt is not known' "${none}" "${config}${retry}\n${retry/1\/3/2/3}\n"
+stops 'the same read right after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}${retry/1\/3/2/3}\n"
+stops 'an indented message after a settings diff' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text}  Would replace server worker-1\n"
+
+# KSail counts no changes here, but the real update upgraded the servers. The first
+# output is from a trial on Hetzner, the second from Docker (ksail#8542).
+stops 'a Talos upgrade that KSail does not count' "${none}" "${config}ℹ distribution upgrade path: v1.12.4 → v1.14.6 (28 step(s))\nℹ Dry run complete. No distribution upgrades applied.\nℹ No changes detected\n"
+stops 'a Kubernetes upgrade that KSail does not count' "${none}" "${config}ℹ Kubernetes upgrade path: v1.36.0 → v1.36.8 (1 step(s))\nℹ No changes detected\n"
+stops 'only the line that announces an upgrade path' "${none}" "${config}ℹ distribution upgrade path: v1.12.4 → v1.14.6 (28 step(s))\n"
+stops 'a search for newer versions' "${none}" "${config}► discovering available distribution versions from ghcr.io/siderolabs/installer\n"
+stops 'the sentence that nothing changed' "${none}" "${config}ℹ No changes detected\n"
 
 goes 'a long settings diff that KSail cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n"
 stops 'an upgrade after a diff that was cut off' "$(plan inPlaceChanges machine.config aa bb)" "${config}${diff_text%\\n}... (12 more diff lines)\n${image}"
@@ -135,6 +151,14 @@ if grep -Fq 'setting cluster.cni' "${tmp_dir}/output"; then fail 'the stop offer
 stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 2 3)"
 if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail 'the stop offered to name a control plane'; fi
 
+# Without a pin KSail upgrades to the newest version.
+for pins in null:v0.1.0 latest:v0.1.0 v1.36.4: v1.36.4:latest; do
+  pin "${pins%%:*}" "${pins#*:}"
+  stops "a missing pin: ${pins}" "${none}"
+  grep -Fq 'pins no version' "${tmp_dir}/output" || fail "the missing pin was not named: ${pins}"
+done
+pin v1.36.4 v0.1.0
+
 # The printed lines work as they are, whatever KSail calls the setting.
 pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v2].max' 1 2 \
   inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.csi.chartValues aa bb)"
@@ -147,6 +171,7 @@ stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscal
 # Named changes. Each name permits its own change at its own version only.
 printf '%s talos v0.2.0\n' "$(day 0)" >"${planned}"
 goes 'a named Talos upgrade' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
+stops 'a named Talos upgrade that recreates the cluster' "$(plan inPlaceChanges cluster.talos.version v0.1.0 v0.2.0)" "${config}ℹ This distribution upgrade deletes and recreates the cluster.\n${talos}"
 stops 'a Talos upgrade to another version' "${none}" "${config}${talos//v0.2.0/v0.3.0}"
 stops 'a Kubernetes upgrade when Talos is named' "${none}" "${config}${talos}${kubernetes}"
 stops 'a replacement when an upgrade is named' "$(plan rollingRecreate cluster.talos.version v0.1.0 v0.2.0)" "${config}${talos}"
@@ -193,6 +218,11 @@ queue_event 0000000000000000000000000000000000000000
 stops 'settings when the queue base cannot be read' "${settings}"
 queue_event "$(git_test rev-parse HEAD)"
 goes 'settings with the same KSail version' "${settings}" "${config}${diff_text}"
+# The heal runs in the same event, but has checked out main.
+queue_event "$(git_test rev-parse HEAD^)" 1111111111111111111111111111111111111111
+goes 'settings in the heal after main moved to another KSail version' "${settings}" "${config}${diff_text}"
+goes 'a skipped downgrade in the heal' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
+queue_event "$(git_test rev-parse HEAD)"
 FAKE_VERSION='' stops 'settings when the KSail version cannot be read' "${settings}"
 unset GITHUB_EVENT_PATH
 FAKE_VERSION=7.0.0 stops 'settings from an older KSail on a workstation' "${settings}"

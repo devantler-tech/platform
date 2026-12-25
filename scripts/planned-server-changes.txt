@@ -17,4 +17,5 @@
 #
 # Keep the line until a deployment of main with the change has finished green: a
 # recovery may need it again. After that, remove it in any pull request. Until its
-# last day, a leftover line still permits the same change once more.
+# last day, a leftover line still permits the change again. A setting line permits
+# any value of that setting, and an image line any boot image at that version.

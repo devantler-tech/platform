@@ -94,14 +94,18 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   [`scripts/planned-server-changes.txt`](../scripts/planned-server-changes.txt), in the pull request that makes the
   change. That includes a Renovate update of a version in `ksail.prod.yaml`. A line ends by itself on its last day.
   Replacing or removing servers cannot be named there. A missing plan, an unknown message and a timeout stop the
-  update too. **A merge that also brings another KSail version** passes only with an empty plan or with named
-  changes, `setting machine.config` included, because a new version may do more than its plan shows. The check runs
+  update too, and so does a missing Talos or Kubernetes version in `ksail.prod.yaml`. KSail then upgrades to the
+  newest version, and its count of changes can still be zero. **A merge that also brings another KSail version** passes
+  only with an empty plan or with named changes, `setting machine.config` included, because a new version may do
+  more than its plan shows. The check runs
   after the manifests are live, so a stopped deploy fails with the servers untouched. On the merge queue the heal
   job then restores the manifests of `main` before it reaches its own plan check. **To continue after a stop:** read
   the log. It names what was refused, and the lines to add if the change is planned. If it is not planned, find out
   why KSail plans it; do not run KSail directly to get past the check. **If a deploy fails after it already
   changed a named setting,** its line never reaches `main`, so the heal and every later deploy stop at the way
-  back. Queue the corrected pull request again, or merge one that names the setting: both pass the check.
+  back. The same happens when a Talos or boot image change stops halfway: the plan can then be to put the old image
+  back, and a server can stay cordoned until that has run. Queue the corrected pull request again, or merge one that
+  names the setting or `image <the version main pins>`: both pass the check.
   In a production update on 18 December 2026 KSail needed about two minutes to work out its changes; the check
   stops after five.
 - **Production inputs** — [`scripts/production-inputs/inputs.txt`](../scripts/production-inputs/inputs.txt)

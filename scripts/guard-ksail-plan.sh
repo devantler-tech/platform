@@ -16,12 +16,16 @@
 # Everything else stops it, and so does a plan that is missing, cannot be read or
 # takes too long. A dry run changes nothing in the cluster.
 #
+# KSail can count no changes while its messages announce an upgrade, so neither that
+# count nor "No changes detected" is proof: every message must be known. When no
+# version is pinned, KSail upgrades to the newest one, so a missing pin stops too.
+#
 # In a merge that also brings another KSail version, the list is shorter: an empty
 # plan or changes named in that file, nothing else. A new version may do something
 # in the real update that its plan does not show.
 #
-# One thing the plan does not show: a changed network plugin or disk quota restarts
-# servers as part of an in-place update.
+# Some things the plan does not show: a changed network plugin or disk quota restarts
+# servers as part of an in-place update, and changed disk encryption needs new servers.
 
 set -euo pipefail
 set +x
@@ -52,6 +56,12 @@ cleanup() {
 trap cleanup EXIT
 readonly plan="${work_dir}/plan.json" messages="${work_dir}/messages"
 
+for pin in talos.version kubernetesVersion; do
+  version="$(yq -r ".spec.cluster.${pin}" ksail.prod.yaml 2>/dev/null || true)"
+  [[ "${version}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    stop "ksail.prod.yaml pins no version in spec.cluster.${pin}, so KSail could upgrade to the newest one."
+done
+
 echo "Reading KSail's plan before the cluster update."
 ksail --config ksail.prod.yaml cluster update --dry-run --output json >"${plan}" 2>"${messages}" &
 plan_pid=$!
@@ -68,9 +78,11 @@ if ((code != 0)); then
   stop "KSail could not make a plan (exit code ${code}). ${no_answer}"
 fi
 
-# In the merge queue, the version main had before this merge is the one at the queue's
-# base. Every other run, the heal included, deploys main itself.
-base="$(jq -r '.merge_group.base_sha // empty' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)"
+# When the queued merge itself is deployed, the version main had before is the one at
+# the queue's base. Every other run deploys main itself. That includes the heal, which
+# runs in the same merge queue event but has checked out main.
+base="$(jq -r --arg head "$(git rev-parse HEAD 2>/dev/null || true)" \
+  '.merge_group | select(.head_sha == $head) | .base_sha // empty' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)"
 before="$(pinned_ksail "${base:-HEAD}" || true)"
 running="$(ksail --version 2>/dev/null | sed -nE 's/^ksail version v?([0-9.]+).*/\1/p' || true)"
 strict=true
@@ -147,17 +159,23 @@ done <<<"${rows}"
 
 # Everything else KSail said, on standard error. Version and image changes appear
 # only here. A settings diff is free text, so it is skipped, but only as long as its
-# lines look like a diff and hold no warning sign.
+# lines look like a diff and hold no warning sign. Every line of a diff starts with a
+# character of its own, so an empty line ends it.
 # A read that failed once and then worked may pass. When the attempt before the last
 # one failed, KSail does not always say how the last one went, so that stops.
+readonly retry='^  [A-Za-z][A-Za-z -]* attempt ([0-9]+)/([0-9]+) failed on (<address hidden>|[A-Za-z0-9.:-]+) \(retrying in [0-9a-z.]+\): '
 in_diff=false
 while IFS= read -r line || [[ -n "${line}" ]]; do
   if [[ "${line}" == "  Machine config drift (secrets redacted):" ]]; then
     in_diff=true
     continue
   fi
+  if [[ "${line}" =~ ${retry} ]] && ((10#${BASH_REMATCH[1]} + 1 < 10#${BASH_REMATCH[2]})); then
+    continue
+  fi
+  [[ -n "${line}" ]] || in_diff=false
   [[ -n "${line//[[:space:]]/}" ]] || continue
-  if [[ "${in_diff}" == true && "${line}" =~ ^([-+\ @]|\\\ No\ newline|\.\.\.\ \([0-9]+\ more\ diff\ lines\)$) &&
+  if [[ "${in_diff}" == true && ! "${line}" =~ ${retry} && "${line}" =~ ^([-+\ @]|\\\ No\ newline|\.\.\.\ \([0-9]+\ more\ diff\ lines\)$) &&
     "${line}" != *⚠* && "${line}" != *✗* && "${line}" != *ℹ* ]]; then
     continue
   fi
@@ -165,10 +183,6 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
   if [[ "${line}" =~ ^(⏳\ Load\ config\.\.\.|►\ loading\ ksail\ config|►\ \'[^\']*\'\ found|✔\ config\ loaded)$ ]] ||
     [[ "${line}" == "  ✓ No stray floating IPs labelled for this cluster" ]] ||
     [[ "${strict}" == false && "${line}" =~ ^ℹ\ cluster\ is\ at\ [^\ ]+\ which\ is\ newer\ than\ pinned\ version\ [^\ ]+\;\ skipping\ downgrade$ ]]; then
-    continue
-  fi
-  if [[ "${line}" =~ ^\ \ [A-Z][A-Za-z\ ]+\ attempt\ ([0-9]+)/([0-9]+)\ failed\ on\ [0-9a-f.:]+\ \(retrying\ in\ [0-9a-z.]+\):\  ]] &&
-    ((10#${BASH_REMATCH[1]} + 1 < 10#${BASH_REMATCH[2]})); then
     continue
   fi
   name=-
