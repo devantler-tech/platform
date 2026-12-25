@@ -45,12 +45,10 @@ spec:
     # retrofit then never fires at all (observed live 2026-07-02: 28h after
     # admission, 0 UpdateRequests, no background-controller log lines for
     # this policy, all 4 pre-existing autoscale Node CRs still
-    # allowScheduling: true — while the filterless
-    # propagate-reloader-to-flagger-primary mutate-existing rule re-fired
-    # every hour). Longhorn's steady Node-CR update churn re-enqueues URs,
-    # but the patch is an idempotent re-assert (same two fields), so the
-    # extra URs are cheap no-ops — the same trade the propagate-reloader
-    # policy already makes for cluster-wide Deployment churn.
+    # allowScheduling: true — while a filterless
+    # mutate-existing rule re-fired every hour). Longhorn's steady Node-CR
+    # update churn re-enqueues URs, but the patch is an idempotent
+    # re-assert (same two fields), so the extra URs are cheap no-ops.
     - name: drain-existing-autoscale-nodes
       match:
         any:
