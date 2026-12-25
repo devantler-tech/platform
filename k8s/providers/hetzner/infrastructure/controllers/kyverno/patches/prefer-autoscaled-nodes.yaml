@@ -1,0 +1,26 @@
+# Temporary (#8632): the baseline workers cannot download new ghcr.io images, and
+# reg.kyverno.io serves these images from there. The policy that steers other
+# pods (prefer-autoscaled-nodes-for-ghcr-images) skips this namespace. A
+# preference keeps the pods schedulable when no autoscaled node has room.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  values:
+    admissionController:
+      nodeAffinity: &prefer-autoscaled
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: ksail.io/autoscaled
+                  operator: Exists
+    backgroundController:
+      nodeAffinity: *prefer-autoscaled
+    reportsController:
+      nodeAffinity: *prefer-autoscaled
+    cleanupController:
+      nodeAffinity: *prefer-autoscaled

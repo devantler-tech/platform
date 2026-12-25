@@ -68,6 +68,13 @@
                     - key: storage.platform.devantler.tech/migration-pool
                       operator: In
                       values: [v1, v2]
+            # Temporary (#8632): only these nodes can download new ghcr.io images.
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: Exists
           podAntiAffinity:
             requiredDuringSchedulingIgnoredDuringExecution:
               - labelSelector:
@@ -170,6 +177,14 @@
       - op: add
         path: /spec/template/spec/affinity
         value:
+          nodeAffinity:
+            # Temporary (#8632): only these nodes can download new ghcr.io images.
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: Exists
           podAntiAffinity:
             requiredDuringSchedulingIgnoredDuringExecution:
               - labelSelector:
@@ -398,3 +413,22 @@
           matchOIDCIdentity:
             - issuer: '^https://token\.actions\.githubusercontent\.com$'
               subject: '^https://github\.com/devantler-tech/platform/\.github/workflows/(ci\.yaml@refs/heads/gh-readonly-queue/main/.+|(cd|dr-rebuild)\.yaml@refs/heads/main)$'
+- op: add
+  path: /spec/kustomize/patches/3
+  value:
+    target:
+      kind: Deployment
+      name: source-controller
+    patch: |
+      # Temporary (#8632): it has one replica and fetches everything Flux applies.
+      # If it cannot start, no fix can reach the cluster.
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          nodeAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: Exists
