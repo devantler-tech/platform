@@ -136,7 +136,7 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment cd008948db007d26d5e
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset fc108f9d51fd0c9afa7f440779e31708f884d1cba0610548e2b0b9647e608b82
 
-policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context 0000000000000000000000000000000000000000000000000000000000000000
+policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf48a555d8fa973c19a3e9b0a5f3d7d05ae482453fe6b3d2c6c1
 
