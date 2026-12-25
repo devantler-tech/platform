@@ -18,10 +18,13 @@ readonly reporting='select((.kind | IN("ValidatingPolicy", "NamespacedValidating
 # Prints "<policy> <group>/<resource>" for each kind selected only through "*". A
 # rule without groups, versions or resources is an error, never an empty result.
 unnamed_versions() {
-  jq -r '
-    '"${reporting}"'
+  # `inputs` stops at the first error. Without it jq carries on, and its exit code
+  # only says whether the last document could be read.
+  jq -nr '
+    inputs | '"${reporting}"'
     | .metadata.name as $policy
     | [.spec.matchConstraints.resourceRules[]?
+       | if ([.apiGroups, .apiVersions, .resources] | all(length > 0)) then . else error("incomplete rule") end
        | .apiGroups[] as $group | .resources[] as $resource | .apiVersions[] as $version
        | {kind: "\($group)/\($resource)", $version}] as $rules
     | ([$rules[] | .kind]
@@ -49,8 +52,12 @@ for kind in NamespacedValidatingPolicy ImageValidatingPolicy NamespacedImageVali
   [[ "$(policy true "${star}" "${kind}" | unnamed_versions)" == 'probe example.com/widgets' ]] || fail "a ${kind} must be checked too"
 done
 [[ "$(policy true "${named/example.com/*}" | unnamed_versions)" == 'probe */widgets' ]] || fail 'a "*" group must be found'
-! policy true "${star},${other/\"apiVersions\":\[\"v1\"\],/}" | unnamed_versions >/dev/null 2>&1 ||
-  fail 'a rule that cannot be read must be an error'
+# A readable policy follows each unreadable one, as in the real render.
+for unreadable in "${other/\"apiVersions\":\[\"v1\"\],/}" "${other/\"v1\"/}" "${other/\"example.com\"/}"; do
+  [[ "${unreadable}" != "${other}" ]] || fail 'the unreadable rule must differ'
+  ! { policy true "${star},${unreadable}"; policy true "${named}"; } | unnamed_versions >/dev/null 2>&1 ||
+    fail "a rule that cannot be read must be an error: ${unreadable}"
+done
 
 rendered="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" | yq -o=json -I=0 '.')"
 [[ "$(jq -r "${reporting} | .metadata.name" <<<"${rendered}" | wc -l)" -ge 10 ]] ||
