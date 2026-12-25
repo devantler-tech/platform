@@ -513,7 +513,7 @@ Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed
-Longhorn 1.13.0 instance-manager image and the admitted client resources and
+Longhorn 1.13.1 instance-manager image and the admitted client resources and
 arguments must match before registration. Enabling the setting proves neither
 raw-disk readiness nor application recovery.
 

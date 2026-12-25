@@ -13,8 +13,8 @@ type nativeRestoreV2ManagerIdentity struct {
 	StartedAt                                  time.Time
 }
 
-// The staging clients expose the Docker Hub v1.13.0 index digest as their image ID.
-const nativeRestoreStockImageID = runtimeStockRepository + "@sha256:fc9e1c15e81988b04c146866ce7010b6df3a70f88302809bf53e19b27d1658a3"
+// The staging clients expose the Docker Hub v1.13.1 index digest as their image ID.
+const nativeRestoreStockImageID = runtimeStockRepository + "@sha256:3525ad5b64c8de32d8d2f72a0660884140c4ea21adc0a6913f910cb7ae0475ce"
 
 // Bind only the native ownership and serving-process identity. This is not a
 // runtime or capacity clearance: the caller must also qualify the complete

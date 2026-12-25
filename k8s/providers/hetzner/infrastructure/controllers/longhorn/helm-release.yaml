@@ -45,6 +45,13 @@ spec:
       dataEngineInterruptModeEnabled: '{"v2":"false"}'
       dataEngineHugepageEnabled: '{"v2":"true"}'
       dataEngineMemorySize: '{"v2":"2048"}'
+      # Move running V2 volumes onto the engine of the installed release, one node
+      # at a time, without detaching them. Every volume must be healthy first. The
+      # nightly backup (02:17 UTC) deletes V2 snapshots, so never merge a Longhorn
+      # update shortly before it: an engine restart during a deletion can damage a
+      # volume. The upgrade keeps each pod and its arguments, so do not change a
+      # data engine setting together with a Longhorn version.
+      allowInstanceManagerAutomaticUpgrade: '{"v2":"true"}'
       # Match the number of workers so every volume is replicated across
       # all available nodes.
       defaultReplicaCount: ${longhorn_replica_count:=3}

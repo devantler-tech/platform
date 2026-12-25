@@ -26,7 +26,7 @@ func nativeRestoreManagerObjects(target nativeRestoreTarget, name, managerUID, p
 		"ownerReferences": []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "InstanceManager", "name": name, "uid": managerUID, "controller": true, "blockOwnerDeletion": true}}},
 		"spec": object{"nodeName": target.Name, "serviceAccountName": "longhorn-service-account", "restartPolicy": "Never", "containers": []any{object{"name": "instance-manager", "image": v2ManagerImage, "securityContext": object{"privileged": true}}}},
 		"status": object{"phase": "Running", "conditions": []any{object{"type": "Ready", "status": "True"}}, "containerStatuses": []any{object{"name": "instance-manager", "ready": true, "started": true, "restartCount": float64(0),
-			"imageID": "docker.io/longhornio/longhorn-instance-manager@sha256:fc9e1c15e81988b04c146866ce7010b6df3a70f88302809bf53e19b27d1658a3", "containerID": "containerd://" + strings.Repeat(containerHex, 64), "state": object{"running": object{"startedAt": "2026-11-16T12:00:00Z"}}}}}}
+			"imageID": "docker.io/longhornio/longhorn-instance-manager@sha256:3525ad5b64c8de32d8d2f72a0660884140c4ea21adc0a6913f910cb7ae0475ce", "containerID": "containerd://" + strings.Repeat(containerHex, 64), "state": object{"running": object{"startedAt": "2026-11-16T12:00:00Z"}}}}}}
 	return im, pod
 }
 
