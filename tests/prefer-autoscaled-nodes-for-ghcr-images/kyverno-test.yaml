@@ -29,3 +29,18 @@ results:
       - apps/other-image
     kind: Pod
     result: skip
+  # A new member of the wedding database stays off the worker that lacks its image.
+  - policy: prefer-autoscaled-nodes-for-ghcr-images
+    rule: keep-wedding-db-where-its-image-is
+    resources:
+      - wedding-app/wedding-db-1
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  # Another database in the same namespace is left alone.
+  - policy: prefer-autoscaled-nodes-for-ghcr-images
+    rule: keep-wedding-db-where-its-image-is
+    resources:
+      - wedding-app/other-db-1
+    kind: Pod
+    result: skip

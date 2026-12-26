@@ -62,3 +62,39 @@ spec:
                       matchExpressions:
                         - key: ksail.io/autoscaled
                           operator: Exists
+    # The wedding database has its own volume, so the rule above leaves it alone. It would
+    # prefer the one worker that lacks its image, wait there forever and block that worker's
+    # repair. The preference repeats the requirement so that it favours no other node.
+    - name: keep-wedding-db-where-its-image-is
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - wedding-app
+              operations:
+                - CREATE
+              selector:
+                matchLabels:
+                  cnpg.io/cluster: wedding-db
+      mutate:
+        patchStrategicMerge:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values:
+                            - prod-worker-2
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    preference:
+                      matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values:
+                            - prod-worker-2
