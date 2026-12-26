@@ -12,7 +12,7 @@ unverified() {
   exit 2
 }
 
-[[ $# == 1 && ( $1 == --preflight || $1 == --verify ) ]] || refuse
+[[ $# == 1 && ($1 == --preflight || $1 == --verify) ]] || refuse
 [[ ${GITHUB_ACTIONS:-} == true &&
   ${GITHUB_EVENT_NAME:-} == repository_dispatch &&
   ${GITHUB_ACTOR:-} == devantler && ${GITHUB_ACTOR_ID:-} == 26203420 &&

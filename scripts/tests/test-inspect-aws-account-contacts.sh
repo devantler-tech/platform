@@ -58,12 +58,12 @@ export GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/inspect-aws
 export GITHUB_SHA=1234567890123456789012345678901234567890
 export GITHUB_WORKFLOW_SHA="$GITHUB_SHA"
 export GITHUB_EVENT_PATH="$work/dispatch.json"
-printf '%s\n' '{"action":"inspect-aws-account-contacts","sender":{"id":26203420,"login":"devantler"},"repository":{"id":494599576,"default_branch":"main"}}' > "$GITHUB_EVENT_PATH"
+printf '%s\n' '{"action":"inspect-aws-account-contacts","sender":{"id":26203420,"login":"devantler"},"repository":{"id":494599576,"default_branch":"main"}}' >"$GITHUB_EVENT_PATH"
 
 check() {
   local expected_status=$1 expected_output=$2 expected_calls=$3 command=$4 actual_status=0 actual_output
   shift 4
-  : > "$AWS_CONTACT_TEST_CALLS"
+  : >"$AWS_CONTACT_TEST_CALLS"
   actual_output=$(env "$@" bash "$root/scripts/inspect-aws-account-contacts.sh" "$command" 2>&1) || actual_status=$?
   if [[ $actual_status != "$expected_status" || $actual_output != "$expected_output" ||
     $(cat "$AWS_CONTACT_TEST_CALLS") != "$expected_calls" ]]; then
@@ -84,8 +84,8 @@ check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_NAME=workflow_di
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_ACTOR_ID=123
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REPOSITORY_ID=123
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REF_PROTECTED=false
-for bad in '.action="wrong"' '.sender.id=123' '.repository.default_branch="other"' '.client_payload={"extra":"x"}' '.inputs={}' ; do
-  jq "$bad" "$GITHUB_EVENT_PATH" > "$work/wrong.json"
+for bad in '.action="wrong"' '.sender.id=123' '.repository.default_branch="other"' '.client_payload={"extra":"x"}' '.inputs={}'; do
+  jq "$bad" "$GITHUB_EVENT_PATH" >"$work/wrong.json"
   check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_PATH="$work/wrong.json"
 done
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
