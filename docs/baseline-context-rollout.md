@@ -60,11 +60,12 @@ the deploy; the activation commit does not claim evidence from a future rollout.
 
 ## Remaining controller population
 
-The namespace-wide `baseline-context-controllers` admission switch remains off.
-Enabling it changes every subsequently written eligible template in that
-namespace. A blanket restart would roll storage managers and CSI workloads and
-can introduce an admission/reconciliation loop for operator-owned resources.
-The UI canary does not establish safety for those workloads.
+No switch adds these fields to every controller in a namespace. One existed until
+the rules moved to `MutatingPolicy` (#4997), but no namespace ever carried its
+label. A namespace-wide switch would change every eligible template written after
+it. A blanket restart would roll storage managers and CSI workloads and can
+introduce an admission/reconciliation loop for operator-owned resources. The UI
+canary does not establish safety for those workloads.
 
 Helm and Git templates have a source-owned route through values or exact
 post-renderers. Operator-generated templates instead depend on supported owner
@@ -73,8 +74,8 @@ desired state can cause repeated writes. Storage managers, CSI components and
 operator-generated workloads are outside the UI canary's ephemeral-volume scope.
 Permission to deploy does not prove those compatibility conditions.
 
-For the Coroot operator's workloads, a narrower `baseline-context-coroot` namespace
-label scopes the same controller rules to Deployments, StatefulSets and DaemonSets
+For the Coroot operator's workloads, the `baseline-context-coroot` namespace
+label applies `add-coroot-baseline-context` to Deployments, StatefulSets and DaemonSets
 labelled `app.kubernetes.io/managed-by: coroot-operator`, leaving the namespace's
 Helm and Git workloads alone. The `observability` namespace carries it.
 

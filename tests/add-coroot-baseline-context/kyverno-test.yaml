@@ -1,0 +1,47 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). The pod
+# templates that the Coroot operator writes in an opted-in namespace get
+# fsGroupChangePolicy, and an empty seLinuxOptions on each container. A value
+# that is already there stays. Without either label, nothing changes.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-coroot-baseline-context
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-coroot-baseline-context.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: add-coroot-baseline-context
+    resources:
+      - observability/operator-deploy
+      - observability/podlevel-deploy
+      - observability/podlevel-partial-deploy
+      - observability/empty-override-deploy
+      - observability/empty-pod-deploy
+      # Sets both fields itself, so it comes back as it was.
+      - observability/preset-deploy
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-coroot-baseline-context
+    resources:
+      - observability/server-sts
+    kind: StatefulSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-coroot-baseline-context
+    resources:
+      - observability/manager-ds
+    kind: DaemonSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-coroot-baseline-context
+    resources:
+      - observability/coroot-other-deploy
+      - flux-system/unlabelled-deploy
+      - flux-system/coroot-unscoped-deploy
+      - kubescape/podlabel-only-deploy
+    kind: Deployment
+    result: skip
