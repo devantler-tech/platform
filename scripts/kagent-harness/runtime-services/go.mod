@@ -7,7 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/kagent-dev/kagent/go v0.0.0-20261223140124-1728858c3b60
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 )
 
 require (
