@@ -1,0 +1,118 @@
+diff --git a/server/request_size_test.go b/server/request_size_test.go
+new file mode 100644
+index 0000000..ab756f3
+--- /dev/null
++++ b/server/request_size_test.go
+@@ -0,0 +1,81 @@
++package server
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/url"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// countingStorage counts the sign-ins the server keeps.
++type countingStorage struct {
++	storage.Storage
++	created int
++}
++
++func (c *countingStorage) CreateAuthRequest(ctx context.Context, a storage.AuthRequest) error {
++	c.created++
++	return c.Storage.CreateAuthRequest(ctx, a)
++}
++
++func TestRequestSize(t *testing.T) {
++	stored := &countingStorage{}
++	ts, s := newTestServer(t, func(c *Config) {
++		stored.Storage = c.Storage
++		c.Storage = stored
++	})
++	defer ts.Close()
++	require.NoError(t, s.storage.CreateClient(t.Context(), storage.Client{
++		ID: "test", RedirectURIs: []string{"https://client.example/callback"},
++	}))
++	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
++	form := func(state int) string {
++		return url.Values{
++			"client_id": {"test"}, "redirect_uri": {"https://client.example/callback"},
++			"response_type": {"code"}, "scope": {"openid"},
++			"state": {strings.Repeat("s", state)}, "nonce": {strings.Repeat("n", 26)},
++		}.Encode()
++	}
++	for _, tc := range []struct {
++		name, method string
++		path         string
++		state        int
++		unknown      bool // the body's length is not announced
++		status       int
++		kept         int
++	}{
++		{name: "normal address", method: http.MethodGet, path: "/auth/mock", state: 26, status: http.StatusFound, kept: 1},
++		{name: "long address", method: http.MethodGet, path: "/auth/mock", state: 3500, status: http.StatusFound, kept: 1},
++		{name: "too long address", method: http.MethodGet, path: "/auth/mock", state: 4 << 10, status: http.StatusRequestURITooLong},
++		{name: "normal form", method: http.MethodPost, path: "/auth", state: 26, status: http.StatusFound},
++		{name: "too large form", method: http.MethodPost, path: "/auth/mock", state: 16 << 10, status: http.StatusRequestEntityTooLarge},
++		{name: "too large form without a length", method: http.MethodPost, path: "/auth/mock", state: 16 << 10, unknown: true, status: http.StatusBadRequest},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			before := stored.created
++			address, body := ts.URL+tc.path, io.Reader(nil)
++			if tc.method == http.MethodGet {
++				address += "?" + form(tc.state)
++			} else {
++				body = strings.NewReader(form(tc.state))
++				if tc.unknown {
++					body = io.MultiReader(body)
++				}
++			}
++			req, err := http.NewRequestWithContext(t.Context(), tc.method, address, body)
++			require.NoError(t, err)
++			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
++			resp, err := client.Do(req)
++			require.NoError(t, err)
++			defer resp.Body.Close()
++			require.Equal(t, tc.status, resp.StatusCode)
++			require.Equal(t, tc.kept, stored.created-before)
++		})
++	}
++}
+diff --git a/server/server.go b/server/server.go
+index d29e76f..39b299d 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -359,7 +359,26 @@ func (s *Server) mount(routes router.Mux, c Config, rc resolvedConfig) {
+ 	routes.HandleFunc("/robots.txt", rc.robots)
+ }
+ 
++// Largest request the server reads. A normal sign-in address has a few hundred
++// characters; tokens in a form need more.
++const (
++	maxRequestTarget = 4 << 10
++	maxRequestBody   = 16 << 10
++)
++
+ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	if len(r.URL.RequestURI()) > maxRequestTarget {
++		http.Error(w, http.StatusText(http.StatusRequestURITooLong), http.StatusRequestURITooLong)
++		return
++	}
++	if r.ContentLength > maxRequestBody {
++		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
++		return
++	}
++	// A body sent without a length is cut off here, and the handler refuses it.
++	if r.Body != nil {
++		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
++	}
+ 	s.mux.ServeHTTP(w, r)
+ }
+ 
