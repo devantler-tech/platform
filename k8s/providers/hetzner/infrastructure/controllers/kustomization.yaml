@@ -303,13 +303,50 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # Make room for the Longhorn engine update (#8282).
-  - path: kubescape/patches/place-operator-with-room.yaml
-    target:
+  # Make room for the Longhorn engine update (#8282). Neither controller holds
+  # data, and both run two copies with leader election.
+  - target:
       group: helm.toolkit.fluxcd.io
       version: v2
       kind: HelmRelease
-      name: kubescape
+      name: kro
+    patch: |-
+      - op: add
+        path: /spec/values/deployment/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: vertical-pod-autoscaler
+    patch: |-
+      - op: add
+        path: /spec/values/recommender/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: recommender
+                      app.kubernetes.io/name: vpa
+                      app.kubernetes.io/instance: vertical-pod-autoscaler
     # The publisher has its own egress policy and must not inherit Coroot's.
   - target:
       group: cilium.io
