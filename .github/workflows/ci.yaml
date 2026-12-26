@@ -771,9 +771,18 @@ jobs:
               - 'scripts/dr-rebuild-flux.sh'
               - 'scripts/dr-restore-stalwart.sh'
               - 'scripts/dr-restore-umami.sh'
+              - 'scripts/dr-restore-volumes.sh'
+              - 'scripts/restore-volumes.shlib'
+              - 'scripts/restored-volumes.yaml'
+              - 'scripts/tests/test-restored-volumes-list.sh'
+              - 'scripts/tests/trial-restore-volumes.sh'
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/select-stalwart-rebuild-snapshot.jq'
               - 'scripts/tests/test-dr-data-recovery.sh'
+              - 'scripts/restored-volumes-left-out.yaml'
+              - 'scripts/unrestored-volumes.jq'
+              - 'scripts/verify-restored-volumes.sh'
+              - 'scripts/tests/test-verify-restored-volumes.sh'
               # Both halves, for the same reason as the guard above.
               - 'scripts/cp-recreate-drill-preflight.sh'
               - 'scripts/tests/test-cp-recreate-drill-preflight.sh'
@@ -3155,6 +3164,10 @@ jobs:
         run: |
           shellcheck -x scripts/run-ksail-prod.sh scripts/dr-rebuild-context.shlib scripts/dr-rebuild-flux.sh scripts/dr-restore-stalwart.sh scripts/dr-restore-umami.sh scripts/tests/test-dr-data-recovery.sh
           bash scripts/tests/test-dr-data-recovery.sh
+          shellcheck -x scripts/verify-restored-volumes.sh scripts/tests/test-verify-restored-volumes.sh
+          bash scripts/tests/test-verify-restored-volumes.sh
+          shellcheck -x scripts/dr-restore-volumes.sh scripts/restore-volumes.shlib scripts/tests/test-restored-volumes-list.sh scripts/tests/trial-restore-volumes.sh
+          bash scripts/tests/test-restored-volumes-list.sh
 
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'

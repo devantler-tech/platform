@@ -30,6 +30,7 @@ var deployEntrypoints = []string{
 	"scripts/dr-rebuild-flux.sh",
 	"scripts/dr-restore-stalwart.sh",
 	"scripts/dr-restore-umami.sh",
+	"scripts/dr-restore-volumes.sh",
 	"scripts/guard-cilium-homogeneous-device-rollout.sh",
 	"scripts/guard-longhorn-ui-baseline-context.sh",
 	"scripts/lock-openbao-unseal-key.sh",
@@ -41,6 +42,7 @@ var deployEntrypoints = []string{
 	"scripts/select-velero-rebuild-backups.jq",
 	"scripts/verify-longhorn-csi-registration.sh",
 	"scripts/verify-prod-recovery-source.sh",
+	"scripts/verify-restored-volumes.sh",
 	"scripts/wait-for-dr-flux-ready.sh",
 	"scripts/wait-for-platform-flux-revision.sh",
 }

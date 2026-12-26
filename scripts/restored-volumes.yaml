@@ -1,0 +1,17 @@
+# Claims whose files the restore copies back before their application starts.
+#
+# The applications stage waits for the mail server, and the stages before mail wait
+# for their own applications. So the claims are copied in two groups, and a claim
+# goes into the group that fits the Flux stage that creates it.
+# scripts/tests/test-restored-volumes-list.sh checks this.
+#
+# The mail store is not here: scripts/dr-restore-stalwart.sh restores it. Claims
+# that are left out are in restored-volumes-left-out.yaml, each with its reason.
+before-mail:
+  - agentic-engineer/agent-improver-lane-store
+  - agentic-engineer/agentic-engineer-lane-store
+  - agentic-engineer/portfolio-memory
+  - ate-system/rustfs-data-v2
+  - fleetdm/data-fleetdm-mysql-0
+after-mail:
+  - actual-budget/actual-budget-data-v2
