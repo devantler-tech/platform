@@ -125,3 +125,45 @@ spec:
                 - RemoveDuplicates
                 - RemovePodsViolatingTopologySpreadConstraint
                 - HighNodeUtilization
+        # Replace a pod that has been unready for 20 minutes and cannot download
+        # its image.
+        # Kubernetes keeps retrying on the same node, although another node may
+        # be able to download it. The replacement gets a new choice of node.
+        - name: replace-undownloadable
+          pluginConfig:
+            - name: DefaultEvictor
+              args:
+                nodeFit: true
+                podProtections:
+                  extraEnabled:
+                    - PodsWithPVC
+                  # Several controllers mount an emptyDir. It is lost with the pod,
+                  # also when another container in the pod still runs.
+                  defaultDisabled:
+                    - PodsWithLocalStorage
+            - name: PodLifeTime
+              args:
+                # Storage moves stay deliberate, also for pods without a claim.
+                namespaces:
+                  exclude:
+                    - longhorn-system
+                # An eviction counts as a failure and can end a Job.
+                ownerKinds:
+                  exclude:
+                    - Job
+                # Time spent unready, not pod age: an old pod that fails for a
+                # moment stays. Twice the default rollout deadline (10 minutes),
+                # because a replacement restarts that deadline: a rollout with a
+                # wrong tag must be reported as failed first.
+                conditions:
+                  - type: Ready
+                    status: "False"
+                    minTimeSinceLastTransitionSeconds: 1200
+                includingInitContainers: true
+                states:
+                  - ImagePullBackOff
+                  - ErrImagePull
+          plugins:
+            deschedule:
+              enabled:
+                - PodLifeTime

@@ -79,6 +79,30 @@ jq -e '
          else (.resourceNames // ["descheduler"] | index("descheduler")) != null end))))
 ' "${scratch}/resources.json" >/dev/null || fail 'the running account needs lease get/create/update permissions'
 
+# Pods that cannot download their image: keep every limit on replacing them.
+yq -o=json 'select(.kind == "ConfigMap" and .metadata.name == "descheduler") |
+  .data."policy.yaml" | from_yaml' "${scratch}/resources.yaml" >"${scratch}/policy.json"
+jq -e '
+  [.profiles[] | select(.name == "replace-undownloadable")] as $profiles |
+  ($profiles | length) == 1 and
+  ($profiles[0].plugins == {deschedule: {enabled: ["PodLifeTime"]}}) and
+  ($profiles[0].pluginConfig | map({(.name): .args}) | add | (
+    .DefaultEvictor.nodeFit == true and
+    .DefaultEvictor.podProtections.extraEnabled == ["PodsWithPVC"] and
+    .DefaultEvictor.podProtections.defaultDisabled == ["PodsWithLocalStorage"] and
+    .PodLifeTime.namespaces == {exclude: ["longhorn-system"]} and
+    .PodLifeTime.ownerKinds == {exclude: ["Job"]} and
+    (.PodLifeTime.states | sort) == ["ErrImagePull", "ImagePullBackOff"] and
+    (.PodLifeTime.conditions | length) == 1 and
+    .PodLifeTime.conditions[0].type == "Ready" and
+    .PodLifeTime.conditions[0].status == "False" and
+    .PodLifeTime.conditions[0].minTimeSinceLastTransitionSeconds >= 1200))
+' "${scratch}/policy.json" >/dev/null ||
+  fail 'replace-undownloadable must wait 20 unready minutes and spare storage, Jobs and pods with volume claims'
+jq -e '[.maxNoOfPodsToEvictPerNode, .maxNoOfPodsToEvictPerNamespace] |
+  all(. != null and . >= 1 and . <= 2)' "${scratch}/policy.json" >/dev/null ||
+  fail 'one cycle may evict at most 2 pods per node and 2 per namespace'
+
 # A skip is not a fix: require this non-exempt Deployment to pass the real rule.
 yq 'select(.kind == "Deployment" and .metadata.name == "descheduler")' \
   "${scratch}/resources.yaml" >"${scratch}/deployment.yaml"
@@ -86,4 +110,4 @@ kyverno apply "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practi
   --resource "${scratch}/deployment.yaml" --warn-no-pass --warn-exit-code 1 ||
   fail 'the rendered descheduler must pass the replica-floor policy, not skip it'
 
-printf 'PASS: descheduler renders redundant replicas with shared lease election and passes the replica floor\n'
+printf 'PASS: descheduler renders redundant replicas, bounded evictions and passes the replica floor\n'
