@@ -345,6 +345,10 @@ jobs:
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
+              # The deploy job runs only for this filter, and a change that repairs a server
+              # may do no more than add its line here.
+              - 'docs/deploys-during-server-maintenance.md'
+              - 'scripts/check-production-servers.sh'
               - '.github/workflows/dr-rebuild.yaml'
               - '.github/workflows/validate-image-verifier-liveness.yaml'
               - 'scripts/tests/test-openbao-oidc-role.sh'
@@ -407,6 +411,9 @@ jobs:
               - 'scripts/tests/test-data-product-controller-trial.sh'
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-production-data-product-test.sh'
+              - 'scripts/tests/test-testkube-gitops-wiring.sh'
+              - 'scripts/tests/test-github-broker-testkube.sh'
+              - '.github/chainguard/github-broker-smoke.sts.yaml'
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
@@ -693,6 +700,7 @@ jobs:
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
               - 'scripts/tests/crossplane-egress-policy-rules.yaml'
               - 'scripts/tests/test-coroot-alert-remediation.sh'
@@ -729,6 +737,7 @@ jobs:
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
+              - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -867,6 +876,7 @@ jobs:
               - 'scripts/validate-eks-ci-role-policy/**'
               - 'scripts/tests/isolated-chart-namespace-rules.yaml'
               - 'scripts/tests/test-isolated-chart-namespace-rules.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/production-authorization-rules.yaml'
               - 'scripts/tests/test-production-authorization-rules.sh'
               - 'tests/**'
@@ -1103,6 +1113,13 @@ jobs:
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
+      # Reads the tests that use the retry, so it runs whichever paths a pull request touches.
+      - name: 📐 Validate schema download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/ksail-validate.shlib scripts/tests/test-ksail-validate-lib.sh
+          bash scripts/tests/test-ksail-validate-lib.sh
+
       # Scans every test, so it runs whichever paths a pull request touches.
       - name: 📥 Validate test download retries
         timeout-minutes: 1
@@ -1243,6 +1260,11 @@ jobs:
           bash scripts/tests/test-prod-stranded-gate.sh
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
+
+      - name: 💶 Validate the control-plane price watch
+        run: |
+          shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
+          bash scripts/tests/test-find-cheaper-control-plane-types.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
@@ -1987,7 +2009,8 @@ jobs:
       - name: 📥 Restore kubeconform schema cache
         # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
         # fail here and drop a good change from the merge queue (#5012). This job still asks for a
-        # type without a schema, such as CustomResourceDefinition, in every run.
+        # type without a schema, such as CustomResourceDefinition, in every run, and tries again
+        # when that request is refused.
         # Merge queue only: such a run can read main's caches but never those of a pull request
         # run. A schema that is missing from the copy is still downloaded.
         if: github.event_name == 'merge_group'
@@ -2017,9 +2040,15 @@ jobs:
 
       - name: 🔐 Validate the production authorization rule suite
         # The rendered-workloads job applies the rules to the complete overlays.
+        timeout-minutes: 10
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The next test starts the deployed Actual Budget server. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900).
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: 🚦 Validate Actual Budget user namespaces
         # Exercise the permanent setting and its rollback on both the PR and the
@@ -3366,7 +3395,8 @@ jobs:
         # every namespace holding a HelmRelease. A namespace missing from that list
         # is invisible: the release fails, rolls back, reports Ready, and nothing
         # pages (ksail-operator, 2026-07-14). Drift is a build failure, not a
-        # comment. Go behavioral tests + Bash with the runner's kubectl/yq; no
+        # comment. The same goes for a Crossplane Provider or database that is not
+        # on Flux's list of health checks. Go behavioral tests + Bash with the runner's kubectl/yq; no
         # cluster or secrets required.
         run: |
           go test ./scripts/tests/validate-alert-coverage
@@ -4744,7 +4774,8 @@ jobs:
       actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
       pull-requests: read # verify the same queue entry before production access
     # `true` only when the queue preflight refused this entry and the production
-    # composite never ran; the heal below then has nothing to restore (#4937).
+    # composite never ran, or when the composite stopped at its server check before
+    # its first change; the heal below then has nothing to restore (#4937, #8689).
     # Every other outcome leaves it empty, which keeps the heal's normal path.
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
@@ -4792,8 +4823,10 @@ jobs:
       - name: 🧾 Record whether production was left untouched
         # Must stay the last step, straight after the composite: it vouches only
         # for the steps before it. A refused preflight skips the composite, so
-        # nothing reached production; any other combination (a cancelled
-        # preflight, a composite that ran, a missing step) writes nothing. Only a
+        # nothing reached production. The composite itself reports a stop by its
+        # server check, which comes before its first change (#8689). Any other
+        # combination (a cancelled step, a composite that failed elsewhere, a
+        # missing step) writes nothing. Only a
         # first attempt may report it: a re-run of a failed deploy is refused
         # because the PR has left the queue, while the earlier attempt may have
         # left its artifact in production for the heal to replace.
@@ -4802,8 +4835,10 @@ jobs:
         env:
           PREFLIGHT_OUTCOME: ${{ steps.queue-preflight.outcome }}
           PRODUCTION_OUTCOME: ${{ steps.production-deploy.outcome }}
+          SERVERS_STOPPED: ${{ steps.production-deploy.outputs.stopped_before_production }}
         run: |
-          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && ( ( "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ) ||
+            ( "${PREFLIGHT_OUTCOME}" == 'success' && "${PRODUCTION_OUTCOME}" == 'failure' && "${SERVERS_STOPPED}" == 'true' ) ) ]]; then
             printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
           fi
 
@@ -5060,10 +5095,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
-        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces on main
         # Same reason as the RGD scan above, for the other gate this job's
@@ -5108,6 +5143,8 @@ jobs:
         # from the happy path.
         uses: ./.github/actions/deploy-prod
         with:
+          # Restore the manifests also while a server is unavailable (#8689).
+          server-check-mode: restore
           # Run from main's declared production inputs, as every deploy does.
           production-inputs-only: "true"
           recovery-source-sha: ${{ steps.recovery-baseline.outputs.sha }}

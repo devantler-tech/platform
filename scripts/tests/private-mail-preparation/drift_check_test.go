@@ -299,8 +299,10 @@ func TestDriftCheckKeyUsesOneNamespacedStore(t *testing.T) {
 		!reflect.DeepEqual(spec["target"], map[string]any{"name": "private-mail-drift-key", "creationPolicy": "Owner"}) ||
 		!reflect.DeepEqual(spec["data"], []any{map[string]any{"secretKey": "api-key", "remoteRef": map[string]any{
 			"key": "infrastructure/email/drift-check", "property": "api-key",
+		}}, map[string]any{"secretKey": "settings-key", "remoteRef": map[string]any{
+			"key": "infrastructure/email/drift-check", "property": "settings-key",
 		}}}) {
-		t.Fatal("the drift check must use its own exact key record")
+		t.Fatal("the drift check and the settings provider must use their own exact key record")
 	}
 	vault := mapping(t, mapping(t, mapping(t, store["spec"])["provider"])["vault"])
 	auth := mapping(t, mapping(t, vault["auth"])["kubernetes"])
