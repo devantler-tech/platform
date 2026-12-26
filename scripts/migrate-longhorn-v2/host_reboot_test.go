@@ -99,7 +99,7 @@ func hostMaintenanceDatabaseFixtures() []object {
 		{"observability", "coroot-db", 3}, {"umami", "umami-db", 3}, {"wedding-app", "wedding-db", 3},
 		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
 		{"customer-identity", "customer-identity-db", 2}, {"business-site", "business-site-portal-db", 2},
-		{"business-site-dev", "portal-preview-db", 1}, {"testkube", "testkube-db", 1},
+		{"business-site-dev", "portal-preview-db", 1}, {"testkube", "testkube-db", 2},
 	} {
 		db := resource(selected.name)
 		db["metadata"].(object)["namespace"] = selected.namespace

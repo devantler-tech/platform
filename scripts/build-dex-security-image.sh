@@ -29,6 +29,13 @@ git -C "$source_dir" apply --index "$login_retry_patch"
 git -C "$source_dir" diff --cached --check
 patched_source_tree="$(git -C "$source_dir" write-tree)"
 [[ "$patched_source_tree" == f5b8dd33707f852ccdd75004d05a8c3f64b5ffe6 ]]
+# Limit the size of requests to the sign-in service.
+request_size_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-request-size.patch"
+git -C "$source_dir" apply --index --check "$request_size_patch"
+git -C "$source_dir" apply --index "$request_size_patch"
+git -C "$source_dir" diff --cached --check
+patched_source_tree="$(git -C "$source_dir" write-tree)"
+[[ "$patched_source_tree" == c2f464d93fcef752ad330540112ea3d2e4d3a6ea ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
