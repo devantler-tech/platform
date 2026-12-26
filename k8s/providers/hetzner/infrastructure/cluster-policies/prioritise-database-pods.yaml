@@ -2,12 +2,11 @@
 # workload must not preempt a Longhorn-backed database merely because its
 # storage class is different (platform#4649). Equal priority protects both
 # primaries and replicas; it does not change failover or disruption budgets.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: prioritise-database-pods
   annotations:
-    pod-policies.kyverno.io/autogen-controllers: none
     policies.kyverno.io/title: Prioritise Database Instances
     policies.kyverno.io/category: Scheduling, Storage
     policies.kyverno.io/severity: medium
@@ -17,34 +16,32 @@ metadata:
       as hcloud volume consumers, preventing storage scheduling from preempting
       a database. Explicit priority classes are preserved.
 spec:
-  background: false
   failurePolicy: Ignore
-  rules:
-    - name: prioritise-database-instances
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-              selector:
-                matchLabels:
-                  app.kubernetes.io/managed-by: cloudnative-pg
-                  cnpg.io/podRole: instance
-                matchExpressions:
-                  - key: cnpg.io/cluster
-                    operator: Exists
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.priorityClassName || '' }}"
-            operator: Equals
-            value: ""
-          - key: "{{ length(request.object.spec.volumes[?persistentVolumeClaim] || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          spec:
-            priorityClassName: hcloud-volume-workload
-            priority: 1000
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: cloudnative-pg-instance
+      expression: >-
+        object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'cloudnative-pg' &&
+        object.metadata.?labels[?'cnpg.io/podRole'].orValue('') == 'instance' &&
+        object.metadata.?labels[?'cnpg.io/cluster'].hasValue()
+    - name: no-priority-class-of-its-own
+      expression: object.spec.?priorityClassName.orValue('') == ''
+    - name: mounts-a-claim
+      expression: object.spec.?volumes.orValue([]).exists(v, has(v.persistentVolumeClaim))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/priorityClassName", value: "hcloud-volume-workload"},
+          JSONPatch{op: "add", path: "/spec/priority", value: 1000}]

@@ -3,7 +3,6 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 policy="$root/k8s/providers/hetzner/infrastructure/cluster-policies/restrict-storage-to-baseline-workers.yaml"
-retrofit="$root/k8s/providers/hetzner/infrastructure/cluster-policies/drain-autoscale-node-storage.yaml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -36,61 +35,41 @@ jq -s -e '
   exit 1
 }
 
-# A compute-node trigger must never retrofit every migration node as a side effect.
-[[ $(yq -r '.spec.rules[0].mutate.targets[0].name' "$retrofit") == '{{ request.object.metadata.name }}' ]]
-# The retrofit judges the live target with the admission rule's own condition, and
-# nothing at rule level can act on the trigger as it was queued.
-[[ $(yq -r '.spec.rules[0].preconditions' "$retrofit") == null ]]
-cmp <(yq -o=json '.spec.rules[0].preconditions' "$policy" | sed 's/request\.object\./target./g') \
-  <(yq -o=json '.spec.rules[0].mutate.targets[0].preconditions' "$retrofit")
-
-# Exercise the native mutate-existing target resolver with an ordinary compute
-# trigger and protected migration nodes present in the same fake API inventory.
-yq 'select(.metadata.name == "autoscale-cx43-0123456789abcdef")' \
-  "$root/tests/longhorn-migration-replica-exclusion/resources.yaml" >"$work/trigger.yaml"
-yq 'select(.metadata.name != "autoscale-cx43-0123456789abcdef")' \
-  "$root/tests/longhorn-migration-replica-exclusion/resources.yaml" >"$work/targets.yaml"
-mkdir "$work/retrofit"
-kyverno apply "$retrofit" --resource "$work/trigger.yaml" --target-resource "$work/targets.yaml" \
-  --output "$work/retrofit" --remove-color >"$work/retrofit.log" 2>&1 || {
-  cat "$work/retrofit.log"
+# Existing Nodes are fenced by the same policy: Kyverno lists them by this match
+# and evaluates each one on its own. A condition or patch that read the request
+# could judge a Node by another Node, or by an older copy without its protection.
+settings='[.spec.failurePolicy // "Fail", .spec.evaluation.mutateExisting, .spec.targetMatchConstraints, .spec.variables, .spec.matchConstraints]'
+[[ "$(yq -o=json '.' "$policy" | jq -c "$settings")" == '["Fail",{"enabled":true},null,null,{"resourceRules":[{"apiGroups":["longhorn.io"],"apiVersions":["v1beta2"],"operations":["CREATE","UPDATE"],"resources":["nodes"]}]}]' ]] || {
+  echo 'the policy must fence new, updated and existing Nodes, fail closed, and use no variables' >&2
   exit 1
 }
-for file in "$work/retrofit"/*.yaml; do
-  [[ -f "$file" ]] || continue
-  yq -o=json -I=0 ea 'select(.kind == "Node")' "$file" >>"$work/retrofit.jsonl"
-done
-[[ -s "$work/retrofit.jsonl" ]]
-jq -s -e 'length > 0 and all(.[]; .metadata.name == "autoscale-cx43-0123456789abcdef") and
-  any(.[]; .spec.allowScheduling == false and .spec.evictionRequested == true)' "$work/retrofit.jsonl" >/dev/null || {
-  echo 'compute trigger changed another node or did not apply its own fence' >&2
-  exit 1
-}
-
-# A delayed update can carry a trigger that predates the live Node's protection.
-# The CLI cannot hold two copies of one Node, so a test copy of the rule aims an
-# unprotected trigger at a protected Node: only a condition that reads the target
-# can refuse it. The control aims the same trigger at an unprotected Node.
-resources="$root/tests/longhorn-migration-replica-exclusion/resources.yaml"
-fence_from_stale_trigger() {
-  local target=$1 out=$2
-  yq "(.spec.rules[0].mutate.targets[0].name) = \"$target\"" "$retrofit" >"$out.policy.yaml"
-  yq "select(.metadata.name == \"$target\")" "$resources" >"$out.target.yaml"
-  [[ -s "$out.target.yaml" ]]
-  mkdir "$out"
-  kyverno apply "$out.policy.yaml" --resource "$work/trigger.yaml" --target-resource "$out.target.yaml" \
-    --output "$out" --remove-color >"$out.log" 2>&1 || {
-    cat "$out.log"
-    exit 1
-  }
-  grep -rqs 'evictionRequested: true' "$out"
-}
-if fence_from_stale_trigger autoscale-longhorn-v1-1123456789abcdef "$work/stale-protected"; then
-  echo 'a stale trigger fenced a migration node whose live copy is enabled' >&2
+expressions="$(yq '[.spec.matchConditions[].expression, .spec.mutations[].jsonPatch.expression] | join("\n")' "$policy")"
+[[ "$expressions" == *'object.metadata.'* ]]
+if [[ "$expressions" =~ (request|oldObject|namespaceObject)([^A-Za-z]|$) ]]; then
+  echo 'the policy must judge a Node only by the Node itself' >&2
   exit 1
 fi
-fence_from_stale_trigger autoscale-cx43-1123456789abcdef "$work/stale-unprotected" || {
-  echo 'the stale-trigger control applied no fence, so the check above proves nothing' >&2
+
+# A Node without a usable spec is fenced too.
+printf 'apiVersion: longhorn.io/v1beta2\nkind: Node\nmetadata:\n  name: autoscale-%s\n  namespace: longhorn-system\nspec: %s\n---\n' \
+  null null empty '{}' >"$work/odd.yaml"
+kyverno apply "$policy" --resource "$work/odd.yaml" --output "$work/odd" --remove-color >"$work/odd.log" 2>&1 || {
+  cat "$work/odd.log"
   exit 1
 }
-echo 'PASS: only armed, exactly named migration pools escape compute-node exclusion; retrofit targets stay bound to their trigger'
+[[ "$(for file in "$work/odd"/*.yaml; do yq -o=json -I=0 ea 'select(.kind == "Node") | .spec' "$file"; done | jq -cS . | sort | uniq -c | tr -s ' ')" == ' 2 {"allowScheduling":false,"evictionRequested":true}' ]] || {
+  echo 'a Node without a usable spec must be fenced' >&2
+  exit 1
+}
+
+# A fenced Node must come out the same when it is evaluated again.
+mkdir "$work/again"
+jq -r '"---\n" + tojson' "$work/nodes.jsonl" | yq -P '.' >"$work/fenced.yaml"
+kyverno apply "$policy" --resource "$work/fenced.yaml" --output "$work/again" --remove-color >"$work/again.log" 2>&1 || {
+  cat "$work/again.log"
+  exit 1
+}
+canonical() { jq -cS '{name: .metadata.name, spec: .spec}' | sort; }
+cmp <(canonical <"$work/nodes.jsonl") \
+  <(for file in "$work/again"/*.yaml; do yq -o=json -I=0 ea 'select(.kind == "Node")' "$file"; done | canonical)
+echo 'PASS: only armed, exactly named migration pools escape compute-node exclusion; each Node is judged by itself'

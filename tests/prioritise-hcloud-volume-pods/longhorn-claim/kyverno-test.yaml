@@ -9,12 +9,12 @@ policies:
 resources:
   - resources.yaml
 # The claim resolves to the default Longhorn class, which is not pinned to the
-# baseline workers, so the Pod keeps normal priority.
-variables: values.yaml
+# baseline workers, so the Pod comes out unchanged.
+context: context.yaml
 results:
   - policy: prioritise-hcloud-volume-pods
-    rule: prioritise-hcloud-claims
     resources:
       - observability/longhorn-claim
     kind: Pod
-    result: skip
+    result: pass
+    patchedResources: resources.yaml

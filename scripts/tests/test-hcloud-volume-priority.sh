@@ -14,26 +14,29 @@ policy_dir="${repo_root}/k8s/providers/hetzner/infrastructure/cluster-policies"
 class_name="$(yq -e 'select(.kind == "PriorityClass") | .metadata.name' "${class_file}")"
 class_value="$(yq -e 'select(.kind == "PriorityClass") | .value' "${class_file}")"
 
-# Every patch, whether directly under mutate or inside a foreach. The database
-# policy must use the same class and value: a lower tier remains a victim.
-patches="$(yq ea -o=json -I=0 '[.. | select(has("patchStrategicMerge")) | .patchStrategicMerge.spec]' \
-  "${policy_dir}/prioritise-hcloud-volume-pods.yaml" \
-  "${policy_dir}/prioritise-database-pods.yaml")"
-count="$(jq 'length' <<<"${patches}")"
-if [[ "${count}" -ne 3 ]]; then
-  echo "FAIL: expected three storage priority patches, found ${count}" >&2
+# Every value a patch writes, as "<field>=<value>". The database policy must use
+# the same class and value: a lower tier remains a victim.
+policies=("${policy_dir}/prioritise-hcloud-volume-pods.yaml" "${policy_dir}/prioritise-database-pods.yaml")
+patches="$(yq '.spec.mutations[].jsonPatch.expression' "${policies[@]}" |
+  grep -oE 'path: "/spec/priority(ClassName)?", value: [^}]+\}' |
+  sed -E 's#^path: "/spec/([A-Za-z]+)", value: "?([^"}]+)"?\}$#\1=\2#' | sort)"
+expected="$(printf 'priority=%s\npriority=%s\npriorityClassName=%s\npriorityClassName=%s' \
+  "${class_value}" "${class_value}" "${class_name}" "${class_name}")"
+if [[ "${patches}" != "${expected}" ]]; then
+  echo "FAIL: both storage priority policies must set PriorityClass ${class_name}=${class_value} exactly once, got:" >&2
+  echo "${patches}" >&2
   exit 1
 fi
 
-bad="$(jq -r --arg n "${class_name}" --argjson v "${class_value}" \
-  '.[] | select(.priorityClassName != $n or .priority != $v) | tojson' <<<"${patches}")"
-if [[ -n "${bad}" ]]; then
-  echo "FAIL: a patch does not match PriorityClass ${class_name}=${class_value}:" >&2
-  echo "${bad}" >&2
+# Priority is immutable on a running Pod, so an update must never be patched.
+# kyverno test reports nothing for an operation a policy does not match.
+operations="$(yq -N -o=json -I=0 '[.spec.matchConstraints.resourceRules[] | .operations + .resources]' "${policies[@]}" | sort -u)"
+if [[ "${operations}" != '[["CREATE","pods"]]' ]]; then
+  echo "FAIL: the storage priority policies must match Pod creation only, got ${operations}" >&2
   exit 1
 fi
 
-echo "OK: ${count} patches set ${class_name} with priority ${class_value}"
+echo "OK: both policies set ${class_name} with priority ${class_value}, on creation only"
 
 # Admission only handles new Pods. Existing databases need their owning Cluster
 # declaration to request the tier so CNPG can roll immutable Pod priority.

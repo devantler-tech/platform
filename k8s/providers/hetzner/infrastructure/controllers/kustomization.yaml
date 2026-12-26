@@ -50,9 +50,8 @@ resources:
   - hcloud-ccm/
   - hcloud-csi/
   # Kyverno background-controller + reports-controller grants on core Nodes for
-  # the label-baseline-workers / label-existing-baseline-workers policies
-  # (../cluster-policies/, next Flux layer) — must be live before the policies
-  # are admitted.
+  # the label-baseline-workers policy (../cluster-policies/, next Flux layer) —
+  # must be live before the policy is.
   - cluster-roles/kyverno-label-baseline-worker-nodes.yaml
   - cluster-roles/kyverno-reports-read-nodes.yaml
   - kubelet-serving-cert-approver/

@@ -30,15 +30,11 @@
 #
 # FAILURE POLICY: Ignore. If Kyverno is down, Pods are created at priority 0 as
 # before rather than refused.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: prioritise-hcloud-volume-pods
   annotations:
-    # Pod-only, no controller variants: autogen rewrites the claim
-    # lookup's namespace to spec.template.metadata.namespace, which pod
-    # templates never set.
-    pod-policies.kyverno.io/autogen-controllers: none
     policies.kyverno.io/title: Prioritise hcloud Volume Pods
     policies.kyverno.io/category: Scheduling, Storage
     policies.kyverno.io/severity: medium
@@ -49,61 +45,45 @@ metadata:
       their own. Such Pods can only run on the static baseline workers, so they
       must be able to preempt stateless Pods there rather than stay Pending.
 spec:
-  background: false
   failurePolicy: Ignore
-  rules:
-    - name: prioritise-hcloud-claims
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.priorityClassName || '' }}"
-            operator: Equals
-            value: ""
-          - key: "{{ length(request.object.spec.volumes[?persistentVolumeClaim] || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        foreach:
-          - list: request.object.spec.volumes[?persistentVolumeClaim]
-            context:
-              - name: claimStorageClass
-                apiCall:
-                  urlPath: "/api/v1/namespaces/{{ request.object.metadata.namespace }}/persistentvolumeclaims/{{ element.persistentVolumeClaim.claimName }}"
-                  jmesPath: "spec.storageClassName || ''"
-                  default: __lookup-failed__
-            preconditions:
-              all:
-                - key: "{{ claimStorageClass }}"
-                  operator: Equals
-                  value: hcloud
-            patchStrategicMerge:
-              spec:
-                priorityClassName: hcloud-volume-workload
-                priority: 1000
-    - name: prioritise-hcloud-ephemeral-volumes
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.priorityClassName || '' }}"
-            operator: Equals
-            value: ""
-          - key: "{{ length(request.object.spec.volumes[?ephemeral.volumeClaimTemplate.spec.storageClassName == 'hcloud'] || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          spec:
-            priorityClassName: hcloud-volume-workload
-            priority: 1000
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: no-priority-class-of-its-own
+      expression: object.spec.?priorityClassName.orValue('') == ''
+    - name: mounts-a-claim
+      expression: >-
+        object.spec.?volumes.orValue([]).exists(v,
+        has(v.persistentVolumeClaim) || has(v.ephemeral))
+  variables:
+    - name: mountedClaims
+      expression: >-
+        object.spec.?volumes.orValue([])
+        .filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)
+    # An ephemeral hcloud volume needs no lookup, so it never waits on one.
+    - name: mountsHcloud
+      expression: >-
+        object.spec.?volumes.orValue([]).exists(v, has(v.ephemeral) &&
+        v.ephemeral.?volumeClaimTemplate.?spec.?storageClassName.orValue('') == 'hcloud') ||
+        (size(variables.mountedClaims) > 0 &&
+        dyn(resource.List("v1", "persistentvolumeclaims",
+        object.metadata.?namespace.orValue(''))).?items.orValue([]).exists(c,
+        c.metadata.name in variables.mountedClaims &&
+        c.?spec.?storageClassName.orValue('') == 'hcloud'))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.mountsHcloud ?
+          [JSONPatch{op: "add", path: "/spec/priorityClassName", value: "hcloud-volume-workload"},
+          JSONPatch{op: "add", path: "/spec/priority", value: 1000}] : []

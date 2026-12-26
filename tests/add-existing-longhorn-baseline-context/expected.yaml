@@ -1,0 +1,254 @@
+---
+# The controllers in resources.yaml after the policy, near misses included.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: engine-image-ei-493e04e7
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      longhorn.io/engine-image: ei-493e04e7
+  template:
+    metadata:
+      labels:
+        longhorn.io/engine-image: ei-493e04e7
+    spec:
+      containers:
+        - image: longhorn-engine:v1.12.1
+          name: engine-image-ei-493e04e7
+          securityContext:
+            privileged: true
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 100%
+    type: RollingUpdate
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: engine-image-ei-493e04e7
+  namespace: tenant-control
+spec:
+  selector:
+    matchLabels:
+      app: engine-image
+  template:
+    metadata:
+      labels:
+        app: engine-image
+    spec:
+      containers:
+        - image: longhorn-engine:v1
+          name: engine-image
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: engine-image-ei-a4d05f02
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: engine-image
+  template:
+    metadata:
+      labels:
+        app: engine-image
+    spec:
+      containers:
+        - image: longhorn-engine:v1
+          name: engine-image
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: longhorn-csi-plugin
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: longhorn-csi-plugin
+  template:
+    metadata:
+      labels:
+        app: longhorn-csi-plugin
+    spec:
+      containers:
+        - image: csi-node-driver-registrar:v1
+          name: node-driver-registrar
+          securityContext:
+            privileged: true
+            seLinuxOptions: {}
+        - image: livenessprobe:v1
+          name: longhorn-liveness-probe
+          securityContext:
+            seLinuxOptions: {}
+        - image: longhorn-manager:v1
+          name: longhorn-csi-plugin
+          securityContext:
+            allowPrivilegeEscalation: true
+            capabilities:
+              add:
+                - SYS_ADMIN
+            privileged: true
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+    type: RollingUpdate
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: longhorn-csi-plugin
+  namespace: tenant-control
+spec:
+  selector:
+    matchLabels:
+      app: longhorn-csi-plugin
+  template:
+    metadata:
+      labels:
+        app: longhorn-csi-plugin
+    spec:
+      containers:
+        - image: longhorn-manager:v1
+          name: longhorn-csi-plugin
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-attacher
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-attacher
+  template:
+    metadata:
+      labels:
+        app: csi-attacher
+    spec:
+      containers:
+        - image: csi-attacher:v1
+          name: csi-attacher
+          securityContext:
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-attacher
+  namespace: tenant-control
+spec:
+  selector:
+    matchLabels:
+      app: csi-attacher
+  template:
+    metadata:
+      labels:
+        app: csi-attacher
+    spec:
+      containers:
+        - image: csi-attacher:v1
+          name: csi-attacher
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-provisioner
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-provisioner
+  template:
+    metadata:
+      labels:
+        app: csi-provisioner
+    spec:
+      containers:
+        - image: csi-provisioner:v1
+          name: csi-provisioner
+          securityContext:
+            runAsNonRoot: true
+            seLinuxOptions: {}
+      initContainers:
+        - image: busybox:1
+          name: wait-for-manager
+          securityContext:
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-resizer
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-resizer
+  template:
+    metadata:
+      labels:
+        app: csi-resizer
+    spec:
+      containers:
+        - image: csi-resizer:v1
+          name: csi-resizer
+      securityContext:
+        fsGroupChangePolicy: Always
+        seLinuxOptions:
+          level: s0:c1,c2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-snapshotter
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: csi-snapshotter
+  template:
+    metadata:
+      labels:
+        app: csi-snapshotter
+    spec:
+      containers:
+        - image: csi-snapshotter:v1
+          name: csi-snapshotter
+          securityContext:
+            seLinuxOptions: {}
+      securityContext:
+        fsGroupChangePolicy: OnRootMismatch
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: longhorn-manager
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: longhorn-manager
+  template:
+    metadata:
+      labels:
+        app: longhorn-manager
+    spec:
+      containers:
+        - image: longhorn-manager:v1
+          name: longhorn-manager
