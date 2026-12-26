@@ -87,6 +87,8 @@ type runRecord struct {
 	// Facts are further report lines the harness gave, each "Name: value".
 	Facts []string
 
+	limits usageLimits
+
 	started, ended time.Time
 	outcome        string
 	leaseLost      bool
@@ -361,7 +363,7 @@ func (r *runRecord) report(transcript string, subagents int, problems []string) 
 	}
 	fmt.Fprintf(&text, "- Transcript: %s\n", transcript)
 	fmt.Fprintf(&text, "- Subagent transcripts: %d\n", subagents)
-	for _, fact := range r.Facts {
+	for _, fact := range append(slices.Clone(r.Facts), r.limits.facts()...) {
 		fmt.Fprintf(&text, "- %s\n", fact)
 	}
 	if len(problems) != 0 {
