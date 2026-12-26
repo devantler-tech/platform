@@ -176,9 +176,7 @@
       "customType": "regex",
       "description": "Track the npm that the kagent harness image installs over the one inside the Node image, which can lag behind npm's security fixes.",
       "managerFilePatterns": ["/^scripts/kagent-harness/Dockerfile$/"],
-      "matchStrings": [
-        "ARG NPM_VERSION=(?<currentValue>\\S+)"
-      ],
+      "matchStrings": ["ARG NPM_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "npm"
     },
