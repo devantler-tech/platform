@@ -1,0 +1,53 @@
+---
+name: Trial of Offboarding a Project
+
+# Offboards one of two made-up hosted projects in a throwaway cluster inside the
+# runner, and compares the other one with before
+# (scripts/tests/trial-offboard-project.sh). It has no secret and never reaches
+# production.
+"on":
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/trial-offboard-project.yaml
+      - scripts/tests/trial-offboard-project.sh
+      - scripts/offboard-hosted-project/**
+      - scripts/end-hosted-project.sh
+      - scripts/guard-hosted-project-removal.sh
+      - scripts/new-hosted-backup.sh
+      - scripts/render-hosted-apps.sh
+      - k8s/bases/infrastructure/resource-graph-definitions/tenant/**
+
+permissions: {}
+
+concurrency:
+  group: trial-offboard-project-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: Offboard one of two projects
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Offboard the project
+        run: ./scripts/tests/trial-offboard-project.sh
