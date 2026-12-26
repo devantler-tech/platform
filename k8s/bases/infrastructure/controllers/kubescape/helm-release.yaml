@@ -93,6 +93,13 @@ spec:
       # not_affected. Verified live 2026-09-17: ks-capabilities reads relevancy=enable, with
       # 1133 vulnerabilitymanifests labelled kubescape.io/context: filtered vs 235 non-filtered.
       relevancy: enable
+      # Only kubevuln lists the packages in an image. With this enabled, the node
+      # agent makes the same lists while a container starts, using its own version
+      # of the tool. The two then replace each other's lists, and a large image
+      # can stall the agent, which holds up container starts (#6947). kubevuln
+      # pulls the image itself, so every registry we use has to be open to it in
+      # cilium-network-policy.yaml.
+      nodeSbomGeneration: disable
       # kubevuln emits an OpenVEX document per scanned image (stored in-cluster
       # as OpenVulnerabilityExchangeContainer CRs), marking CVEs not_affected
       # when the workload's ApplicationProfile shows the vulnerable component
