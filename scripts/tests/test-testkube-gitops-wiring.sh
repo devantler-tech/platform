@@ -139,4 +139,70 @@ yq -N -er '.data["data-product-http.sh"] | select(tag == "!!str" and length > 0)
 # This also validates the executable form of the ConfigMap mounted by Testkube.
 bash -n "$scratch/data-product-http.sh"
 shellcheck "$scratch/data-product-http.sh"
+
+# Ask the script's own fetch for one page. The answers are "<curl exit>:<HTTP
+# status>", one per request. $1 is the seconds left for a retry. Prints "<fetch exit>
+# <requests> <counted retries> <recorded cause>".
+# Call it in a command substitution: it replaces curl and may exit.
+public_fetch() {
+  local retry_seconds=$1 script=$scratch/data-product-http.sh case_dir status=0
+  shift
+  case_dir=$(mktemp -d "$scratch/fetch.XXXXXX")
+  local scratch=$case_dir
+  printf '%s\n' "$@" >"$scratch/answers"
+  : >"$scratch/requests"
+  # shellcheck source=/dev/null
+  source "$script"
+  # The sourced fetch reads these variables and calls these functions.
+  # shellcheck disable=SC2034
+  fetch_seconds=9
+  # shellcheck disable=SC2034,SC2317,SC2329
+  remaining() { if [[ -s "$scratch/requests" ]]; then left=$retry_seconds; else left=60; fi; }
+  # shellcheck disable=SC2317,SC2329
+  fail() {
+    report 9
+    exit 9
+  }
+  # shellcheck disable=SC2317,SC2329
+  curl() {
+    echo request >>"$scratch/requests"
+    local answer
+    answer=$(sed -n "$(wc -l <"$scratch/requests" | tr -d ' ')p" "$scratch/answers")
+    printf '%s' "${answer#*:}"
+    return "${answer%%:*}"
+  }
+  fetch https://example.invalid/ page || status=$?
+  report "$status"
+}
+report() {
+  touch "$scratch/public-retries" "$scratch/public-failure"
+  printf '%s %s %s %s\n' "$1" "$(grep -c . "$scratch/requests")" "$(grep -c . "$scratch/public-retries")" \
+    "$(cat "$scratch/public-failure")"
+}
+expect_fetch() {
+  local want=$1 got
+  shift
+  got=$(public_fetch "$@") || true
+  [[ "$got" == "$want" ]] || {
+    printf 'FAIL: public fetch with answers "%s": expected "%s", got "%s"\n' "$*" "$want" "$got" >&2
+    exit 1
+  }
+}
+# A lost connection is retried once, and a success on the retry still counts it.
+for lost in 7:000 28:000 52:000 56:000 0:520 0:521 0:522 0:523 0:524; do
+  expect_fetch '0 2 1 ' 60 "$lost" 0:200
+done
+# A second loss is refused with its numeric cause.
+expect_fetch '1 2 1 page transport_failed 000 56' 60 56:000 56:000 0:200
+expect_fetch '1 2 1 page request_timeout 000 28' 60 28:000 28:000 0:200
+expect_fetch '1 2 1 page http_status 520 0' 60 0:520 0:520 0:200
+# Without time for the retry, the first cause is still named.
+expect_fetch '9 1 1 page transport_failed 000 56' 1 56:000 0:200
+# Everything else is refused at once, also with its cause.
+expect_fetch '1 1 0 page dns_failed 000 6' 60 6:000 0:200
+expect_fetch '1 1 0 page tls_failed 000 35' 60 35:000 0:200
+expect_fetch '1 1 0 page tls_failed 000 60' 60 60:000 0:200
+expect_fetch '1 1 0 page http_status 404 0' 60 0:404 0:200
+expect_fetch '1 1 0 page http_status 503 0' 60 0:503 0:200
+expect_fetch '0 1 0 ' 60 0:200
 printf 'PASS: four Flux test stages, one automatic production trigger, and an isolated Actions entry point\n'

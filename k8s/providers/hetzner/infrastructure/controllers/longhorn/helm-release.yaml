@@ -27,6 +27,11 @@ spec:
     crds: CreateReplace
   upgrade:
     crds: CreateReplace
+    # Retry a failed upgrade, never roll it back. Longhorn does not support a
+    # downgrade, and a Helm rollback skips the pre-upgrade hook that refuses one.
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
   timeout: 10m
   # https://github.com/longhorn/charts/blob/master/charts/longhorn/values.yaml
   values:

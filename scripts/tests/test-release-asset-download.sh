@@ -28,13 +28,14 @@ printf '{"assets":[{"name":"other.tar.gz","id":11}]}\n' >"${test_root}/fixtures/
 cat >"${test_root}/bin/curl" <<'FAKE_CURL'
 #!/usr/bin/env bash
 set -euo pipefail
-url='' output='' write_out='' retry=0 auth=no
+url='' output='' write_out='' retry=0 all_errors=no auth=no
 while (($#)); do
   case "$1" in
     --output | -o) output=$2; shift 2 ;;
     --write-out | -w) write_out=$2; shift 2 ;;
     --retry) retry=$2; shift 2 ;;
-    --retry-delay | --retry-max-time | --proto | --proto-redir) shift 2 ;;
+    --retry-all-errors) all_errors=yes; shift ;;
+    --connect-timeout | --retry-delay | --retry-max-time | --proto | --proto-redir) shift 2 ;;
     -H)
       [[ $2 != Authorization:* ]] || auth=yes
       shift 2
@@ -50,6 +51,7 @@ case "${url}" in
   *) printf 'unexpected URL: %s\n' "${url}" >&2; exit 2 ;;
 esac
 printf '%s auth=%s retry=%s\n' "${kind}" "${auth}" "${retry}" >>"${TEST_ROOT}/requests"
+[[ ${all_errors} == yes ]] || printf '%s\n' "${kind}" >>"${TEST_ROOT}/connection-errors-not-retried"
 code() { [[ ${write_out} != '%{http_code}' ]] || printf '%s' "$1"; }
 if [[ " ${TEST_FAIL:-} " == *" ${kind} "* ]]; then
   # Like curl --fail: a partial body may be left behind, and the code is still written.
@@ -87,6 +89,8 @@ run() {
   if [[ -e ${test_root}/requests ]] && grep -qv 'retry=[1-9]' "${test_root}/requests"; then
     fail "a request does not retry transient failures: $(cat "${test_root}/requests")"
   fi
+  # A lost connection is retried too, not only an HTTP status (#6065).
+  [[ ! -e ${test_root}/connection-errors-not-retried ]] || fail 'a request does not retry a lost connection'
   [[ -z $(find "${test_root}/runner" -name 'release-asset.*' -print -quit) ]] ||
     fail 'the metadata scratch file was left behind'
 }
@@ -146,7 +150,7 @@ TEST_FAIL='anonymous' run ''
 # --- 8. Every helper that pulls a GitHub release asset sources and calls this
 # function. Each helper's own test asserts which URLs it requests.
 expected_source="source \"\$(dirname \"\${BASH_SOURCE[0]}\")/release-asset-download.shlib\""
-for helper in setup-talosctl.sh setup-supply-chain-tools.sh setup-ksail.sh; do
+for helper in setup-talosctl.sh setup-supply-chain-tools.sh setup-ksail.sh setup-yq.sh setup-kyverno-cli.sh; do
   path="${repo_root}/.github/scripts/${helper}"
   grep -Fqx "${expected_source}" "${path}" ||
     fail "${helper} does not source the shared download function"

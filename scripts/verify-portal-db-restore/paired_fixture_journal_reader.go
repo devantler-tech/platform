@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,7 +71,8 @@ func probePairedFixtureJournalReader(ctx context.Context, journal fixtureReplayJ
 func verifyPairedFixtureJournalReader(ctx context.Context, store *s3.Client, journal fixtureReplayJournal, control string) error {
 	key := "account-deletion/v1/" + journal.Namespace + "/registration"
 	index, err := hex.DecodeString(journal.IndexKey)
-	if err != nil {
+	envelope, envelopeErr := pairedFixtureJournalEnvelope(journal)
+	if err != nil || envelopeErr != nil {
 		return refusal{"fixture-journal-reader-registration"}
 	}
 	mac := hmac.New(sha256.New, index)
@@ -78,8 +81,12 @@ func verifyPairedFixtureJournalReader(ctx context.Context, store *s3.Client, jou
 	if err != nil || object.Body == nil {
 		return refusal{"fixture-journal-reader-registration"}
 	}
-	body, readErr := io.ReadAll(io.LimitReader(object.Body, sha256.Size+1))
-	if closeErr := object.Body.Close(); readErr != nil || closeErr != nil || !hmac.Equal(body, mac.Sum(nil)) || aws.ToString(object.ETag) == "" {
+	sealed, readErr := io.ReadAll(io.LimitReader(object.Body, int64(sha256.Size+envelope.Overhead()+1)))
+	if closeErr := object.Body.Close(); readErr != nil || closeErr != nil || aws.ToString(object.ETag) == "" {
+		return refusal{"fixture-journal-reader-registration"}
+	}
+	body, err := envelope.Open(nil, nil, sealed, []byte(key))
+	if err != nil || !hmac.Equal(body, mac.Sum(nil)) {
 		return refusal{"fixture-journal-reader-registration"}
 	}
 
@@ -103,6 +110,19 @@ func verifyPairedFixtureJournalReader(ctx context.Context, store *s3.Client, jou
 		return refusal{"fixture-journal-reader-control-denial"}
 	}
 	return nil
+}
+
+// The portal seals every journal record, and binds it to its own key.
+func pairedFixtureJournalEnvelope(journal fixtureReplayJournal) (cipher.AEAD, error) {
+	key, err := hex.DecodeString(journal.EnvelopeKey)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
 func fixtureJournalAccessDenied(err error) bool {

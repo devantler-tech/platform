@@ -32,9 +32,9 @@
 # release is signed by a publisher the platform does not accept, the source
 # refuses it and keeps its last verified artifact, so the tenant's Kustomization
 # goes on applying the previous release and stays Ready. Only the source's own
-# error event says the tenant stopped updating. A kro Tenant's OCIRepository is
-# generated in the namespace its spec.name gives, so that namespace is listed
-# too (business-site).
+# error event says the tenant stopped updating. A kro Tenant's OCIRepository and
+# Kustomization are generated in the namespace its spec.name gives, so that
+# namespace is listed too (business-site).
 #
 # ── WHY THE NAMESPACES ARE ENUMERATED ──────────────────────────────────────────
 # There is NO namespace wildcard. notification-controller defaults an omitted
@@ -53,7 +53,7 @@
 # The SAME defaulting applies to Kustomization, so it needs the same list: the
 # cluster Kustomizations live in flux-system, but every TENANT has its own
 # Kustomization in its own namespace (wedding-app, ascoachingogvaner,
-# github-config, healthchecks, unifi, aws, anthropic, cloudflare). A bare `kind: Kustomization, name: "*"` would have
+# business-site, github-config, healthchecks, unifi, aws, anthropic, cloudflare). A bare `kind: Kustomization, name: "*"` would have
 # watched only flux-system and let a failing tenant reconcile pass silently —
 # exactly the failure mode this alert exists to catch.
 #
@@ -73,6 +73,12 @@ spec:
   providerRef:
     name: alertmanager
   eventSeverity: error
+  # A health check that is interrupted, for example because the Flux controller
+  # restarted during a deploy, says nothing about the health of what it
+  # checked. The next check decides, and a real failure ends in a timeout
+  # or a failed status, which still alerts. Such an interruption opened #8472.
+  exclusionList:
+    - '^health check failed after [0-9a-zµ.]+: context canceled$'
   eventSources:
     - kind: Kustomization
       name: "*"
@@ -86,6 +92,9 @@ spec:
     - kind: Kustomization
       name: "*"
       namespace: aws
+    - kind: Kustomization
+      name: "*"
+      namespace: business-site
     - kind: Kustomization
       name: "*"
       namespace: cloudflare

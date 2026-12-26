@@ -31,18 +31,14 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
-download() {
-  local url="$1" destination="$2" digest="$3"
-  curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
-    --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 "$url" --output "$destination"
-  printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status || fail 'tool checksum mismatch'
-}
-download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
-  "$work/kind" aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-download https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
-  "$work/kubectl" 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
-download https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz \
-  "$work/helm.tar.gz" 97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+pinned_download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
+  aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d "$work/kind"
+pinned_download https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
+  1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 "$work/kubectl"
+pinned_download https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz \
+  97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096 "$work/helm.tar.gz"
 tar -xzf "$work/helm.tar.gz" -C "$work" linux-amd64/helm
 chmod 0700 "$work/kind" "$work/kubectl" "$work/linux-amd64/helm"
 export PATH="$work:$work/linux-amd64:$PATH"
@@ -56,8 +52,8 @@ gateway="$(go -C "$root/scripts/tests/webapp-compiler" mod download -json sigs.k
 
 # Verify the original source-owned CI, image signature and complete provenance
 # with the maintained catalogue helper. Only this temporary manifest is mutated.
-download https://raw.githubusercontent.com/devantler-tech/.github/d3c754ceb9f1588e9ed016a9d9a7bd59a5c845c8/.github/scripts/prepare-prebuilt-webapp.sh \
-  "$work/verify-image.sh" 4e0db6ad6c8a5620a2b676be0ca28dbe5e5cb855e15cc649368499f3ddcb4bb3
+pinned_download https://raw.githubusercontent.com/devantler-tech/.github/d3c754ceb9f1588e9ed016a9d9a7bd59a5c845c8/.github/scripts/prepare-prebuilt-webapp.sh \
+  4e0db6ad6c8a5620a2b676be0ca28dbe5e5cb855e15cc649368499f3ddcb4bb3 "$work/verify-image.sh"
 mkdir "$work/deploy"
 jq -n '{apiVersion:"kro.run/v1alpha1",kind:"WebApp",metadata:{name:"runtime-fixture",namespace:"runtime-fixture"},spec:{name:"runtime-fixture",host:"runtime-fixture.invalid",image:"verified-before-use",replicas:1,port:8080,probePath:"/healthz",memoryRequest:"64Mi",memoryLimit:"256Mi",cpuLimit:"500m"}}' >"$work/deploy/webapp.yaml"
 (

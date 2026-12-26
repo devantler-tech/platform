@@ -631,4 +631,138 @@ if hb_run "$dir"; then fail 'a ping URL with a control character must fail the h
 expect_pings "$dir" 0 'injected URL'
 pass "the heartbeat pings only while the publisher last succeeded within $bound seconds, and never on an unread status"
 
+# --- The cluster heartbeat -------------------------------------------------------
+# It reports every minute whether each server is ready, from a node list alone.
+cluster_dir="${root_dir}/k8s/bases/infrastructure/healthchecks/heartbeat"
+cluster_job="${cluster_dir}/cron-job.yaml"
+for file in cluster-role-cluster-heartbeat.yaml cluster-role-binding-cluster-heartbeat.yaml; do
+  grep -Fxq "  - $file" "$kustomization" || fail "$file must be deployed with the publisher"
+done
+[ "$(yq eval -o=json '.rules' "${publisher_dir}/cluster-role-cluster-heartbeat.yaml" | jq -c .)" = \
+  '[{"apiGroups":[""],"resources":["nodes"],"verbs":["list"]}]' ] || fail 'the cluster heartbeat may only list nodes'
+[ "$(yq eval '(.subjects | length | tostring) + " " + .subjects[0].namespace + "/" + .subjects[0].name + " " + .roleRef.name' "${publisher_dir}/cluster-role-binding-cluster-heartbeat.yaml")" = \
+  '1 healthchecks/cluster-heartbeat cluster-heartbeat' ] || fail 'the cluster heartbeat binding must grant only its own account'
+[ "$(yq eval '.spec.schedule + " " + .spec.concurrencyPolicy + " " + .spec.jobTemplate.spec.template.spec.serviceAccountName + " " + (.spec.jobTemplate.spec.template.spec.automountServiceAccountToken | tostring)' "$cluster_job")" = \
+  '* * * * * Allow cluster-heartbeat false' ] || fail 'the cluster heartbeat must run every minute, never held back by a hanging run, with a projected token only'
+[ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$cluster_job")" = disabled ] ||
+  fail 'Flux must not substitute the cluster heartbeat script'
+cl_egress="$(yq eval -o=json '.spec.egress' "${cluster_dir}/cilium-network-policy.yaml" | jq -c '[.[] |
+  if .toEntities then .toEntities elif .toFQDNs then [.toFQDNs[].matchName] else [.toPorts[0].rules.dns[].matchName] end]')"
+[ "$cl_egress" = '[["kube-apiserver"],["hc-ping.com"],["hc-ping.com"]]' ] ||
+  fail "the cluster heartbeat may reach only the API server and the ping host, got $cl_egress"
+pass 'the cluster heartbeat lists nodes, reaches only the ping host, and runs every minute'
+
+permanent="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "PERMANENT_SERVERS") | .value' "$cluster_job")"
+[ "$permanent" = "$(yq eval '.spec.cluster.controlPlanes + .spec.cluster.workers' "${root_dir}/ksail.prod.yaml")" ] ||
+  fail "the cluster heartbeat must expect every permanent server ksail.prod.yaml declares, not $permanent"
+cl_script="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' "$cluster_job")"
+cl_node() { # name ready seconds-in-that-state [cordoned] [age] [taint]
+  jq -n --arg name "$1" --arg ready "$2" --arg t "$(iso $(($(date -u +%s) - $3)))" --argjson cordoned "${4:-false}" \
+    --arg created "$(iso $(($(date -u +%s) - ${5:-900000})))" --arg taint "${6:-}" \
+    '{metadata:{name:$name,creationTimestamp:$created},
+      spec:({} + (if $cordoned then {unschedulable:true} else {} end) + (if $taint != "" then {taints:[{key:$taint,effect:"NoSchedule"}]} else {} end)),
+      status:{conditions:([{type:"MemoryPressure",status:"False",lastTransitionTime:$created}] + (if $ready == "absent" then [] else [{type:"Ready",status:$ready,lastTransitionTime:$t}] end))}}'
+}
+cl_setup() { # name, with nodes on stdin
+  local dir="${work_root}/cluster-heartbeat-$1"
+  mkdir -p "${dir}/bin" "${dir}/identity" "${dir}/url"
+  printf fake-ca >"${dir}/identity/ca.crt"
+  printf 'fixture-token' >"${dir}/identity/token"
+  printf 'https://hc-ping.invalid/fixture-check' >"${dir}/url/url"
+  jq -s '{kind:"NodeList",apiVersion:"v1",items:.}' >"${dir}/nodes.json"
+  cat >"${dir}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -uo pipefail
+dir=${SCENARIO_DIR}
+config=$(cat)
+url=''
+for arg in "$@"; do
+  case "$arg" in http://* | https://*) url=$arg ;; esac
+done
+case "$config" in
+  'oauth2-bearer = "fixture-token"')
+    [ "$url" = https://kubernetes.default.svc/api/v1/nodes ] || { printf 'unexpected %s\n' "$url" >>"${dir}/violations"; exit 7; }
+    [ -f "${dir}/nodes.json" ] || exit 22
+    cat "${dir}/nodes.json"
+    ;;
+  'url = '*)
+    [ -z "$url" ] || printf 'ping URL on the command line\n' >>"${dir}/violations"
+    printf '%s\n' "$config" >>"${dir}/reports"
+    ;;
+  *) printf 'unexpected config\n' >>"${dir}/violations"; exit 7 ;;
+esac
+STUB
+  chmod +x "${dir}/bin/curl"
+  printf '%s' "$dir"
+}
+cl_run() {
+  sed -e "s#/etc/cluster-heartbeat/#${1}/url/#g" -e "s#/identity/#${1}/identity/#g" <<<"$cl_script" >"${1}/heartbeat.sh"
+  PATH="${1}/bin:${PATH}" PERMANENT_SERVERS="${2:-1}" SCENARIO_DIR="$1" sh "${1}/heartbeat.sh" >"${1}/stdout" 2>"${1}/stderr"
+}
+readonly cl_ok='url = "https://hc-ping.invalid/fixture-check"'
+readonly cl_fail='url = "https://hc-ping.invalid/fixture-check/fail"
+data = "A server is not ready."'
+cl_expect() { # dir want what
+  cl_run "$1" || fail "$3: the cluster heartbeat failed: $(cat "${1}/stderr")"
+  [ ! -f "${1}/violations" ] || fail "$3: unexpected request: $(cat "${1}/violations")"
+  [ "$(cat "${1}/reports" 2>/dev/null || true)" = "$2" ] || fail "$3: got '$(cat "${1}/reports" 2>/dev/null || true)': $(cat "${1}/stdout" "${1}/stderr")"
+}
+
+dir="$({
+  cl_node a True 900
+  cl_node b True 5
+} | cl_setup ready)"
+cl_expect "$dir" "$cl_ok" 'every server ready'
+# Each line: name, Ready status, seconds in that state, cordoned, age, taint, verdict.
+while IFS='|' read -r name ready ago cordoned age taint want; do
+  dir="$({
+    cl_node healthy True 900
+    cl_node secret-server-name "$ready" "$ago" "$cordoned" "$age" "$taint"
+  } | cl_setup "$name")"
+  if [ "$want" = ok ]; then cl_expect "$dir" "$cl_ok" "$name"; else cl_expect "$dir" "$cl_fail" "$name"; fi
+done <<'CASES'
+stopped|Unknown|90|false|900000||fail
+kubelet-reports-not-ready|False|90|false|900000||fail
+just-stopped|Unknown|20|false|900000||ok
+condition-missing|absent|0|false|900000||fail
+planned-restart|Unknown|1500|true|900000||ok
+planned-restart-too-long|Unknown|1900|true|900000||fail
+cordoned-but-ready|True|90000|true|900000||ok
+autoscaler-removing|Unknown|300|false|900000|ToBeDeletedByClusterAutoscaler|ok
+other-taint|Unknown|90|false|900000|node.kubernetes.io/unreachable|fail
+joining|False|300|false|300||ok
+joining-too-long|False|700|false|700||fail
+CASES
+dir="$({
+  cl_node a True 900
+  cl_node b True 900
+} | cl_setup gone)"
+cl_run "$dir" 3
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a missing permanent server must be reported'
+dir="$({
+  cl_node a True 900
+  cl_node b True 900 | jq '.metadata.labels["ksail.io/autoscaled"] = "true"'
+} | cl_setup autoscaled)"
+cl_run "$dir" 2
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'a server the autoscaler added must not stand in for a permanent one'
+dir="$({
+  cl_node a True 900
+  cl_node autoscale-pool-1a2b True 900
+} | cl_setup autoscaled-unlabelled)"
+cl_run "$dir" 2
+[ "$(cat "${dir}/reports")" = "$cl_fail" ] || fail 'an autoscaler server without its label must not stand in for a permanent one'
+dir="$(cl_setup unread </dev/null)"
+cl_expect "$dir" '' 'an empty node list'
+rm "${dir}/nodes.json"
+cl_expect "$dir" '' 'an unreadable node list'
+printf '{"kind":"NodeList","items":[{' >"${dir}/nodes.json"
+cl_expect "$dir" '' 'a cut-off node list'
+printf '{"kind":"Status","items":[{}]}' >"${dir}/nodes.json"
+cl_expect "$dir" '' 'another object'
+dir="$(cl_node a True 900 | cl_setup injected)"
+printf 'https://hc-ping.invalid/x\noutput = /tmp/canary' >"${dir}/url/url"
+if cl_run "$dir"; then fail 'a ping URL with a control character must fail the cluster heartbeat'; fi
+[ ! -f "${dir}/reports" ] || fail 'a malformed ping URL must report nothing'
+pass 'the cluster heartbeat reports a server that is not ready, allows planned restarts for 30 minutes, and stays silent on an unread list'
+
 printf 'PASS: platform alerts reach GitHub issues through the publisher, never Slack\n'

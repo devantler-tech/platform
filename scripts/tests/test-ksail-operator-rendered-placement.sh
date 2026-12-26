@@ -81,11 +81,13 @@ assert_workload_headroom() {
     $hubble.affinity.nodeAffinity as $hubbleAffinity |
     $probe.spec.template.spec.affinity as $probeAffinity |
     $scannerHost == null and
+    # The scanner writes a new vulnerability database before it removes the old one (about
+    # 4 GB), so it may only use the workers that have a large disk.
     (if $scanner_enabled then
       $scannerAffinity ==
         {nodeAffinity:{requiredDuringSchedulingIgnoredDuringExecution:{nodeSelectorTerms:
           [{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:["prod-worker-1"]}]},
-           {matchExpressions:[{key:"storage.platform.devantler.tech/migration-pool",operator:"In",values:["v2"]}]}]}}}
+           {matchExpressions:[{key:"storage.platform.devantler.tech/migration-pool",operator:"In",values:["v1"]}]}]}}}
     else
       $scannerAffinity == null
     end) and

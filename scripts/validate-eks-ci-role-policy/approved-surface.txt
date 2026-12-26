@@ -18,11 +18,15 @@
 # validates the combined render. Evidence for approvals made before this file existed is in
 # approved-surface-history.md.
 
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||business-site-ses-projection db5179c68636e0c25960e7f6bda4284cf1d1a88e99e8664ed0935d0cc9d249a5
+
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||gateway-receiver aeff6463863af834c77a2dda8878b308a460eb69d169c7ec592bc48d3d2e2026
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||longhorn-v1-benchmark-runtime 52ed957a627e19baf52ebb2c07e510d440091514f611b8d8469b805311e02b3f
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||velero-pod-volume-backup-scheduling ec3b2b4ebd1369b3e8b6aea9468991fd208207dd9a42cc9d3caa0611ac45dcb3
+
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||business-site-ses-projection 976d0fe6c3760256104e233947c003461d5335a20bf9e8c3106db5bf6b92183c
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d17860e191701bf0eb1b5ddfa0c9f195fa6971563a4169dd9ec70118c44417c
 
@@ -84,6 +88,10 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
 
+iam.aws.m.upbound.io/v1beta1|Role|aws|business-site-ses 9a5210dd95bd85c121520381f7a068f00340d355f16722e88b54051eed36b6e9
+
+iam.aws.m.upbound.io/v1beta1|Role|aws|customer-identity-ses fa317bc805e6fac89b3b7f7a03cb4e57245d0a6c7001a74acf0f9ee4e4c52002
+
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
@@ -124,13 +132,23 @@ kustomize.toolkit.fluxcd.io/v1|Kustomization|flux-system|khoist 93a0a15ce4a7efb6
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60eea08bc9421811b18647f6bbe6e4f32d3afbe20cacc2
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment cd008948db007d26d5ea19adb261e83c05eca1d1193e061cd1112d13b5f73330
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 476eb5a94506213e542dbe78dd09339bc6a5da6a3d7242a53e26e7db2bfc3534
 
-policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset fc108f9d51fd0c9afa7f440779e31708f884d1cba0610548e2b0b9647e608b82
+policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset b83706f5c38b874dfded3d73026cd2c5553bac529ad87941384188a74659e0f7
+
+policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683
+
+policies.kyverno.io/v1|MutatingPolicy||add-resource-defaults ee475dc0eab59ca95bbfdc2b1cdfe7bf49f705286c460cfda62c874826b199c4
+
+policies.kyverno.io/v1|MutatingPolicy||disable-default-sa-automount d7eec97e59ef8f4b202b2473c96a4e2283c993f4f73dfdd00092c69cb72d244d
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf48a555d8fa973c19a3e9b0a5f3d7d05ae482453fe6b3d2c6c1
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-install-crds 1ed20f54e88df43ffee44a3a9a2f71ca0c0dea6ee707b90bfe3738fa8a5e78c7
+
+policies.kyverno.io/v1|MutatingPolicy||insert-pod-antiaffinity ef976cedf339ad263af19a636cff488b34efff584df246e3b48d8bedb4947a42
+
+policies.kyverno.io/v1|MutatingPolicy||propagate-reloader-to-flagger-primary 9bcb9ae4f604fc0d667909f81d4d4556d9becceea92e5064eeed8652102bfb45
 
 policies.kyverno.io/v1|MutatingPolicy||set-observability-dns-ndots a388fe5ddc7630682171ce9cf1a394e0ca1d8161f1197b76e79aa04f3c43dc18
 
@@ -140,11 +158,15 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||ascoachingogvaner-external-dns f29012a32779d48988af254b9cb0e54b0c2cf765ab56163dd7cdd4adb095ae3c
 
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||cluster-heartbeat 3ac60f2ed1787175e67a0e865d8c313db2fb9e6c55cd07997920a21e52651464
+
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-backup-alert 362584e6f021a46fa513093a64e79dcaba8eea3847340455097ac1d6467eb8bd
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cnpg-degraded-alert 1f9607fb4516ce0f2baae19fcccecfbc3f2883496b52cbb421a04955f59053f2
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||coroot-security-progress 04212765fab671fae75bba7779349791b573c1c83f782baf2e04c80dbffc5e03
+
+rbac.authorization.k8s.io/v1|ClusterRoleBinding||cronjob-failure-alert 8c772c35d235dddd44d559660451885c5ec128c741123990cc21d4a39d84bd51
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-provider-unhealthy-alert de44b152ba70d85475dfc2e1b8dfaa08d629c6fafd416724bb7fb3e3eb32fff8
 
@@ -186,6 +208,8 @@ rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-appr
 
 rbac.authorization.k8s.io/v1|ClusterRole||cilium-tenant-edit f2dd30a9fd208a46a7aaf7b25aa5237af582e3e40e112a943f9ad90e371d6200
 
+rbac.authorization.k8s.io/v1|ClusterRole||cluster-heartbeat 0680f9d20b87770f2e017455812590809b16c00883d63e77ec332cc5c4a5f49c
+
 rbac.authorization.k8s.io/v1|ClusterRole||cluster-reader 6f3a67acf7a006b9d7009542edfab2c74bd1ceb63526f4c05704051eab917b21
 
 rbac.authorization.k8s.io/v1|ClusterRole||cnpg-backup-alert dbcf19ee38e40ecb403e38c4fb883c1840acaddfe51414c8555ad85f7692dbbc
@@ -196,11 +220,13 @@ rbac.authorization.k8s.io/v1|ClusterRole||cnpg-tenant-edit 1ef8490619fe91fba24d3
 
 rbac.authorization.k8s.io/v1|ClusterRole||coroot-security-progress fa301cd937931568494d49458a47e9a3d4bdc3b82a5b0dac738d6fbc017f8a54
 
+rbac.authorization.k8s.io/v1|ClusterRole||cronjob-failure-alert ffdff2dd56c24bcf580bf30bc156b54afbea4bbd7f8dd1e1223567fd065d9f41
+
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cdb16f18302e8e7fdfd304311544b11c046f61c527c10e9e18b7eb9a4c53199c
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
-rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 113759081e90ec434363cbbe109e2b47bc2f7c845f7e3624943d4533519d9f32
+rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-exporter 3d0e93cf14e95c79cfd55e2fa375d28cec82c09b91b14eb6fa4747906968a3f6
 
 rbac.authorization.k8s.io/v1|ClusterRole||data-product-controller-deploy 7a2ed28f4ed51e2e56bcb740e87ee1d7e789ba8881765e8ba4819b628c414ac2
 
@@ -222,7 +248,7 @@ rbac.authorization.k8s.io/v1|ClusterRole||posture-staleness-alert c5392838c5033c
 
 rbac.authorization.k8s.io/v1|ClusterRole||prune-protected-orphan-alert 412965024e343f73a81799dc5944b143e0402b5d1dddac146988ddd405b71f3d
 
-rbac.authorization.k8s.io/v1|ClusterRole||stranded-autoscaler-node-alerter 25d1d08e59e3dc477dca3a0286b8407733272395bcdda066bccc5f86dbc9bdc4
+rbac.authorization.k8s.io/v1|ClusterRole||stranded-autoscaler-node-alerter 770917e779b86428cf895ecf3f9887f4edbf5de0a765e1eba7339a77ba30c15e
 
 rbac.authorization.k8s.io/v1|ClusterRole||stranded-volume-attach-alert a5a71f505b337e2699648c1e7473bef68f4c4574ad1272018e0900742282978c
 
@@ -256,8 +282,6 @@ rbac.authorization.k8s.io/v1|RoleBinding|aws|aws-managed-resources 796a59a9435a2
 
 rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources f95fb0dad4286e939fb9db8557f0f164ff5ca7ac5b779c8a07dc135400ddd944
 
-rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|cronjob-failure-alert 14d1b104cdeff46681b3cb8cddf7091e45f6c3d0b4989939cda5333e5e2188e6
-
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
 
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-controller-deploy f90bfef677c2683821b3ef49366218caf645f82e420a94834bc5464c096f5e1d
@@ -282,8 +306,6 @@ rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-
 
 rbac.authorization.k8s.io/v1|RoleBinding|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver fd1544b5865ff4cd7e374db6c5173d0bda5a3a556234c400c1ff7b9303e96eaa
 
-rbac.authorization.k8s.io/v1|RoleBinding|kubescape|cronjob-failure-alert 3c2aea673deed6c138c02816d2656745a3e30df8478c4c08103fb1153c3fd62d
-
 rbac.authorization.k8s.io/v1|RoleBinding|kubescape|kubescape-scheduler bd1eb77de4dbb6aee02515d82e6ce7a0fbc9ca8be9bc8481a28d6ba62b8f92d1
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-controller:mutate-csi-sidecars e30d75a4de4b5865f3ac2e9f3b1293eea1c2d7862a81ec158b4c5499389a7c3c
@@ -296,21 +318,13 @@ rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|longhorn-stale-node-cle
 
 rbac.authorization.k8s.io/v1|RoleBinding|observability|alert-publisher-heartbeat 5bb7d04d38950f8263ec9010c2f954d06848d956daf44c17f922df995646131c
 
-rbac.authorization.k8s.io/v1|RoleBinding|observability|cronjob-failure-alert 96db22fd68a4e28daf018177361861b54b35407179195c8a918c1e53cbb42d5f
-
 rbac.authorization.k8s.io/v1|RoleBinding|observability|platform-alert-publisher 72392dbfdeea4aca38c6d741ab202b31f97b5d8e55f9b58e9982ab48f339ca51
 
 rbac.authorization.k8s.io/v1|RoleBinding|observability|prune-protected-orphan-alert ffe5499e4c0d59e861f243fa0925585b6039585610218936aad92bb2085f47f0
 
 rbac.authorization.k8s.io/v1|RoleBinding|openbao|vault-config 53bb1afd798d1b0738b2f8e057ed6b11249fab7ff4686c1d6192ff5867faace0
 
-rbac.authorization.k8s.io/v1|RoleBinding|private-mail|cronjob-failure-alert 0921e1e04bea15818d63ecf98ee9b902b8dd38af415e4e047912826b987eef49
-
 rbac.authorization.k8s.io/v1|RoleBinding|private-mail|mail-alert-publisher 55a2b0421169d6624ce37d76d8e2d17e04ea6b2a279492ad209508610dad286c
-
-rbac.authorization.k8s.io/v1|RoleBinding|umami|cronjob-failure-alert 5690e39bf27d91ce2997a31baf6b763b9afd4496138551d44dc4dd3b41dc9665
-
-rbac.authorization.k8s.io/v1|RoleBinding|umami|kyverno:background-controller:mutate-umami-primary 3f31d907bde666aff69c0dc7af3f80379b781374b6c0f9e5cfd826aefaa9d0d2
 
 rbac.authorization.k8s.io/v1|RoleBinding|unifi|unifi-managed-resources 49259ae42075ecd762e85d3e9be0f08836259349d654a418e9cadde4483189e0
 
@@ -342,8 +356,6 @@ rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fc
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
-rbac.authorization.k8s.io/v1|Role|customer-identity|cronjob-failure-alert 29b4a32b1f3ef56e8192d40682e45156d7d0eee49716146eee4df9edda44ef39
-
 rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-controller-deploy 6b586199ad69033e8c1526dc8915552c0c8d3e83a2a22a7cbfee080dedbb79c7
@@ -364,8 +376,6 @@ rbac.authorization.k8s.io/v1|Role|healthchecks|healthchecks-managed-resources e9
 
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 
-rbac.authorization.k8s.io/v1|Role|kubescape|cronjob-failure-alert 73dbb1d48af784d2c6bc121b42d0f1f1cd40f6cf89010e0ec403419e61c1528c
-
 rbac.authorization.k8s.io/v1|Role|kubescape|kubescape-scheduler 179e0e76d6d6b57b8c282f404dffe28a5a4a720de62498c4834adf6be71a6c73
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:mutate-csi-sidecars f8685a33eea79a4c46d21c025a1bb357ee7a8e7ac51720a7e250d33ff235cb87
@@ -378,8 +388,6 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2a
 
 rbac.authorization.k8s.io/v1|Role|observability|alert-publisher-heartbeat 56a5bea293955be2352f2b2a3d9b48e2fe97443993bef88e223e926c8daeadf1
 
-rbac.authorization.k8s.io/v1|Role|observability|cronjob-failure-alert 91708549be030b87b96699657f57e8fecf360a2e2e2ec12c9b522d1e4c3a3d5b
-
 rbac.authorization.k8s.io/v1|Role|observability|platform-alert-publisher 02fc46bce11ac7ad9cb33cedad904537df3d238cfb7f44b2d83cce0cf7196d9c
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
@@ -387,10 +395,6 @@ rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb0
 rbac.authorization.k8s.io/v1|Role|openbao|vault-config 37b5f51d7b93004e260491347b49179eae212f7e8fd5627ab8836546c72d2e12
 
 rbac.authorization.k8s.io/v1|Role|private-mail|cronjob-failure-alert b3aec38eeea39bda0907a6f9e8e94443594bc0cb812bb9ea975721e3f5c7aeed
-
-rbac.authorization.k8s.io/v1|Role|umami|cronjob-failure-alert a19cc54d39a954beea55a461696fa06daf3f78819a7ba07332c8431eeba72b2d
-
-rbac.authorization.k8s.io/v1|Role|umami|kyverno:background-controller:mutate-umami-primary 08600aa53b2a698a338e08f94b937d4ce04e76ad2991d897410f6cbc4bd7179d
 
 rbac.authorization.k8s.io/v1|Role|unifi|unifi-managed-resources 2ba58fba4f807aa714bb172bc1cc239760155a8d54c11f6abf44311ac257c5df
 

@@ -9,4 +9,3 @@ resources:
   - cilium-network-policy-drift-check.yaml
   - role-cronjob-failure-alert.yaml
   - role-binding-mail-alert-publisher.yaml
-  - role-binding-cronjob-failure-alert.yaml

@@ -56,25 +56,61 @@ these simultaneously and you cannot recover.
 
 ## Scenario 1 — Single node loss
 
-Expected behaviour: PDBs keep every multi-replica workload serving traffic.
-Re-scale workers or re-run `ksail cluster update` to replace the lost node.
+Workloads with more than one replica keep serving. A workload with one replica
+and a volume waits until its server returns or is removed.
 
-```bash
-# Inspect state
-kubectl get nodes
-kubectl get pods -A --field-selector=status.phase!=Running
-kubectl get pdb -A    # all should show ALLOWED-DISRUPTIONS=1
+These steps are only for one failed permanent worker, which carries the label
+`platform.devantler.tech/baseline-worker=true`. Stop if it is any other server:
 
-# Replace the failed node (re-runs Hetzner provisioning for missing members)
-./scripts/run-ksail-prod.sh cluster update
-```
+- **A server that the autoscaler created:** do not delete it by hand.
+  `cluster update` does not create it again, and a storage server holds many
+  volume replicas.
+- **One control plane:** the other two keep the cluster running. Do not rebuild it
+  and do not delete the server. Restart it from the provider console, and ask a
+  maintainer if it does not return.
+- **Two or more control planes:** see
+  [Scenario 3](#scenario-3--etcd-corruption--control-plane-loss).
+- **The whole cluster:** see
+  [Scenario 4](#scenario-4--full-cluster-rebuild-from-zero).
 
-If any workload is stuck in Pending because all replicas were on the dead
-node and the PDB is blocking eviction on the new one, force a rollout:
+1. Confirm that exactly one server is `NotReady`, that it is in the list of
+   permanent workers, and that no volume is `faulted`:
 
-```bash
-kubectl -n <ns> rollout restart deployment/<name>
-```
+   ```bash
+   kubectl get nodes
+   kubectl get nodes -l platform.devantler.tech/baseline-worker=true
+   kubectl get pods -A --field-selector=status.phase!=Running
+   kubectl -n longhorn-system get volumes.longhorn.io
+   ```
+
+2. Hold the merge queue, so that no other change deploys meanwhile.
+3. Restart the server from the provider console and wait 10 minutes. If it
+   returns, continue with step 6.
+4. If it does not return, and only if every other server is `Ready`, delete that
+   server, and only that server, in the provider console. Keep its volumes.
+   `ksail cluster update` replaces a missing server, not one that still exists but
+   does not respond.
+5. Create the missing worker. `CD` cannot do it: every deployment stops while a
+   permanent server is missing. When no other deployment is running, a maintainer
+   runs the cluster update directly:
+
+   ```bash
+   ./scripts/run-ksail-prod.sh cluster update
+   ```
+
+   If nobody can run it, use a reviewed pull request that adds a line to
+   [the list of allowed deployments](../deploys-during-server-maintenance.md).
+   Release the merge queue for that pull request alone, with no other in the queue,
+   and hold it again afterwards. Its cluster update runs only after Flux has
+   succeeded, and the missing worker can be what keeps Flux from succeeding.
+
+6. Wait until every node is `Ready` and every attached volume is `healthy` before
+   any other maintenance. Check each affected application through its real user
+   path, not only its health endpoint.
+7. Release the merge queue.
+
+Do not change the worker count, pass `--yes` to `cluster update`, or run the full
+rebuild workflow for a single worker.
 
 ---
 
@@ -135,6 +171,9 @@ before upgrading.
 ---
 
 ## Scenario 3 — etcd corruption / control-plane loss
+
+Losing one of the three control planes is not this scenario: see
+[Scenario 1](#scenario-1--single-node-loss).
 
 With Omni retired, there is no managed etcd snapshot. Recovery path is
 **full cluster rebuild** (Scenario 4) followed by Velero + CNPG restores.
@@ -718,6 +757,24 @@ hcloud server list --selector hcloud/node-group
 hcloud server delete <server-id>
 ```
 
+### A workload cannot download its image
+
+`ImagePullFailing` in the in-cluster Alertmanager names a workload that has waited 15 minutes for
+an image. The platform alert publisher turns it into the `platform-alert` GitHub issue with a fixed
+message. Read the reason and the affected pods:
+
+```bash
+kubectl -n <namespace> get events --field-selector reason=Failed --sort-by=.lastTimestamp
+kubectl -n <namespace> get pods -o wide
+```
+
+- **`not found` or `manifest unknown`:** the tag or digest does not exist. Correct it in Git.
+- **`unauthorized` or `denied`:** the image is private or its pull credential is wrong.
+- **A timeout or a connection error:** compare the nodes the affected pods run on. When only some
+  nodes fail, the node or its route to the registry is the cause, not the image.
+
+The alert ends by itself within 45 minutes after the workload has its image.
+
 ### Stranded autoscaler nodes on a LIVE cluster (removed pool)
 
 Removing a pool from `ksail.prod.yaml` does **not** delete servers already
@@ -1013,11 +1070,51 @@ When a pull fails with 401 or 403:
 2. **A stale credential is still being presented.** GHCR answers a revoked
    basic-auth credential with 403 even for a public package. Check the client:
    a local `~/.docker/config.json` login (use an empty `DOCKER_CONFIG`), or a
-   Talos node whose containerd still holds the retired node credential.
-   containerd reads registry auth only at start, so a node keeps the retired
-   credential until it next reboots. Reboot such a node through the normal
-   rolling procedure (Scenario 2). Once every node has rebooted after #6272
-   deployed, no node can present it.
+   Talos node that still holds a retired login. A node can hold one in two
+   places, and **a reboot alone clears neither for good**, because containerd reads
+   the first one again when it starts:
+
+   - **Its machine configuration.** Talos reads the login there each time it
+     verifies an image signature. A login in the older
+     `machine.registries.config` block stays there after its patch file is
+     removed, and `ksail cluster update` reports no change
+     ([ksail#9249](https://github.com/devantler-tech/ksail/issues/9249)). A
+     `RegistryAuthConfig` document is removed as expected.
+   - **containerd's memory.** containerd reads registry logins only at start.
+
+   Repair the nodes with the `retire-registry-sign-in.yaml` workflow.
+   `scripts/retire-registry-sign-in/README.md` explains the exit codes. It covers the workers, not the control planes:
+
+   1. Run `check-registry-sign-in`. It changes nothing and says for each node, as
+      yes or no, whether its configuration holds a login. Never print the
+      configuration itself: it contains secrets.
+   2. Run `remove-registry-sign-in-worker-<n>` for each affected worker, and then the
+      check again: every one must say no. The removal does not reboot anything.
+   3. Run `restart-worker-<n>` for one worker. This is always needed: Talos cannot
+      restart containerd on its own, and until then containerd still presents the
+      login. The operation empties the worker, restarts it and opens it again as soon
+      as it is ready.
+   4. Check at once that the `cilium` and `cilium-envoy` pods on that worker are
+      ready, because the operation does not wait for them. If they are not after five
+      minutes, restart no other worker.
+   5. Prove the worker with the pull of a `ghcr.io` image it does not have yet. Only
+      then start the next one.
+   6. Run the check once more after the next deploy. `ksail cluster update` keeps a
+      login that a node still holds, but does not add one that is gone.
+
+   If a restart run was lost and the worker is ready but still closed, open it with
+   `open-worker-<n>`. While a worker is closed, pods can wait or land on another
+   worker that cannot pull their image yet.
+
+**Before you delete a registry token**, check that nothing presents it any more.
+Deleting it cannot be undone, and an affected node then fails on every image
+from that registry, public ones included. The last-used date of a token does not
+show who uses it. All of these must hold:
+
+- `check-registry-sign-in` says no for every node. It reads the running and the
+  saved configuration. One `unknown` means not checked.
+- Every node has booted after its configuration became clean.
+- No open issue says to keep the token.
 
 ## Related documents
 
