@@ -32,18 +32,10 @@ spec:
       coroot.com/postgres-scrape-credentials-secret-username-key: username
       coroot.com/postgres-scrape-credentials-secret-password-key: password
       coroot.com/postgres-scrape-param-sslmode: require
-  # Same quorum replication as the platform's other databases. While
-  # synchronous replication is active, every commit waits for the standby, so
-  # a promoted standby holds every committed transaction. With
-  # dataDurability: preferred, CNPG counts only healthy standbys, so writes
-  # continue when the standby is unavailable (down or unhealthy), and commits
-  # made then exist only on the primary until the standby or the WAL archive
-  # receives them. This is not RPO=0.
+  # Temporary: writes do not wait for the standby while its storage is updated
+  # (#8298). Restore `synchronous` (method any, number 1, dataDurability
+  # preferred) right after.
   postgresql:
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
     # Any pg_stat_statements.* parameter makes CNPG preload the extension and
     # create it in every database, which feeds Coroot's per-query view.
     parameters:
