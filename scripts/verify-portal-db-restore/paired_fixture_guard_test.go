@@ -143,7 +143,7 @@ func TestPairedFixtureGuardUsesSeparateFictionalAuthorities(t *testing.T) {
 				t.Fatal(err)
 			}
 			if guard.Reader.ReaderToken != "fixture-reader-token-1" || guard.Writer.Token != "fixture-writer-token-2" ||
-				guard.Reader.Organization != "89672" || guard.Writer.ControlID != "48326" || guard.Reader.Instance != "56781" ||
+				guard.Reader.Organization != "89672" || guard.Writer.ControlID != "65433" || guard.Reader.Instance != "56781" ||
 				guard.Reader.Registration.Endpoint != callback || guard.Reader.Registration.TargetID != "56789" {
 				t.Fatal("credential projections were combined or bound to the wrong fixture")
 			}

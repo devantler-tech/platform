@@ -6,7 +6,11 @@ business services, not a managed Kubernetes service or an uptime guarantee.
 
 ## Baseline budget
 
-Public prices checked **11 October 2026**, in EUR excluding VAT, for Germany.
+Public prices checked **25 December 2026**, in EUR excluding VAT, for
+Falkenstein, where every server runs. Server prices leave out the IPv4 address,
+which the table lists separately. Hetzner's website includes it and so shows
+each server €0.50 higher.
+
 This is a new-instance estimate, not the maintained platform's invoice.
 Compute sizing follows [`ksail.prod.yaml`](../ksail.prod.yaml); networking
 assumes one Primary IPv4 per node, one Floating IPv4 for the API endpoint, and
@@ -14,16 +18,20 @@ the configured LB11 load balancer.
 
 | Resource                 | Count | Unit/month |    Subtotal |
 | ------------------------ | ----: | ---------: | ----------: |
-| CPX42 control plane      |     3 |     €58.99 |     €176.97 |
+| CPX42 control plane      |     3 |     €69.49 |     €208.47 |
 | CX43 worker              |     3 |     €15.99 |      €47.97 |
 | LB11                     |     1 |      €7.49 |       €7.49 |
 | Primary IPv4             |     6 |      €0.50 |       €3.00 |
 | Floating IPv4            |     1 |      €3.00 |       €3.00 |
-| **Compute + networking** |       |            | **€238.43** |
+| **Compute + networking** |       |            | **€269.93** |
 
-The control planes run CPX42, priced in the Hetzner console on 18 December
-2026, because CX43 had no capacity in any configured location that day. Moving
-them back to CX43 would cost €47.97 instead of €176.97 (#7976).
+The control planes run CPX42 because CX43 had no capacity in any configured
+location on 18 December 2026. Moving them back to CX43 would cost €47.97
+instead of €208.47 (#7976). A CPX42 costs €58.99 in Helsinki.
+
+Count the running servers when you state what an instance costs. Hetzner's
+invoice arrives about a month after the month it covers, so it misses every
+server added since.
 
 Rates come from Hetzner's [server price list][servers],
 [load-balancer pricing][load-balancers], and [IPv4 pricing][ipv4]. Servers and
@@ -35,8 +43,8 @@ workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
 tiebreak picks the smaller CX43; the maintained instance ran a CX43 spare when
 checked on 11 October 2026. That is **€16.49/month** with its Primary IPv4, or
-**€254.92/month** for compute and networking as deployed. A CX53 spare would
-cost €29.99 instead.
+**€286.42/month** for compute and networking. A CX53 spare would cost €29.99
+instead.
 Remove the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml)
 to run at the six-node figure, at the cost of slower scale-up.
 During the Longhorn V2 migration (#5582) the ordinary overprovisioning buffer is
@@ -52,9 +60,9 @@ The subtotal above deliberately excludes these variable costs:
   capacity is bounded by that disk, and replication, snapshots, and free-space
   headroom reduce it further; three workers do not give three disks of
   application data. Hetzner [block storage][volumes] is charged only for
-  volumes created through the Hetzner CSI driver, at €0.044 per provisioned
-  GB-month. As an illustration, three 50 GB volumes would add **€6.60/month**,
-  taking the six-node subtotal and that storage to **€245.03/month** before
+  volumes created through the Hetzner CSI driver, at €0.0572 per provisioned
+  GB-month. As an illustration, three 50 GB volumes would add **€8.58/month**,
+  taking the six-node subtotal and that storage to **€278.51/month** before
   VAT and the other items below. This is an example, not a claim about live volume
   sizes.
 - **Backups:** Cloudflare [R2 Standard storage][r2] costs $0.015 per GB-month

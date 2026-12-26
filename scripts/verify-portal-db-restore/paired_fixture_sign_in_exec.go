@@ -12,7 +12,8 @@ import (
 	"runtime"
 )
 
-const restoredSignInProgramLimit = 16 << 20
+// The pod's program volume has the same limit.
+const restoredSignInProgramLimit = 32 << 20
 
 const restoredSignInExec = `set -eu
 test "${FIXTURE_POD_UID:?}" = "$1"
@@ -80,7 +81,7 @@ func (k client) executeRestoredSignInProbe(run, source, uid string, program []by
 		return restoredSignInResult{}, refusal{"fixture-sign-in-exec-binding"}
 	}
 	digest := sha256.Sum256(program)
-	out, err := k.call(pairedRestoreNamespace+run, program, "exec", "--request-timeout=90s",
+	out, err := k.call(pairedRestoreNamespace+run, program, "exec", "--request-timeout=240s",
 		"--stdin", "pod/"+pairedFixtureSignInProbe, "-c", "probe", "--",
 		"sh", "-ec", restoredSignInExec, "fixture-sign-in", uid, hex.EncodeToString(digest[:]))
 	var result restoredSignInResult

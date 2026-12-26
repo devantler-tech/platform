@@ -1,0 +1,43 @@
+---
+# The Coroot server and its ClickHouse database keep their authored memory limit, and
+# their request stops at 1920Mi. Keeper, and a same-named StatefulSet elsewhere, keep
+# the common rule. Its own directory: test-auto-vpa-generating-policy-exclusion.sh
+# copies the auto-vpa-generating-policy-statefulset fixture and needs one resource there.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: auto-vpa-generating-policy-coroot-fixed-limits
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-statefulset.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-coroot
+    generatedResource: generated-vpa-server.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-clickhouse-shard-0
+    generatedResource: generated-vpa-clickhouse.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - observability/coroot-clickhouse-keeper
+    generatedResource: generated-vpa-keeper.yaml
+    kind: StatefulSet
+    result: pass
+  - policy: auto-vpa-statefulset
+    rule: auto-vpa-statefulset
+    resources:
+      - apps-ns/coroot-coroot
+    generatedResource: generated-vpa-other-namespace.yaml
+    kind: StatefulSet
+    result: pass

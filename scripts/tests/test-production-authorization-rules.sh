@@ -8,6 +8,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/ksail-validate.shlib"
 readonly rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
 
 test_root="$(mktemp -d /tmp/production-authorization-rules.XXXXXX)"
@@ -23,7 +25,7 @@ trap cleanup EXIT
 # firing. Rejections must therefore name the rule that refused the fixture.
 run_validate() {
   local path="$1"
-  ksail workload validate "${path}" --skip-helm-render --rules "${rules_path}" 2>&1
+  ksail_validate workload validate "${path}" --skip-helm-render --rules "${rules_path}"
 }
 
 assert_rejected() {

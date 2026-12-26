@@ -216,7 +216,8 @@ every cluster overlay on selected PRs and every merge group. It runs schema chec
 authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
 CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
 [`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
-release to reproduce the check offline.
+release to reproduce the check offline. When a schema download still fails after KSail's own attempts, the script
+runs that validation again, three times at most. Every other failure stops it at once.
 
 The `validate` job parses registered embedded JSON in ConfigMaps through
 [`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
