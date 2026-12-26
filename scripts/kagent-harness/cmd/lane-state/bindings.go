@@ -63,6 +63,10 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 		len(bindings) == 0 {
 		return roleStoreBinding{}, errors.New("invalid role store bindings")
 	}
+	var written []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(configuration), &written); err != nil {
+		return roleStoreBinding{}, errors.New("invalid role store bindings")
+	}
 	// Every provider's Agent of a role shares the role's store, and no two
 	// roles share one. A sign-in store is never a role's store.
 	agents := make(map[string]bool, len(bindings))
@@ -71,7 +75,13 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 	signIns := make(map[string]bool, 1)
 	var selected roleStoreBinding
 	withRole, withoutRole := 0, 0
-	for _, binding := range bindings {
+	for i, binding := range bindings {
+		// Only a role that is left out means an Agent without one. An empty one is a mistake.
+		for key := range written[i] {
+			if strings.EqualFold(key, "role") && binding.Role == "" {
+				return roleStoreBinding{}, errors.New("a binding names an empty role")
+			}
+		}
 		namespace, name, qualified := strings.Cut(binding.Agent, "/")
 		if !qualified || namespace == "" || name == "" || strings.Contains(name, "/") ||
 			(binding.Role != "" && binding.Role != "agentic-engineer" && binding.Role != "agent-improver") {

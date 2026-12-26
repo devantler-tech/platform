@@ -1211,7 +1211,8 @@ rm "${codex_plugin}"
 mv "${codex_checkout}" "${codex_checkout}.kept"
 export GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfig
 bindings="[{\"agent\":\"agents/engineer\",\"role\":\"agentic-engineer\",\"origin\":\"${role_store}\"}]"
-[[ "$(LANE_MEMORY_STORE_BINDINGS="${bindings}" LANE_MEMORY_DIR=/memory LANE_AGENT_ROLE=agentic-engineer STUB_ENV="${work}/codex-env" \
+[[ "$(LANE_MEMORY_STORE_BINDINGS="${bindings}" LANE_MEMORY_DIR=/memory LANE_AGENT_ROLE=agentic-engineer \
+  GITHUB_TOKEN=x LANE_CODEX_CHECKOUT=x LANE_MEMORY_SAVE_MODE=snapshot LANE_MEMORY_STORE_ORIGIN=x STUB_ENV="${work}/codex-env" \
   STUB_BINDING="- - ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|--without-role|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'an Agent without a role did not run app-server with its sign-in alone'
 if without_role_leaks "${work}/codex-env"; then fail 'an Agent without a role was given something of a role'; fi

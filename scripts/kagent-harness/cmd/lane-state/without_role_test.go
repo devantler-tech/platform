@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveAnAgentWithoutARole(t *testing.T) {
@@ -33,6 +34,9 @@ func TestResolveAnAgentWithoutARole(t *testing.T) {
 		"beside every role":             {"plain", fourRoles + "," + plain, "- - " + signIn},
 		"not bound":                     {"other", role + "," + plain, ""},
 		"a forgotten role":              {"plain", `{"agent":"agents/plain","origin":"` + store + `","signIn":"` + signIn + `"}`, ""},
+		"an empty role":                 {"plain", `{"agent":"agents/plain","role":"","signIn":"` + signIn + `"}`, ""},
+		"a null role":                   {"plain", `{"agent":"agents/plain","role":null,"signIn":"` + signIn + `"}`, ""},
+		"an empty role in capitals":     {"plain", `{"agent":"agents/plain","Role":"","signIn":"` + signIn + `"}`, ""},
 		"no sign-in":                    {"plain", `{"agent":"agents/plain"}`, ""},
 		"a role without its store":      {"plain", `{"agent":"agents/plain","role":"agentic-engineer","signIn":"` + signIn + `"}`, ""},
 		"another role":                  {"plain", `{"agent":"agents/plain","role":"-","origin":"` + store + `"}`, ""},
@@ -115,4 +119,50 @@ func TestARunWithoutARoleNeedsItsSignInAndACommand(t *testing.T) {
 			t.Errorf("%s: want an error", name)
 		}
 	}
+}
+
+func TestTheSignInIsRenewedThroughARunWithoutARole(t *testing.T) {
+	shortRenewal(t)
+	f := newSignInFixture(t, storedSignIn)
+	var output bytes.Buffer
+	err := runWithoutRole(t.Context(), f.signIn.url, []string{"sh", "-ec", "sleep 0.5\n" + emitNativeCompletion}, strings.NewReader(nativeStart), &output, io.Discard)
+	if err != nil || !strings.Contains(output.String(), rootCompleted) {
+		t.Fatalf("the run did not complete: %v", err)
+	}
+	renewals := 0
+	for _, event := range f.log.list() {
+		if event == "sign-in renew" {
+			renewals++
+		}
+	}
+	// The first belongs to taking the lease.
+	if renewals < 3 {
+		t.Fatalf("got %q, want the sign-in renewed during the run", f.log.list())
+	}
+}
+
+// A run that lost its sign-in could not save one Codex refreshed.
+func TestALostSignInStopsARunWithoutARole(t *testing.T) {
+	shortRenewal(t)
+	f := newSignInFixture(t, storedSignIn)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.signIn.mu.Lock()
+		f.signIn.locked = false
+		f.signIn.mu.Unlock()
+	}()
+	done := make(chan error, 1)
+	var output bytes.Buffer
+	go func() {
+		done <- runWithoutRole(t.Context(), f.signIn.url, []string{"sh", "-ec", "exec sleep 20"}, strings.NewReader(nativeStart), &output, io.Discard)
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "keep the sign-in lease") || strings.Contains(output.String(), rootCompleted) {
+			t.Fatalf("got %v, want the lost sign-in reported", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run went on after it lost its sign-in")
+	}
+	f.assertCleaned(t)
 }
