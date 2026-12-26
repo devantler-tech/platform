@@ -26,7 +26,15 @@ resources:
   - best-practices/restrict-github-team-management.yaml
   - best-practices/restrict-arc-openbao-listener.yaml
   - best-practices/restrict-arc-openbao-listener-settings.yaml
-  - best-practices/restrict-arc-retirement.yaml
+  # One policy per rule of the ARC retirement fence.
+  - best-practices/restrict-arc-retirement-fence-credential-recreation.yaml
+  - best-practices/restrict-arc-retirement-fence-listener-retirement.yaml
+  - best-practices/restrict-arc-retirement-fence-pool-retirement.yaml
+  - best-practices/restrict-arc-retirement-fence-retired-listener-pod.yaml
+  - best-practices/restrict-arc-retirement-fence-retired-secret.yaml
+  - best-practices/restrict-arc-retirement-fence-scale-set-retirement.yaml
+  - best-practices/restrict-arc-retirement-preserve-retirement-journal.yaml
+  - best-practices/restrict-arc-retirement-preserve-retiring-namespace.yaml
   - best-practices/restrict-explicit-dns-records.yaml
   - best-practices/restrict-business-site-ses-workload.yaml
   - best-practices/bind-business-site-ses-workload-policy.yaml

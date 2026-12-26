@@ -108,51 +108,145 @@ else
   echo "ok: a missing selected fixture"
 fi
 
+# The rule-name checks below need a ClusterPolicy, because a ValidatingPolicy has no named
+# rules. This one is written here so that they do not depend on which policies are left in
+# that format. classic <name> prints a root holding the policy and its fixture.
+classic() {
+  local root="${work}/$1"
+  mkdir -p "${root}/tests/classic"
+  cat >"${root}/tests/classic/policy.yaml" <<'EOF'
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: classic
+spec:
+  background: false
+  rules:
+    - name: require-team
+      match:
+        any:
+          - resources:
+              kinds: [v1/ConfigMap]
+              namespaces: [apps]
+      validate:
+        failureAction: Enforce
+        message: every ConfigMap names its team
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.metadata.labels.team || '' }}"
+                operator: Equals
+                value: ""
+    # Keeps the policy valid when a case removes the rule above.
+    - name: require-data
+      match:
+        any:
+          - resources:
+              kinds: [v1/ConfigMap]
+              namespaces: [never-used]
+      validate:
+        failureAction: Enforce
+        message: every ConfigMap has data
+        pattern:
+          data: "?*"
+EOF
+  cat >"${root}/tests/classic/resources.yaml" <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: labelled
+  namespace: apps
+  labels:
+    team: platform
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unlabelled
+  namespace: apps
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: second-unlabelled
+  namespace: apps
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elsewhere
+  namespace: other
+EOF
+  cat >"${root}/tests/classic/kyverno-test.yaml" <<'EOF'
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: classic
+policies: [policy.yaml]
+resources: [resources.yaml]
+results:
+  - policy: classic
+    rule: require-team
+    resources: [apps/labelled]
+    kind: ConfigMap
+    result: pass
+  - policy: classic
+    rule: require-team
+    resources: [apps/unlabelled, apps/second-unlabelled]
+    kind: ConfigMap
+    result: fail
+  - policy: classic
+    rule: require-team
+    resources: [other/elsewhere]
+    kind: ConfigMap
+    result: skip
+EOF
+  printf '%s\n' "${root}"
+}
+expect_pass "the classic fixture before any break" "$(classic classic-control)"
+
 # #3145: kubectl's shorthand kind makes every rule match nothing.
-root="$(copy shorthand-kinds restrict-arc-retirement-credential-sync-rewritten)"
-sed -i.bak -E 's#kinds: \[external-secrets\.io/v1/ExternalSecret\]#kinds: [ExternalSecret.external-secrets.io]#' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
-grep -qF 'kinds: [ExternalSecret.external-secrets.io]' "${root}/${policies}/restrict-arc-retirement.yaml" ||
-  fail "shorthand kinds: the edit no longer applies to restrict-arc-retirement.yaml"
+root="$(classic shorthand-kinds)"
+yq -i '.spec.rules[0].match.any[0].resources.kinds = ["ConfigMap.v1"]' "${root}/tests/classic/policy.yaml"
 if kyverno_passes "shorthand kinds" "${root}"; then
   expect_fail "shorthand kinds" "${root}" 1 "declares result: fail (kyverno reported it Excluded)"
 fi
 
 # #3152: a deleted rule leaves its rows Excluded.
-root="$(copy deleted-rule restrict-arc-retirement-listener-pod)"
-yq -i 'del(.spec.rules[] | select(.name == "fence-retired-listener-pod"))' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
+root="$(classic deleted-rule)"
+yq -i 'del(.spec.rules[] | select(.name == "require-team"))' \
+  "${root}/tests/classic/policy.yaml"
 if kyverno_passes "deleted rule" "${root}"; then
-  expect_fail "deleted rule" "${root}" 1 "names rule fence-retired-listener-pod of policy restrict-arc-retirement, which the policies it loads do not define"
+  expect_fail "deleted rule" "${root}" 1 "names rule require-team of policy classic, which the policies it loads do not define"
 fi
 
 # #3152: a renamed rule is the same break under another name.
-root="$(copy renamed-rule restrict-arc-retirement-listener-pod)"
-yq -i '(.spec.rules[] | select(.name == "fence-retired-listener-pod") | .name) = "fence-retired-listener"' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
+root="$(classic renamed-rule)"
+yq -i '(.spec.rules[] | select(.name == "require-team") | .name) = "require-owner"' \
+  "${root}/tests/classic/policy.yaml"
 if kyverno_passes "renamed rule" "${root}"; then
-  expect_fail "renamed rule" "${root}" 1 "names rule fence-retired-listener-pod"
+  expect_fail "renamed rule" "${root}" 1 "names rule require-team"
 fi
 
 # A rule named only by `skip` rows passes the Excluded check, so only the
 # existence check can catch its removal.
-root="$(copy skip-only restrict-arc-retirement-listener-pod)"
+root="$(classic skip-only)"
 mkdir -p "${root}/skip-only"
-mv "${root}/tests/restrict-arc-retirement-listener-pod" "${root}/skip-only/"
-yq -i '.results |= map(select(.result == "skip"))' "${root}/skip-only/restrict-arc-retirement-listener-pod/kyverno-test.yaml"
+mv "${root}/tests/classic" "${root}/skip-only/"
+yq -i '.results |= map(select(.result == "skip"))' "${root}/skip-only/classic/kyverno-test.yaml"
 expect_pass "a skip-only fixture whose rule exists" "${root}" skip-only
-yq -i 'del(.spec.rules[] | select(.name == "fence-retired-listener-pod"))' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
+yq -i 'del(.spec.rules[] | select(.name == "require-team"))' \
+  "${root}/skip-only/classic/policy.yaml"
 if kyverno_passes "skip-only rule removed" "${root}" skip-only; then
-  expect_fail "skip-only rule removed" "${root}" 1 "names rule fence-retired-listener-pod" skip-only
+  expect_fail "skip-only rule removed" "${root}" 1 "names rule require-team" skip-only
 fi
 
 # #3392: a results entry naming a resource the test never loads gets no row at all.
-root="$(copy renamed-resource restrict-arc-retirement-listener-pod)"
-yq -i '(.results[].resources[] | select(. == "arc-systems/listener-restored")) = "arc-systems/listener-renamed"' \
-  "${root}/tests/restrict-arc-retirement-listener-pod/kyverno-test.yaml"
+root="$(classic renamed-resource)"
+yq -i '(.results[].resources[] | select(. == "apps/unlabelled")) = "apps/renamed"' \
+  "${root}/tests/classic/kyverno-test.yaml"
 if kyverno_passes "renamed resource" "${root}"; then
-  expect_fail "renamed resource" "${root}" 1 "arc-systems/listener-renamed, but kyverno ran no assertion for it"
+  expect_fail "renamed resource" "${root}" 1 "apps/renamed, but kyverno ran no assertion for it"
 fi
 
 # A generate row names the object it generates, which need not share its trigger's name.
@@ -360,21 +454,21 @@ fi
 
 # #4530: a policy kyverno loads but refuses to evaluate has every row skipped as
 # "Invalid Policy" and counted as passing. A bare JSON literal is not a variable kyverno accepts.
-root="$(copy invalid-policy restrict-arc-retirement-listener-pod)"
+root="$(classic invalid-policy)"
 # shellcheck disable=SC2016 # the braces and backticks are kyverno syntax, not shell
-yq -i '(.spec.rules[] | select(.name == "fence-retired-listener-pod") | .validate.deny.conditions.all[0].key) = "{{ `true` }}"' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
+yq -i '(.spec.rules[] | select(.name == "require-team") | .validate.deny.conditions.all[0].key) = "{{ `true` }}"' \
+  "${root}/tests/classic/policy.yaml"
 if kyverno_passes "a policy kyverno refuses to evaluate" "${root}"; then
-  expect_fail "a policy kyverno refuses to evaluate" "${root}" 1 "of restrict-arc-retirement (result: Skip, reason: Invalid Policy) and still counted them as passing"
+  expect_fail "a policy kyverno refuses to evaluate" "${root}" 1 "of classic (result: Skip, reason: Invalid Policy) and still counted them as passing"
 fi
 
 # The control: the same edit with an expression kyverno accepts is evaluated, and the
-# rows judge it (the fence now refuses the pod it left alone).
-root="$(copy valid-constant-policy restrict-arc-retirement-listener-pod)"
+# rows judge it (the rule now admits the ConfigMap it refused).
+root="$(classic valid-constant-policy)"
 # shellcheck disable=SC2016 # the braces and backticks are kyverno syntax, not shell
-yq -i '(.spec.rules[] | select(.name == "fence-retired-listener-pod") | .validate.deny.conditions.all[0].key) = "{{ request.object.metadata.name == `\"\"` }}"' \
-  "${root}/${policies}/restrict-arc-retirement.yaml"
-expect_fail "an evaluated policy with the same edit" "${root}" 1 "Want pass, got fail"
+yq -i '(.spec.rules[] | select(.name == "require-team") | .validate.deny.conditions.all[0].key) = "{{ request.object.metadata.name == `\"\"` }}"' \
+  "${root}/tests/classic/policy.yaml"
+expect_fail "an evaluated policy with the same edit" "${root}" 1 "Want fail, got pass"
 
 # #5133: the host-access baseline must reject a permission broadening in each
 # check (0 host paths, 1 host namespaces, 2 hostUsers). Each check in turn is

@@ -1,0 +1,64 @@
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-arc-retirement-fence-retired-listener-pod
+  annotations:
+    policies.kyverno.io/title: Keep the Retired ARC Listener Process Gone
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  # Only the listener Pod itself is fenced, never the workloads Kyverno would add.
+  autogen:
+    podControllers:
+      controllers: []
+  # Admission only: every decision is about a change, so there is nothing to report on
+  # existing objects.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        actions.github.com/scale-set-name: platform-linux
+        actions.github.com/scale-set-namespace: arc-runners
+        app.kubernetes.io/component: runner-scale-set-listener
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: in-arc-systems
+      expression: "object.metadata.?namespace.orValue('') == 'arc-systems'"
+  variables:
+    # One fresh read of the Namespace gives both the presence and the content of the journal.
+    # A failed read or an unreadable journal is an error, which failurePolicy Fail refuses.
+    - name: namespace
+      expression: "resource.Get('v1', 'namespaces', '', 'arc-runners')"
+    - name: annotations
+      expression: "variables.namespace.metadata.?annotations.orValue({})"
+    - name: present
+      expression: "'platform.devantler.tech/arc-retirement' in variables.annotations"
+    - name: journal
+      expression: >-
+        variables.annotations[?'platform.devantler.tech/arc-retirement'].orValue('') == ''
+        ? dyn({'phase': 'unknown'})
+        : json.unmarshal(variables.annotations['platform.devantler.tech/arc-retirement'])
+    - name: record
+      expression: "type(variables.journal) == map ? variables.journal : dyn({})"
+    # The values that count as "not recorded" in a journal field.
+    - name: unset
+      expression: "[dyn(null), dyn(''), dyn(false), dyn([]), dyn({})]"
+    - name: phase
+      expression: >-
+        !variables.present ? dyn('unfenced')
+        : variables.record.?phase.orValue(null) in variables.unset ? dyn('unknown') : variables.record.phase
+  validations:
+    - expression: >-
+        variables.phase in ['unfenced', 'baseline', 'fenced', 'drained', 'quiescing', 'quiesced', 'uninstalling']
+      message: "fence-retired-listener-pod: ARC retirement forbids recreating this finalized listener process."
