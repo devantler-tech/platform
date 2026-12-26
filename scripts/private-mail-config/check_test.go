@@ -90,3 +90,48 @@ func TestCheckNeverReportsAMatchWithoutReadingTheServer(t *testing.T) {
 		t.Fatalf("check signed in as %v", users)
 	}
 }
+
+// TestLocationLookupNamesNoSource keeps the server from downloading lists of who
+// uses which address. An empty list must not match a list with addresses in it.
+func TestLocationLookupNamesNoSource(t *testing.T) {
+	v := productionFixture()
+	v.RuntimeVersion = "1.2.1"
+	declared, ok := planObjectsFor(t, v)["Asn"]
+	if !ok {
+		t.Fatal("the lookup is not declared, so the server adds its own sources")
+	}
+	plan, err := json.Marshal(declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		stored map[string]any
+		apiKey string
+		status int
+		valid  bool
+	}{
+		"no source":            {stored: map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{}}, status: http.StatusOK, valid: true},
+		"network source":       {stored: map[string]any{"@type": "Resource", "asnUrls": map[string]any{"https://example.test/a.csv": true}, "geoUrls": map[string]any{}}, status: http.StatusOK},
+		"country source":       {stored: map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{"https://example.test/c.csv": true}}, status: http.StatusOK},
+		"lookup over DNS":      {stored: map[string]any{"@type": "Dns"}, status: http.StatusOK},
+		"setup cannot read it": {status: http.StatusForbidden},
+		// The hourly check's key cannot read this setting.
+		"hourly check": {apiKey: "API_synthetic", status: http.StatusForbidden, valid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				object := map[string]any{"id": "singleton"}
+				for key, value := range tc.stored {
+					object[key] = value
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{"x:Asn/get", map[string]any{"list": []any{object}, "notFound": []any{}}, "verify"}}})
+			}))
+			defer server.Close()
+			m := management{client: server.Client(), url: server.URL, password: "synthetic-test-only", apiKey: tc.apiKey}
+			if err := m.verify(context.Background(), append(plan, '\n')); (err == nil) != tc.valid {
+				t.Fatalf("readback = %v, want valid %v", err, tc.valid)
+			}
+		})
+	}
+}

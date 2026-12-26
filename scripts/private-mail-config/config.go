@@ -517,6 +517,11 @@ func render(v inputs) ([]byte, error) {
 			// looks up their certificates, and shows every account when the others are busy.
 			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
 			update("Calendar", map[string]any{"shareFreeBusy": false}),
+			// The server looks up the network and country of each address in lists it
+			// downloads, and egress blocks the download. Nothing here uses them. "Disabled"
+			// is the default, which an empty store does not keep: the server then adds its
+			// own sources at its first start. A lookup that names no source is kept.
+			update("Asn", map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{}}),
 		)
 		if v.oidcIssuer == "" {
 			operations = append(operations, webmailRegistration(v.webmailHostname)...)

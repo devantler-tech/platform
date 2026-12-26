@@ -14,7 +14,7 @@
 # every VPA via a kind selector. The per-workload files carry only targetRefs.
 #   * base patch  → all VPAs: InPlaceOrRecreate (resize in place, never evict the
 #     datapath/admission pods), controlledValues RequestsAndLimits, minAllowed
-#     cpu 25m/mem 64Mi, maxAllowed cpu 3/mem 6Gi.
+#     cpu 25m/mem 64Mi, maxAllowed cpu 3/mem 2Gi.
 #   * `vpa-tier: daemonset` → tighter maxAllowed cpu 1/mem 1Gi, so a per-node pod
 #     still fits the smallest autoscale-cx23 worker.
 #   * kyverno-admission-controller → RequestsOnly with a 1Gi memory ceiling, so
@@ -80,7 +80,7 @@ patches:
                 memory: 64Mi
               maxAllowed:
                 cpu: "3"
-                memory: 6Gi
+                memory: 2Gi
   # DaemonSets: CPU only — VPA must not manage DaemonSet MEMORY (mirrors
   # auto-vpa-daemonset.yaml). VPA keeps one usage
   # histogram across all pods of a DaemonSet, so it sizes EVERY node's agent
@@ -119,7 +119,7 @@ patches:
   # as the 2026-06-30 DaemonSet ratchet above). CPU is compressible: capping
   # only throttles the degenerate loop, never correctness. Root-cause hunt for
   # the loop itself is tracked on the platform issue referenced in the PR.
-  # The reports controller keeps the shared 6Gi memory ceiling. Admission is
+  # The reports controller keeps the shared 2Gi memory ceiling. Admission is
   # different: its authored 1Gi limit is the known-safe fail-closed boundary, so
   # its patch also uses RequestsOnly and caps the managed request at that limit.
   - target:
@@ -130,7 +130,7 @@ patches:
         path: /spec/resourcePolicy/containerPolicies/0/maxAllowed
         value:
           cpu: 500m
-          memory: 6Gi
+          memory: 2Gi
   - target:
       kind: VerticalPodAutoscaler
       name: kyverno-admission-controller

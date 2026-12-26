@@ -354,10 +354,15 @@ func TestAuthenticationUpdateKeepsOnlyDefaultValues(t *testing.T) {
 // before that start. Some seeds replace an unset value or skip a stored object,
 // including Asn defaults and OidcProvider signing keys.
 func TestSeededObjectsAreDeclaredOnlyAsReviewed(t *testing.T) {
-	reviewed := map[string]bool{"Application": true, "Authentication": true, "MtaInboundThrottle": true, "MtaRoute": true, "MtaTlsStrategy": true, "NetworkListener": true, "SystemSettings": true, "Tracer": true}
+	v := productionFixture()
+	v.RuntimeVersion = "1.2.1"
+	candidate := planObjectsFor(t, v)
+	reviewed := map[string]bool{"Application": true, "Asn": true, "Authentication": true, "MtaInboundThrottle": true, "MtaRoute": true, "MtaTlsStrategy": true, "NetworkListener": true, "SystemSettings": true, "Tracer": true}
 	for _, seeded := range []string{"Application", "Asn", "Authentication", "Jmap", "MetricsStore", "MtaConnectionStrategy", "MtaDeliverySchedule", "MtaInboundThrottle", "MtaQueueQuota", "MtaRoute", "MtaTlsStrategy", "MtaVirtualQueue", "NetworkListener", "OidcProvider", "Role", "SpamRule", "SystemSettings", "Tracer", "TracingStore"} {
-		if _, declared := planObjects(t)[seeded]; declared && !reviewed[seeded] {
-			t.Fatalf("%s is seeded at first normal start and is not a reviewed declaration", seeded)
+		for _, plan := range []map[string]operation{planObjects(t), candidate} {
+			if _, declared := plan[seeded]; declared && !reviewed[seeded] {
+				t.Fatalf("%s is seeded at first normal start and is not a reviewed declaration", seeded)
+			}
 		}
 	}
 }
