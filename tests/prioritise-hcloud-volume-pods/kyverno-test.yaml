@@ -18,8 +18,6 @@ results:
     rule: prioritise-hcloud-claims
     resources:
       - observability/hcloud-claim
-      # The exception below names two Coroot parts, not all of them.
-      - observability/coroot-prometheus
     kind: Pod
     result: pass
     patchedResources: patched-resources.yaml
@@ -30,15 +28,6 @@ results:
     kind: Pod
     result: pass
     patchedResources: patched-resources.yaml
-  # Temporary (platform#8632): these two wait for their worker instead of pushing
-  # small Pods out.
-  - policy: prioritise-hcloud-volume-pods
-    rule: prioritise-hcloud-claims
-    resources:
-      - observability/coroot-coroot-0
-      - observability/coroot-clickhouse-shard-0-0
-    kind: Pod
-    result: skip
   # A Pod that names its own class keeps it; Pods without an hcloud volume
   # are not touched.
   - policy: prioritise-hcloud-volume-pods
