@@ -97,14 +97,12 @@ for asset in x86_64 arm64; do
     fail "the ${asset} pin does not name ${release}; update both pins with the version"
 done
 
-# The production restore job checks out main, so it may keep the old action, with
-# its comment, until setup-kyverno-cli.sh is on main.
+# No job may go back to the action, which gives up after one lost download.
 others="$(
   find "${root}/.github" -type f \( -name "*.yaml" -o -name "*.yml" \) -exec awk '
-    /uses:[[:space:]]*["'"'"']?kyverno\/action-install-cli/ && previous !~ /only once that script is on main/ {
+    /uses:[[:space:]]*["'"'"']?kyverno\/action-install-cli/ {
       print FILENAME ":" FNR
     }
-    { previous = $0 }
   ' {} +
 )"
 [[ -z "${others}" ]] ||

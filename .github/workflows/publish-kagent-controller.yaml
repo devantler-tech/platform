@@ -5,6 +5,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # The scan and what it accepts; merging a change to them publishes nothing.
+      - .trivyignore.yaml
+      - scripts/kagent-harness/scan-image.sh
       - .github/workflows/publish-kagent-controller.yaml
       - scripts/kagent-controller/**
       - scripts/kagent-harness/scheduled-invocation.patch
@@ -24,7 +27,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/devantler-tech/platform-kagent-controller
-  IMAGE_TAG: 1.0.1-startup-${{ github.sha }}
+  IMAGE_TAG: 1.1.1-startup-${{ github.sha }}
 
 jobs:
   verify:
@@ -49,7 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kagent-dev/kagent
-          ref: 558e3d761d8ed2b0d23bfef1867a9d1915210121
+          ref: 1728858c3b60e94f5c637b3cd3227310f859ba94
           path: upstream
           persist-credentials: false
       - name: Set up Go
@@ -82,7 +85,7 @@ jobs:
             cd upstream/go
             # kagent's chart checks that the binary reports the release of its harness catalog.
             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.0.1 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=558e3d761d8ed2b0d23bfef1867a9d1915210121 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.0.0' \
+              -ldflags '-X github.com/kagent-dev/kagent/go/core/internal/version.Version=1.1.1 -X github.com/kagent-dev/kagent/go/core/internal/version.GitCommit=1728858c3b60e94f5c637b3cd3227310f859ba94 -X github.com/kagent-dev/kagent/go/core/internal/version.SubstrateVersion=1.1.0' \
               -o "${context}/app" ./core/cmd/controller
           )
           docker build --platform linux/amd64 --tag "${IMAGE}:${IMAGE_TAG}" \
@@ -92,6 +95,14 @@ jobs:
           docker run --rm --network none --entrypoint /bin/sh "${IMAGE}:${IMAGE_TAG}" -ec 'test "$(id -u)" = 65532'
           docker run --rm -i --network none --entrypoint /bin/sh "${IMAGE}:${IMAGE_TAG}" -s \
             < scripts/kagent-controller/smoke-startup.sh
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.74.0
+      # The publish job signs exactly the image archived below, and only when this job
+      # passes, so an image this refuses is neither pushed nor signed.
+      - name: Scan the image
+        run: scripts/kagent-harness/scan-image.sh "${IMAGE}:${IMAGE_TAG}" controller
       - name: Archive the verified image
         id: archive
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -4,7 +4,12 @@
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-statefulset naming and namespace exclusion.
 # The upstream required-UID expression is inlined so the existing closed producer
-# contract still permits no CEL variables. Sizing and update modes are unchanged.
+# contract still permits no CEL variables. Update modes are unchanged.
+# Memory is capped at 2Gi, not the 6Gi of the catalog (see auto-vpa-deployment.yaml).
+# The other sizing change is for the Coroot server and its ClickHouse database. Under
+# RequestsAndLimits the memory limit follows the request, and theirs grew larger than
+# a server. With RequestsOnly the limit stays as authored in the Coroot resource, and
+# the request stops at 1920Mi, so both still fit beside each other on one server.
 # scripts/tests/crossplane-egress-policy-rules.yaml pins the complete resulting expression.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -77,9 +82,13 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
+                      "controlledValues": dyn(string(object.metadata.namespace) == "observability" &&
+                        (string(object.metadata.name) == "coroot-coroot" ||
+                         string(object.metadata.name) == "coroot-clickhouse-shard-0") ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
-                      "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
+                      "maxAllowed": dyn({"cpu": "3", "memory": string(object.metadata.namespace) == "observability" &&
+                        (string(object.metadata.name) == "coroot-coroot" ||
+                         string(object.metadata.name) == "coroot-clickhouse-shard-0") ? "1920Mi" : "2Gi"})
                     }
                   ]
                 })

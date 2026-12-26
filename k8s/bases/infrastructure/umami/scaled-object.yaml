@@ -1,6 +1,6 @@
 ---
 # Request-rate horizontal scaling for Umami, complementing auto-vpa: VPA owns
-# the VERTICAL axis (in-place CPU/memory resize up to maxAllowed, 3 CPU / 6Gi),
+# the VERTICAL axis (in-place CPU/memory resize up to maxAllowed, 3 CPU / 2Gi),
 # so the horizontal trigger is a metric VPA does not control — inbound HTTP
 # request rate from Coroot's eBPF node-agent, served by its bundled Prometheus
 # (the same series the Flagger MetricTemplates gate on). When right-sized pods

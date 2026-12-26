@@ -158,8 +158,10 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                # The Flagger primary Service. umami-umami refuses connections
+                # for a moment on every Helm upgrade (#8521).
                 - name: UMAMI_BASE
-                  value: http://umami-umami.umami.svc.cluster.local
+                  value: http://umami-umami-primary.umami.svc.cluster.local
               command:
                 - node
                 - -e

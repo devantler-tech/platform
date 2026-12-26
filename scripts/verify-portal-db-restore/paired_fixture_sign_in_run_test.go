@@ -75,7 +75,7 @@ func TestRestoredSignInExecutionBindsTheProgramAndSuccessReceipt(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, input []byte) ([]byte, error) {
-				expected := []string{"--namespace", fixturePairedNamespace, "exec", "--request-timeout=90s",
+				expected := []string{"--namespace", fixturePairedNamespace, "exec", "--request-timeout=240s",
 					"--stdin", "pod/" + pairedFixtureSignInProbe, "-c", "probe", "--",
 					"sh", "-ec", restoredSignInExec, "fixture-sign-in", podUID, hex.EncodeToString(hash[:])}
 				if len(args) < 3 || !slices.Equal(args[3:], expected) || !slices.Equal(input, program) {

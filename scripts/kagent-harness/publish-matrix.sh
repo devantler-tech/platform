@@ -3,9 +3,9 @@
 set -euo pipefail
 
 images='[
-  {"target":"native","artifact":"native-harness","version":"1.0.1"},
-  {"target":"claude","artifact":"claude-harness","version":"1.0.0"},
-  {"target":"codex","artifact":"codex-harness","version":"1.0.1"},
+  {"target":"native","artifact":"native-harness","version":"1.1.1"},
+  {"target":"claude","artifact":"claude-harness","version":"1.1.1"},
+  {"target":"codex","artifact":"codex-harness","version":"1.1.1"},
   {"target":"agent-plugin","artifact":"agentic-engineering-plugin","version":"1.0.0"},
   {"target":"portfolio-memory","artifact":"portfolio-memory","version":"1.0.0"}
 ]'

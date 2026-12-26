@@ -242,6 +242,13 @@ func TestNativeCaptureAndPreflight(t *testing.T) {
 			}
 		})
 	}
+	// The real command must name a departed entry, whichever mode reads it.
+	write(responsePath, strings.ReplaceAll(departed(t, true), groupSHA, head))
+	for _, mode := range []string{"wait", "check"} {
+		if err := verify(mode, &stdout); !errors.Is(err, errNotQueued) {
+			t.Fatalf("%s reported a departed entry as: %v", mode, err)
+		}
+	}
 	write(responsePath, reply)
 	t.Setenv("QUEUE_TEST_FAIL_ONCE", filepath.Join(dir, "one-transport-failure"))
 	beforeRetry, _ := os.ReadFile(logPath)

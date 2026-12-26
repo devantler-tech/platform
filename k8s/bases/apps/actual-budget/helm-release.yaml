@@ -71,7 +71,7 @@ spec:
               # HelmRelease). The server reads the ESO-synced client credential
               # from the read-only mount below.
               # On the next pod start OpenID becomes the active login method
-              # (sessions reset; ENFORCE=true removes the password option).
+              # (open sessions stay; ENFORCE=true removes the password option).
               - op: add
                 path: /spec/template/spec/containers/0/env/-
                 value:
@@ -234,6 +234,10 @@ spec:
     # TWO branches match and the oneOf's "exactly one" fails, wedging the upgrade.
     login:
       method: "openid"
+      # The chart allows password and header sign-in too unless this says otherwise,
+      # and the server then accepts a password that is still stored. The README has
+      # the way back in if OpenID sign-in fails.
+      allowedLoginMethods: ["openid"]
       openid:
         enforce: true
         providerName: "Dex"

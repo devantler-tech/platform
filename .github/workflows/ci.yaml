@@ -345,6 +345,10 @@ jobs:
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/actions/deploy-prod/action.yml'
+              # The deploy job runs only for this filter, and a change that repairs a server
+              # may do no more than add its line here.
+              - 'docs/deploys-during-server-maintenance.md'
+              - 'scripts/check-production-servers.sh'
               - '.github/workflows/dr-rebuild.yaml'
               - '.github/workflows/validate-image-verifier-liveness.yaml'
               - 'scripts/tests/test-openbao-oidc-role.sh'
@@ -407,6 +411,9 @@ jobs:
               - 'scripts/tests/test-data-product-controller-trial.sh'
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-production-data-product-test.sh'
+              - 'scripts/tests/test-testkube-gitops-wiring.sh'
+              - 'scripts/tests/test-github-broker-testkube.sh'
+              - '.github/chainguard/github-broker-smoke.sts.yaml'
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
@@ -691,6 +698,7 @@ jobs:
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
               - 'scripts/tests/crossplane-egress-policy-rules.yaml'
               - 'scripts/tests/test-coroot-alert-remediation.sh'
@@ -725,6 +733,9 @@ jobs:
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
+              - 'scripts/tests/test-kagent-image-scan.sh'
+              - '.github/workflows/publish-kagent-claude-harness.yaml'
+              - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -741,6 +752,9 @@ jobs:
               - 'scripts/tests/test-velero-backup-result-alert.sh'
               - 'scripts/tests/test-cnpg-backup-alert.sh'
               - 'scripts/tests/test-hosted-backup-isolation.sh'
+              - 'scripts/tests/test-hosted-backup-restore.sh'
+              - 'scripts/new-hosted-backup.sh'
+              - 'scripts/migrate-longhorn-v2/host_reboot.go'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
@@ -863,6 +877,7 @@ jobs:
               - 'scripts/validate-eks-ci-role-policy/**'
               - 'scripts/tests/isolated-chart-namespace-rules.yaml'
               - 'scripts/tests/test-isolated-chart-namespace-rules.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/production-authorization-rules.yaml'
               - 'scripts/tests/test-production-authorization-rules.sh'
               - 'tests/**'
@@ -1099,6 +1114,13 @@ jobs:
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
+      # Reads the tests that use the retry, so it runs whichever paths a pull request touches.
+      - name: 📐 Validate schema download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/ksail-validate.shlib scripts/tests/test-ksail-validate-lib.sh
+          bash scripts/tests/test-ksail-validate-lib.sh
+
       # Scans every test, so it runs whichever paths a pull request touches.
       - name: 📥 Validate test download retries
         timeout-minutes: 1
@@ -1240,6 +1262,11 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
+      - name: 💶 Validate the control-plane price watch
+        run: |
+          shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
+          bash scripts/tests/test-find-cheaper-control-plane-types.sh
+
       - name: 🧱 Validate the KSail deployment pins
         run: |
           go test ./scripts/validate-ksail-pins
@@ -1378,6 +1405,26 @@ jobs:
             exit 1
           fi
           bash scripts/guard-homepage-route-groups.sh --base "$base"
+
+      - name: 🗝️ Keep a hosted project's data until the customer's days are over
+        # A queued candidate is deployed before it merges, and removing a project
+        # from Git can delete its data. So this has no path filter and runs before
+        # every deploy (#7926). It compares with the point where the change left main.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          shellcheck scripts/end-hosted-project.sh scripts/guard-hosted-project-removal.sh scripts/render-hosted-apps.sh scripts/tests/test-hosted-project-removal.sh
+          case "$EVENT_NAME" in
+            pull_request) refspec="refs/heads/${PR_BASE_REF:?no base branch}" ;;
+            merge_group) refspec="${MERGE_GROUP_BASE_SHA:?no base commit}" ;;
+            *) echo "::error::no base revision is defined for the ${EVENT_NAME} event"; exit 1 ;;
+          esac
+          git fetch --no-tags --quiet origin "$refspec"
+          base="$(git merge-base FETCH_HEAD HEAD)"
+          bash scripts/guard-hosted-project-removal.sh "$base"
+          bash scripts/tests/test-hosted-project-removal.sh
 
       - name: ✂️ Validate every Flux Kustomization prunes
         # Flux defaults spec.prune to false, so an omitted field silently opts a
@@ -1983,7 +2030,8 @@ jobs:
       - name: 📥 Restore kubeconform schema cache
         # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
         # fail here and drop a good change from the merge queue (#5012). This job still asks for a
-        # type without a schema, such as CustomResourceDefinition, in every run.
+        # type without a schema, such as CustomResourceDefinition, in every run, and tries again
+        # when that request is refused.
         # Merge queue only: such a run can read main's caches but never those of a pull request
         # run. A schema that is missing from the copy is still downloaded.
         if: github.event_name == 'merge_group'
@@ -2013,9 +2061,15 @@ jobs:
 
       - name: 🔐 Validate the production authorization rule suite
         # The rendered-workloads job applies the rules to the complete overlays.
+        timeout-minutes: 10
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The next test starts the deployed Actual Budget server. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900).
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: 🚦 Validate Actual Budget user namespaces
         # Exercise the permanent setting and its rollback on both the PR and the
@@ -2988,6 +3042,14 @@ jobs:
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
+      - name: 🔎 Validate the kagent image scan gate
+        if: needs.changes.outputs.k8s == 'true'
+        # Every image is scanned by digest before it is signed; a failed or empty scan
+        # is never clean.
+        run: |
+          shellcheck scripts/tests/test-kagent-image-scan.sh scripts/kagent-harness/scan-image.sh scripts/kagent-harness/smoke-preflight.sh
+          bash scripts/tests/test-kagent-image-scan.sh
+
       - name: 🧩 Validate Flux strict substitution
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
@@ -3032,8 +3094,15 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         # Each project has its own bucket, key and recovery window (#8236, #7926).
         run: |
-          shellcheck scripts/tests/test-hosted-backup-isolation.sh
+          shellcheck scripts/new-hosted-backup.sh scripts/tests/test-hosted-backup-isolation.sh scripts/tests/test-hosted-backup-restore.sh
           bash scripts/tests/test-hosted-backup-isolation.sh
+
+      - name: 🔐 Restore two hosted projects with their own backup keys
+        if: needs.changes.outputs.k8s == 'true'
+        # Backs up and restores two made-up databases in the pinned images, and
+        # proves that neither key opens the backups of the other (#8236).
+        timeout-minutes: 10
+        run: bash scripts/tests/test-hosted-backup-restore.sh
 
       - name: 🔁 Validate the reconcile-CronJob failure alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3352,7 +3421,8 @@ jobs:
         # every namespace holding a HelmRelease. A namespace missing from that list
         # is invisible: the release fails, rolls back, reports Ready, and nothing
         # pages (ksail-operator, 2026-07-14). Drift is a build failure, not a
-        # comment. Go behavioral tests + Bash with the runner's kubectl/yq; no
+        # comment. The same goes for a Crossplane Provider or database that is not
+        # on Flux's list of health checks. Go behavioral tests + Bash with the runner's kubectl/yq; no
         # cluster or secrets required.
         run: |
           go test ./scripts/tests/validate-alert-coverage
@@ -4305,8 +4375,10 @@ jobs:
       - name: Set up KSail for offline validation
         env:
           # This job needs Flux coverage checks introduced in KSail 7.218.0.
+          # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
+          # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.12"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -4319,6 +4391,13 @@ jobs:
           restore-keys: |
             kubeconform-schema-cache-v1-rendered-workloads-
             kubeconform-schema-cache-v1-
+
+      - name: Forget which schemas were missing
+        # KSail skips the schema check of such a type for a day. One wrong answer in an earlier run
+        # must not carry over, so every run asks again.
+        run: |
+          mkdir -p ~/.cache/ksail/kubeconform
+          find ~/.cache/ksail/kubeconform -name '*.missing' -delete
 
       - name: Validate rendered manifests and policies
         timeout-minutes: 10
@@ -4730,7 +4809,8 @@ jobs:
       actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
       pull-requests: read # verify the same queue entry before production access
     # `true` only when the queue preflight refused this entry and the production
-    # composite never ran; the heal below then has nothing to restore (#4937).
+    # composite never ran, or when the composite stopped at its server check before
+    # its first change; the heal below then has nothing to restore (#4937, #8689).
     # Every other outcome leaves it empty, which keeps the heal's normal path.
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
@@ -4778,8 +4858,10 @@ jobs:
       - name: 🧾 Record whether production was left untouched
         # Must stay the last step, straight after the composite: it vouches only
         # for the steps before it. A refused preflight skips the composite, so
-        # nothing reached production; any other combination (a cancelled
-        # preflight, a composite that ran, a missing step) writes nothing. Only a
+        # nothing reached production. The composite itself reports a stop by its
+        # server check, which comes before its first change (#8689). Any other
+        # combination (a cancelled step, a composite that failed elsewhere, a
+        # missing step) writes nothing. Only a
         # first attempt may report it: a re-run of a failed deploy is refused
         # because the PR has left the queue, while the earlier attempt may have
         # left its artifact in production for the heal to replace.
@@ -4788,8 +4870,10 @@ jobs:
         env:
           PREFLIGHT_OUTCOME: ${{ steps.queue-preflight.outcome }}
           PRODUCTION_OUTCOME: ${{ steps.production-deploy.outcome }}
+          SERVERS_STOPPED: ${{ steps.production-deploy.outputs.stopped_before_production }}
         run: |
-          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && ( ( "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ) ||
+            ( "${PREFLIGHT_OUTCOME}" == 'success' && "${PRODUCTION_OUTCOME}" == 'failure' && "${SERVERS_STOPPED}" == 'true' ) ) ]]; then
             printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
           fi
 
@@ -4952,7 +5036,92 @@ jobs:
       id-token: write # mint OIDC token for cosign keyless signing (Fulcio + Rekor)
       attestations: write # write SBOM + SLSA provenance attestations (see deploy-prod action)
       actions: read # read a prior run attempt status, to prove an interrupted ARC retirement owner is dead (deploy-prod retire-arc-pool.sh)
+      pull-requests: read # see whether a newer change is deployed but still queued
     steps:
+      - name: 🚦 Keep a newer change that is deployed but not merged yet
+        # The heal waits for the lock behind any deploy that was already waiting. That
+        # change can have deployed without having merged, so main does not hold it yet and
+        # restoring main would silently remove it (#8678). Only the first entry in the
+        # queue can deploy, and nothing else deploys while this job holds the lock, so one
+        # answer here holds for the whole job. Such a change needs no heal: it already
+        # replaced the failed artifact, and its own run restores main if it leaves the
+        # queue. Stop instead of waiting for it, which would keep the lock. An answer that
+        # cannot be read, or is incomplete, stops the heal too, after a few tries.
+        # This runs before the checkout, because main can predate a script it would need.
+        id: newer-deploy
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Prints what the jq filter in $1 makes of the answer. The filter gives nothing for
+          # an answer that is incomplete, and that is read again like one that failed.
+          read_api() {
+            local filter="$1" attempt body answer
+            shift
+            for attempt in 1 2 3; do
+              if body="$(timeout 15s gh api "$@")" &&
+                answer="$(jq --slurp --exit-status --raw-output --arg sha "${commit:-}" "${filter}" <<<"${body}")"; then
+                printf '%s\n' "${answer}"
+                return 0
+              fi
+              if [[ "${attempt}" != 3 ]]; then sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"; fi
+            done
+            return 1
+          }
+          unknown() {
+            printf '::error title=Heal stopped::%s, so restoring main could remove a newer change. Production was not touched.\n' "$1"
+            exit 1
+          }
+          # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
+          query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"main"){entries(first:100){totalCount nodes{position headCommit{oid} pullRequest{number}}}}}}'
+          # The first entry has no commit until its merge group is built, and cannot have deployed.
+          first="$(read_api '
+            select(length == 1) | .[0].data.repository.mergeQueue.entries
+            | select((.nodes | type) == "array" and (.nodes | length) == .totalCount)
+            | if .totalCount == 0 then "none none" else
+                [.nodes[] | select(.position == 1)] | select(length == 1) | .[0]
+                | select((.pullRequest.number | type) == "number" and has("headCommit"))
+                | "\(.pullRequest.number) \(if .headCommit == null then "none" else (.headCommit.oid | select(test("^[0-9a-f]{40}$"))) end)"
+              end' graphql -f query="${query}" -f owner="${GITHUB_REPOSITORY%%/*}" -f name="${GITHUB_REPOSITORY#*/}")" ||
+            unknown 'The merge queue could not be read, or the answer was incomplete'
+          # The failed change itself is no newer change, whatever an earlier attempt did.
+          read -r number commit <<<"${first}"
+          if [[ "${commit}" == none || "${commit}" == "${GITHUB_SHA}" ]]; then
+            echo 'No newer change that is still in the queue has deployed. Restoring main.'
+            exit 0
+          fi
+          # shellcheck disable=SC2016 # A jq variable, not a shell expansion.
+          run_ids="$(read_api '
+            select(length == 1) | .[0]
+            | select((.workflow_runs | type) == "array" and (.workflow_runs | length) == .total_count)
+            | select(all(.workflow_runs[]; .head_sha == $sha and (.id | type) == "number"))
+            | [.workflow_runs[].id] | join(" ")' "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?event=merge_group&head_sha=${commit}&per_page=100")" ||
+            unknown "The runs of #${number} could not be read, or the answer was incomplete"
+          # This job holds the production lock, so no other deploy can be running. One that
+          # GitHub still lists as running, with a runner, has just ended: read again. A deploy
+          # that waits for the lock has no runner and no steps yet.
+          for run_id in ${run_ids}; do
+            for attempt in 1 2 3; do
+              deployed="$(read_api '
+                select(length > 0 and all(.[]; (.jobs | type) == "array"))
+                | select(([.[].jobs[]] | length) == .[0].total_count)
+                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
+                | if any(.[]; .conclusion == "success") then "yes"
+                  elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
+                  else "no" end' --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
+                unknown "The jobs of #${number} could not be read, or the answer was incomplete"
+              [[ "${deployed}" == running && "${attempt}" != 3 ]] || break
+              sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"
+            done
+            [[ "${deployed}" != running ]] || unknown "GitHub still lists the deploy of #${number} as running"
+            if [[ "${deployed}" == yes ]]; then
+              printf '::error title=Heal not needed::#%s is deployed and still in the merge queue, so it already replaced the failed change. Its own run restores main if it leaves the queue. Production was not touched.\n' "${number}"
+              exit 1
+            fi
+          done
+          printf '#%s is first in the queue and has not deployed. Restoring main.\n' "${number}"
+
       - name: 📑 Checkout main
         # Deploy the CURRENT tip of `main` (the last state that actually landed in
         # Git), not the merge group's base_sha. The deploy action rechecks this
@@ -5046,10 +5215,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
-        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces on main
         # Same reason as the RGD scan above, for the other gate this job's
@@ -5094,6 +5263,8 @@ jobs:
         # from the happy path.
         uses: ./.github/actions/deploy-prod
         with:
+          # Restore the manifests also while a server is unavailable (#8689).
+          server-check-mode: restore
           # Run from main's declared production inputs, as every deploy does.
           production-inputs-only: "true"
           recovery-source-sha: ${{ steps.recovery-baseline.outputs.sha }}

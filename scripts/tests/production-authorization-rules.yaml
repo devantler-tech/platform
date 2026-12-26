@@ -181,3 +181,104 @@ rules:
       direction (use `ingress: [{}]` for a default-deny that allows nothing);
       otherwise Cilium rejects every generated copy and enforces none of it
     severity: error
+
+  # A server has just under 16 GiB of memory, and the system needs part of it. A
+  # container that may use more than a server has can stall that server before its own
+  # limit stops it (#8675). Workloads that an operator creates from a custom resource
+  # are not rendered here, so these rules cannot see them.
+  - name: keep-memory-limits-below-a-server
+    expression: >-
+      !has(object.kind) || !has(object.apiVersion) ||
+      !(object.apiVersion in ['v1', 'apps/v1', 'batch/v1']) ||
+      !(object.kind in ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job', 'CronJob']) ||
+      [object.kind == 'Pod' ? object.spec :
+       object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+       object.spec.template.spec].all(pod,
+        (pod.containers + (has(pod.initContainers) && pod.initContainers != null ? pod.initContainers : [])).all(container,
+          !has(container.resources) || container.resources == null ||
+          !has(container.resources.limits) || container.resources.limits == null ||
+          !('memory' in container.resources.limits) ||
+          [string(container.resources.limits.memory)].all(memory,
+            (memory.endsWith('Gi') ? double(memory.replace('Gi', '')) * 1024.0 :
+             memory.endsWith('Mi') ? double(memory.replace('Mi', '')) :
+             memory.endsWith('Ki') ? double(memory.replace('Ki', '')) / 1024.0 :
+             memory.endsWith('G') ? double(memory.replace('G', '')) * 953.67431640625 :
+             memory.endsWith('M') ? double(memory.replace('M', '')) / 1.048576 :
+             double(memory) / 1048576.0) <= 8192.0)))
+    message: >-
+      a container may not have a memory limit above 8Gi, because a server has just
+      under 16 GiB and the limit must stop one container before the server runs out
+    severity: error
+
+  # The autoscaler raises a request to at most 2Gi and moves the limit along in the
+  # written ratio. Up to 4 times the request, that limit stops at 8Gi. Where a container
+  # has no requests or no memory limit, the rule uses the 128Mi and 512Mi that
+  # add-resource-defaults and the default LimitRange add. Neither covers kube-system and
+  # longhorn-system; kubescape gets only the limit. The first name below keeps its
+  # written limit (RequestsOnly in auto-vpa-deployment.yaml).
+  # The others had a higher ratio before this rule and get the same treatment in #8675.
+  - name: keep-autoscaled-memory-limits-below-a-server
+    expression: >-
+      !has(object.kind) || !has(object.apiVersion) || object.apiVersion != 'apps/v1' ||
+      !(object.kind in ['Deployment', 'StatefulSet']) ||
+      (object.kind == 'Deployment' && has(object.metadata.namespace) &&
+       object.metadata.namespace + '/' + object.metadata.name in [
+         'fleetdm/fleet',
+         'velero/velero',
+         'agentic-engineer/agent-workers',
+         'ate-system/atenet-egress',
+         'ate-system/atenet-router',
+         'flux-system/flux-operator',
+         'flux-system/helm-controller',
+         'flux-system/kustomize-controller',
+         'flux-system/notification-controller',
+         'flux-system/source-controller',
+         'keda/keda-admission-webhooks',
+         'keda/keda-operator',
+         'keda/keda-operator-metrics-apiserver',
+         'kro-system/kro',
+         'ksail-operator/ksail-operator',
+         'observability/coroot-operator'
+       ]) ||
+      object.spec.template.spec.containers.all(container,
+        [{
+          'defaultRequest': !has(object.metadata.namespace) ||
+            !(object.metadata.namespace in ['kube-system', 'longhorn-system', 'kubescape']),
+          'defaultLimit': !has(object.metadata.namespace) ||
+            !(object.metadata.namespace in ['kube-system', 'longhorn-system']),
+          'requests': has(container.resources) && container.resources != null &&
+            has(container.resources.requests) && container.resources.requests != null ?
+            dyn(container.resources.requests) : dyn(null),
+          'limits': has(container.resources) && container.resources != null &&
+            has(container.resources.limits) && container.resources.limits != null &&
+            'memory' in container.resources.limits ? dyn(container.resources.limits) : dyn(null)
+        }].all(written,
+          (!written.defaultRequest && written.requests == null) ||
+          (!written.defaultLimit && written.limits == null) ||
+          (written.requests != null && !('memory' in written.requests)) ||
+          [[written.limits == null ? '512Mi' : string(written.limits.memory),
+            written.requests == null ? '128Mi' : string(written.requests.memory)].map(memory,
+             memory.endsWith('Gi') ? double(memory.replace('Gi', '')) * 1024.0 :
+             memory.endsWith('Mi') ? double(memory.replace('Mi', '')) :
+             memory.endsWith('Ki') ? double(memory.replace('Ki', '')) / 1024.0 :
+             memory.endsWith('G') ? double(memory.replace('G', '')) * 953.67431640625 :
+             memory.endsWith('M') ? double(memory.replace('M', '')) / 1.048576 :
+             double(memory) / 1048576.0)].all(size, size[0] <= 4.0 * size[1])))
+    message: >-
+      a Deployment or StatefulSet may not have a memory limit above 4 times its request,
+      because the autoscaler raises both and the limit could grow past a server
+    severity: error
+
+  # The cap that the 4-to-1 rule above relies on. Every quoted quantity must be a small
+  # number, millicores, or memory up to 2Gi written in Mi or Gi. Any other spelling fails.
+  - name: keep-autoscaler-memory-cap
+    expression: >-
+      !has(object.kind) || object.kind != 'GeneratingPolicy' ||
+      !object.metadata.name.startsWith('auto-vpa-') ||
+      object.spec.generate.all(rule, rule.expression.split('"').all(text,
+        !text.matches('^[+]?[.]?[0-9]') ||
+        text.matches('^([0-9]{1,3}m?|[12]Gi|([0-9]{1,3}|1[0-9]{3}|20[0-3][0-9]|204[0-8])Mi)$')))
+    message: >-
+      the autoscaler may raise a memory request to at most 2Gi, written in Mi or Gi, so that a limit of 4
+      times the request stays below the size of a server
+    severity: error
