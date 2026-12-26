@@ -142,6 +142,8 @@ policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec
 
 policies.kyverno.io/v1|MutatingPolicy||add-resource-defaults ee475dc0eab59ca95bbfdc2b1cdfe7bf49f705286c460cfda62c874826b199c4
 
+policies.kyverno.io/v1|MutatingPolicy||add-user-namespaces 5ba635014d98308cbf401c77c80f0c2c95384f0c2868715b1b72257955315052
+
 policies.kyverno.io/v1|MutatingPolicy||disable-default-sa-automount d7eec97e59ef8f4b202b2473c96a4e2283c993f4f73dfdd00092c69cb72d244d
 
 policies.kyverno.io/v1|MutatingPolicy||helm-release-enable-tests 3ed7808e984aaf48a555d8fa973c19a3e9b0a5f3d7d05ae482453fe6b3d2c6c1

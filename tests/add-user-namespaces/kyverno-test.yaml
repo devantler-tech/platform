@@ -1,0 +1,30 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). A pod in
+# an opted-in namespace gets its own user namespace, unless it sets hostUsers
+# itself or belongs to a CNPG database. Other namespaces are left alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-user-namespaces
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-user-namespaces.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: add-user-namespaces
+    resources:
+      - opted/plain
+      - opted/near-miss
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-user-namespaces
+    resources:
+      - opted/own-true
+      - opted/own-false
+      - opted/database
+      - other/plain
+      - disabled/plain
+    kind: Pod
+    result: skip

@@ -58,9 +58,8 @@ spec:
           'observability', 'velero',
           'ate-system', 'agentic-engineer'])
     # The user-namespace rollout (#1807) is delivered by the add-user-namespaces
-    # MUTATE rule in add-security-context.yaml, which injects hostUsers: false
-    # through a +(hostUsers) conditional anchor. A conditional anchor only fills
-    # in an ABSENT value, so a workload that explicitly sets hostUsers: true
+    # policy, which adds hostUsers: false. It only fills in an ABSENT value, so a
+    # workload that explicitly sets hostUsers: true
     # keeps it — silently, with no admission error and no policy report, in a
     # namespace that still carries the opt-in label and still looks hardened.
     # The hostUsers validation below closes that gap: it is the enforce ratchet
