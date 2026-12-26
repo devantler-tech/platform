@@ -108,7 +108,7 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=4be03f5356d66dd58031b2fb96ebdcb57c07aa43
+ARG AGENT_PLUGINS_COMMIT=e6ae59ed15ec44698b620b2f6f4ed70fa0004563
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
