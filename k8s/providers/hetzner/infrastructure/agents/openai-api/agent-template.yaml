@@ -15,7 +15,7 @@ spec:
     key: system-prompt
   plugins:
     - source:
-        oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:ffbc65762b9926c69c21a786b0cd31bd3f974b5db76268ad5bba5e5ff46a91ce
+        oci: ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:967b01ba869ec59892b652233fc37e7adfed03c467cd8c6971a658311f7b2d26
         path: opt/agent-plugins/agentic-engineering-native
       skills:
         - agentic-engineer
