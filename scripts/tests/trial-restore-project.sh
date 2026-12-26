@@ -10,7 +10,8 @@
 #
 # Replaced here: the guard in dr-rebuild-context.shlib, the renewal of Velero's
 # credentials, and the mail server, which is an empty stage. Not covered:
-# production's storage, its other applications, and controllers installed by Flux.
+# production's storage, its other applications, controllers installed by Flux, and
+# scripts/dr-rebuild-flux.sh.
 set -euo pipefail
 export LC_ALL=C
 
@@ -184,17 +185,12 @@ SH
 # --- Flux and the controllers -----------------------------------------------------
 
 install_flux() {
-  helm install flux-operator oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator --version 0.65.0 \
+  local chart="$controllers/flux-operator/oci-repository.yaml"
+  helm install flux-operator "$(yq -e .spec.url "$chart")" --version "$(yq -e .spec.ref.tag "$chart")" \
     --namespace flux-system --create-namespace --wait --timeout 5m >/dev/null
-  kubectl create -f - >/dev/null <<'YAML'
-apiVersion: fluxcd.controlplane.io/v1
-kind: FluxInstance
-metadata: {name: flux, namespace: flux-system}
-spec:
-  distribution: {version: 2.9.6, registry: ghcr.io/fluxcd}
-  components: [source-controller, kustomize-controller]
-  cluster: {networkPolicy: false}
-YAML
+  yq -e -o=json '.' "$root/k8s/bases/bootstrap/flux-instance/flux-instance.yaml" | jq -e '{apiVersion, kind,
+    metadata: (.metadata | {name, namespace}), spec: {distribution: .spec.distribution,
+      components: ["source-controller", "kustomize-controller"], cluster: {networkPolicy: false}}}' | kubectl create -f - >/dev/null
   kubectl -n flux-system wait fluxinstance/flux --for=condition=Ready --timeout=5m
   kubectl -n flux-system create secret generic storage --from-literal="accesskey=$access_key" --from-literal="secretkey=$secret_key"
   kubectl -n flux-system create configmap variables-base --from-literal="r2_endpoint=http://$address"
@@ -319,7 +315,8 @@ fill() {
     : >no-content
     ln -s nested/file-0 link
     chown -R 1000:2000 nested
-    chmod 750 nested && chmod 640 nested/file-1 && chmod 700 empty' _ "$(folder "$1")" "$1"
+    chmod 750 nested && chmod 640 nested/file-1 && chmod 700 empty
+    chown 1000:2000 . && chmod 2770 .' _ "$(folder "$1")" "$1"
 }
 
 list() {
@@ -327,7 +324,7 @@ list() {
   for claim in "$store/files" "$shop/photos"; do
     sudo bash -euc '
       cd "$1"
-      find . -mindepth 1 -path ./.velero -prune -o -printf "$2 %P %y %m %U:%G %l\n"
+      find . -path ./.velero -prune -o -printf "$2 %P %y %m %U:%G %l\n"
       find . -path ./.velero -prune -o -type f -printf "%P\0" | xargs -0 -r sha256sum | sed "s|^|$2 sha256 |"' _ "$(folder "$claim")" "$claim"
   done | sort
 }

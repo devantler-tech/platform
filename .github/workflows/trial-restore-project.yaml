@@ -11,6 +11,7 @@ name: Trial of Restoring a Project
     branches: [main]
     paths:
       - .github/workflows/trial-restore-project.yaml
+      - .github/workflows/dr-rebuild.yaml
       - scripts/tests/trial-restore-project.sh
       - scripts/dr-rebuild-context.shlib
       - scripts/dr-restore-databases.sh
@@ -20,6 +21,14 @@ name: Trial of Restoring a Project
       - scripts/select-velero-rebuild-backups.jq
       - scripts/unrestored-volumes.jq
       - scripts/verify-restored-volumes.sh
+      - k8s/bases/bootstrap/flux-instance/flux-instance.yaml
+      - k8s/bases/infrastructure/controllers/cert-manager/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml
+      - k8s/bases/infrastructure/controllers/plugin-barman-cloud/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/velero/helm-release.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/velero/patches/enable-csi-snapshots.yaml
 
 permissions: {}
 
