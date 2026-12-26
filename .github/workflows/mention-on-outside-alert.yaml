@@ -1,0 +1,27 @@
+name: 🔔 Mention on Outside Alert
+
+# Healthchecks opens an issue here from outside the cluster when a check goes
+# down. This adds a comment that mentions the maintainer, so the alert arrives
+# like the ones the platform's own alert publisher opens. It runs on GitHub's
+# runners, because it must work when the cluster does not.
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  mention:
+    name: 🔔 Mention the maintainer
+    if: github.event.issue.user.login == 'healthchecks-io[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # Comment on the alert issue.
+    steps:
+      - name: 🔔 Comment on the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh issue comment "$ISSUE" --body "@devantler An outside check reports a problem. The details are in the issue above."

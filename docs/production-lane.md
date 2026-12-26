@@ -48,6 +48,18 @@ GitHub's force-cancel endpoint bypasses conditions such as `always()` and can st
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
 
+**Leaving the queue does not stop a deploy that has passed its last queue check.** A run whose pull
+request leaves the queue earlier ends by itself: at the next read of its turn wait, or at the check
+`deploy-prod` makes under the lock before it deploys. After that check it finishes its deploy and
+keeps the lock, so the next change waits for it. The wait for Flux is usually the longest step, and
+`connection.timeout` in `ksail.prod.yaml` limits each attempt. When a deploy looks stuck, read which
+step of `deploy-prod` is running before you call it a stale turn. After a deploy that failed or was cancelled,
+the heal queues for the same lock, behind any deploy already waiting. After one that succeeded, it first
+waits until the merge queue is empty. It refuses if `main` moves after it checked `main` out. If
+production still runs an artifact that `main` does not contain, the hourly
+`restore-stranded-prod.yaml` starts `CD` on `main` once the queue is empty. Production is restored
+when that `CD` run has finished, not when it was started.
+
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
 job can prove the same by finding the exact deployment in GitHub's complete job list for that run
@@ -55,6 +67,18 @@ and attempt. The record must show a cancelled job with no steps and consistent e
 neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
 conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
+
+The heal also stops, without touching production, when the change that is first in the queue has already
+deployed but not merged yet. That change replaced the failed artifact, and its own run restores `main`
+if it leaves the queue. The heal stops as well when GitHub gives no complete answer about the queue.
+The job then fails with **Heal not needed** or **Heal stopped**. After **Heal stopped**, the hourly
+`restore-stranded-prod.yaml` restores `main` once the queue is empty. To restore it sooner, first check that
+the merge queue is empty, then dispatch `CD` on `main`.
+
+**A deploy does not start during server maintenance.** It stops before its first change while a permanent
+server is not ready, closed for new programs or missing, and no heal starts (#8689). Finish the maintenance and
+queue the change again. A heal still restores the manifests of `main` but leaves out the cluster update. See
+[deploys during server maintenance](deploys-during-server-maintenance.md) for the one reviewed exception.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale

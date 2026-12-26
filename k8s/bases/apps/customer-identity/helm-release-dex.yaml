@@ -34,7 +34,7 @@ spec:
     replicaCount: 2
     image:
       repository: ghcr.io/devantler-tech/platform-dex
-      tag: "v2.46.1-security.1-cd65a4e40d53beafd8a8eec9b5a32a71986de2d5@sha256:cffb54b332b8d957ca4c8611814ee1685837370ce5fa7069dacdbc39c0c2afc7"
+      tag: "v2.46.1-security.1-a18c672bd81436f076a24ec5ecbf303f4b88a8cf@sha256:31c97c57e46522e70ab0fc5fb5a629c150c8396a8ba3499156e8a665af3917ac"
       pullPolicy: IfNotPresent
     # PostgreSQL storage: Dex needs no Kubernetes API access.
     rbac:

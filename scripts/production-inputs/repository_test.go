@@ -619,6 +619,9 @@ func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 		// show reads only the KSail version pinned in the deploy action, a listed input,
 		// at the merge queue base or HEAD. The value is compared, never run.
 		"scripts/guard-ksail-plan.sh": "show",
+		// diff reads the lines the deployed commit adds to one listed file, the list of
+		// changes that may deploy while a permanent server is unavailable.
+		"scripts/check-production-servers.sh": "diff",
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",

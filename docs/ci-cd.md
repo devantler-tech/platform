@@ -48,6 +48,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   control planes one at a time on that type (`cluster update --yes`, which the deploy never passes), after a
   plan check that allows no other change. Dispatch it with the merge queue empty, then enqueue
   the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
+- **`watch-control-plane-price.yaml`** — runs once a day and on `workflow_dispatch`. It reads Hetzner's server
+  types and comments on #7976 when a cheaper type that is large enough for the control planes can be ordered. It
+  changes no server. Delete it with the change that closes the issue.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a
