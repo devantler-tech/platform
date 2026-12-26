@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,22 +18,24 @@ import (
 
 func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *testing.T) {
 	tests := []struct {
-		name                string
-		read, put, list     int
-		putCode, listCode   string
-		invalidRegistration bool
-		requests            int
+		name              string
+		read, put, list   int
+		putCode, listCode string
+		registration      string
+		requests          int
 	}{
-		{"scoped reader", 200, 403, 403, "AccessDenied", "AccessDenied", false, 3},
-		{"missing registration", 404, 403, 403, "AccessDenied", "AccessDenied", false, 1},
-		{"wrong registration", 200, 403, 403, "AccessDenied", "AccessDenied", true, 1},
-		{"writer granted", 200, 200, 403, "", "AccessDenied", false, 2},
-		{"condition refused", 200, 412, 403, "PreconditionFailed", "AccessDenied", false, 2},
-		{"retention refused", 200, 409, 403, "Conflict", "AccessDenied", false, 2},
-		{"wrong credential", 200, 403, 403, "SignatureDoesNotMatch", "AccessDenied", false, 2},
-		{"other bucket readable", 200, 403, 200, "AccessDenied", "", false, 3},
-		{"other bucket absent", 200, 403, 404, "AccessDenied", "NoSuchBucket", false, 3},
-		{"other bucket ambiguous", 200, 403, 403, "AccessDenied", "Forbidden", false, 3},
+		{"scoped reader", 200, 403, 403, "AccessDenied", "AccessDenied", "", 3},
+		{"missing registration", 404, 403, 403, "AccessDenied", "AccessDenied", "", 1},
+		{"wrong registration", 200, 403, 403, "AccessDenied", "AccessDenied", "wrong", 1},
+		{"unsealed registration", 200, 403, 403, "AccessDenied", "AccessDenied", "plain", 1},
+		{"registration of another key", 200, 403, 403, "AccessDenied", "AccessDenied", "moved", 1},
+		{"writer granted", 200, 200, 403, "", "AccessDenied", "", 2},
+		{"condition refused", 200, 412, 403, "PreconditionFailed", "AccessDenied", "", 2},
+		{"retention refused", 200, 409, 403, "Conflict", "AccessDenied", "", 2},
+		{"wrong credential", 200, 403, 403, "SignatureDoesNotMatch", "AccessDenied", "", 2},
+		{"other bucket readable", 200, 403, 200, "AccessDenied", "", "", 3},
+		{"other bucket absent", 200, 403, 404, "AccessDenied", "NoSuchBucket", "", 3},
+		{"other bucket ambiguous", 200, 403, 403, "AccessDenied", "Forbidden", "", 3},
 	}
 	for _, trial := range tests {
 		t.Run(trial.name, func(t *testing.T) {
@@ -53,6 +57,16 @@ func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *tes
 			}
 			registration := hmac.New(sha256.New, index)
 			_, _ = fmt.Fprint(registration, custody.Account+"/"+custody.Bucket+"/"+key)
+			record, sealedFor := registration.Sum(nil), key
+			switch trial.registration {
+			case "wrong":
+				record = make([]byte, sha256.Size)
+			case "moved":
+				sealedFor = "account-deletion/v1/portal-recovery-8765/registration"
+			}
+			if trial.registration != "plain" {
+				record = sealFixtureJournalRecord(t, custody.EnvelopeKey, sealedFor, record)
+			}
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if !strings.HasPrefix(req.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+custody.Reader.Access+"/") ||
@@ -70,11 +84,7 @@ func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *tes
 					}
 					w.Header().Set("ETag", `"00000000000000000000000000000000"`)
 					w.WriteHeader(trial.read)
-					if trial.invalidRegistration {
-						_, _ = w.Write(make([]byte, sha256.Size))
-					} else {
-						_, _ = w.Write(registration.Sum(nil))
-					}
+					_, _ = w.Write(record)
 					return
 				case 2:
 					if req.Method != http.MethodPut || req.URL.Path != "/"+custody.Bucket+"/"+key ||
@@ -109,6 +119,24 @@ func TestPairedFixtureJournalReaderRequiresPositiveReadAndExplicitDenials(t *tes
 			}
 		})
 	}
+}
+
+// sealFixtureJournalRecord stores a record the way the portal's journal does.
+func sealFixtureJournalRecord(t *testing.T, envelopeKey, key string, record []byte) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(envelopeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return envelope.Seal(nil, nil, record, []byte(key))
 }
 
 func TestPairedFixtureJournalReaderRefusesUnboundFiles(t *testing.T) {

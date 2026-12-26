@@ -9,10 +9,14 @@ A federated OpenID Connect provider for Kubernetes.
 
 [`publish-dex-security-image.yaml`](../../../../../.github/workflows/publish-dex-security-image.yaml)
 builds a reviewed Dex release with the narrow dependency corrections in
-[`dex-v2.46.1-network.patch`](dex-v2.46.1-network.patch) and the dedicated mail
-client profile in [`dex-v2.46.1-mail-administration.patch`](dex-v2.46.1-mail-administration.patch).
+[`dex-v2.46.1-network.patch`](dex-v2.46.1-network.patch), the dedicated mail
+client profile in [`dex-v2.46.1-mail-administration.patch`](dex-v2.46.1-mail-administration.patch),
+and Dex's own fix for sign-ins that overlap in PostgreSQL in
+[`dex-v2.46.1-login-retry.patch`](dex-v2.46.1-login-retry.patch)
+([dexidp/dex#5313](https://github.com/dexidp/dex/pull/5313)). Drop that last patch when the
+pinned release contains the fix.
 It verifies the exact upstream commit and patched tree, runs the authentication,
-signing, command, server, memory-store and OIDC connector tests, then compiles a
+signing, command, server, memory-store, PostgreSQL-store and OIDC connector tests, then compiles a
 static executable with SQLite support.
 The runtime contains that musl-linked executable, upstream web files, CA
 certificates, license notices and a passive source archive covering the patched

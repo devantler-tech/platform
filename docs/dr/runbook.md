@@ -56,25 +56,61 @@ these simultaneously and you cannot recover.
 
 ## Scenario 1 — Single node loss
 
-Expected behaviour: PDBs keep every multi-replica workload serving traffic.
-Re-scale workers or re-run `ksail cluster update` to replace the lost node.
+Workloads with more than one replica keep serving. A workload with one replica
+and a volume waits until its server returns or is removed.
 
-```bash
-# Inspect state
-kubectl get nodes
-kubectl get pods -A --field-selector=status.phase!=Running
-kubectl get pdb -A    # all should show ALLOWED-DISRUPTIONS=1
+These steps are only for one failed permanent worker, which carries the label
+`platform.devantler.tech/baseline-worker=true`. Stop if it is any other server:
 
-# Replace the failed node (re-runs Hetzner provisioning for missing members)
-./scripts/run-ksail-prod.sh cluster update
-```
+- **A server that the autoscaler created:** do not delete it by hand.
+  `cluster update` does not create it again, and a storage server holds many
+  volume replicas.
+- **One control plane:** the other two keep the cluster running. Do not rebuild it
+  and do not delete the server. Restart it from the provider console, and ask a
+  maintainer if it does not return.
+- **Two or more control planes:** see
+  [Scenario 3](#scenario-3--etcd-corruption--control-plane-loss).
+- **The whole cluster:** see
+  [Scenario 4](#scenario-4--full-cluster-rebuild-from-zero).
 
-If any workload is stuck in Pending because all replicas were on the dead
-node and the PDB is blocking eviction on the new one, force a rollout:
+1. Confirm that exactly one server is `NotReady`, that it is in the list of
+   permanent workers, and that no volume is `faulted`:
 
-```bash
-kubectl -n <ns> rollout restart deployment/<name>
-```
+   ```bash
+   kubectl get nodes
+   kubectl get nodes -l platform.devantler.tech/baseline-worker=true
+   kubectl get pods -A --field-selector=status.phase!=Running
+   kubectl -n longhorn-system get volumes.longhorn.io
+   ```
+
+2. Hold the merge queue, so that no other change deploys meanwhile.
+3. Restart the server from the provider console and wait 10 minutes. If it
+   returns, continue with step 6.
+4. If it does not return, and only if every other server is `Ready`, delete that
+   server, and only that server, in the provider console. Keep its volumes.
+   `ksail cluster update` replaces a missing server, not one that still exists but
+   does not respond.
+5. Create the missing worker. `CD` cannot do it: every deployment stops while a
+   permanent server is missing. When no other deployment is running, a maintainer
+   runs the cluster update directly:
+
+   ```bash
+   ./scripts/run-ksail-prod.sh cluster update
+   ```
+
+   If nobody can run it, use a reviewed pull request that adds a line to
+   [the list of allowed deployments](../deploys-during-server-maintenance.md).
+   Release the merge queue for that pull request alone, with no other in the queue,
+   and hold it again afterwards. Its cluster update runs only after Flux has
+   succeeded, and the missing worker can be what keeps Flux from succeeding.
+
+6. Wait until every node is `Ready` and every attached volume is `healthy` before
+   any other maintenance. Check each affected application through its real user
+   path, not only its health endpoint.
+7. Release the merge queue.
+
+Do not change the worker count, pass `--yes` to `cluster update`, or run the full
+rebuild workflow for a single worker.
 
 ---
 
@@ -135,6 +171,9 @@ before upgrading.
 ---
 
 ## Scenario 3 — etcd corruption / control-plane loss
+
+Losing one of the three control planes is not this scenario: see
+[Scenario 1](#scenario-1--single-node-loss).
 
 With Omni retired, there is no managed etcd snapshot. Recovery path is
 **full cluster rebuild** (Scenario 4) followed by Velero + CNPG restores.

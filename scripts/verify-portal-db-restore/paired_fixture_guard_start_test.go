@@ -129,7 +129,7 @@ func writeGuardFixtureArchives(t *testing.T, dir string) string {
 				TargetID: "765432", Endpoint: "https://guard-restore." + fixturePairedNamespace + ".svc.cluster.local/check",
 			},
 		},
-		Writer: pairedFixtureGuardWriter{ControlID: users.Users[1].ID, Token: "fictional-writer-token"},
+		Writer: pairedFixtureGuardWriter{ControlID: "65433", Token: "fictional-writer-token"},
 	})
 	return pairedPolicyDigest([]byte(roster))
 }

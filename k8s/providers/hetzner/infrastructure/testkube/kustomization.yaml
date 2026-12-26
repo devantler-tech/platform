@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - ../../../../bases/infrastructure/testkube
 patches:
+  - path: patches/database-members.yaml
   - target:
       group: postgresql.cnpg.io
       kind: Cluster
