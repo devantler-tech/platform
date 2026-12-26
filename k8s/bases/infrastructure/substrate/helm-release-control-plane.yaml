@@ -14,23 +14,12 @@ spec:
     name: substrate
   dependsOn:
     - name: substrate-atelet
-  # The RustFS keys are generated in-cluster (external-secret-rustfs.yaml) and
-  # never committed. The chart renders them into the RustFS Deployment.
-  valuesFrom:
-    - kind: Secret
-      name: rustfs-credentials
-      valuesKey: AWS_ACCESS_KEY_ID
-      targetPath: rustfs.accessKey
-    - kind: Secret
-      name: rustfs-credentials
-      valuesKey: AWS_SECRET_ACCESS_KEY
-      targetPath: rustfs.secretKey
   values:
     # atelet is its own release (helm-release-atelet.yaml).
     atelet:
       enabled: false
     # kagent sets each Harness's snapshot location and needs golden egress
-    # policies; both are preview gates in Substrate 1.0.0.
+    # policies; both are preview gates in Substrate 1.1.0.
     preview:
       - PerTemplateSnapshotLocation
       - GoldenEgressPolicy
@@ -45,6 +34,10 @@ spec:
       # Snapshots of suspended agent sandboxes. They are a cache: a lost
       # snapshot only costs the next run a cold start.
       storageSize: 10Gi
+      # Not a login. The post-renderers below replace both with a reference to
+      # rustfs-credentials (external-secret-rustfs.yaml).
+      accessKey: set-by-post-renderer
+      secretKey: set-by-post-renderer
     ateApi:
       authorization:
         # Only the kagent controller administers Substrate. It authenticates
@@ -80,27 +73,6 @@ spec:
                 name: any
                 labels:
                   platform.devantler.tech/replica-floor: exempt
-          # The chart hard-codes RUST_LOG=debug on the egress gateway. During an agent
-          # run that is about 60 HTTP/2 frame lines a second, which fill the log
-          # store and push out other history (#6143). atenet-router already logs at
-          # info, the gateway default, and info keeps one line per request. Retire
-          # this patch when the chart makes the level configurable.
-          - target:
-              kind: Deployment
-              name: atenet-egress
-            patch: |
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: any
-              spec:
-                template:
-                  spec:
-                    containers:
-                      - name: agentgateway
-                        env:
-                          - name: RUST_LOG
-                            value: info
           # Keep the original sandbox cache through a claim switch or Helm rollback.
           # Retirement follows a verified V2 recovery copy.
           - target:
@@ -161,3 +133,90 @@ spec:
                 annotations:
                   helm.sh/hook: post-install,post-upgrade
                   helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+          # Read the storage login from its Secret. The chart takes it only as
+          # values. Stakater Reloader restarts both programs when the Secret
+          # changes, as it does for atelet (helm-release-atelet.yaml).
+          # test-substrate-bucket-init-hook.sh fails when one of these patches
+          # no longer reaches its container.
+          - target:
+              kind: Deployment
+              name: rustfs
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: any
+                annotations:
+                  secret.reloader.stakater.com/reload: rustfs-credentials
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: rustfs
+                        env:
+                          - name: RUSTFS_ACCESS_KEY
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_ACCESS_KEY_ID
+                          - name: RUSTFS_SECRET_KEY
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_SECRET_ACCESS_KEY
+          - target:
+              kind: Deployment
+              name: ate-api-server
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: any
+                annotations:
+                  secret.reloader.stakater.com/reload: rustfs-credentials
+              spec:
+                template:
+                  spec:
+                    initContainers:
+                      - name: objectstore-plugin
+                        env:
+                          - name: AWS_ACCESS_KEY_ID
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_ACCESS_KEY_ID
+                          - name: AWS_SECRET_ACCESS_KEY
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_SECRET_ACCESS_KEY
+          - target:
+              kind: Job
+              name: rustfs-bucket-init
+            patch: |
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: any
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: create-bucket
+                        env:
+                          - name: AWS_ACCESS_KEY_ID
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_ACCESS_KEY_ID
+                          - name: AWS_SECRET_ACCESS_KEY
+                            value: null
+                            valueFrom:
+                              secretKeyRef:
+                                name: rustfs-credentials
+                                key: AWS_SECRET_ACCESS_KEY

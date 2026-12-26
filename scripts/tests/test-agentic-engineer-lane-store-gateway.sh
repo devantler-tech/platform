@@ -21,10 +21,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${root}/k8s/bases/infrastructure/lane-store"
 # The gateway image Substrate's control-plane chart runs as atenet-egress. The chart, not this
-# repository, chooses it, so the pin below is the one chart 1.0.0 deploys; moving the chart fails
+# repository, chooses it, so the pin below is the one chart 1.1.0 deploys; moving the chart fails
 # this test until the pin follows it.
-gateway_image='cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b'
-gateway_chart='1.0.0'
+gateway_image='cr.agentgateway.dev/agentgateway:v0.0.0-alpha.9dcde506@sha256:73f8032edd52b7c9776e032f3e6663a74806eaf4974a9a193d034c85ea05d1e9'
+gateway_chart='1.1.0'
 # An explicit template also makes BSD mktemp honor a Docker-visible TMPDIR.
 work="$(mktemp -d "${TMPDIR:-/tmp}/lane-store-gateway.XXXXXX")"
 network=''
