@@ -3,6 +3,7 @@ source at https://github.com/kagent-dev/kagent/tree/1728858c3b60e94f5c637b3cd322
 The upstream Apache License 2.0 is included alongside this notice.
 
 Devantler Tech changed the Codex driver to consume buffered protocol frames
-before handling process exit. The patch and its regression tests are in
+before handling process exit, and to tell the harness whether the schedule asked
+for a turn. The patch and its regression tests are in
 scripts/kagent-harness/codex-terminal-frame.patch in
 https://github.com/devantler-tech/platform.

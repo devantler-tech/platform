@@ -51,7 +51,7 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go \
     ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
 
 FROM go AS kagent-source

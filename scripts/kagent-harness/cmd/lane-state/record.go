@@ -88,6 +88,8 @@ type runRecord struct {
 	Facts []string
 
 	limits usageLimits
+	// paced is a run that ended before any work, so it has no transcript.
+	paced bool
 
 	started, ended time.Time
 	outcome        string
@@ -125,6 +127,9 @@ type transcriptFile struct{ path, name string }
 // locate finds the run's transcript and its subagents' transcripts. What it
 // cannot find goes into the report instead.
 func (r *runRecord) locate() (main string, subagents []transcriptFile, problems []string) {
+	if r.paced {
+		return "", nil, []string{"The run ended before any work, so there is no transcript."}
+	}
 	if r.Harness == harnessNative {
 		return "", nil, []string{"kagent keeps the turns of its native harness itself, so the run left no transcript here."}
 	}

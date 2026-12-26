@@ -124,6 +124,16 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 			return nil, fmt.Errorf("remove the sign-in requirements: %w", err)
 		}
 	}
+	if !session && checkPace(processCtx, codex, args, record) {
+		record.started = time.Now().UTC()
+		terminal, err := endAhead(codex, stdin, stdout, record)
+		record.ended = time.Now().UTC()
+		// A run reports success only once the sign-in it refreshed is saved.
+		if err := errors.Join(err, signIn.close(ctx)); err != nil {
+			return nil, err
+		}
+		return terminal, nil
+	}
 	if retain != nil {
 		return store.runWithSnapshot(ctx, processCtx, runTurn, args, stdin, stdout, stderr, record, signIn, retain)
 	}
