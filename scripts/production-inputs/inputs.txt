@@ -84,10 +84,12 @@ scripts/dr-restore-umami.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
+scripts/guard-ksail-plan.sh
 scripts/guard-longhorn-ui-baseline-context.sh
 scripts/judge-openbao-replacement.shlib
 scripts/lock-openbao-unseal-key.sh
 scripts/open-openbao-unseal-copy.sh
+scripts/planned-server-changes.txt
 scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh

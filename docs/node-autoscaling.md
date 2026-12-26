@@ -181,8 +181,31 @@ spec:
 
 ### Adding more pools
 
-Add a new entry to the `pools` list in `ksail.prod.yaml` and run
-`ksail cluster update`. KSail updates the Helm release automatically.
+Add a new entry to the `pools` list in `ksail.prod.yaml` and name both changes in
+`scripts/planned-server-changes.txt`: `setting cluster.autoscaler.node.pools[<pool>]` and
+`setting cluster.autoscaler.node.chartValues`. The deploy then updates the Helm release. To raise a
+limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) instead of the pool. Each line
+starts with its last day, at most 14 days ahead:
+
+```text
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.pools[<pool>].max
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.chartValues
+```
+
+**Before you raise `max` above `min`,** check that the pool's servers are protected. The autoscaler may
+remove any idle server above `min`, also an old one, unless its node has the annotation
+`cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"`. If a server that must stay lacks it, ask
+the maintainer first. Look at every node with `autoscale` in its name; an older one may lack the label
+`ksail.io/autoscaled`.
+
+```bash
+kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.annotations.cluster-autoscaler\.kubernetes\.io/scale-down-disabled'
+```
+
+Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
+named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.
+They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
+reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 
 ---
 
@@ -281,9 +304,13 @@ After a full cluster rebuild (`ksail cluster delete` + `create`):
 
 ### Talos version upgrades
 
-When bumping the Talos (or Kubernetes) version in `ksail.prod.yaml`, the
-deploy's `ksail cluster update` brings **both** node classes onto the new
-baseline:
+**Talos upgrades wait** until production runs a KSail release with the fix of
+devantler-tech/ksail#9151; the deploy stops at them.
+[Runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade) says what
+to do until then. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
+same pull request.
+
+A Talos upgrade brings **both** node classes onto the new baseline:
 
 1. KSail's snapshot lifecycle manager creates or updates the Talos
    snapshot automatically during `cluster update`, and the worker machine
@@ -309,4 +336,5 @@ baseline:
 
 Hetzner periodically renames or retires server types. Check the
 [Hetzner Cloud changelog](https://docs.hetzner.cloud/changelog) and update
-the `pools[].serverType` values in `ksail.prod.yaml`.
+the `pools[].serverType` values in `ksail.prod.yaml`. The deploy stops at such a change; ask the
+maintainer first.

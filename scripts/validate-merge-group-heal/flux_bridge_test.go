@@ -154,6 +154,7 @@ func TestFluxBridgeIndependent(t *testing.T) {
 		}
 	}
 	for _, command := range []string{
+		"bash scripts/tests/test-guard-ksail-plan.sh",
 		"bash scripts/tests/test-use-prod-stable-api-endpoint.sh",
 		"bash scripts/tests/test-wait-for-prod-api-stability.sh",
 	} {
