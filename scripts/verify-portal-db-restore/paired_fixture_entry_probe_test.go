@@ -200,6 +200,79 @@ func TestFixtureEntryAfterCleanup(t *testing.T) {
 	}
 }
 
+// Reuse the running fictional broker so each failure goes through the real
+// target checks after a successful gateway Service read.
+func assertFixtureEntryReads(t *testing.T, k client, input pairedFixtureHeldEntryInput) {
+	t.Helper()
+	service := pairedFixtureGatewayService(fixturePairedRun, fixturePairedNamespace)
+	service["metadata"].(object)["uid"] = brokerTestUID(81)
+	service["metadata"].(object)["resourceVersion"] = "51"
+	service["spec"].(object)["clusterIP"] = "192.0.2.81"
+	input.Gateway.Service = pairedServiceRef(service)
+	input.Gateway.Deployment = pairedRestoreRevision{UID: brokerTestUID(82), Generation: 1}
+	deployment := pairedFixtureGatewayDeployment(fixturePairedRun, fixturePairedNamespace)
+	deployment["metadata"].(object)["uid"] = input.Gateway.Deployment.UID
+	deployment["metadata"].(object)["generation"] = 1
+	_, gatewayPod := fixtureTestAvailable(deployment, brokerTestUID(83), brokerTestUID(84))
+	read := k.command
+	for _, tc := range []struct {
+		resource, name, want string
+	}{
+		{"deployments.apps", pairedFixtureDexServiceName, "fixture-broker-deployment"},
+		{"services", pairedFixtureDexServiceName, "fixture-broker-service"},
+		{"replicasets.apps", pairedFixtureDexServiceName + "-fixture", "fixture-broker-replicaset"},
+		{"secrets", pairedFixturePortalOIDCSecret, "fixture-broker-portal-secret"},
+		{"deployments.apps", pairedIdentityWorkload.deployment, "identity-deployment"},
+		{"pods", "-o", "fixture-gateway-pod"},
+		{"replicasets.apps", pairedFixturePortalAppName + "-fixture", "fixture-gateway-replicaset"},
+	} {
+		for _, failed := range []bool{true, false} {
+			want := tc.want
+			if failed {
+				want += "-read"
+			}
+			t.Run(want, func(t *testing.T) {
+				gateway, injected := false, false
+				k.command = func(ctx context.Context, args []string, payload []byte) ([]byte, error) {
+					if injected || !slices.Contains(args, "get") {
+						t.Fatal("unexpected operation after failure or non-read operation")
+					}
+					if len(args) <= 7 || args[5] != "get" {
+						return read(ctx, args, payload)
+					}
+					resource, name := args[6], args[7]
+					switch {
+					case resource == "services" && name == pairedFixturePortalAppName:
+						return json.Marshal(service)
+					case resource == "deployments.apps" && name == pairedFixturePortalAppName:
+						gateway = true
+						return json.Marshal(deployment)
+					case resource == "pods" && !gateway:
+						return read(ctx, args, payload)
+					case resource == tc.resource && name == tc.name:
+						injected = true
+						if failed {
+							return []byte("fictional response"), errors.New("fictional read error")
+						}
+						return json.Marshal(object{"items": []object{}})
+					case resource == "pods":
+						return json.Marshal(object{"items": []object{gatewayPod}})
+					}
+					return read(ctx, args, payload)
+				}
+				targets, err := k.fixtureEntryTargets(input)
+				err = fixtureEntryAfterCleanup([3]pairedEntryProbePod{}, targets, err, func() error {
+					t.Fatal("policy check after target failure")
+					return nil
+				})
+				if !injected || err != (refusal{"fixture-entry-hold-after-cleanup/" + want}) {
+					t.Fatal("wrong or unsanitized nested target failure")
+				}
+			})
+		}
+	}
+}
+
 func TestHeldEntryDenialRequiresTheExactDestinationEvent(t *testing.T) {
 	started := time.Date(2026, 12, 2, 20, 1, 0, 0, time.UTC)
 	from := pairedEntryProbePod{name: "fixture-held-entry-probe", address: "10.1.1.10", node: "source-node"}

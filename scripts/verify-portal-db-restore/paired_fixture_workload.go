@@ -68,7 +68,10 @@ func (k client) verifyHeldFixturePod(binding pairedRestoreBinding, workload pair
 	run := binding.Run
 	namespace := pairedRestoreNamespace + run
 	pods, err := k.fixtureWorkloadPods(run, namespace, workload.component)
-	if err != nil || len(pods) != 1 {
+	if err != nil {
+		return "", workload.diagnostic("pod-read")
+	}
+	if len(pods) != 1 {
 		return "", workload.diagnostic("pod")
 	}
 	pod := pods[0]
@@ -83,8 +86,11 @@ func (k client) verifyHeldFixturePod(binding pairedRestoreBinding, workload pair
 		return "", workload.diagnostic("pod")
 	}
 	replica, err := k.get(namespace, "replicasets.apps", replicaName)
+	if err != nil {
+		return "", workload.diagnostic("replicaset-read")
+	}
 	controller := fixtureController(replica, "Deployment")
-	if err != nil || !matchesPairedResource(replica, "apps/v1", "ReplicaSet", run, namespace, replicaName) ||
+	if !matchesPairedResource(replica, "apps/v1", "ReplicaSet", run, namespace, replicaName) ||
 		str(replica, "metadata", "uid") != replicaUID || str(controller, "name") != workload.deployment ||
 		str(controller, "uid") != revision.UID {
 		return "", workload.diagnostic("replicaset")

@@ -182,9 +182,14 @@ func (k client) fixtureEntryTargets(input pairedFixtureHeldEntryInput) ([3]paire
 	gateway := input.Gateway
 	var endpoints [3]pairedEntryProbePod
 	service, err := k.get(ns, "services", pairedFixturePortalAppName)
-	if err != nil || !matchesFixtureGatewayService(service, binding) || gateway.Service != pairedServiceRef(service) ||
-		!k.matchesFixturePortalBroker(input.Broker) || !k.matchesFixtureIdentity(input.Identity) {
+	if err != nil || !matchesFixtureGatewayService(service, binding) || gateway.Service != pairedServiceRef(service) {
 		return endpoints, refuseObject("fixture-entry-target-services", err)
+	}
+	if err := k.checkFixturePortalBroker(input.Broker); err != nil {
+		return endpoints, err
+	}
+	if err := k.checkFixtureIdentity(input.Identity); err != nil {
+		return endpoints, err
 	}
 	deployment, err := k.get(ns, "deployments.apps", pairedGatewayWorkload.deployment)
 	if err != nil || gateway.Deployment.Generation != 1 || !fixtureDeploymentAvailable(deployment, gateway.Deployment) ||
@@ -193,7 +198,10 @@ func (k client) fixtureEntryTargets(input pairedFixtureHeldEntryInput) ([3]paire
 	}
 	spec, _ := value(deployment, "spec", "template", "spec").(object)
 	gatewayUID, err := k.verifyHeldFixturePod(binding, pairedGatewayWorkload, gateway.Deployment, spec)
-	if err != nil || gatewayUID != gateway.PodUID {
+	if err != nil {
+		return endpoints, err
+	}
+	if gatewayUID != gateway.PodUID {
 		return endpoints, refusal{"fixture-entry-gateway-pod"}
 	}
 	uids := []string{gateway.PodUID, input.Broker.PodUID, input.Identity.PodUID}
