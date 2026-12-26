@@ -200,7 +200,7 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||stranded-volume-attach-alert 67
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||vpa-updater-event-writer fc666baf304c515d6b0a46a777bd0478859e9485e39586f77850b0005efe7c90
 
-rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-cluster-reader 5b341206b6d2923f98a55fe4f2256130497d9cdf7830d18dc5ec4353b16d6b05
+rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-cluster-reader 521e426630d06513ac5b7f86a99ac4e00ef96d3b3e296b8a37ecf6dac0465bae
 
 rbac.authorization.k8s.io/v1|ClusterRole||cert-manager-tenant-edit a8c843da74bcae63ea8b45955bcfaf0adafbb5a1b2b505fea4c737e645d886ab
 
