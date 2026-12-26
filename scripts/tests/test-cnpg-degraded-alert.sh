@@ -90,7 +90,7 @@ trap 'rm -rf "${work_root}"' EXIT
 disk_answer() {
   jq -n --arg used "$1" '{status: "success", data: {resultType: "vector", result: [
     ("/k8s/umami/umami-db-1/postgres", "/k8s/umami/umami-db-2/postgres", "/k8s/umami/umami-db-3/postgres",
-     "/k8s/wedding-app/wedding-db-1/postgres", "/k8s/wedding-app/wedding-db-2/postgres", "/k8s/wedding-app/wedding-db-3/postgres")
+     "/k8s/wedding-app/wedding-db-1/postgres", "/k8s/wedding-app/wedding-db-2/postgres", "/k8s/wedding-app/wedding-db-3/plugin-barman-cloud")
     | {metric: {container_id: .}, value: [0, $used]}]}}'
 }
 
@@ -420,14 +420,25 @@ disk_answer 0.59 >"${dir}/disk-body.json"
 expect_quiet "${dir}" "scenario 'disk_below'"
 pass "a database disk alerts at the limit and stays quiet below it"
 
+backed_up_body="$(jq '(.items[0].status.conditions[] | select(.type == "ContinuousArchiving")).status = "True"' <<<"${archive_failed_body}")"
+dir="$(setup_scenario disk_backup_container 200 "${backed_up_body}")"
+disk_answer 0.2 | jq '.data.result[5].value[1] = "0.61"' >"${dir}/disk-body.json"
+expect_firing "${dir}" "scenario 'disk_backup_container'"
+dir="$(setup_scenario disk_not_backed_up 200 "${healthy_body}")"
+printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json"
+expect_quiet "${dir}" "scenario 'disk_not_backed_up'"
+grep -Fq 'umami-db (0 of 3 instances)' "${dir}/stdout.log" ||
+  fail "scenario 'disk_not_backed_up': the Job log does not name the gap"
+pass "any container of an instance counts, and only backed-up databases need figures"
+
 # Missing or broken disk figures are a fault, never "enough space". They must
 # not hide a degraded cluster either.
 for broken in error no_figures one_missing bad_answer; do
-  dir="$(setup_scenario "disk_${broken}" 200 "${healthy_body}")"
+  dir="$(setup_scenario "disk_${broken}" 200 "${backed_up_body}")"
   case "${broken}" in
     error) printf 503 >"${dir}/disk-code" ;;
     no_figures) printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json" ;;
-    one_missing) disk_answer 0.2 | jq 'del(.data.result[2])' >"${dir}/disk-body.json" ;;
+    one_missing) disk_answer 0.2 | jq 'del(.data.result[5])' >"${dir}/disk-body.json" ;;
     bad_answer) printf '{"status":"error"}' >"${dir}/disk-body.json" ;;
   esac
   if run_scenario "${dir}"; then

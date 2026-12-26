@@ -194,13 +194,16 @@ spec:
                   ' /tmp/body)
 
                   # Disk space, for every ready instance, from the metrics Coroot's node
-                  # agent already collects. A failed or incomplete read must not
-                  # hide a finding above, so it is reported after them.
+                  # agent already collects. It sometimes sees the data disk only through
+                  # the backup container beside the database, so any container of the
+                  # instance counts. A backed-up database must have figures for every
+                  # instance; one without backups may lack them. A failed or incomplete
+                  # read must not hide a finding above, so it is reported after them.
                   disk_error=""
                   full=""
                   code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors \
                     --max-time 15 --retry-max-time 30 -o /tmp/disk -w '%{http_code}' \
-                    --get --data-urlencode 'query=max by (container_id) (container_resources_disk_used_bytes{container_id=~"/k8s/.+/postgres",mount_point="/var/lib/postgresql/data"} / container_resources_disk_size_bytes)' \
+                    --get --data-urlencode 'query=max by (container_id) (container_resources_disk_used_bytes{container_id=~"/k8s/.+",mount_point="/var/lib/postgresql/data"} / container_resources_disk_size_bytes)' \
                     "$PROM/api/v1/query") || code=000
                   if [ "$code" != "200" ]; then
                     disk_error="Prometheus returned HTTP $code for database disk space"
@@ -209,24 +212,32 @@ spec:
                                     --argjson grace "${GRACE_SECONDS}" \
                                     --argjson now "$(date -u +%s)" '
                     if .status != "success" or (.data.result | type) != "array" then error("unexpected answer") else . end
-                    | [.data.result[] | {id: .metric.container_id, used: ((.value[1] | tonumber) * 100 | floor)}] as $disks
+                    | [ .data.result[]
+                        | {pod: (.metric.container_id | split("/")[2:4] | join("/")), used: ((.value[1] | tonumber) * 100 | floor)} ]
+                    | group_by(.pod) | map(max_by(.used)) as $disks
                     | [ $clusters[0].items[]
-                        | select((.status.readyInstances // 0) > 0)
-                        | select(.metadata.creationTimestamp == null
-                                 or ($now - (.metadata.creationTimestamp | fromdate)) >= $grace)
+                        | (.status.readyInstances // 0) as $ready
+                        | select($ready > 0)
+                        | ((.status.conditions // []) | map(select(.type == "Ready")) | first | .lastTransitionTime) as $since
                         | "\(.metadata.namespace)/\(.metadata.name)" as $name
-                        | { $name, ready: .status.readyInstances, disks: [$disks[] | select(.id | startswith("/k8s/\($name)-"))
-                                                    | select(.id | ltrimstr("/k8s/\($name)-") | test("^[0-9]+/postgres$"))] } ]
-                    | { missing: [.[] | select((.disks | length) < .ready) | "\(.name) (\(.disks | length) of \(.ready) instances)"],
-                        full: [.[] | .name as $name | .disks[] | select(.used >= $limit)
-                               | "• `\($name)` — \(.id | split("/")[3]) has used \(.used)% of its disk"] }
+                        | [$disks[] | select((.pod | startswith("\($name)-")) and (.pod | ltrimstr("\($name)-") | test("^[0-9]+$")))] as $own
+                        | { $name, $ready, $own,
+                            settled: (($since // .metadata.creationTimestamp) as $t | $t == null or ($now - ($t | fromdate)) >= $grace),
+                            backedUp: ([(.spec.plugins // [])[] | select(.enabled != false and .isWALArchiver == true)] | length > 0) } ]
+                    | { missing: [.[] | select((.own | length) < .ready and .settled) | {backedUp, text: "\(.name) (\(.own | length) of \(.ready) instances)"}],
+                        full: [.[] | .name as $name | .own[] | select(.used >= $limit)
+                               | "• `\($name)` — \(.pod | split("/")[1]) has used \(.used)% of its disk"] }
                   ' /tmp/disk 2>/dev/null); then
                     disk_error="unexpected answer for database disk space"
                   else
                     full=$(printf '%s' "$disk" | jq -r '.full[]')
-                    missing=$(printf '%s' "$disk" | jq -r '.missing | join(", ")')
+                    missing=$(printf '%s' "$disk" | jq -r '[.missing[] | select(.backedUp) | .text] | join(", ")')
+                    unseen=$(printf '%s' "$disk" | jq -r '[.missing[] | select(.backedUp | not) | .text] | join(", ")')
                     if [ -n "$missing" ]; then
-                      disk_error="no disk space figures for: $missing"
+                      disk_error="no disk space figures for every instance of: $missing"
+                    fi
+                    if [ -n "$unseen" ]; then
+                      echo "Not backed up, and without disk space figures for every instance: $unseen"
                     fi
                   fi
                   if [ -n "$full" ]; then
