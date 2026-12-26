@@ -6,6 +6,9 @@ metadata:
   namespace: observability
 spec:
   prometheus:
+    # Recreate the collector once, so that it moves to its preferred worker (#8282).
+    podAnnotations:
+      platform.devantler.tech/placement-rollout: "2026-12-26-preferred-worker"
     # Keep the provider-backed collector on baseline compute. The separate
     # security exporter placement opens space on the preferred worker.
     affinity:
