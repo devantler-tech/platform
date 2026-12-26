@@ -32,6 +32,11 @@ type cluster struct {
 	beforeRead func(c *cluster)
 	// scaledDown makes every ReplicaSet want no pods, and makes no successors.
 	scaledDown bool
+	// beforeRemove runs before each delete.
+	beforeRemove func(c *cluster)
+	// lateReads is how many reads of the pods a successor takes to appear.
+	lateReads int
+	late      *corev1.Pod
 }
 
 func (c *cluster) call(_ context.Context, body []byte, args ...string) ([]byte, error) {
@@ -59,6 +64,12 @@ func (c *cluster) call(_ context.Context, body []byte, args ...string) ([]byte, 
 	}
 	if c.beforeRead != nil {
 		c.beforeRead(c)
+	}
+	if c.late != nil {
+		if c.lateReads--; c.lateReads < 0 {
+			c.pods = append(c.pods, *c.late)
+			c.late = nil
+		}
 	}
 	selector, err := labels.Parse(flag("-l"))
 	if err != nil {
@@ -90,6 +101,9 @@ func (c *cluster) replicaSet(name string) ([]byte, error) {
 }
 
 func (c *cluster) remove(path string, body []byte) error {
+	if c.beforeRemove != nil {
+		c.beforeRemove(c)
+	}
 	var options metav1.DeleteOptions
 	if err := json.Unmarshal(body, &options); err != nil {
 		return err
@@ -113,6 +127,11 @@ func (c *cluster) remove(path string, body []byte) error {
 	successor.Name, successor.UID = old.Name+"-new", old.UID+"-new"
 	if old.Namespace != c.stuck {
 		makeReady(&successor)
+	}
+	if c.lateReads > 0 {
+		c.late = &successor
+		c.pods = slices.Delete(c.pods, i, i+1)
+		return nil
 	}
 	c.pods[i] = successor
 	return nil
@@ -275,11 +294,15 @@ func TestPodsThatMustBeLeftAlone(t *testing.T) {
 	}
 }
 
-func TestAStartedInitContainerIsRefused(t *testing.T) {
-	pod := waitingPod(targets[0], "")
-	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{RestartCount: 1}}
-	if err := check(targets[0], pod); err == nil || !strings.Contains(err.Error(), "has started") {
-		t.Fatalf("got %v", err)
+func TestAStartedExtraContainerIsRefused(t *testing.T) {
+	started := []corev1.ContainerStatus{{State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	for _, status := range []corev1.PodStatus{{InitContainerStatuses: started}, {EphemeralContainerStatuses: started}} {
+		pod := waitingPod(targets[0], "")
+		status.ContainerStatuses = pod.Status.ContainerStatuses
+		pod.Status = status
+		if err := check(targets[0], pod); err == nil || !strings.Contains(err.Error(), "has started") {
+			t.Fatalf("got %v", err)
+		}
 	}
 }
 
@@ -311,6 +334,57 @@ func TestAPodThatIsGoneDoesNotStopTheRun(t *testing.T) {
 			}
 			if slices.Contains(c.deleted, name) || c.deleted[len(c.deleted)-1] != "kyverno-reports-controller-0" {
 				t.Fatalf("deleted %v", c.deleted)
+			}
+		})
+	}
+}
+
+// Kubernetes removes the pod after the last read, just before the delete.
+func TestAPodThatIsGoneAtTheDeleteDoesNotStopTheRun(t *testing.T) {
+	const name = "flagger-0"
+	c := everyPodWaits(t)
+	c.beforeRemove = func(c *cluster) {
+		if len(c.deleted) == 4 {
+			c.pods = slices.DeleteFunc(c.pods, func(p corev1.Pod) bool { return p.Name == name })
+		}
+	}
+	var out bytes.Buffer
+	if err := c.operation(&out).recreate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ALREADY GONE flagger: pod "+name) || slices.Contains(c.deleted, name) {
+		t.Fatalf("deleted %v:\n%s", c.deleted, out.String())
+	}
+}
+
+// The pod changes after the last read, just before the delete.
+func TestAPodThatChangedAtTheDeleteStopsTheRun(t *testing.T) {
+	c := everyPodWaits(t)
+	c.beforeRemove = func(c *cluster) { c.find("loafoe-provider-zitadel-0").ResourceVersion = "2" }
+	var out bytes.Buffer
+	if err := c.operation(&out).recreate(t.Context()); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("got %v", err)
+	}
+	if len(c.deleted) != 0 {
+		t.Fatalf("deleted %v", c.deleted)
+	}
+}
+
+// An evicted pod stays in the list, but its ReplicaSet does not count it.
+func TestAFinishedPodDoesNotCountAsTheNewOne(t *testing.T) {
+	for _, phase := range []corev1.PodPhase{corev1.PodFailed, corev1.PodSucceeded} {
+		t.Run(string(phase), func(t *testing.T) {
+			evicted := waitingPod(targets[4], "-evicted")
+			evicted.Status = corev1.PodStatus{Phase: phase}
+			c := everyPodWaits(t)
+			c.pods = []corev1.Pod{*c.find("flagger-0"), evicted}
+			c.lateReads = 3
+			var out bytes.Buffer
+			if err := c.operation(&out).recreate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "RECREATED flagger") {
+				t.Fatalf("did not wait for the new pod:\n%s", out.String())
 			}
 		})
 	}

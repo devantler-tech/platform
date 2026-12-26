@@ -152,7 +152,7 @@ func check(t target, pod corev1.Pod) error {
 	if waitReason(pod) == "" {
 		return errors.New("it does not wait for its image")
 	}
-	for _, c := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+	for _, c := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses) {
 		if c.RestartCount > 0 || c.State.Running != nil || c.State.Terminated != nil || c.LastTerminationState.Terminated != nil {
 			return errors.New("one of its containers has started")
 		}
@@ -340,9 +340,6 @@ const (
 // replace deletes one pod and waits until its ReplicaSet has a new, ready one.
 // It returns what became of the pod.
 func (o operation) replace(ctx context.Context, t target, seen corev1.Pod) (string, error) {
-	if inQuietWindow(o.now()) {
-		return "", errors.New("reached the nightly window, 01:30-05:45 UTC")
-	}
 	room, err := o.room(ctx, seen)
 	if err != nil {
 		return "", err
@@ -362,8 +359,17 @@ func (o operation) replace(ctx context.Context, t target, seen corev1.Pod) (stri
 	if !room {
 		return "", errors.New("no autoscaled node has room")
 	}
+	if inQuietWindow(o.now()) {
+		return "", errors.New("reached the nightly window, 01:30-05:45 UTC")
+	}
 	if err := o.remove(ctx, pod); err != nil {
-		return "", err
+		// Kubernetes may have removed the pod since it was read. A pod that is still
+		// there, changed or not, stops the run.
+		now, readErr := o.targetPods(ctx, t)
+		if readErr != nil || slices.ContainsFunc(now, func(p corev1.Pod) bool { return p.UID == pod.UID }) {
+			return "", err
+		}
+		return gone, nil
 	}
 	if _, err := fmt.Fprintf(o.out, "DELETED %s: pod %s, waiting for the new one\n", t.name, pod.Name); err != nil {
 		return "", err
@@ -378,10 +384,12 @@ func (o operation) replace(ctx context.Context, t target, seen corev1.Pod) (stri
 		if err != nil {
 			return "", fmt.Errorf("read the new pod: %w", err)
 		}
-		// The ReplicaSet's pods, without the deleted one.
+		// The pods that count for the ReplicaSet: not the deleted one, and none that
+		// is finished, such as an evicted one.
 		after = slices.DeleteFunc(after, func(p corev1.Pod) bool {
 			c := metav1.GetControllerOf(&p)
-			return c == nil || c.UID != owner.UID || p.UID == pod.UID || p.DeletionTimestamp != nil
+			return c == nil || c.UID != owner.UID || p.UID == pod.UID || p.DeletionTimestamp != nil ||
+				p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded
 		})
 		if slices.ContainsFunc(after, func(p corev1.Pod) bool { return !known[p.UID] && ready(p) }) {
 			return recreated, nil
