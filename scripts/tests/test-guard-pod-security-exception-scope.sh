@@ -4,16 +4,14 @@
 #
 #   exit 0  the exception covers exactly the namespaces the mutation does not reach
 #   exit 1  the two have drifted, in either direction
-#   exit 2  the guard could not check — a missing file, a rule that moved, or any
-#           list that came back empty
+#   exit 2  the guard could not check — a missing file, a policy that changed shape, or
+#           a list that came back empty
 #
-# The assertions that matter are not the happy path. Three of these exist because the
-# obvious implementation gets them wrong:
+# The assertions that matter are not the happy path:
 #
-#   * IMAGEUID COVERAGE. The dedicated rule covers cert-manager and keda.
-#     Counting both as unreached would add two spurious differences.
-#   * A MISSING RULE. A renamed image-UID rule makes the scope uncheckable.
-#     The fixture requires exit 2.
+#   * A SECOND WAY TO NARROW THE POLICY. The guard reads one match condition. Another
+#     condition or a selector would leave namespaces out behind its back.
+#   * A LIST IT CANNOT READ IN FULL must never be compared in part.
 #   * A VACUOUS PASS. An empty NotIn compared against anything must not read as
 #     agreement, and an empty-vs-empty comparison must never be reported as OK.
 #
@@ -83,22 +81,20 @@ run_guard "$policy_src" "$exception_src"
 assert_rc 'the committed tree agrees' 0 "$GUARD_RC"
 assert_mentions 'reports the unreached count' '11 namespace(s) unreached'
 
-# cert-manager and keda are in the exclusion list and MUST NOT be reported. This
-# is the imageuid carve-out, asserted on the real files rather than a fixture.
+# cert-manager and keda keep the user of their image, but the policy does reach them.
 for ns in cert-manager keda; do
   assertions=$((assertions + 1))
   if grep -Fq -- "$ns" <<<"$GUARD_OUT"; then
-    printf '  FAIL imageuid carve-out: %s was reported as a difference\n' "$ns"
+    printf '  FAIL image users: %s was reported as a difference\n' "$ns"
     failures=$((failures + 1))
   else
-    printf '  ok   imageuid carve-out: %s not reported\n' "$ns"
+    printf '  ok   image users: %s not reported\n' "$ns"
   fi
 done
 
 # ------------------------------------------------- drift: mutation side gains a ns --
 fixture="$scratch/policy-extra-exclusion.yaml"
-yq '(.spec.rules[] | select(.name == "add-pod-security-context") | .exclude.any[0].resources.namespaces) += ["guard-fixture-added-to-mutation"] |
-    (.spec.rules[] | select(.name == "add-container-security-context") | .exclude.any[0].resources.namespaces) += ["guard-fixture-added-to-mutation"]' \
+yq '.spec.matchConditions[0].expression |= sub("'"'velero'"'"; "'"'velero', 'guard-fixture-added-to-mutation'"'")' \
   "$policy_src" >"$fixture"
 if assert_fixture_changed 'mutation-gains-a-namespace' "$policy_src" "$fixture"; then
   run_guard "$fixture" "$exception_src"
@@ -108,8 +104,7 @@ fi
 
 # ------------------------------------------ drift: mutation drops a ns, exception keeps it --
 fixture="$scratch/policy-dropped-exclusion.yaml"
-yq '(.spec.rules[] | select(.name == "add-pod-security-context") | .exclude.any[0].resources.namespaces) |= map(select(. != "velero")) |
-    (.spec.rules[] | select(.name == "add-container-security-context") | .exclude.any[0].resources.namespaces) |= map(select(. != "velero"))' \
+yq '.spec.matchConditions[0].expression |= sub("'"'velero', "'"; "")' \
   "$policy_src" >"$fixture"
 if assert_fixture_changed 'mutation-drops-a-namespace' "$policy_src" "$fixture"; then
   run_guard "$fixture" "$exception_src"
@@ -117,25 +112,27 @@ if assert_fixture_changed 'mutation-drops-a-namespace' "$policy_src" "$fixture";
   assert_mentions 'names the dropped namespace' 'velero'
 fi
 
-# ------------------------------------------------- drift between the two mutation rules --
-fixture="$scratch/policy-rules-disagree.yaml"
-yq '(.spec.rules[] | select(.name == "add-container-security-context") | .exclude.any[0].resources.namespaces) |= map(select(. != "velero"))' \
-  "$policy_src" >"$fixture"
-if assert_fixture_changed 'mutation-rules-disagree' "$policy_src" "$fixture"; then
-  run_guard "$fixture" "$exception_src"
-  assert_rc 'the two mutation rules excluding different sets fails' 1 "$GUARD_RC"
-  assert_mentions 'names the rule divergence' 'no longer exclude the same namespaces'
-fi
-
-# ------------------------------------------------------ fail-closed: the rule moved --
-fixture="$scratch/policy-imageuid-renamed.yaml"
-yq '(.spec.rules[] | select(.name == "add-imageuid-pod-security-context") | .name) = "add-imageuid-pod-security-context-renamed"' \
-  "$policy_src" >"$fixture"
-if assert_fixture_changed 'imageuid-rule-renamed' "$policy_src" "$fixture"; then
-  run_guard "$fixture" "$exception_src"
-  assert_rc 'a renamed imageuid rule is uncheckable' 2 "$GUARD_RC"
-  assert_mentions 'names the list it could not resolve' 'add-imageuid-pod-security-context matched namespaces'
-fi
+# ------------------------------------------------ fail-closed: the policy changed shape --
+uncheckable() { # <label> <yq expression> <needle>
+  fixture="$scratch/policy-$1.yaml"
+  yq "$2" "$policy_src" >"$fixture"
+  if assert_fixture_changed "$1" "$policy_src" "$fixture"; then
+    run_guard "$fixture" "$exception_src"
+    assert_rc "$1 is uncheckable" 2 "$GUARD_RC"
+    assert_mentions "$1 says why" "$3"
+  fi
+}
+uncheckable second-condition '.spec.matchConditions += [{"name": "x", "expression": "true"}]' 'may narrow its scope'
+uncheckable renamed-condition '.spec.matchConditions[0].name = "x"' 'may narrow its scope'
+uncheckable no-conditions 'del(.spec.matchConditions)' 'may narrow its scope'
+uncheckable namespace-selector '.spec.matchConstraints.namespaceSelector.matchLabels.x = "y"' 'may narrow its scope'
+uncheckable excluded-rules '.spec.matchConstraints.excludeResourceRules = []' 'may narrow its scope'
+uncheckable another-policy '.metadata.name = "x"' 'may narrow its scope'
+uncheckable old-kind '.kind = "ClusterPolicy"' 'may narrow its scope'
+uncheckable wider-condition '.spec.matchConditions[0].expression += " && true"' 'no longer one plain list'
+uncheckable two-lists '.spec.matchConditions[0].expression |= sub("\]\)$"; "] || object.metadata.name in ['"'x'"'])")' 'no longer one plain list'
+uncheckable empty-list '.spec.matchConditions[0].expression |= sub("\[.*\]"; "[]")' 'could not read every namespace'
+uncheckable unreadable-entry '.spec.matchConditions[0].expression |= sub("'"'velero'"'"; "variables.velero")' 'could not read every namespace'
 
 # ---------------------------------------------------- fail-closed: empty NotIn set --
 fixture="$scratch/exception-empty-notin.yaml"

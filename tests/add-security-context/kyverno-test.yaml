@@ -1,0 +1,44 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). The expected
+# pods are what the ClusterPolicy gave, in the order the pod lists its containers: the
+# old rules moved them around.
+#
+# scripts/tests/test-add-baseline-context.sh compares every whole pod as well: this
+# command passes a pod the policy never touched, and cannot tell an empty
+# seLinuxOptions from none.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-security-context
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-security-context.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: add-security-context
+    resources:
+      - kube-system-lookalike/in-kube-system-lookalike
+      - cert-manager/in-cert-manager
+      - keda/in-keda
+      - default/sets-nothing
+      - default/sets-some
+      # Sets every field itself, so it comes back as it was.
+      - default/sets-everything
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: add-security-context
+    resources:
+      - kube-system/in-kube-system
+      - kube-public/in-kube-public
+      - kube-node-lease/in-kube-node-lease
+      - flux-system/in-flux-system
+      - longhorn-system/in-longhorn-system
+      - local-path-storage/in-local-path-storage
+      - kubescape/in-kubescape
+      - observability/in-observability
+      - velero/in-velero
+      - ate-system/in-ate-system
+      - agentic-engineer/in-agentic-engineer
+    kind: Pod
+    result: skip

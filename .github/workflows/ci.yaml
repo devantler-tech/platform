@@ -3245,8 +3245,7 @@ jobs:
 
       - name: 🔗 Validate the pod-security exception still matches its mutation's scope
         if: needs.changes.outputs.k8s == 'true'
-        # Keep the Kubescape exception aligned with both Kyverno mutation rules.
-        # The separate image-UID rule provides pod security in cert-manager and keda.
+        # The Kubescape exception must cover exactly the namespaces the policy reaches.
         run: |
           bash scripts/guard-pod-security-exception-scope.sh
           bash scripts/tests/test-guard-pod-security-exception-scope.sh

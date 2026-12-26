@@ -1,0 +1,210 @@
+---
+# One pod in every namespace the policy leaves out, and one whose name only starts
+# like such a namespace.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-kube-system
+  namespace: kube-system
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-kube-public
+  namespace: kube-public
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-kube-node-lease
+  namespace: kube-node-lease
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-flux-system
+  namespace: flux-system
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-longhorn-system
+  namespace: longhorn-system
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-local-path-storage
+  namespace: local-path-storage
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-kubescape
+  namespace: kubescape
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-observability
+  namespace: observability
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-velero
+  namespace: velero
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-ate-system
+  namespace: ate-system
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-agentic-engineer
+  namespace: agentic-engineer
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-kube-system-lookalike
+  namespace: kube-system-lookalike
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+# cert-manager and keda keep the user of their image.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-cert-manager
+  namespace: cert-manager
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+  initContainers:
+    - name: prepare
+      image: registry.invalid/app:1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: in-keda
+  namespace: keda
+spec:
+  securityContext:
+    fsGroup: 7
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+---
+# Two containers and an init container that set nothing. Their order stays.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sets-nothing
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+    - name: another
+      image: registry.invalid/app:1
+  initContainers:
+    - name: prepare
+      image: registry.invalid/app:1
+---
+# Every field is set to something else than the default, or to an empty value.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sets-everything
+  namespace: default
+spec:
+  securityContext:
+    fsGroup: 0
+    fsGroupChangePolicy: Always
+    runAsGroup: 0
+    runAsNonRoot: false
+    runAsUser: 0
+    seccompProfile:
+      type: Unconfined
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+      securityContext:
+        allowPrivilegeEscalation: true
+        capabilities: {}
+        readOnlyRootFilesystem: false
+        runAsNonRoot: false
+        seLinuxOptions: {}
+        seccompProfile:
+          type: Unconfined
+---
+# A pod that sets a group of its own still gets the default user, and a container
+# keeps the user it sets.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sets-some
+  namespace: default
+spec:
+  securityContext:
+    runAsGroup: 65534
+  containers:
+    - name: app
+      image: registry.invalid/app:1
+      securityContext:
+        capabilities:
+          add:
+            - NET_BIND_SERVICE
+        runAsUser: 70

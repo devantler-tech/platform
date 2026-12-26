@@ -8,7 +8,7 @@ set -euo pipefail
 #
 # So this gate reads the mutated resources themselves. It checks the defaults of
 # add-security-context field by field, and compares every whole pod and template
-# for the two baseline policies.
+# for it and the two baseline policies.
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
@@ -84,16 +84,18 @@ check copy-archive-mutated.yaml '.spec.containers[0].securityContext.seLinuxOpti
 check initialize-archive-destination-mutated.yaml '.spec.securityContext.fsGroup' \
   1000 "ordinary archive initialization lost its fsGroup default"
 
-# compare_all <policy> <fixture dir> <number of fixtures>: apply one baseline policy
+# compare_all <policy> <fixture dir> <number of fixtures>: apply one policy
 # and compare every whole object. A fixture that is not in patched-resources.yaml has
 # to come back as it was, so a policy that reaches too far fails here as well.
 baseline_policies="${repo_root}/k8s/bases/infrastructure/cluster-policies/best-practices"
 compare_all() {
   local policy_name="$1" tests="${repo_root}/tests/$2" want="$3"
   local out="${out_dir}/$1" compared=0 name expected actual
+  local values_args=()
+  [ ! -f "${tests}/values.yaml" ] || values_args=(--values-file "${tests}/values.yaml")
   mkdir "${out}"
   if ! kyverno apply "${baseline_policies}/${policy_name}.yaml" --resource "${tests}/resources.yaml" \
-    --values-file "${tests}/values.yaml" --output "${out}" --remove-color \
+    ${values_args[@]+"${values_args[@]}"} --output "${out}" --remove-color \
     >"${out_dir}/${policy_name}.log" 2>&1; then
     echo "::error::kyverno apply failed for ${policy_name}"
     sed -n '1,60p' "${out_dir}/${policy_name}.log"
@@ -117,6 +119,10 @@ compare_all() {
     fail=1
   fi
 }
+
+# DEFAULTS (#4997). Whole pods for the defaults themselves: every namespace that is
+# left out, the two that keep the user of their image, and values that are already set.
+compare_all add-security-context add-security-context 17
 
 # PODS (#3239, #4997). add-baseline-context fills in both fields on new pods in the
 # namespaces add-security-context leaves out, behind an opt-in label.
