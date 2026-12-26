@@ -188,7 +188,8 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   `bases/infrastructure/controllers/coroot/cron-job-cnpg-degraded-alert.yaml` now
   checks every CNPG `Cluster` every 30 minutes and fails its Job, opening the
   `cnpg-degraded` issue, when its replicas or configured continuous WAL archiver have been
-  degraded past a 15-minute grace. The archive branch also treats a missing
+  degraded past a 15-minute grace. It also
+  reports a database instance that has used 60% of its disk. The archive branch also treats a missing
   `ContinuousArchiving` condition as `Unknown` after the Cluster creation grace;
   this catches a sidecar that never reports state. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
