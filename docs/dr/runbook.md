@@ -90,14 +90,19 @@ These steps are only for one failed permanent worker, which carries the label
    server, and only that server, in the provider console. Keep its volumes.
    `ksail cluster update` replaces a missing server, not one that still exists but
    does not respond.
-5. Dispatch the `CD` workflow on `main`. Its cluster update creates the missing
-   worker, but runs only after Flux has succeeded, and the missing worker can be
-   what keeps Flux from succeeding. If `CD` fails before its cluster update, and no
-   other deployment is running, a maintainer runs that step directly:
+5. Create the missing worker. `CD` cannot do it: every deployment stops while a
+   permanent server is missing. When no other deployment is running, a maintainer
+   runs the cluster update directly:
 
    ```bash
    ./scripts/run-ksail-prod.sh cluster update
    ```
+
+   If nobody can run it, use a reviewed pull request that adds a line to
+   [the list of allowed deployments](../deploys-during-server-maintenance.md).
+   Release the merge queue for that pull request alone, with no other in the queue,
+   and hold it again afterwards. Its cluster update runs only after Flux has
+   succeeded, and the missing worker can be what keeps Flux from succeeding.
 
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user

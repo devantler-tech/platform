@@ -216,7 +216,10 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   issue through the `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
   `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
   so it can report degradation during credential recovery. The scheduled
-  checks above discover newly added Providers and databases automatically.
+  checks above discover newly added Providers and databases automatically. Flux
+  checks a fixed list, so `scripts/validate-alert-coverage.sh` fails CI when a
+  Provider or database in this repository is not on it. A database defined in a
+  tenant's own repository is added to the list by hand.
 - **Velero maintenance OOMKills remain visible after a successful retry.**
   `bases/components/coroot-velero-maintenance-oom-alert/cron-job-velero-maintenance-oom-alert.yaml`
   checks retained repository-maintenance pod status every 30 minutes. It alerts

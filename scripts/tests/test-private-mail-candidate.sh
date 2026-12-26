@@ -241,9 +241,9 @@ oidc_proof=$!
 dockerfile="$root/scripts/private-mail-config/Dockerfile"
 old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
 old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
-docker pull --quiet "$old_cli" >/dev/null &
+docker_download pull --quiet "$old_cli" >/dev/null &
 cli_download=$!
-docker pull --quiet "$old_server" >/dev/null &
+docker_download pull --quiet "$old_server" >/dev/null &
 server_download=$!
 
 bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
