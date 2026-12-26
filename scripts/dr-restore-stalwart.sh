@@ -38,38 +38,11 @@ claim_uid="$(jq -er --arg key "$claim_label" --arg reservation "$download" --arg
     .status.phase == "Pending" and (.spec.volumeName // "") == "") | .metadata.uid' <<<"$claim_json")" ||
   dr_fail 'The reserved Stalwart claim is missing or already bound.'
 
-dr_kube -n "$velero" wait --for=create deployment/velero --timeout=15m
-dr_kube -n "$velero" rollout status deployment/velero --timeout=10m
-dr_kube -n "$velero" wait --for=create externalsecrets.external-secrets.io/velero-repo-credentials --timeout=5m
-bash "$root/scripts/resync-velero-external-secrets.sh" "velero-restore-$dr_run"
-location=backupstoragelocations.velero.io/default
-dr_kube -n "$velero" wait "$location" --for=jsonpath='{.status.phase}'=Available --timeout=15m
-baseline="$(dr_kube -n "$velero" get "$location" -o json)"
-
-# Velero syncs backup and volume receipts one at a time in arbitrary order.
-# Select after one complete sync with the restored vault's credentials.
-deadline=$((SECONDS + 600))
-while ! dr_kube -n "$velero" get "$location" -o json |
-  jq -e --argjson before "$baseline" '
-    .metadata.uid == $before.metadata.uid and .status.phase == "Available" and
-    (.status.lastSyncedTime | type == "string" and . > ($before.status.lastSyncedTime // ""))' >/dev/null; do
-  ((SECONDS < deadline)) || dr_fail 'Velero did not finish syncing the restored backup location.'
-  sleep 10
-done
-
 umask 077
 backup_file="$(mktemp "${RUNNER_TEMP:?}/stalwart-backup.XXXXXXXX")"
 trap 'rm -f "$backup_file"' EXIT
-
-backup="$(dr_kube -n "$velero" get backups.velero.io -o json |
-  jq -e --arg cutoff "$DR_RECOVERY_CUTOFF" -f "$root/scripts/select-velero-rebuild-backups.jq" |
-  jq -er '.full | strings | select(length > 0)')" ||
-  dr_fail 'Velero did not sync a completed full backup preceding the rebuild.'
-dr_kube -n "$velero" get "backups.velero.io/$backup" -o json >"$backup_file"
-jq -e '{items:[.]}' "$backup_file" |
-  jq -e --arg cutoff "$DR_RECOVERY_CUTOFF" -f "$root/scripts/select-velero-rebuild-backups.jq" |
-  jq -e --arg name "$backup" '.full == $name' >/dev/null ||
-  dr_fail 'The selected Velero backup changed before Stalwart recovery.'
+dr_select_backup "$backup_file"
+backup="$(jq -er '.metadata.name' "$backup_file")"
 backup_uid="$(jq -er '.metadata.uid' "$backup_file")"
 receipts="$(dr_kube -n "$velero" get podvolumebackups.velero.io -l "velero.io/backup-uid=$backup_uid" -o json)"
 snapshot="$(jq -er --arg name "$backup" --arg claim "$claim_uid" --slurpfile backup "$backup_file" \
