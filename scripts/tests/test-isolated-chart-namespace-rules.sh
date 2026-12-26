@@ -10,6 +10,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/khoist-chart.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/ksail-validate.shlib"
 readonly root_dir
 readonly rules_path="${root_dir}/scripts/tests/isolated-chart-namespace-rules.yaml"
 readonly prod_rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
@@ -33,9 +35,9 @@ trap cleanup EXIT
 # run_fixture validates one authored fixture against the isolated-chart rules.
 run_fixture() {
   local path="$1"
-  ksail --config "${root_dir}/ksail.prod.yaml" workload validate "${path}" \
+  ksail_validate --config "${root_dir}/ksail.prod.yaml" workload validate "${path}" \
     --skip-helm-render \
-    --rules "${rules_path}" 2>&1
+    --rules "${rules_path}"
 }
 
 # assert_accepted requires a namespace-local fixture to pass validation.
@@ -889,8 +891,8 @@ grep -qF 'All containers must set allowPrivilegeEscalation=false' \
 kubectl kustomize "${component_path}" >"${test_root}/authored.yaml"
 for path in "${test_root}/authored.yaml" "${render_dir}/resources.yaml"; do
   for suite in "${rules_path}" "${prod_rules_path}"; do
-    if ! output="$(ksail --config "${root_dir}/ksail.prod.yaml" workload validate "${path}" \
-      --skip-helm-render --rules "${suite}" 2>&1)"; then
+    if ! output="$(ksail_validate --config "${root_dir}/ksail.prod.yaml" workload validate "${path}" \
+      --skip-helm-render --rules "${suite}")"; then
       printf 'FAIL: %s failed %s\n%s\n' "${path}" "${suite}" "${output}" >&2
       exit 1
     fi

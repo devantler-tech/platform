@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +14,11 @@ import (
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/yaml"
 )
 
 func TestCustomerMailIdentityAdmission(t *testing.T) {
@@ -81,7 +84,7 @@ func TestCustomerMailIdentityAdmission(t *testing.T) {
 		fixture.Impersonate = rest.ImpersonationConfig{UserName: name, Groups: append([]string{"system:masters"}, groups...)}
 		return kubernetes.NewForConfigOrDie(fixture)
 	}
-	candidate := mailRelayDeployment(accountName, audience)
+	candidate := mailRelayDeployment(t, root)
 	dryRun := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
 	deployer := as("system:serviceaccount:flux-system:helm-controller").AppsV1().Deployments(namespace)
 	unrelated := as("unrelated-fixture").AppsV1().Deployments(namespace)
@@ -155,12 +158,38 @@ func TestCustomerMailIdentityAdmission(t *testing.T) {
 	}
 }
 
-func mailRelayDeployment(account, audience string) *appsv1.Deployment {
-	disabled := false
-	duration := int64(3600)
-	restart := corev1.ContainerRestartPolicyAlways
+// mailRelayDeployment is the ZITADEL Deployment as the committed Helm
+// post-render patch leaves it, so admission judges what production runs.
+func mailRelayDeployment(t *testing.T, root string) *appsv1.Deployment {
+	t.Helper()
+	var operations []struct {
+		Path  string `json:"path"`
+		Value []struct {
+			Kustomize struct {
+				Patches []struct {
+					Target struct{ Group, Version, Kind, Name string } `json:"target"`
+					Patch  string                                      `json:"patch"`
+				} `json:"patches"`
+			} `json:"kustomize"`
+		} `json:"value"`
+	}
+	data, err := os.ReadFile(filepath.Join(root, "k8s/providers/hetzner/apps/customer-identity/patches/run-mail-relay.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &operations); err != nil {
+		t.Fatal(err)
+	}
+	if len(operations) != 1 || operations[0].Path != "/spec/postRenderers" || len(operations[0].Value) != 1 ||
+		len(operations[0].Value[0].Kustomize.Patches) != 1 {
+		t.Fatal("the mail relay needs exactly one post-render patch")
+	}
+	target := operations[0].Value[0].Kustomize.Patches[0].Target
+	if target.Group != "apps" || target.Version != "v1" || target.Kind != "Deployment" || target.Name != "zitadel" {
+		t.Fatalf("the mail relay patch must target the ZITADEL Deployment, not %+v", target)
+	}
 	labels := map[string]string{"app.kubernetes.io/name": "zitadel"}
-	return &appsv1.Deployment{
+	base, err := json.Marshal(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "zitadel", Labels: map[string]string{
 			"helm.toolkit.fluxcd.io/name": "zitadel", "helm.toolkit.fluxcd.io/namespace": "customer-identity",
 		}},
@@ -169,22 +198,26 @@ func mailRelayDeployment(account, audience string) *appsv1.Deployment {
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: account, AutomountServiceAccountToken: &disabled,
-					Containers: []corev1.Container{{Name: "zitadel", Image: "example.invalid/not-executed:v1"}},
-					InitContainers: []corev1.Container{{
-						Name:          "ses-relay",
-						Image:         "ghcr.io/devantler-tech/platform-zitadel-ses-relay@sha256:" + strings.Repeat("a", 64),
-						RestartPolicy: &restart,
-						VolumeMounts:  []corev1.VolumeMount{{Name: "ses-identity", MountPath: "/var/run/secrets/aws", ReadOnly: true}},
-					}},
-					Volumes: []corev1.Volume{{
-						Name: "ses-identity",
-						VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
-							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: audience, ExpirationSeconds: &duration, Path: "token"},
-						}}}},
-					}},
+					ServiceAccountName: "zitadel",
+					Containers:         []corev1.Container{{Name: "zitadel", Image: "example.invalid/not-executed:v1"}},
 				},
 			},
 		},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	patch, err := yaml.YAMLToJSON([]byte(operations[0].Value[0].Kustomize.Patches[0].Patch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := strategicpatch.StrategicMergePatch(base, patch, appsv1.Deployment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deployment appsv1.Deployment
+	if err := json.Unmarshal(merged, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	return &deployment
 }

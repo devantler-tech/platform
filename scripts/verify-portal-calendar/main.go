@@ -37,7 +37,7 @@ const (
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:09644217786d488d76f0ef363eed79c83a7c63bde9effe4d51a9a8091e7ab28e"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:147c3401371b070bacf989379da3b0a78ae7c3f2f8d936dc5fa4df94fbd30f28"
 
 	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
@@ -402,6 +402,20 @@ func providerFailureMessage(provider, output string) error {
 			"availability report rejected",
 			"availability response unreadable",
 			"availability response invalid",
+			"calendar listing empty or invalid",
+			"entry status unexpected",
+			"entry address unexpected",
+			"entry host unexpected",
+			"entry version unexpected",
+			"event set mismatch",
+			"event recurrence not expanded",
+			"event timing missing or repeated",
+			"event timing unreadable",
+			"event component unexpected",
+			"event field unexpected",
+			"event time not usable as UTC",
+			"event start or end unusable",
+			"calendar changed during the check",
 			"expected busy interval absent",
 		} {
 			if message == banner+verdict {
