@@ -3,7 +3,12 @@
 # policies/best-practices/auto-vpa-generating-policy.yaml at
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
-# The one sizing change is a memory ceiling for the pods in crossplane-system that
+# Memory is capped at 2Gi, not the 6Gi of the catalog. The limit follows the request, so a
+# limit of up to 4 times the request stops at 8Gi, below the size of a server. In
+# scripts/tests/production-authorization-rules.yaml, keep-autoscaler-memory-cap checks
+# the cap and keep-autoscaled-memory-limits-below-a-server checks the ratio. FleetDM has a
+# much higher limit than request, so it gets RequestsOnly: its limit stays as written (#8675).
+# There is also a lower memory ceiling for the pods in crossplane-system that
 # run beside the API server on the control planes (#7922): 640Mi for the three AWS
 # providers and 1280Mi for Crossplane itself. The limit follows the request, so
 # without a ceiling it could grow past what a control plane has free. With it the
@@ -88,7 +93,7 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
+                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
@@ -97,7 +102,7 @@ spec:
                           string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
                            string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "2Gi"
                       })
                     }
                   ]
