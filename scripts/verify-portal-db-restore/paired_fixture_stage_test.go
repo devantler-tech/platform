@@ -129,9 +129,8 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 				t.Fatal("invalid fictional user test roster")
 			}
 			guard.Reader.Organization = sourceUsers.Organization
-			guard.Writer.ControlID = sourceUsers.Users[1].ID
 			if fault == "wrong guard control" {
-				guard.Writer.ControlID = sourceUsers.Users[0].ID
+				guard.Writer.ControlID = sourceUsers.Users[1].ID
 			}
 			guardPath := filepath.Join(dir, "guard-authorities.json")
 			storePairedFixtureJSON(t, guardPath, guard)

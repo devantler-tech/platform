@@ -407,6 +407,9 @@ jobs:
               - 'scripts/tests/test-data-product-controller-trial.sh'
               - 'scripts/tests/test-data-product-publisher-host.sh'
               - 'scripts/tests/test-production-data-product-test.sh'
+              - 'scripts/tests/test-testkube-gitops-wiring.sh'
+              - 'scripts/tests/test-github-broker-testkube.sh'
+              - '.github/chainguard/github-broker-smoke.sts.yaml'
               - 'scripts/tests/lib/khoist-chart.shlib'
               - 'scripts/run-production-data-product-test.sh'
               - 'scripts/tests/lib/helm-pull.shlib'
@@ -691,6 +694,7 @@ jobs:
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
               - 'scripts/tests/crossplane-egress-policy-rules.yaml'
               - 'scripts/tests/test-coroot-alert-remediation.sh'
@@ -725,6 +729,9 @@ jobs:
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
+              - 'scripts/tests/test-kagent-image-scan.sh'
+              - '.github/workflows/publish-kagent-claude-harness.yaml'
+              - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
@@ -863,6 +870,7 @@ jobs:
               - 'scripts/validate-eks-ci-role-policy/**'
               - 'scripts/tests/isolated-chart-namespace-rules.yaml'
               - 'scripts/tests/test-isolated-chart-namespace-rules.sh'
+              - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/production-authorization-rules.yaml'
               - 'scripts/tests/test-production-authorization-rules.sh'
               - 'tests/**'
@@ -1099,6 +1107,13 @@ jobs:
           shellcheck scripts/tests/lib/helm-pull.shlib scripts/tests/test-helm-pull-lib.sh
           bash scripts/tests/test-helm-pull-lib.sh
 
+      # Reads the tests that use the retry, so it runs whichever paths a pull request touches.
+      - name: 📐 Validate schema download retries
+        timeout-minutes: 1
+        run: |
+          shellcheck scripts/tests/lib/ksail-validate.shlib scripts/tests/test-ksail-validate-lib.sh
+          bash scripts/tests/test-ksail-validate-lib.sh
+
       # Scans every test, so it runs whichever paths a pull request touches.
       - name: 📥 Validate test download retries
         timeout-minutes: 1
@@ -1239,6 +1254,11 @@ jobs:
           bash scripts/tests/test-prod-stranded-gate.sh
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
+
+      - name: 💶 Validate the control-plane price watch
+        run: |
+          shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
+          bash scripts/tests/test-find-cheaper-control-plane-types.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
@@ -1983,7 +2003,8 @@ jobs:
       - name: 📥 Restore kubeconform schema cache
         # Main runs the same two suites and saves the schemas that exist, so fewer downloads can
         # fail here and drop a good change from the merge queue (#5012). This job still asks for a
-        # type without a schema, such as CustomResourceDefinition, in every run.
+        # type without a schema, such as CustomResourceDefinition, in every run, and tries again
+        # when that request is refused.
         # Merge queue only: such a run can read main's caches but never those of a pull request
         # run. A schema that is missing from the copy is still downloaded.
         if: github.event_name == 'merge_group'
@@ -2013,9 +2034,15 @@ jobs:
 
       - name: 🔐 Validate the production authorization rule suite
         # The rendered-workloads job applies the rules to the complete overlays.
+        timeout-minutes: 10
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
+
+      - name: 🪞 Route Docker Hub pulls through the hosted registry cache
+        # The next test starts the deployed Actual Budget server. Docker Hub refuses
+        # some anonymous pulls from shared runner IPs (#7900).
+        run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
 
       - name: 🚦 Validate Actual Budget user namespaces
         # Exercise the permanent setting and its rollback on both the PR and the
@@ -2988,6 +3015,14 @@ jobs:
           shellcheck scripts/tests/test-kagent-claude-harness-wrapper.sh scripts/kagent-harness/claude scripts/kagent-harness/codex scripts/kagent-harness/lane-*
           bash scripts/tests/test-kagent-claude-harness-wrapper.sh
 
+      - name: 🔎 Validate the kagent image scan gate
+        if: needs.changes.outputs.k8s == 'true'
+        # Every image is scanned by digest before it is signed; a failed or empty scan
+        # is never clean.
+        run: |
+          shellcheck scripts/tests/test-kagent-image-scan.sh scripts/kagent-harness/scan-image.sh scripts/kagent-harness/smoke-preflight.sh
+          bash scripts/tests/test-kagent-image-scan.sh
+
       - name: 🧩 Validate Flux strict substitution
         if: needs.changes.outputs.k8s == 'true'
         # Renders each cluster the way Flux applies it and fails on a `${name}` that
@@ -3352,7 +3387,8 @@ jobs:
         # every namespace holding a HelmRelease. A namespace missing from that list
         # is invisible: the release fails, rolls back, reports Ready, and nothing
         # pages (ksail-operator, 2026-07-14). Drift is a build failure, not a
-        # comment. Go behavioral tests + Bash with the runner's kubectl/yq; no
+        # comment. The same goes for a Crossplane Provider or database that is not
+        # on Flux's list of health checks. Go behavioral tests + Bash with the runner's kubectl/yq; no
         # cluster or secrets required.
         run: |
           go test ./scripts/tests/validate-alert-coverage
@@ -5046,10 +5082,10 @@ jobs:
         run: bash .github/scripts/kyverno-version.sh
 
       - name: ⚖️ Install Kyverno CLI for recovery chart admission
-        # This job checks out main, so it can use setup-kyverno-cli.sh only once that script is on main.
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: ${{ steps.chart-kyverno-version.outputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KYVERNO_RELEASE: ${{ steps.chart-kyverno-version.outputs.release }}
+        run: bash .github/scripts/setup-kyverno-cli.sh
 
       - name: 🔐 Validate isolated chart child namespaces on main
         # Same reason as the RGD scan above, for the other gate this job's

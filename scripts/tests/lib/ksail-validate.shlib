@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+
+# Run `ksail` with the given arguments and print its output, trying three times
+# when a schema download was refused. KSail retries a refusal itself, but only for
+# some seconds, and longer refusals dropped good changes from the merge queue
+# (#5012). Every other result, a rejected manifest included, is returned at once.
+# Attempts are KSAIL_VALIDATE_RETRY_DELAY seconds apart (default 15).
+ksail_validate() {
+  local attempt output status
+  for attempt in 1 2 3; do
+    status=0
+    output="$(ksail "$@" 2>&1)" || status=$?
+    if [ "$status" -eq 0 ] || [ "$attempt" -eq 3 ] ||
+      ! grep -qE 'failed downloading schema .* giving up after [0-9]+ attempt' <<<"$output"; then
+      break
+    fi
+    printf 'A schema download failed. Validating again (run %s of 3).\n' "$((attempt + 1))" >&2
+    sleep "${KSAIL_VALIDATE_RETRY_DELAY:-15}"
+  done
+  printf '%s\n' "$output"
+  return "$status"
+}

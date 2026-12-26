@@ -529,10 +529,12 @@ neither can differ. Its pods reach the server's management port through the
 `private-mail-management` Service, without DNS, and nothing else. The only other
 source admitted to that Service is the Crossplane provider for the server's
 settings, `devantler-tech-provider-stalwart` (monorepo#5328). It signs in with
-this check's read-only key and observes the settings in
+its own key, described below, and watches the settings in
 `k8s/bases/infrastructure/stalwart/settings`: each `Setting` there reports in its
-status whether the server differs from the declared value. It writes none of
-them, so the setup still sets them. This check stays the authority on drift. The
+status whether the server differs from the declared value. Where its
+`managementPolicies` include `Update`, the provider also puts the declared value
+back. The setup still sets every value at a start, and a test keeps the two equal.
+This check stays the authority on drift. The
 `Setting`s cover the server's single settings objects, and each listener, route,
 limit, certificate, account and other list entry the setup declares. The
 maintainer's receiving aliases come from the list in OpenBao. The agent's
@@ -549,12 +551,14 @@ then a message the relay refuses stays queued. A
 `Setting` does not notice an entry the setup does not declare, such as another
 listener.
 
-Before the `Setting`s can change the server, the provider needs a key of its own.
-An administrator creates it once, by hand, because the server has no other way to
-hand out a first key:
+An administrator creates the provider's key once, by hand, because the server has no
+other way to hand out a first key:
 
-1. In the mail server's web interface, create an API key with the description
-   `temporary`, permissions `Inherit` and an expiry today, and copy it.
+1. In the mail server's web interface, sign in with the administrator's address. An
+   empty address signs you in to your own mailbox account, which cannot create this key.
+   An account may have five keys, and expired ones count, so delete those first. Then
+   create an API key with the description `temporary`, permissions `Inherit` and an
+   expiry tomorrow, and copy it.
 2. Run `scripts/create-mail-settings-key.sh` on a Mac. It takes the temporary key from
    the clipboard, puts the new key there and deletes the temporary one.
 3. In OpenBao, add the new key to `infrastructure/email/drift-check` as

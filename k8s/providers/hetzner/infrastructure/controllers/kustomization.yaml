@@ -255,6 +255,26 @@ patches:
   # docker/local-path provider cannot snapshot.
   - path: velero/patches/enable-csi-snapshots.yaml
   - path: velero/patches/prioritise-node-agent.yaml
+  # Run the Coroot operator only where its image can be downloaded. Some permanent
+  # workers refuse new images from ghcr.io (#8632), and while the operator is down a
+  # change to the Coroot resource is accepted but never applied. Remove the affinity
+  # with #8632.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: coroot-operator
+    patch: |-
+      - op: add
+        path: /spec/values/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: In
+                      values: ["true"]
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
   # so they reach the alert publisher and Coroot — see file.
@@ -268,6 +288,49 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # Run the single database backup plugin only where its image can be downloaded.
+  # Some permanent workers refuse new images from ghcr.io (#8632), and without the
+  # plugin the databases that use it cannot fail over. Remove the affinity with
+  # #8632.
+  #
+  # The chart fixes the strategy to Recreate, which waits for a pod on a dead server
+  # to disappear before it starts a new one. Take the old pod down first, but do not
+  # wait for it: the plugin's leader lease keeps two pods from working at once.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: plugin-barman-cloud
+    patch: |-
+      - op: add
+        path: /spec/values/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: In
+                      values: ["true"]
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: plugin-barman-cloud
+          patch: |
+            - op: test
+              path: /spec/strategy/type
+              value: Recreate
+            - op: replace
+              path: /spec/strategy
+              value:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxSurge: 0
+                  maxUnavailable: 1
   # Serve the scan store from Longhorn V2 (#5582).
   - path: kubescape/patches/serve-storage-from-longhorn-v2.yaml
     target:

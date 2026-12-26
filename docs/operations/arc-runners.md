@@ -21,7 +21,8 @@ before publication and after reconciliation. Neither path requests App values,
 JIT configuration or full runner Pod responses. Registration, execution and cleanup still
 need the separate proofs below before KSail #7131 can close.
 
-The controller chart and runner-set chart use the same immutable 0.15.0 artifacts.
+The controller chart and the runner-set charts always use the same version, each pinned
+to its checksum. The controller deletes a runner set of another version than its own.
 The runner image is digest-pinned. The controller manages runner sets only in the
 `arc-runners` namespace, with its listener in `arc-systems`. The pool registers
 with `devantler-tech` in the dedicated `platform` runner group and exposes the
