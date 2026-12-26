@@ -60,21 +60,16 @@ trap 'printf "ARC transport: FAIL at %s\n" "$stage" >&2' ERR
 trap 'exit 143' INT TERM
 go build -trimpath -o "$scratch/evidence" ./scripts/verify-arc-transport >"$scratch/build-output" 2>"$scratch/build-error"
 
-policy_spec() {
-  # Kyverno v1.19.1 ClusterPolicy CRD defaults, also observed from this API.
-  # Add only absent defaults to the source; retain explicit values and unknown
-  # live fields so the complete spec comparison still rejects drift.
-  yq -o=json '.spec' "$1" | jq '
-    {admission:true,emitWarning:false,validationFailureAction:"Audit"} + . |
-    .rules |= map({skipBackgroundRequests:true} + . |
-      if has("validate") then .validate = ({allowExistingViolations:true} + .validate) else . end)'
-}
-
 public_listener_boundary() {
-  kc get clusterpolicy restrict-arc-openbao-listener -o json >"$scratch/listener-policy.json"
-  policy_spec k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener.yaml >"$scratch/listener-spec.json"
-  jq -e --slurpfile expected "$scratch/listener-spec.json" '.spec == $expected[0] and
-    any(.status.conditions[]; .type == "Ready" and .status == "True")' "$scratch/listener-policy.json" >/dev/null
+  # The live spec must equal the source, except for whitespace: rendering adds blank lines to
+  # the multi-line expressions. Readiness lives in status.conditionStatus.ready.
+  kc get validatingpolicies.policies.kyverno.io restrict-arc-openbao-listener-settings -o json >"$scratch/listener-policy.json"
+  yq -o=json '.spec' k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener-settings.yaml >"$scratch/listener-spec.json"
+  jq -e --slurpfile expected "$scratch/listener-spec.json" '
+    def comparable: walk(if type == "string" then gsub("\\s+"; " ") else . end);
+    (.spec | comparable) == ($expected[0] | comparable) and
+    .spec.failurePolicy == "Fail" and .spec.validationActions == ["Deny"] and
+    .status.conditionStatus.ready == true' "$scratch/listener-policy.json" >/dev/null
   kc -n openbao get configmap arc-openbao-listener -o json >"$scratch/listener.json"
   yq -o=json '.data' k8s/providers/hetzner/infrastructure/controllers/openbao/transport/config-map-listener.yaml >"$scratch/listener-data.json"
   jq -e --slurpfile expected "$scratch/listener-data.json" '.metadata.name == "arc-openbao-listener" and
@@ -88,8 +83,7 @@ public_listener_boundary() {
     if kc replace --dry-run=server -f "$scratch/credential-negative.json" >"$scratch/admission-output" 2>"$scratch/admission-error"; then
       fail public-listener-admitted-credential
     fi
-    grep -Fq restrict-arc-openbao-listener "$scratch/kubectl-error" || fail public-listener-admission-unknown
-    grep -Fq public-listener-settings-only "$scratch/kubectl-error" || fail public-listener-admission-unknown
+    grep -Fq 'Policy restrict-arc-openbao-listener-settings failed: ' "$scratch/kubectl-error" || fail public-listener-admission-unknown
   done
 }
 

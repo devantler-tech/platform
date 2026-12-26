@@ -1,6 +1,9 @@
 package arcstaging_test
 
 import (
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -106,64 +109,61 @@ func TestListenerCredentialFalsePositiveRequiresPublicContentEnforcement(t *test
 	equal(t, field(t, resources[0], "name"), "^arc-openbao-listener$")
 	equal(t, field(t, controls[0], "controlID"), "C-0012")
 	equal(t, field(t, controls[0], "action"), "ignore")
-	policy := readYAML(t, "k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener.yaml")
+	policy := readYAML(t, "k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener-settings.yaml")
+	equal(t, field(t, policy, "kind"), "ValidatingPolicy")
 	spec := field(t, policy, "spec").(map[string]any)
-	if len(spec) != 2 || spec["background"] != true {
+	if !reflect.DeepEqual(spec["evaluation"], map[string]any{"background": map[string]any{"enabled": true}}) {
 		t.Fatal("listener admission must retain its default admission mode and background audit")
 	}
-	rules := field(t, policy, "spec", "rules").([]any)
-	if len(rules) != 1 {
-		t.Fatal("public listener admission must have exactly one enforced rule")
+	equal(t, spec["failurePolicy"], "Fail")
+	if !reflect.DeepEqual(spec["validationActions"], []any{"Deny"}) {
+		t.Fatal("listener admission must refuse a violation")
 	}
-	rule := rules[0].(map[string]any)
-	if len(rule) != 3 || len(field(t, rule, "validate").(map[string]any)) != 3 {
-		t.Fatal("listener admission must not add a bypass or action override")
-	}
-	for _, forbidden := range []string{"exclude", "preconditions"} {
-		if _, exists := rule[forbidden]; exists {
-			t.Fatalf("public listener admission must not bypass %s", forbidden)
+	for key := range spec {
+		if !slices.Contains([]string{"failurePolicy", "validationActions", "evaluation", "matchConstraints", "matchConditions", "variables", "validations"}, key) {
+			t.Fatalf("listener admission must not add a bypass or action override: %s", key)
 		}
 	}
-	equal(t, field(t, rule, "validate", "failureAction"), "Enforce")
-	match := field(t, rule, "match", "any").([]any)
-	if len(match) != 1 {
-		t.Fatal("listener admission must have one global resource match")
+	rule := func(version string) any {
+		return map[string]any{
+			"apiGroups": []any{""}, "apiVersions": []any{version}, "operations": []any{"*"},
+			"resources": []any{"configmaps"}, "resourceNames": []any{"arc-openbao-listener"},
+		}
 	}
-	selector := field(t, match[0], "resources").(map[string]any)
-	if len(selector) != 2 {
+	// Deleting a collection sends no name, so that rule covers every ConfigMap and the
+	// reserved-name condition picks the listener from the stored object.
+	collection := map[string]any{
+		"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": []any{"DELETE"},
+		"resources": []any{"configmaps"},
+	}
+	if !reflect.DeepEqual(spec["matchConstraints"], map[string]any{"resourceRules": []any{rule("*"), rule("v1"), collection}}) {
 		t.Fatal("listener admission must cover its name in every namespace")
 	}
-	kinds := field(t, selector, "kinds").([]any)
-	names := field(t, selector, "names").([]any)
-	if len(kinds) != 1 || len(names) != 1 {
-		t.Fatal("listener admission resource scope differs from its disposition")
+	names := []any{}
+	for _, condition := range spec["matchConditions"].([]any) {
+		names = append(names, field(t, condition, "name"))
 	}
-	equal(t, kinds[0], "ConfigMap")
-	equal(t, names[0], "arc-openbao-listener")
-	conditions := field(t, rule, "validate", "deny", "conditions", "any").([]any)
-	expected := map[string]any{
-		"{{ request.object.metadata.namespace || '' }}":         "openbao",
-		"{{ length(keys(request.object.data || `{}`)) }}":       1,
-		"{{ length(keys(request.object.binaryData || `{}`)) }}": 0,
-		"{{ request.object.data.\"listener.hcl\" || '' }}":      publicListenerHCL,
+	if !reflect.DeepEqual(names, []any{"reserved-name", "not-grandfathered-update"}) {
+		t.Fatal("listener admission must not skip any other request")
 	}
-	if len(conditions) != len(expected) {
-		t.Fatal("listener admission must enforce every public-content premise")
+	validations := spec["validations"].([]any)
+	if len(validations) != 1 {
+		t.Fatal("public listener admission must have exactly one enforced rule")
 	}
-	for _, condition := range conditions {
-		key := field(t, condition, "key").(string)
-		want, exists := expected[key]
-		if !exists {
-			t.Fatal("listener admission has an unexpected or duplicate condition")
-		}
-		equal(t, field(t, condition, "operator"), "NotEquals")
-		equal(t, field(t, condition, "value"), want)
-		delete(expected, key)
+	expression := strings.Join(strings.Fields(field(t, validations[0], "expression").(string)), " ")
+	lines := []string{}
+	for _, line := range strings.SplitAfter(strings.TrimSuffix(publicListenerHCL, "\n"), "\n") {
+		lines = append(lines, strconv.Quote(strings.TrimSuffix(line, "\n")+"\n"))
 	}
+	expected := "variables.target.metadata.?namespace.orValue('') == 'openbao' && " +
+		"has(variables.target.data) && variables.target.data != null && variables.target.data.size() == 1 && " +
+		"variables.target.data[?'listener.hcl'].orValue('') == ( " + strings.Join(strings.Fields(strings.Join(lines, " + ")), " ") + " ) && " +
+		"(!has(variables.target.binaryData) || variables.target.binaryData == null || variables.target.binaryData.size() == 0)"
+	equal(t, expression, expected)
 	aggregate := readYAML(t, "k8s/bases/infrastructure/cluster-policies/kustomization.yaml")
 	count := 0
 	for _, resource := range field(t, aggregate, "resources").([]any) {
-		if resource == "best-practices/restrict-arc-openbao-listener.yaml" {
+		if resource == "best-practices/restrict-arc-openbao-listener-settings.yaml" {
 			count++
 		}
 	}
