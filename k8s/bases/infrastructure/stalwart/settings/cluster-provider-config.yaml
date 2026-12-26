@@ -1,6 +1,6 @@
-# How devantler-tech-provider-stalwart signs in to the mail server: with the
-# drift check's read-only API key (maintainer, 2026-12-20), so it can observe
-# settings and write none. Only this namespace may use it: the provider refuses
+# How devantler-tech-provider-stalwart signs in to the mail server: with a key
+# that reads and changes settings, deletes nothing and changes no account
+# (scripts/create-mail-settings-key.sh). Only this namespace may use it: the provider refuses
 # a Setting from any other namespace before it reads the key. Managed resources
 # use the config named "default" unless they name another.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
@@ -15,4 +15,4 @@ spec:
     secretRef:
       namespace: private-mail
       name: private-mail-drift-key
-      key: api-key
+      key: settings-key

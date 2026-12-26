@@ -20,9 +20,9 @@ spec:
   # retained the recovery-time reservation after the recommendation fell back
   # toward the authored baseline, leaving no room for a node-local backup
   # transfer. Refresh only this server template through the operator's normal
-  # one-at-a-time StatefulSet rollout; keep the VPA policy and burst allowance.
+  # one-at-a-time StatefulSet rollout.
   podAnnotations:
-    platform.devantler.tech/vpa-recommendation-rollout: 2026-12-21-coroot-reservation-refresh
+    platform.devantler.tech/vpa-recommendation-rollout: 2026-12-25-coroot-fixed-memory-limit
   # External Postgres datastore = the precondition for replicas > 1. Points at
   # the CloudNativePG cluster in cluster.yaml; CNPG owns the `coroot`
   # role's password and publishes it (with host/port/dbname) in the
@@ -94,22 +94,33 @@ spec:
   storage:
     className: hcloud
     size: 2Gi
-  # Coroot's own pod is bursty (trace/log ingestion) and auto-vpa governs it.
-  # With no explicit resources it gets the default ~4:1 limit:request, so the
-  # VPA-set ~1Gi request lands a ~4.1Gi limit -- which a node-churn ingestion
-  # spike blew through, OOMKilling coroot-coroot-0 twice on 2026-06-16. Pin an
-  # explicit block (same pattern as clickhouse below): the request stays ~1Gi
-  # (no extra reservation on this memory-tight cluster) but the limit rises to
-  # 6Gi (the VPA's existing maxAllowed), giving ~50% more burst headroom before
-  # the OOM kill. auto-vpa runs controlledValues:RequestsAndLimits, so it
-  # preserves this 6:1 ratio when it sets the request from live usage.
+  # Coroot is bursty (trace and log ingestion), so its memory limit is well above its
+  # request. A limit of about this size was once too small (2026-06-16), before GOMEMLIMIT
+  # below was set. A short restart of one replica is still better than losing a server.
+  #
+  # The limit is fixed on purpose. The generated VPA for this server and for ClickHouse
+  # is RequestsOnly (cluster-policies/best-practices/auto-vpa-statefulset.yaml), so it
+  # sizes the request and leaves this limit alone. A limit that follows the request can
+  # grow larger than a server, and then a burst takes the server down instead of one
+  # container. Keep this limit plus the one for ClickHouse below what one server has
+  # free, because both can run on the same one. Leave out the huge pages reserved for
+  # Longhorn V2 and about 1Gi for the kernel: the usage metrics do not show either.
+  #
+  # GOMEMLIMIT makes the Go runtime free memory before Coroot reaches the limit. It is
+  # about 90% of the limit; change both together.
+  #
+  # RequestsOnly also leaves the CPU limit as written, so it is high enough for Coroot to
+  # catch up after an interruption.
+  env:
+    - name: GOMEMLIMIT
+      value: 3686MiB
   resources:
     requests:
       cpu: 250m
       memory: 1Gi
     limits:
-      cpu: "2"
-      memory: 6Gi
+      cpu: "4"
+      memory: 4Gi
   prometheus:
     # The bundled Prometheus (the metrics TSDB, also queried by Flagger and KEDA)
     # had no explicit resources, so the auto-vpa floor (~128Mi req / 512Mi
@@ -144,23 +155,26 @@ spec:
       className: hcloud
       size: 20Gi
   clickhouse:
+    # Same admission-only VPA as the Coroot servers above: a restart, one replica
+    # at a time, is what applies a lower recommendation. This merges beside the
+    # base annotation.
+    podAnnotations:
+      platform.devantler.tech/vpa-recommendation-rollout: 2026-12-25-clickhouse-fixed-memory-limit
     # ClickHouse ships config.xml with max_server_memory_usage=0 (auto), so it
     # derives its memory ceiling from the cgroup limit. Left at the auto-vpa
     # floor (≈128Mi req / 512Mi limit) that ceiling lands at ~224 MiB, and
     # ClickHouse then throws "Code 241: memory limit exceeded" on every
     # background merge and on Coroot's own trace ingestion — by far the largest
-    # source of Coroot's self-reported error logs/alerts. Pin a generous
-    # limit:request ratio: the auto-vpa generated VPA runs in
-    # controlledValues:RequestsAndLimits, so it preserves this 4:1 ratio when it
-    # sets the request from live usage — keeping the limit (and thus ClickHouse's
-    # memory ceiling) ~4x the request instead of clamping it back to the floor.
+    # source of Coroot's self-reported error logs/alerts. Its limit
+    # is therefore written here, and fixed for the same reason as the one for the Coroot
+    # server above. ClickHouse refuses a query that would need more.
     resources:
       requests:
         cpu: 250m
         memory: 512Mi
       limits:
         cpu: "2"
-        memory: 2Gi
+        memory: 2560Mi
     storage:
       className: hcloud
       # The approved two-day window needs room for yesterday and today before

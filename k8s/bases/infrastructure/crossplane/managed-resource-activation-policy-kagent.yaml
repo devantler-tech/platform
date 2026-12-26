@@ -1,0 +1,8 @@
+# Activates the one kind devantler-tech-provider-kagent serves (platform#8470).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: kagent
+spec:
+  activate:
+    - schedules.kagent.m.crossplane.io

@@ -28,8 +28,23 @@ api() {
       "api.hetzner.cloud/v1/$path"
 }
 
-network_exists=$(
-  api GET "networks?name=$cluster_name-network&per_page=2" |
+# The rehearsal accepts no second attempt, so one lost answer must not end the cleanup.
+read_api() {
+  local response try
+  for try in 1 2 3; do
+    if response=$(api GET "$1"); then
+      printf '%s\n' "$response"
+      return
+    fi
+    if ((try < 3)); then sleep 5; fi
+  done
+  echo 'Hetzner did not answer three times in a row. Stage servers may still be running.' >&2
+  return 1
+}
+
+# KSail deletes the network after the servers and everything else in it, so an owned network means the cluster is not gone.
+network_state() {
+  read_api "networks?name=$cluster_name-network&per_page=2" |
     jq -er --arg cluster "$cluster_name" '
       .networks | arrays |
       if length == 0 then "absent"
@@ -38,17 +53,23 @@ network_exists=$(
       then "owned"
       else error("the Stage network is not owned by this run") end
     '
-)
+}
 
 umask 077
 export KUBECONFIG="$work/kubeconfig.yaml" TALOSCONFIG="$work/talosconfig"
-if [[ $network_exists == owned ]]; then
+# Both deletions together take at most 8 of the 12 minutes the workflows give this step.
+for deletion in first second; do
+  network=$(network_state)
+  [[ $network == owned ]] || break
+  if [[ $deletion == second ]]; then
+    echo 'The Stage cluster is still there. Deleting it once more.' >&2
+  fi
   if ! (cd -- "$work" &&
-    timeout --signal=TERM --kill-after=30s 8m ksail --config "$work/ksail.yaml" cluster delete \
+    timeout --signal=TERM --kill-after=30s 210s ksail --config "$work/ksail.yaml" cluster delete \
       --name "$cluster_name" --provider Hetzner --kubeconfig "$KUBECONFIG" --force --delete-storage) >"$work/teardown.log" 2>&1; then
     echo 'KSail did not complete Stage teardown. Checking the provider for remaining resources.' >&2
   fi
-fi
+done
 
 # Snapshot construction can have started before KSail can delete a cluster. Its
 # temporary server and SSH key carry the same run label as the snapshot itself.
@@ -56,7 +77,7 @@ for resource in servers ssh_keys images; do
   search="label_selector=ksail.io%2Fcluster%3D$cluster_name&per_page=6"
   if [[ $resource == images ]]; then search+='&type=snapshot'; fi
   ids=$(
-    api GET "$resource?$search" |
+    read_api "$resource?$search" |
       jq -er --arg resource "$resource" --arg cluster "$cluster_name" '
         select(.meta.pagination.next_page == null) | .[$resource] | arrays |
         select(length < 6 and all(.[];
