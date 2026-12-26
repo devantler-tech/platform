@@ -405,6 +405,7 @@ func providerFailureMessage(provider, output string) error {
 			"calendar listing empty or invalid",
 			"entry status unexpected",
 			"entry address unexpected",
+			"entry host unexpected",
 			"entry version unexpected",
 			"event set mismatch",
 			"event recurrence not expanded",
