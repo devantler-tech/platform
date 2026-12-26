@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,6 +74,9 @@ type codexInvocation struct {
 	mu       sync.Mutex
 	threadID string
 	startID  string
+	// models and turnID are only used by the goroutine that reads the stream.
+	models codexModels
+	turnID string
 }
 
 func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
@@ -185,15 +189,25 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	if success {
+		// The note goes out with the completion it belongs to, right before it.
+		sessions := filepath.Join(configHome("CODEX_HOME", ".codex"), "sessions")
+		for _, child := range record.Children {
+			invocation.models.readChild(sessions, child)
+		}
+		if record.droppedChildren != 0 {
+			invocation.models.readChild(sessions, "")
+		}
+		terminal = append(invocation.models.note(record.Session, invocation.turnID), terminal...)
+	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
 var codexModelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
-// codexModels collects the models of one turn from what Codex reports: the model
-// it opened the root thread with, one a subagent is asked to use, and one
-// the provider answered with in place of the model Codex asked for. Codex
-// reports that last one only when the provider names another model.
+// codexModels collects the models of one turn: the one Codex opened the root
+// thread with, one the provider answered with in its place, and those of the
+// subagents. Codex reports the second only when the provider names another model.
 type codexModels []string
 
 func (m *codexModels) add(model string) {
@@ -217,10 +231,47 @@ func (m *codexModels) read(frame codexFrame) {
 		if json.Unmarshal(frame.Params, &rerouted) == nil {
 			m.add(rerouted.ToModel)
 		}
-	case frame.Method == "item/started" || frame.Method == "item/completed":
-		var spawned struct{ Item struct{ Type, Model string } }
-		if json.Unmarshal(frame.Params, &spawned) == nil && spawned.Item.Type == "collabAgentToolCall" {
-			m.add(spawned.Item.Model)
+	}
+}
+
+// readChild adds the models in a subagent's rollout. Its frames name none. Codex
+// writes a turn_context line for every turn of a thread. A subagent
+// whose model cannot be read is listed as such, so the note never hides one.
+func (m *codexModels) readChild(sessions, thread string) {
+	unknown := "a model of a subagent that was not found"
+	if uuidShape.MatchString(thread) {
+		if path, _ := codexRollout(sessions, thread); path != "" {
+			if names := rolloutModels(path); len(names) != 0 {
+				for _, name := range names {
+					m.add(name)
+				}
+				return
+			}
+		}
+	}
+	if !slices.Contains(*m, unknown) {
+		*m = append(*m, unknown)
+	}
+}
+
+func rolloutModels(path string) []string {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	var names []string
+	for lines := json.NewDecoder(file); ; {
+		var line struct {
+			Type    string
+			Payload json.RawMessage
+		}
+		if lines.Decode(&line) != nil {
+			return names
+		}
+		var turn struct{ Model string }
+		if line.Type == "turn_context" && json.Unmarshal(line.Payload, &turn) == nil && codexModelName.MatchString(turn.Model) {
+			names = append(names, turn.Model)
 		}
 	}
 }
@@ -229,7 +280,7 @@ func (m *codexModels) read(frame codexFrame) {
 // too (lane/model.go), or nothing when Codex named no model. Kagent keeps the
 // text of a run and not the model behind it.
 func (m codexModels) note(threadID, turnID string) []byte {
-	if len(m) == 0 {
+	if len(m) == 0 || !codexModelName.MatchString(m[0]) {
 		return nil
 	}
 	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
@@ -249,14 +300,13 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
-	var models codexModels
 	frames := codexFrames(in)
 	for frames.Scan() {
 		var frame codexFrame
 		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
 			return nil, false, errors.New("invalid app-server frame")
 		}
-		models.read(frame)
+		invocation.models.read(frame)
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
 			var result struct{ Turn codexTurn }
@@ -276,14 +326,16 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 				ThreadID string
 				Turn     codexTurn
 				Item     struct {
-					Type string
-					Text string
+					Type          string
+					Text          string
+					AgentThreadID string
 				}
 			}
 			if err := json.Unmarshal(frame.Params, &params); err != nil {
 				return nil, false, errors.New("invalid app-server notification")
 			}
 			// For the record: the threads the run spawned, and the root's last message.
+			record.addChild(params.Item.AgentThreadID)
 			if params.ThreadID != rootThread {
 				record.addChild(params.ThreadID)
 			} else if frame.Method == "item/completed" && params.Item.Type == "agentMessage" {
@@ -300,8 +352,8 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 					if acknowledgedTurn != "" && params.Turn.ID != acknowledgedTurn {
 						return nil, false, errors.New("app-server completed a different turn")
 					}
-					// The note goes out with the completion it belongs to, and right before it.
-					terminal = append(append(models.note(rootThread, params.Turn.ID), frames.Bytes()...), '\n')
+					terminal = append(append([]byte(nil), frames.Bytes()...), '\n')
+					invocation.turnID = params.Turn.ID
 					completed = params.Turn
 					if acknowledgedTurn != "" {
 						stop()

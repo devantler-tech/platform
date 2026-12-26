@@ -135,39 +135,57 @@ func TestCodexStateWriteFailureWithholdsOnlyRootCompletion(t *testing.T) {
 
 func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 	const (
+		child     = "019a0000-0000-7000-8000-0000000000aa"
 		opened    = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"model-a"}}`
 		rerouted  = `{"jsonrpc":"2.0","method":"model/rerouted","params":{"threadId":"root","turnId":"main","fromModel":"model-a","toModel":"model-b","reason":"highRiskCyberActivity"}}`
-		spawned   = `{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"root","turnId":"main","item":{"type":"collabAgentToolCall","id":"i","model":"model-c"}}}`
-		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done","model":"model-d"}}}`
+		spawned   = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"subAgentActivity","id":"i","agentThreadId":"` + child + `"}}}`
+		worked    = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"` + child + `","turn":{"id":"fork","status":"completed"}}}`
+		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done"}}}`
 		noModel   = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}`
-		oddModel  = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"two\\nlines"}}`
+		oddModel  = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"two words"}}`
 		started   = `{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}`
 		completed = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}`
+		refused   = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`
+		rollout   = `{"type":"session_meta","payload":{"model":"model-x"}}` + "\n" + `{"type":"turn_context","payload":{"model":"model-c"}}` + "\n" + `{"type":"event_msg","payload":"text"}` + "\n"
 	)
 	for name, tc := range map[string]struct {
-		frames []string
-		want   string
+		frames  []string
+		rollout string
+		last    string
+		want    string
 	}{
-		"the model of the thread": {[]string{opened, started, talk}, "model-a"},
-		"named once":              {[]string{opened, opened, started}, "model-a"},
-		"another one answered":    {[]string{opened, started, rerouted, rerouted}, "model-a, model-b"},
-		"a subagent's":            {[]string{opened, started, spawned}, "model-a, model-c"},
-		"none named":              {[]string{noModel, started, talk}, ""},
-		"no model name":           {[]string{oddModel, started}, ""},
+		"the model of the thread": {[]string{opened, started, talk}, "", completed, "model-a"},
+		"named once":              {[]string{opened, opened, started}, "", completed, "model-a"},
+		"another one answered":    {[]string{opened, started, rerouted, rerouted}, "", completed, "model-a, model-b"},
+		"a subagent's":            {[]string{opened, started, worked}, rollout, completed, "model-a, model-c"},
+		"a subagent only named":   {[]string{opened, started, spawned}, rollout, completed, "model-a, model-c"},
+		"a subagent without one":  {[]string{opened, started, worked}, "", completed, "model-a, a model of a subagent that was not found"},
+		"none named":              {[]string{noModel, started, talk}, "", completed, ""},
+		"only the subagent's":     {[]string{noModel, started, worked}, "", completed, ""},
+		"no model name":           {[]string{oddModel, started}, "", completed, ""},
+		"a turn that was refused": {[]string{opened, started}, "", refused, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CODEX_HOME", home)
+			t.Setenv("LANE_CODEX_CHECKOUT", "")
+			if tc.rollout != "" {
+				writeTestFile(t, filepath.Join(home, "sessions", "2026", "12", "26", "rollout-2026-12-26T01-00-00-"+child+".jsonl"), tc.rollout)
+			}
+			stream := filepath.Join(home, "stream")
+			writeTestFile(t, stream, strings.Join(append(tc.frames, tc.last), "\n")+"\n")
 			var output bytes.Buffer
 			record := &runRecord{}
-			in := strings.NewReader(strings.Join(append(tc.frames, completed), "\n") + "\n")
-			terminal, success, err := readCodex(in, &output, &codexInvocation{threadID: "root", startID: "3"}, func() {}, record)
-			if err != nil || !success {
-				t.Fatalf("the turn failed: %v", err)
+			terminal, success, err := runCodex(t.Context(), []string{"sh", "-ec", `IFS= read -r request; cat "$1"`, "sh", stream},
+				strings.NewReader(nativeStart), &output, io.Discard, t.TempDir(), record)
+			if err != nil || success != (tc.last == completed) {
+				t.Fatalf("the turn went wrong: %v", err)
 			}
 			if strings.Contains(output.String(), "[lane]") || strings.Contains(record.Final, "[lane]") {
 				t.Fatal("the note went out before the completion, or into the record")
 			}
 			lines := strings.Split(strings.TrimSuffix(string(terminal), "\n"), "\n")
-			if lines[len(lines)-1] != completed {
+			if lines[len(lines)-1] != tc.last {
 				t.Fatalf("the completion is not the last frame: %q", lines)
 			}
 			if tc.want == "" {
