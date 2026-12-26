@@ -44,6 +44,7 @@ func TestImageScanResultsCheck(t *testing.T) {
 		"image without":       {"MISSING vulnerability i sha256:1\n" + complete, "1", 1, "INCOMPLETE"},
 		"image with old":      {"STALE vulnerability i sha256:1 scanned x\n" + complete, "1", 1, "INCOMPLETE"},
 		"check failed":        {complete, "2", 2, "UNKNOWN"},
+		"works on a retry":    {complete, "retry", 0, "CURRENT"},
 		"empty report":        {"", "0", 2, "UNKNOWN"},
 		"no image was wanted": {"COVERAGE vulnerability expected=0 current=0 missing=0 stale=0 split=0\n", "0", 2, "UNKNOWN"},
 	} {
@@ -51,7 +52,7 @@ func TestImageScanResultsCheck(t *testing.T) {
 			dir := t.TempDir()
 			for file, content := range map[string]string{
 				"report":                             tt.report,
-				"check-kubescape-result-coverage.sh": "cat " + dir + "/report\nexit " + tt.rc + "\n",
+				"check-kubescape-result-coverage.sh": checker(dir, tt.rc),
 				"kubescape-unscanned-namespaces.tsv": "",
 			} {
 				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
@@ -61,7 +62,7 @@ func TestImageScanResultsCheck(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(dir, "tmp"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			script := strings.NewReplacer("/config/", dir+"/", "/tmp/", dir+"/tmp/").Replace(command[2])
+			script := strings.NewReplacer("/config/", dir+"/", "/tmp/", dir+"/tmp/", "sleep 30", "true").Replace(command[2])
 			cmd := exec.CommandContext(t.Context(), "bash", command[1], script)
 			out, _ := cmd.CombinedOutput()
 			if got := cmd.ProcessState.ExitCode(); got != tt.exit || !strings.Contains(string(out), "IMAGE_SCAN_RESULTS="+tt.state) {
@@ -69,4 +70,12 @@ func TestImageScanResultsCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// checker stands in for the coverage check. "retry" fails the first time only.
+func checker(dir, rc string) string {
+	if rc == "retry" {
+		return "[ -e " + dir + "/tried ] || { touch " + dir + "/tried; exit 2; }\ncat " + dir + "/report\n"
+	}
+	return "cat " + dir + "/report\nexit " + rc + "\n"
 }

@@ -23,7 +23,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: 900
       template:
         metadata:
           labels:
@@ -50,10 +50,15 @@ spec:
                 - -c
                 - |
                   set -euo pipefail
-                  rc=0
-                  bash /config/check-kubescape-result-coverage.sh --cache-dir /tmp/kubectl \
-                    --reviewed-list /config/kubescape-unscanned-namespaces.tsv >/tmp/report || rc=$?
                   # 1 means that some surface has a gap; anything higher, that it could not check.
+                  # A result that is replaced while it is being read ends in the latter, so try again.
+                  for attempt in 1 2 3; do
+                    rc=0
+                    bash /config/check-kubescape-result-coverage.sh --cache-dir /tmp/kubectl \
+                      --reviewed-list /config/kubescape-unscanned-namespaces.tsv >/tmp/report || rc=$?
+                    [ "${rc}" -gt 1 ] && [ "${attempt}" -lt 3 ] || break
+                    sleep 30
+                  done
                   if [ "${rc}" -gt 1 ] || ! grep '^COVERAGE vulnerability expected=[1-9]' /tmp/report; then
                     echo 'IMAGE_SCAN_RESULTS=UNKNOWN'
                     exit 2
