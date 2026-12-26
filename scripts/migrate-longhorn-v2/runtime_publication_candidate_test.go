@@ -10,7 +10,7 @@ import (
 func runtimePublicationManifestFixture() object {
 	return object{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"metadata": object{"name": "longhorn", "namespace": "longhorn-system"},
-		"spec":     object{"chart": object{"spec": object{"chart": "longhorn", "version": "1.13.0", "sourceRef": object{"kind": "HelmRepository", "name": "longhorn"}}}, "values": object{}}}
+		"spec":     object{"chart": object{"spec": object{"chart": "longhorn", "version": "1.13.1", "sourceRef": object{"kind": "HelmRepository", "name": "longhorn"}}}, "values": object{}}}
 }
 
 func runtimePublicationStreamFixture(t *testing.T, manifest object) []byte {
@@ -63,7 +63,7 @@ func TestRuntimePublicationCandidateRejectsIndirectOrAmbiguousImageSelection(t *
 		{"preserved release values", "", func(o object) { valueObject(o, "spec")["upgrade"] = object{"preserveValues": true} }},
 		{"alternate chart producer", "", func(o object) { valueObject(o, "spec", "chart")["kind"] = "OCIRepository" }},
 		{"redirected release", "", func(o object) { valueObject(o, "spec")["targetNamespace"] = "other" }},
-		{"different chart", "", func(o object) { valueObject(o, "spec", "chart", "spec")["version"] = "1.13.1" }},
+		{"different chart", "", func(o object) { valueObject(o, "spec", "chart", "spec")["version"] = "1.13.0" }},
 		{"different values file", "", func(o object) { valueObject(o, "spec", "chart", "spec")["valuesFiles"] = []any{"override.yaml"} }},
 		{"namespace override", "", func(o object) { valueObject(o, "spec", "values")["namespaceOverride"] = "other" }},
 		{"alternate source", "", func(o object) { valueObject(o, "spec", "chart", "spec", "sourceRef")["kind"] = "GitRepository" }},

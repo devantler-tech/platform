@@ -7,7 +7,7 @@ import (
 )
 
 const runtimeStockRepository = "docker.io/longhornio/longhorn-instance-manager"
-const runtimeStockImage = runtimeStockRepository + ":v1.13.0"
+const runtimeStockImage = runtimeStockRepository + ":v1.13.1"
 
 var errRuntimePublication = errors.New("longhorn runtime publication lacks its required capacity evidence")
 
