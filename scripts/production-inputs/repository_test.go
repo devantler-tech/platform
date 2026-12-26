@@ -616,6 +616,9 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 	t.Helper()
 	reviewed := map[string]string{
+		// diff reads the lines the deployed commit adds to one listed file, the list of
+		// changes that may deploy while a permanent server is unavailable.
+		"scripts/check-production-servers.sh": "diff",
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",

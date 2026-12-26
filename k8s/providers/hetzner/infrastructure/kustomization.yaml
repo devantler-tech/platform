@@ -229,6 +229,40 @@ patches:
                         - key: storage.platform.devantler.tech/migration-pool
                           operator: In
                           values: [v2]
+  # Keep the OpenBao provider off one permanent worker, so that room stays free
+  # there for the next Longhorn update (#8298), and prefer a storage server. It can
+  # still start on another permanent worker when no storage server has room. A node
+  # affinity of its own also switches off the prefer-baseline-nodes policy for it.
+  - target:
+      group: pkg.crossplane.io
+      version: v1beta1
+      kind: DeploymentRuntimeConfig
+      name: provider-vault
+    patch: |-
+      apiVersion: pkg.crossplane.io/v1beta1
+      kind: DeploymentRuntimeConfig
+      metadata:
+        name: provider-vault
+      spec:
+        deploymentTemplate:
+          spec:
+            template:
+              spec:
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: NotIn
+                              values: [prod-worker-3]
+                    preferredDuringSchedulingIgnoredDuringExecution:
+                      - weight: 100
+                        preference:
+                          matchExpressions:
+                            - key: storage.platform.devantler.tech/migration-pool
+                              operator: In
+                              values: [v1]
   - path: ksail-operator/patches/enable-oidc.yaml
   - path: openbao/backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
     target:

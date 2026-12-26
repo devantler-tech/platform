@@ -677,8 +677,10 @@ const productionOutcomeStep = `      - name: record whether production was left 
         env:
           PREFLIGHT_OUTCOME: ${{ steps.queue-preflight.outcome }}
           PRODUCTION_OUTCOME: ${{ steps.production-deploy.outcome }}
+          SERVERS_STOPPED: ${{ steps.production-deploy.outputs.stopped_before_production }}
         run: |
-          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && ( ( "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ) ||
+            ( "${PREFLIGHT_OUTCOME}" == 'success' && "${PRODUCTION_OUTCOME}" == 'failure' && "${SERVERS_STOPPED}" == 'true' ) ) ]]; then
             printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
           fi
 `

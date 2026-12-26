@@ -62,6 +62,11 @@ if it leaves the queue. The heal stops as well when GitHub gives no complete ans
 The job then fails with **Heal not needed** or **Heal stopped**. After **Heal stopped**, the hourly
 `restore-stranded-prod.yaml` restores `main` once the queue is empty, or dispatch `CD` on `main`.
 
+**A deploy does not start during server maintenance.** It stops before its first change while a permanent
+server is not ready, closed for new programs or missing, and no heal starts (#8689). Finish the maintenance and
+queue the change again. A heal still restores the manifests of `main` but leaves out the cluster update. See
+[deploys during server maintenance](deploys-during-server-maintenance.md) for the one reviewed exception.
+
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale
 merge-group runs cannot reach the step that refuses them, a rejected deploy starts a heal that waits
