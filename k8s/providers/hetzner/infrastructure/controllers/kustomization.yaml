@@ -55,6 +55,9 @@ resources:
   # are admitted.
   - cluster-roles/kyverno-label-baseline-worker-nodes.yaml
   - cluster-roles/kyverno-reports-read-nodes.yaml
+  # Prod-only: restarts a Cilium operator whose Gateway API controller did not
+  # start (#6793). Remove it with a Cilium release that has the fix.
+  - gateway-controller-recovery/
   - kubelet-serving-cert-approver/
   - longhorn/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
