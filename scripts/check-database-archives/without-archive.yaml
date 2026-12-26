@@ -9,10 +9,12 @@
   lost: The fictional customers of the preview.
   reason: The preview holds no real data.
 - database: kagent/kagent-db
-  lost: The history of agent sessions and tasks, and the runtime revisions.
+  lost: >-
+    The history of agent sessions and tasks, and the runtime revisions. A running
+    scheduled run can get stuck and hold up its schedule.
   reason: >-
-    Agents start again, and their work is in Git. A scheduled run that stays stuck
-    is deleted after its deadline, and its schedule goes on.
+    Agents start again, and their work is in Git. The job
+    release-expired-runs deletes a stuck run after its deadline.
 - database: testkube/testkube-db
   lost: The results of finished tests.
   reason: The next tests write new results.

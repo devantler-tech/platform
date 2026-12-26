@@ -27,12 +27,23 @@ import (
 const (
 	root    = "../.."
 	barman  = "barman-cloud.cloudnative-pg.io"
-	cnpg    = "postgresql.cnpg.io/"
+	cnpg    = cnpgGroup + "/"
 	fluxAPI = "kustomize.toolkit.fluxcd.io/"
+
+	cnpgGroup   = "postgresql.cnpg.io"
+	barmanGroup = "barmancloud.cnpg.io"
+
+	// The address of the storage outside the cluster, and the ConfigMap that sets it.
+	endpointSetting = "r2_endpoint"
+	settings        = "flux-system/variables-base"
 )
 
-// outside matches the storage outside the cluster that an archive may use.
-var outside = regexp.MustCompile(`^(\$\{r2_endpoint\}|https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com)$`)
+var (
+	// outside matches the address of storage outside the cluster.
+	outside = regexp.MustCompile(`^https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com$`)
+	// archiveName is the one field that names the archive a database writes to.
+	archiveName = regexp.MustCompile(`^/spec/plugins/[0-9]+/parameters/serverName$`)
+)
 
 type object struct {
 	APIVersion string `yaml:"apiVersion"`
@@ -41,7 +52,9 @@ type object struct {
 		Name      string `yaml:"name"`
 		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
-	Spec yaml.Node `yaml:"spec"`
+	Spec       yaml.Node      `yaml:"spec"`
+	Data       map[string]any `yaml:"data"`
+	StringData map[string]any `yaml:"stringData"`
 }
 
 func (o object) id() string { return o.Metadata.Namespace + "/" + o.Metadata.Name }
@@ -84,10 +97,10 @@ func render(t *testing.T, path string) []object {
 	return objects
 }
 
-// production returns every object of every stage that Flux applies in production.
-func production(t *testing.T) []object {
+// production returns every stage that Flux applies in production, and every object
+// in their folders.
+func production(t *testing.T) (stages, all []object) {
 	t.Helper()
-	var all []object
 	for _, stage := range render(t, "clusters/prod") {
 		if stage.Kind != "Kustomization" || !strings.HasPrefix(stage.APIVersion, fluxAPI) {
 			continue
@@ -98,14 +111,18 @@ func production(t *testing.T) []object {
 		if err := stage.Spec.Decode(&spec); err != nil || spec.Path == "" {
 			t.Fatalf("stage %s has no path: %v", stage.id(), err)
 		}
+		stages = append(stages, stage)
 		all = append(all, render(t, spec.Path)...)
 	}
-	return all
+	return stages, all
 }
 
 // problems returns the number of databases it found, and one line per problem.
-func problems(objects []object, list []leftOut) (int, []string) {
-	var found []string
+func problems(stages, objects []object, list []leftOut) (int, []string) {
+	found := endpointProblems(objects)
+	for _, stage := range stages {
+		found = append(found, stageProblems(stage)...)
+	}
 	report := func(format string, values ...any) { found = append(found, fmt.Sprintf(format, values...)) }
 	stores, scheduled, listed, databases := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 
@@ -120,7 +137,7 @@ func problems(objects []object, list []leftOut) (int, []string) {
 	}
 	for _, o := range objects {
 		switch {
-		case o.Kind == "ObjectStore" && strings.HasPrefix(o.APIVersion, "barmancloud.cnpg.io/"):
+		case o.Kind == "ObjectStore" && strings.HasPrefix(o.APIVersion, barmanGroup+"/"):
 			stores[o.id()] = true
 			var spec struct {
 				Configuration struct {
@@ -129,7 +146,7 @@ func problems(objects []object, list []leftOut) (int, []string) {
 			}
 			if err := o.Spec.Decode(&spec); err != nil {
 				report("%s: unreadable archive: %v", o.id(), err)
-			} else if !outside.MatchString(spec.Configuration.Endpoint) {
+			} else if endpoint := spec.Configuration.Endpoint; endpoint != "${"+endpointSetting+"}" && !outside.MatchString(endpoint) {
 				report("%s: archive is not in storage outside the cluster: %q", o.id(), spec.Configuration.Endpoint)
 			}
 		case o.Kind == "ScheduledBackup" && strings.HasPrefix(o.APIVersion, cnpg):
@@ -197,6 +214,19 @@ func problems(objects []object, list []leftOut) (int, []string) {
 	return len(databases), found
 }
 
+// patch is one entry of spec.patches of a Flux Kustomization.
+type patch struct {
+	Patch  string `yaml:"patch"`
+	Target *struct {
+		Group       string `yaml:"group"`
+		Kind        string `yaml:"kind"`
+		Name        string `yaml:"name"`
+		Namespace   string `yaml:"namespace"`
+		Labels      string `yaml:"labelSelector"`
+		Annotations string `yaml:"annotationSelector"`
+	} `yaml:"target"`
+}
+
 // selects tells whether a field of a patch's target matches a value. Flux reads the
 // field as a regular expression for the whole value, and an empty one matches all.
 func selects(field, value string) (bool, error) {
@@ -206,46 +236,87 @@ func selects(field, value string) (bool, error) {
 	return regexp.MatchString("^(?:"+field+")$", value)
 }
 
-// tenantProblems reports a tenant's database that is patched without an archive name.
+// names returns the name of each object of this kind that the patch could change.
+// Without a target, the patch's own body says what it changes.
+func (p patch) names(group, kind string) ([]string, error) {
+	if p.Target != nil {
+		inGroup, groupErr := selects(p.Target.Group, group)
+		ofKind, kindErr := selects(p.Target.Kind, kind)
+		if err := errors.Join(groupErr, kindErr); err != nil || !inGroup || !ofKind {
+			return nil, err
+		}
+		return []string{p.Target.Name}, nil
+	}
+	bodies, err := parse([]byte(p.Patch))
+	var names []string
+	for _, body := range bodies {
+		if strings.HasPrefix(body.APIVersion, group+"/") && body.Kind == kind {
+			names = append(names, body.Metadata.Name)
+		}
+	}
+	return names, err
+}
+
+// stageProblems reports what a production stage changes after its folder is
+// rendered. This test does not see those changes, so it allows none that matter here.
+func stageProblems(o object) []string {
+	var spec struct {
+		Patches   []patch `yaml:"patches"`
+		PostBuild struct {
+			Substitute map[string]string `yaml:"substitute"`
+		} `yaml:"postBuild"`
+	}
+	if err := o.Spec.Decode(&spec); err != nil {
+		return []string{fmt.Sprintf("stage %s: unreadable: %v", o.id(), err)}
+	}
+	var found []string
+	if _, set := spec.PostBuild.Substitute[endpointSetting]; set {
+		found = append(found, fmt.Sprintf("stage %s: sets %s, which only %s may set", o.id(), endpointSetting, settings))
+	}
+	for number, patch := range spec.Patches {
+		for _, kind := range [][2]string{{cnpgGroup, "Cluster"}, {cnpgGroup, "ScheduledBackup"}, {barmanGroup, "ObjectStore"}} {
+			if names, err := patch.names(kind[0], kind[1]); err != nil || len(names) != 0 {
+				found = append(found, fmt.Sprintf("stage %s: patch %d could change an object of the kind %s, so make the change in the manifests (%v)", o.id(), number+1, kind[1], err))
+			}
+		}
+	}
+	return found
+}
+
+// tenantProblems reports a tenant's database that is patched without an archive
+// name, and every patch of a database that this test cannot judge.
 //
-// The name must come from a JSON patch of the serverName field itself. A merge
-// patch, or a patch of a whole parameters map, is refused on purpose, even when it
-// names the archive: this way there is one place to look for the name. The patches
-// count in their order, so a later one that removes or replaces the name wins.
+// The name must come from an add or replace of the serverName field itself. Anything
+// else that touches the plugins is refused on purpose, even when it names the
+// archive: this way there is one place to look for the name, and nothing can take it
+// away again.
 func tenantProblems(o object) []string {
 	var spec struct {
-		Patches []struct {
-			Patch  string `yaml:"patch"`
-			Target *struct {
-				Group string `yaml:"group"`
-				Kind  string `yaml:"kind"`
-				Name  string `yaml:"name"`
-			} `yaml:"target"`
-		} `yaml:"patches"`
+		Patches []patch `yaml:"patches"`
 	}
 	if err := o.Spec.Decode(&spec); err != nil {
 		return []string{fmt.Sprintf("%s: unreadable patches: %v", o.id(), err)}
 	}
 	var found []string
-	report := func(format string, values ...any) { found = append(found, fmt.Sprintf(format, values...)) }
-	named := map[string]string{} // Database to the path of its archive's name, if it has one.
+	named := map[string]bool{}
 	for number, patch := range spec.Patches {
-		if patch.Target != nil {
-			group, groupErr := selects(patch.Target.Group, "postgresql.cnpg.io")
-			kind, kindErr := selects(patch.Target.Kind, "Cluster")
-			if err := errors.Join(groupErr, kindErr); err != nil {
-				report("%s: patch %d has an unreadable target: %v", o.id(), number+1, err)
-				continue
-			}
-			if !group || !kind {
-				continue
-			}
-			if patch.Target.Kind == "" {
-				report("%s: patch %d has a target without a kind, which could be a database", o.id(), number+1)
-				continue
-			}
-			if _, seen := named[patch.Target.Name]; !seen {
-				named[patch.Target.Name] = ""
+		refuse := func(reason string, values ...any) {
+			found = append(found, fmt.Sprintf("%s: patch %d of a database %s", o.id(), number+1, fmt.Sprintf(reason, values...)))
+		}
+		names, err := patch.names(cnpgGroup, "Cluster")
+		if err != nil {
+			refuse("cannot be read: %v", err)
+		}
+		if len(names) == 0 {
+			continue
+		}
+		if t := patch.Target; t != nil && (t.Kind == "" || t.Name == "" || t.Namespace != "" || t.Labels != "" || t.Annotations != "") {
+			refuse("must select it by its kind and name only")
+			continue
+		}
+		for _, name := range names {
+			if _, seen := named[name]; !seen {
+				named[name] = false
 			}
 		}
 		var operations []struct {
@@ -256,47 +327,61 @@ func tenantProblems(o object) []string {
 		if patch.Target != nil && yaml.Unmarshal([]byte(patch.Patch), &operations) == nil {
 			for _, operation := range operations {
 				value, _ := operation.Value.(string)
-				switch path := named[patch.Target.Name]; {
+				switch {
 				case operation.Op == "test":
-				case (operation.Op == "add" || operation.Op == "replace") && strings.HasSuffix(operation.Path, "/parameters/serverName"):
-					named[patch.Target.Name] = ""
-					if value != "" {
-						named[patch.Target.Name] = operation.Path
-					}
-				case path == operation.Path || strings.HasPrefix(path, operation.Path+"/"):
-					named[patch.Target.Name] = ""
+				case operation.Op != "add" && operation.Op != "replace":
+					refuse("uses %q, want add or replace", operation.Op)
+				case archiveName.MatchString(operation.Path) && value != "":
+					named[patch.Target.Name] = true
+				case operation.Path == "" || operation.Path == "/spec" || strings.HasPrefix(operation.Path+"/", "/spec/plugins/"):
+					refuse("changes %q, want only the name of the archive there", operation.Path)
 				}
 			}
 			continue
 		}
 		bodies, err := parse([]byte(patch.Patch))
 		if err != nil {
-			report("%s: patch %d is unreadable: %v", o.id(), number+1, err)
-			continue
+			refuse("cannot be read: %v", err)
 		}
 		for _, body := range bodies {
-			name := body.Metadata.Name
-			if patch.Target != nil {
-				name = patch.Target.Name
-			} else if body.Kind != "Cluster" {
-				continue
-			}
-			var changed struct {
-				Plugins yaml.Node `yaml:"plugins"`
-			}
+			var changed map[string]any
 			if err := body.Spec.Decode(&changed); err != nil && !body.Spec.IsZero() {
-				report("%s: patch %d is unreadable: %v", o.id(), number+1, err)
-				continue
+				refuse("cannot be read: %v", err)
 			}
-			if _, seen := named[name]; !seen || !changed.Plugins.IsZero() {
-				named[name] = ""
+			if _, touched := changed["plugins"]; touched || changed["$patch"] != nil {
+				refuse("changes its plugins, want only the name of the archive there")
 			}
 		}
 	}
-	for name, path := range named {
-		if path == "" {
-			report("%s/%s: patched here without the name of its archive", o.Metadata.Namespace, name)
+	for name, ok := range named {
+		if !ok {
+			found = append(found, fmt.Sprintf("%s/%s: patched here without the name of its archive", o.Metadata.Namespace, name))
 		}
+	}
+	return found
+}
+
+// endpointProblems reports production's storage address when it is inside the
+// cluster, missing, or set in a second place. It never prints a Secret's value.
+func endpointProblems(objects []object) []string {
+	var found []string
+	set := false
+	for _, o := range objects {
+		value, inData := o.Data[endpointSetting]
+		_, inStringData := o.StringData[endpointSetting]
+		switch address, _ := value.(string); {
+		case !inData && !inStringData:
+		case o.Kind != "ConfigMap" || o.id() != settings:
+			found = append(found, fmt.Sprintf("%s: sets %s, which only %s may set", o.id(), endpointSetting, settings))
+		case !outside.MatchString(address):
+			set = true
+			found = append(found, fmt.Sprintf("%s: %s is not outside the cluster: %q", o.id(), endpointSetting, address))
+		default:
+			set = true
+		}
+	}
+	if !set {
+		found = append(found, fmt.Sprintf("%s: does not set %s", settings, endpointSetting))
 	}
 	return found
 }
@@ -318,7 +403,8 @@ func readList(t *testing.T) []leftOut {
 
 func TestEveryDatabaseHasAnArchiveOrAReason(t *testing.T) {
 	t.Parallel()
-	count, found := problems(production(t), readList(t))
+	stages, objects := production(t)
+	count, found := problems(stages, objects, readList(t))
 	if count < 8 {
 		t.Errorf("found %d databases, fewer than production has; is the test still reading the manifests?", count)
 	}
@@ -328,6 +414,11 @@ func TestEveryDatabaseHasAnArchiveOrAReason(t *testing.T) {
 }
 
 const complete = `
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: variables-base, namespace: flux-system}
+data: {r2_endpoint: "https://0a1b.r2.cloudflarestorage.com"}
+---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata: {name: orders, namespace: shop}
@@ -353,8 +444,8 @@ spec:
 `
 
 const (
-	unnamed = "tenant/guests: patched here without"
-	last    = ", value: guests-1}]\"\n"
+	byName = "must select it by its kind and name only"
+	last   = ", value: guests-1}]\"\n"
 	// A patch without a target, which names the database in its body.
 	bodyOnly = "    - patch: '{apiVersion: postgresql.cnpg.io/v1, kind: Cluster, metadata: {name: menus}, spec: {instances: 3}}'\n"
 	merged   = "    - target: {kind: Cluster, name: guests}\n" +
@@ -367,6 +458,7 @@ func TestEachMistakeIsNoticed(t *testing.T) {
 	for name, test := range map[string]struct {
 		old, new string
 		list     []leftOut
+		stage    string // The spec of a production stage.
 		want     string
 	}{
 		"complete":               {},
@@ -382,23 +474,38 @@ func TestEachMistakeIsNoticed(t *testing.T) {
 		"listed without reason":  {old: "plugins: [{", new: "other: [{", list: []leftOut{{Database: "shop/orders", Lost: "orders"}}, want: "without what is lost or why"},
 		"listed twice":           {old: "plugins: [{", new: "other: [{", list: append(slices.Clone(listed), listed...), want: "listed twice"},
 		"listed, but gone":       {list: []leftOut{{Database: "shop/gone", Lost: "nothing", Reason: "made up"}}, want: "no manifest declares it"},
-		"tenant without a name":  {old: "parameters/serverName", new: "parameters/other", want: unnamed},
+		"tenant without a name":  {old: "/spec/plugins/0/parameters/serverName", new: "/spec/externalClusters/0/plugin/parameters/serverName", want: "tenant/guests: patched here without"},
 		"archive in the cluster": {old: "${r2_endpoint}", new: "http://rustfs.storage.svc:9000", want: "not in storage outside the cluster"},
 		"archive by address":     {old: "${r2_endpoint}", new: "https://10.0.0.1", want: "not in storage outside the cluster"},
 		"archive without a home": {old: "endpointURL", new: "other", want: "not in storage outside the cluster"},
-		"archive written out":    {old: "${r2_endpoint}", new: "https://0a1b.r2.cloudflarestorage.com"},
-		"target without a kind":  {old: "kind: Cluster, name: guests", new: "name: guests", want: "target without a kind"},
-		"kind as an expression":  {old: last, new: last + "    - target: {kind: Clust.*, name: menus}\n      patch: '{spec: {instances: 3}}'\n", want: "tenant/menus: patched here without"},
-		"another group":          {old: last, new: last + "    - target: {group: '.+\\.example\\.org'}\n      patch: '{spec: {instances: 3}}'\n"},
-		"unreadable target":      {old: "kind: Cluster, name: guests", new: "kind: '(', name: guests", want: "unreadable target"},
-		"another kind":           {old: "kind: Cluster, name: guests", new: "kind: Service, name: guests"},
-		"only a body":            {old: last, new: last + bodyOnly, want: "tenant/menus: patched here without"},
-		"name emptied":           {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters/serverName, value: ''}]\"\n", want: unnamed},
-		"name removed":           {old: last, new: ", value: guests-1}, {op: remove, path: /spec/plugins/0/parameters/serverName}]\"\n", want: unnamed},
-		"parameters replaced":    {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters, value: {serverName: guests-2}}]\"\n", want: unnamed},
-		"plugins replaced later": {old: last, new: last + merged, want: unnamed},
-		"named again":            {old: last, new: ", value: ''}, {op: replace, path: /spec/plugins/0/parameters/serverName, value: guests-2}]\"\n"},
-		"another field removed":  {old: last, new: ", value: guests-1}, {op: remove, path: /spec/plugins/0/parameters/serverNameOld}]\"\n"},
+		"archive written out":    {old: "${r2_endpoint}", new: "https://0a1b.eu.r2.cloudflarestorage.com"},
+		"address in the cluster": {old: "https://0a1b.r2.cloudflarestorage.com", new: "http://rustfs.storage.svc:9000", want: "r2_endpoint is not outside the cluster"},
+		"address not set":        {old: "data: {r2_endpoint", new: "data: {other", want: "does not set r2_endpoint"},
+		"address set twice":      {old: "---\napiVersion: barmancloud", new: "---\nkind: Secret\nmetadata: {name: more, namespace: flux-system}\nstringData: {r2_endpoint: made-up}\n---\napiVersion: barmancloud", want: "flux-system/more: sets r2_endpoint"},
+		"address set by a stage": {stage: "postBuild: {substitute: {r2_endpoint: made-up}}", want: "stage flux-system/apps: sets r2_endpoint"},
+
+		"stage patches a database": {stage: "patches: [{target: {kind: Cluster}, patch: '[]'}]", want: "of the kind Cluster"},
+		"stage patches a schedule": {stage: "patches: [{patch: '{apiVersion: postgresql.cnpg.io/v1, kind: ScheduledBackup, metadata: {name: daily}}'}]", want: "of the kind ScheduledBackup"},
+		"stage patches an archive": {stage: "patches: [{target: {group: barmancloud.cnpg.io}, patch: '[]'}]", want: "of the kind ObjectStore"},
+		"stage patches a service":  {stage: "patches: [{target: {kind: Service}, patch: '[]'}, {patch: '{apiVersion: v1, kind: Service}'}]"},
+
+		"target without a kind":   {old: "kind: Cluster, name: guests", new: "name: guests", want: byName},
+		"target without a name":   {old: "kind: Cluster, name: guests", new: "kind: Cluster", want: byName},
+		"target with a namespace": {old: "kind: Cluster, name: guests", new: "kind: Cluster, name: guests, namespace: other", want: byName},
+		"target with a label":     {old: "kind: Cluster, name: guests", new: "kind: Cluster, name: guests, labelSelector: a=b", want: byName},
+		"unreadable target":       {old: "kind: Cluster, name: guests", new: "kind: '(', name: guests", want: "cannot be read"},
+		"kind as an expression":   {old: last, new: last + "    - target: {kind: Clust.*, name: menus}\n      patch: '{spec: {instances: 3}}'\n", want: "tenant/menus: patched here without"},
+		"another kind":            {old: "kind: Cluster, name: guests", new: "kind: Service, name: guests"},
+		"another group":           {old: last, new: last + "    - target: {group: '.+\\.example\\.org'}\n      patch: '{spec: {instances: 3}}'\n"},
+		"only a body":             {old: last, new: last + bodyOnly, want: "tenant/menus: patched here without"},
+		"body of another group":   {old: last, new: last + strings.Replace(bodyOnly, "postgresql.cnpg.io", "example.org", 1)},
+
+		"name emptied":        {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters/serverName, value: ''}]\"\n", want: "changes \"/spec/plugins/0/parameters/serverName\""},
+		"name removed":        {old: last, new: ", value: guests-1}, {op: remove, path: /spec/plugins/0/parameters/serverName}]\"\n", want: "uses \"remove\""},
+		"name moved away":     {old: last, new: ", value: guests-1}, {op: move, from: /spec/plugins/0/parameters/serverName, path: /spec/old}]\"\n", want: "uses \"move\""},
+		"parameters replaced": {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters, value: {serverName: guests-2}}]\"\n", want: "changes \"/spec/plugins/0/parameters\""},
+		"plugins replaced":    {old: last, new: last + merged, want: "changes its plugins"},
+		"other field changed": {old: last, new: ", value: guests-1}, {op: test, path: /spec/instances, value: 2}, {op: replace, path: /spec/instances, value: 3}]\"\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -409,7 +516,11 @@ func TestEachMistakeIsNoticed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, found := problems(objects, test.list)
+			stage, err := parse([]byte("apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata: {name: apps, namespace: flux-system}\nspec: {" + test.stage + "}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, found := problems(stage, objects, test.list)
 			if test.want == "" && len(found) != 0 || test.want != "" && (len(found) != 1 || !strings.Contains(found[0], test.want)) {
 				t.Errorf("want %q, got %q", test.want, found)
 			}
