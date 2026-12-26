@@ -42,10 +42,8 @@ spec:
           # `dataDurability: preferred` relaxes to async if BOTH standbys are
           # unavailable, so the DB stays writable instead of blocking commits.
           postgresql:
-            synchronous:
-              method: any
-              number: 1
-              dataDurability: preferred
+            # Temporary: writes do not wait for the standbys while their storage is updated
+            # (#8298). Restore `synchronous` (any 1, preferred) right after.
     - target:
         group: postgresql.cnpg.io
         kind: Cluster
