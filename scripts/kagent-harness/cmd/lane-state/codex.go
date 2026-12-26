@@ -254,6 +254,7 @@ func (m *codexModels) readChild(sessions, thread string) {
 	}
 }
 
+// rolloutModels returns nothing for a rollout it cannot read to its end.
 func rolloutModels(path string) []string {
 	file, err := os.Open(path)
 	if err != nil {
@@ -266,13 +267,19 @@ func rolloutModels(path string) []string {
 			Type    string
 			Payload json.RawMessage
 		}
-		if lines.Decode(&line) != nil {
+		if err := lines.Decode(&line); errors.Is(err, io.EOF) {
 			return names
+		} else if err != nil {
+			return nil
+		}
+		if line.Type != "turn_context" {
+			continue
 		}
 		var turn struct{ Model string }
-		if line.Type == "turn_context" && json.Unmarshal(line.Payload, &turn) == nil && codexModelName.MatchString(turn.Model) {
-			names = append(names, turn.Model)
+		if json.Unmarshal(line.Payload, &turn) != nil || !codexModelName.MatchString(turn.Model) {
+			return nil
 		}
+		names = append(names, turn.Model)
 	}
 }
 
@@ -329,13 +336,17 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 					Type          string
 					Text          string
 					AgentThreadID string
+					// ReceiverThreadIDs are the subagents a call of the older tools is about.
+					ReceiverThreadIDs []string
 				}
 			}
 			if err := json.Unmarshal(frame.Params, &params); err != nil {
 				return nil, false, errors.New("invalid app-server notification")
 			}
 			// For the record: the threads the run spawned, and the root's last message.
-			record.addChild(params.Item.AgentThreadID)
+			for _, child := range append(params.Item.ReceiverThreadIDs, params.Item.AgentThreadID) {
+				record.addChild(child)
+			}
 			if params.ThreadID != rootThread {
 				record.addChild(params.ThreadID)
 			} else if frame.Method == "item/completed" && params.Item.Type == "agentMessage" {

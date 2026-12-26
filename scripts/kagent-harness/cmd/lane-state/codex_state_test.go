@@ -139,6 +139,7 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		opened    = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"model-a"}}`
 		rerouted  = `{"jsonrpc":"2.0","method":"model/rerouted","params":{"threadId":"root","turnId":"main","fromModel":"model-a","toModel":"model-b","reason":"highRiskCyberActivity"}}`
 		spawned   = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"subAgentActivity","id":"i","agentThreadId":"` + child + `"}}}`
+		called    = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"collabAgentToolCall","id":"i","receiverThreadIds":["` + child + `"]}}}`
 		worked    = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"` + child + `","turn":{"id":"fork","status":"completed"}}}`
 		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done"}}}`
 		noModel   = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}`
@@ -154,16 +155,19 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		last    string
 		want    string
 	}{
-		"the model of the thread": {[]string{opened, started, talk}, "", completed, "model-a"},
-		"named once":              {[]string{opened, opened, started}, "", completed, "model-a"},
-		"another one answered":    {[]string{opened, started, rerouted, rerouted}, "", completed, "model-a, model-b"},
-		"a subagent's":            {[]string{opened, started, worked}, rollout, completed, "model-a, model-c"},
-		"a subagent only named":   {[]string{opened, started, spawned}, rollout, completed, "model-a, model-c"},
-		"a subagent without one":  {[]string{opened, started, worked}, "", completed, "model-a, a model of a subagent that was not found"},
-		"none named":              {[]string{noModel, started, talk}, "", completed, ""},
-		"only the subagent's":     {[]string{noModel, started, worked}, "", completed, ""},
-		"no model name":           {[]string{oddModel, started}, "", completed, ""},
-		"a turn that was refused": {[]string{opened, started}, "", refused, ""},
+		"the model of the thread":  {[]string{opened, started, talk}, "", completed, "model-a"},
+		"named once":               {[]string{opened, opened, started}, "", completed, "model-a"},
+		"another one answered":     {[]string{opened, started, rerouted, rerouted}, "", completed, "model-a, model-b"},
+		"a subagent's":             {[]string{opened, started, worked}, rollout, completed, "model-a, model-c"},
+		"a subagent only named":    {[]string{opened, started, spawned}, rollout, completed, "model-a, model-c"},
+		"a subagent of a call":     {[]string{opened, started, called}, rollout, completed, "model-a, model-c"},
+		"a broken rollout":         {[]string{opened, started, worked}, rollout + "{\"type\":", completed, "model-a, a model of a subagent that was not found"},
+		"an odd name in a rollout": {[]string{opened, started, worked}, rollout + `{"type":"turn_context","payload":{"model":"two words"}}`, completed, "model-a, a model of a subagent that was not found"},
+		"a subagent without one":   {[]string{opened, started, worked}, "", completed, "model-a, a model of a subagent that was not found"},
+		"none named":               {[]string{noModel, started, talk}, "", completed, ""},
+		"only the subagent's":      {[]string{noModel, started, worked}, "", completed, ""},
+		"no model name":            {[]string{oddModel, started}, "", completed, ""},
+		"a turn that was refused":  {[]string{opened, started}, "", refused, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
