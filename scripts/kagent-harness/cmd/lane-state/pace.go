@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,6 +19,9 @@ import (
 const (
 	// paceLeadVariable is how long before its reset a week is to be used up.
 	paceLeadVariable = "LANE_PACE_LEAD"
+	// paceReserveVariable is the share of the week, in percent, that the paced runs
+	// leave free for other work on the same plan. Without it they may use it all.
+	paceReserveVariable = "LANE_PACE_RESERVE"
 	// paceLimitsVariable is what Claude Code said about the plan's limits right
 	// before the run: one rate_limit_info on each line.
 	paceLimitsVariable = "LANE_PACE_LIMITS"
@@ -45,16 +49,17 @@ func (l *usageLimits) weekly() (usageWindow, bool) {
 }
 
 // paceOf compares the used share of the week with a straight line that starts
-// at the week's start and reaches everything lead before its reset. The reset
-// is the one the provider names now, so one that comes early moves the line. A
-// limit that is missing or cannot be right never holds a run back.
-func paceOf(limits *usageLimits, now time.Time, lead time.Duration) (ahead bool, fact string) {
+// at the week's start and reaches everything but the reserve lead before its
+// reset. The reset is the one the provider names now, so one that comes early
+// moves the line. A limit that is missing or cannot be right never holds a run
+// back.
+func paceOf(limits *usageLimits, now time.Time, lead time.Duration, reserve float64) (ahead bool, fact string) {
 	w, ok := limits.weekly()
 	left := w.Resets.Sub(now)
 	if !ok || left <= 0 || left > week {
 		return false, "Pace: the week's limit could not be read, so the run works"
 	}
-	line := min(100, 100*float64(week-left)/float64(week-lead))
+	line := (100 - reserve) * min(1, float64(week-left)/float64(week-lead))
 	ahead = w.Used > line || w.Used >= 100
 	decision := "the run works"
 	if ahead {
@@ -71,7 +76,11 @@ func checkPace(ctx context.Context, codex bool, args []string, record *runRecord
 		return false
 	}
 	lead, err := time.ParseDuration(setting)
-	if err != nil || lead < 0 || lead >= week {
+	reserve, reserveErr := 0.0, error(nil)
+	if share := os.Getenv(paceReserveVariable); share != "" {
+		reserve, reserveErr = strconv.ParseFloat(share, 64)
+	}
+	if err != nil || lead < 0 || lead >= week || reserveErr != nil || !(reserve >= 0 && reserve < 100) {
 		record.Facts = append(record.Facts, "Pace: the lane's setting is not valid, so the run works")
 		return false
 	}
@@ -82,7 +91,7 @@ func checkPace(ctx context.Context, codex bool, args []string, record *runRecord
 			record.limits.readClaude(json.RawMessage(info))
 		}
 	}
-	ahead, fact := paceOf(&record.limits, time.Now(), lead)
+	ahead, fact := paceOf(&record.limits, time.Now(), lead, reserve)
 	record.Facts = append(record.Facts, fact)
 	return ahead
 }

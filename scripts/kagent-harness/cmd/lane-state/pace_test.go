@@ -38,14 +38,64 @@ func TestThePaceIsALineToTheReset(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var limits usageLimits
 			limits.add(tc.name, &tc.used, now.Add(tc.left).Unix(), tc.mins)
-			ahead, fact := paceOf(&limits, now, lead)
+			ahead, fact := paceOf(&limits, now, lead, 0)
 			if ahead != tc.ahead || !strings.Contains(fact, tc.want) {
 				t.Fatalf("ahead=%v %q, want ahead=%v %q", ahead, fact, tc.ahead, tc.want)
 			}
 		})
 	}
-	if ahead, _ := paceOf(&usageLimits{}, now, lead); ahead {
+	if ahead, _ := paceOf(&usageLimits{}, now, lead, 0); ahead {
 		t.Fatal("an unknown limit held a run back")
+	}
+}
+
+// Codex reviews pull requests on the same plan, so the Engineer leaves it a share.
+func TestAReserveKeepsAShareForOtherWork(t *testing.T) {
+	now := time.Now()
+	const lead = 6 * time.Hour
+	for name, tc := range map[string]struct {
+		used  float64
+		left  time.Duration
+		ahead bool
+	}{
+		"halfway, behind the lower line": {used: 44, left: 87 * time.Hour},
+		"halfway, ahead of it":           {used: 46, left: 87 * time.Hour, ahead: true},
+		"the last hours, below it":       {used: 89, left: 3 * time.Hour},
+		"the last hours, in the reserve": {used: 91, left: 3 * time.Hour, ahead: true},
+		"a new week":                     {used: 0, left: week},
+	} {
+		var limits usageLimits
+		limits.add("primary", &tc.used, now.Add(tc.left).Unix(), 10080)
+		if ahead, fact := paceOf(&limits, now, lead, 10); ahead != tc.ahead {
+			t.Errorf("%s: ahead=%v %q", name, ahead, fact)
+		}
+	}
+}
+
+func TestTheReserveIsASettingOfTheLane(t *testing.T) {
+	for reserve, want := range map[string]string{
+		"":     "50% used, so it works",
+		"10":   "50% used, so it ends",
+		"100":  "not valid",
+		"-1":   "not valid",
+		"NaN":  "not valid",
+		"much": "not valid",
+	} {
+		t.Setenv(paceLeadVariable, "6h")
+		t.Setenv(paceReserveVariable, reserve)
+		t.Setenv(paceLimitsVariable, claudeLimits(0.5))
+		var record runRecord
+		ahead := checkPace(t.Context(), false, nil, &record)
+		got := "50% used, so it works"
+		if strings.Contains(record.Facts[0], "not valid") {
+			got = "not valid"
+		}
+		if ahead {
+			got = "50% used, so it ends"
+		}
+		if got != want {
+			t.Errorf("reserve %q: %s, want %s: %q", reserve, got, want, record.Facts)
+		}
 	}
 }
 
@@ -56,12 +106,12 @@ func TestAnEarlyResetMovesTheLine(t *testing.T) {
 	var limits usageLimits
 	used := 80.0
 	limits.add("seven_day", &used, now.Add(80*time.Hour).Unix(), 0)
-	if ahead, _ := paceOf(&limits, now, 0); !ahead {
+	if ahead, _ := paceOf(&limits, now, 0, 0); !ahead {
 		t.Fatal("80% after half the week is ahead")
 	}
 	used = 1
 	limits.add("seven_day", &used, now.Add(160*time.Hour).Unix(), 0)
-	if ahead, _ := paceOf(&limits, now, 0); ahead {
+	if ahead, _ := paceOf(&limits, now, 0, 0); ahead {
 		t.Fatal("the new week still used the old one's share")
 	}
 }
