@@ -21,7 +21,26 @@ spec:
         operations: ["*"]
         resources: ["configmaps"]
         resourceNames: ["arc-openbao-listener"]
+      # The same objects with the version named: Kyverno 1.19 cannot look up a kind for "*",
+      # so without this rule their background reports would depend on another policy (#4929).
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["*"]
+        resources: ["configmaps"]
+        resourceNames: ["arc-openbao-listener"]
+      # Deleting a collection sends no name, so the reserved name is read from the stored object below.
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["configmaps"]
   matchConditions:
+    # Only the reserved name itself, as in the ClusterPolicy. For a request without a name,
+    # resourceNames accepts every generateName that starts with it.
+    - name: reserved-name
+      expression: >-
+        [object == null || !has(object.metadata) ? oldObject : object].exists(target,
+          (target.metadata.?name.orValue('') != '' ? target.metadata.name : target.metadata.?generateName.orValue(''))
+          == 'arc-openbao-listener')
     # Enforce-mode ClusterPolicy validation permits an UPDATE when both the
     # stored and submitted objects already violate the rule. The same validity
     # predicate appears here because match conditions cannot use variables.
