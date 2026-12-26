@@ -114,6 +114,77 @@ for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engin
   [[ "${got}" == "${want}" ]] || fail "${agent} resolves to '${got}', not '${want}'"
 done
 
+# An Agent the harness binds without a role reaches its own sign-in store and public addresses, with no
+# credential from the gateway: no role's memory, nothing else in the cluster, and no way to write to GitHub.
+# Its template can grant access too, so it may name a model without an address of its own and a prompt, and
+# no tool, plugin or shared prompt. Everything is an allow list: what kagent adds later is refused until named.
+# Print every such Agent of a catalog (JSON objects on standard input) that could do more.
+beyond_no_role() {
+  # shellcheck disable=SC2016 # $bindings and the names after it are jq variables.
+  jq -rs --argjson bindings "$1" --arg store "${store}" '
+    ["https://chatgpt.com", "https://auth.openai.com", "https://github.com", "https://api.github.com",
+      "https://codeload.github.com", "https://raw.githubusercontent.com"] as $public |
+    def only($allowed): type == "object" and (keys - $allowed) == [];
+    (map(select(.kind == "AgentTemplate") | {key: (.metadata.namespace + "/" + .metadata.name), value: .spec}) | from_entries) as $templates |
+    (map(select(.kind == "ModelConfig") | {key: (.metadata.namespace + "/" + .metadata.name), value: .spec}) | from_entries) as $models |
+    (map(select(.kind == "EgressPolicy") | {key: (.metadata.namespace + "/" + .metadata.name), value: .spec.destinations}) | from_entries) as $policies |
+    [.[] | select(.kind == "Agent")] as $agents |
+    $bindings[] | select((.role // "") == "") as $binding |
+    ([$agents[] | select(.metadata.namespace + "/" + .metadata.name == $binding.agent)]) as $bound |
+    select((($bound | length) == 1 and $binding.signIn == $store and
+      ($bound[0] | .metadata.namespace as $namespace | .spec |
+        only(["egressPolicyRefs", "harnessRef", "template"]) and (.egressPolicyRefs | length) > 0 and
+        all(.egressPolicyRefs[]; $policies[$namespace + "/" + .name] as $destinations |
+          ($destinations | length) > 0 and all($destinations[]; only(["origin"]) and (.origin | IN($store, $public[])))) and
+        (.template | only(["inline", "ref"]) and length == 1) and
+        ((.template.inline // $templates[$namespace + "/" + .template.ref.name]) |
+          only(["description", "modelConfig", "systemPrompt"]) and
+          ($models[$namespace + "/" + .modelConfig.name] |
+            only(["apiKeySecret", "apiKeySecretKey", "model", "openAI", "provider"]) and .provider == "OpenAI" and
+            .apiKeySecret == "model-placeholder" and .openAI == {apiFormat: "responses"})))) | not) |
+    $binding.agent'
+}
+catalog="$(yq -N -o=json -I=0 '.' "${work}/catalog.yaml")"
+[[ -z "$(beyond_no_role "${bindings}" <<<"${catalog}")" ]] || fail 'an Agent without a role can reach more than its sign-in and public addresses'
+# Controls: the check accepts an Agent with a sign-in and public addresses, and finds each thing too many.
+plain='{"kind":"Agent","metadata":{"namespace":"agentic-engineer","name":"plain"},"spec":{"egressPolicyRefs":[{"name":"openai-sign-in"},{"name":"public"}],"harnessRef":{"name":"openai"},"template":{"ref":{"name":"plain"}}}}
+{"kind":"AgentTemplate","metadata":{"namespace":"agentic-engineer","name":"plain"},"spec":{"modelConfig":{"name":"openai-subscription"},"systemPrompt":"Work."}}
+{"kind":"EgressPolicy","metadata":{"namespace":"agentic-engineer","name":"public"},"spec":{"destinations":[{"origin":"https://github.com"}]}}'
+plain_bindings="$(jq -c --arg store "${store}" '. + [{agent: "agentic-engineer/plain", signIn: $store}]' <<<"${bindings}")"
+[[ -z "$(beyond_no_role "${plain_bindings}" <<<"${catalog}"$'\n'"${plain}")" ]] || fail 'test control: a plain Agent without a role is refused'
+for extra in github agentic-engineer-lane-store agent-improver-lane-store cluster-reader missing; do
+  [[ "$(beyond_no_role "${plain_bindings}" <<<"${catalog}"$'\n'"${plain/\"name\":\"openai-sign-in\"/\"name\":\"${extra}\"}")" == agentic-engineer/plain ]] ||
+    fail "test control: an Agent without a role may use the policy ${extra}"
+done
+# refused <what> <from> <to>: the plain Agent with one thing changed is found.
+refused() {
+  local changed="${plain/"$2"/"$3"}"
+  [[ "${changed}" != "${plain}" ]] || fail "test control: nothing was changed for $1"
+  [[ "$(beyond_no_role "${plain_bindings}" <<<"${catalog}"$'\n'"${changed}")" == agentic-engineer/plain ]] || fail "test control: an Agent without a role may have $1"
+}
+public='{"origin":"https://github.com"}'
+template='"systemPrompt":"Work."'
+refused 'a public address nobody named' "${public}" '{"origin":"https://example.com"}'
+refused 'a credential from the gateway' "${public}" '{"origin":"https://github.com","authentication":{"header":"Authorization"}}'
+refused 'a rule nobody knows' "${public}" '{"origin":"https://github.com","rules":[]}'
+refused 'a workspace' '"harnessRef"' '"workspace":{},"harnessRef"'
+refused 'no address at all' '{"name":"openai-sign-in"},{"name":"public"}' ''
+refused 'a missing template' '"ref":{"name":"plain"}' '"ref":{"name":"other"}'
+refused 'the portfolio template' '"ref":{"name":"plain"}' '"ref":{"name":"openai-subscription"}'
+refused 'an inline template with tools' '"ref":{"name":"plain"}' '"inline":{"modelConfig":{"name":"openai-subscription"},"tools":[]}'
+refused 'tools' "${template}" '"tools":[{"mcp":{}}]'
+refused 'plugins' "${template}" '"plugins":[{"source":{"oci":"x"}}]'
+refused 'a shared prompt' "${template}" '"systemPromptFrom":{"name":"agent-context","key":"system-prompt"}'
+refused 'a model with an address of its own' '"modelConfig":{"name":"openai-subscription"}' '"modelConfig":{"name":"openai-api"}'
+refused 'a missing model' '"modelConfig":{"name":"openai-subscription"}' '"modelConfig":{"name":"missing"}'
+for role in '"role":""' '"role":null'; do
+  [[ "$(beyond_no_role "$(jq -c ".[-1] += {${role}}" <<<"${plain_bindings}")" <<<"${catalog}")" == agentic-engineer/plain ]] ||
+    fail "test control: a binding with ${role} is not looked at"
+done
+[[ "$(beyond_no_role "$(jq -c '.[-1].signIn = "http://other-sign-in.test:8080"' <<<"${plain_bindings}")" <<<"${catalog}"$'\n'"${plain}")" == agentic-engineer/plain ]] ||
+  fail 'test control: an Agent without a role may hold another sign-in'
+[[ "$(beyond_no_role "${plain_bindings}" <<<"${catalog}")" == agentic-engineer/plain ]] || fail 'test control: a binding without its Agent is accepted'
+
 # kagent may read every Secret of the lane's namespace, so the sign-in and its store are in another.
 for kind in Deployment Service PersistentVolumeClaim CiliumNetworkPolicy; do
   [[ "$(yq "select(.kind == \"${kind}\").metadata.namespace" "${work}/rendered.yaml")" == kagent-credentials ]] ||

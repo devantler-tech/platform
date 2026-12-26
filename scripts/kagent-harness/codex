@@ -4,6 +4,14 @@ set -eu
 if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   # The role, its store and, for a provider that signs in with a plan, the sign-in's store.
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  if [ "${lane_binding#- - }" != "${lane_binding}" ]; then
+    # An Agent without a role: no plugin, no portfolio checkout and no memory. It holds
+    # no GitHub token either, so it does not send the placeholder of one, and git and
+    # curl read public repositories as anyone does.
+    unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_CODEX_CHECKOUT LANE_MEMORY_DIR \
+      LANE_MEMORY_SAVE_MODE LANE_MEMORY_STORE_BINDINGS LANE_MEMORY_STORE_ORIGIN LANE_PLUGIN_OCI
+    exec /usr/local/bin/lane-state --without-role "${lane_binding#- - }" /usr/local/bin/codex "$@"
+  fi
   lane_role="${lane_binding%% *}"
   # shellcheck source=scripts/kagent-harness/lane-bootstrap
   . /opt/kagent-lane/bootstrap
