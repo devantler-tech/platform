@@ -419,9 +419,11 @@ node_agent_lists="$(yq -er '
 ' "${rendered_chart}")" || fail 'the rendered node-agent configuration has no package-list setting'
 [[ "${node_agent_lists}" == 'false' ]] ||
   fail 'the node agent must leave package lists to kubevuln'
-grep -qF 'nodeSbomGeneration' <<<"$(yq -r '
-  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") | .data.clusterData
-' "${rendered_chart}")" && fail 'kubevuln must keep listing packages itself'
+kubevuln_defers="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | from_json | has("nodeSbomGeneration") | tostring
+' "${rendered_chart}")" || fail 'the rendered cluster configuration is missing'
+[[ "${kubevuln_defers}" == 'false' ]] || fail 'kubevuln must keep listing packages itself'
 
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps

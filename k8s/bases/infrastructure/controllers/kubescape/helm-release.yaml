@@ -96,7 +96,7 @@ spec:
       # Only kubevuln lists the packages in an image. With this enabled, the node
       # agent makes the same lists while a container starts, using its own version
       # of the tool. The two then replace each other's lists, and a large image
-      # can stall the agent, which holds up container starts (#6947). kubevuln
+      # may stall the agent, which holds up container starts (#6947). kubevuln
       # pulls the image itself, so every registry we use has to be open to it in
       # cilium-network-policy.yaml.
       nodeSbomGeneration: disable
