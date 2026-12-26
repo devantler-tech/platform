@@ -1,12 +1,13 @@
-# What the Agentic Engineer's live-health check reads across the cluster
-# (devantler-tech/monorepo .claude/scripts/platform-live-health.sh): Flux's Kustomizations,
-# sources and HelmReleases, every Pod, and every HTTPRoute. Only get and list, and nothing else:
-# a Pod's spec is readable here, its logs and Secrets are not.
+# What the agents read across the cluster, through the proxy in deployment-cluster-reader.yaml. Only
+# get and list. Agents also read public text, so every kind here has a reason, and what holds a
+# credential, personal data, program output or a list of weaknesses stays out: Secrets, ConfigMaps,
+# logs, mail and sign-in settings, monitoring addresses and Kubescape's results.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: agentic-engineer-cluster-reader
 rules:
+  # The live-health check (devantler-tech/monorepo .claude/scripts/platform-live-health.sh).
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["get", "list"]
@@ -16,9 +17,47 @@ rules:
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
     verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
+    verbs: ["get", "list"]
+  # Is every server ready, why does a Pod not start, and which volume does it wait for?
+  - apiGroups: [""]
+    resources: ["pods", "nodes", "events", "persistentvolumes", "persistentvolumeclaims"]
+    verbs: ["get", "list"]
+  # Is there memory and CPU left for a change?
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+  # Has a rollout finished on every server, and did the last scheduled job succeed?
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  # Is every volume healthy, with its copies in place and a recent backup, before a server restarts?
+  - apiGroups: ["longhorn.io"]
+    resources: ["volumes", "replicas", "engines", "nodes", "backups"]
+    verbs: ["get", "list"]
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters", "backups"]
+    verbs: ["get", "list"]
+  # Does a changed policy still report on the same objects?
+  - apiGroups: ["wgpolicyk8s.io"]
+    resources: ["policyreports", "clusterpolicyreports"]
+    verbs: ["get", "list"]
+  # Is an updated provider healthy, and are its resources in sync? Only kinds a handed-over check
+  # names, because others carry network, mail and account data.
+  - apiGroups: ["pkg.crossplane.io"]
+    resources: ["providers", "providerrevisions"]
+    verbs: ["get", "list"]
+  - apiGroups: ["umami.m.crossplane.io"]
+    resources: ["websites", "teams"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cloudflare.m.crossplane.io"]
+    resources: ["r2buckets", "r2bucketlifecycles"]
+    verbs: ["get", "list"]
+  # Are the agents' own schedules active?
+  - apiGroups: ["kagent.m.crossplane.io"]
+    resources: ["schedules"]
     verbs: ["get", "list"]
