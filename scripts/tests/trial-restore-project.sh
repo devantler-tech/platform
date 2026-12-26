@@ -122,7 +122,7 @@ project_folder() {
         spec: {interval: "1m", retryInterval: "20s", timeout: "5m", path: ".", prune: true, wait: true, serviceAccountName: $shop,
           targetNamespace: $shop, sourceRef: {kind: "Bucket", name: $shop},
           healthCheckExprs: [{apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster",
-            current: "has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary) && status.currentPrimary != '\''\''"}],
+            current: "has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary) && size(status.currentPrimary) > 0"}],
           patches: [{target: {group: "postgresql.cnpg.io", kind: "Cluster", name: "\($shop)-db"},
             patch: "- op: add\n  path: /spec/plugins/0/parameters/serverName\n  value: ${made_up_shop_db_archive:=\($shop)-db}\n"}]}}]}' |
     yq -P '.items[] | split_doc' >"$1/project.yaml"
