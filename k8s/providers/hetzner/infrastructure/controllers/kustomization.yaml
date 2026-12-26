@@ -303,6 +303,13 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # Make room for the Longhorn engine update (#8282).
+  - path: kubescape/patches/place-operator-with-room.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: kubescape
     # The publisher has its own egress policy and must not inherit Coroot's.
   - target:
       group: cilium.io
