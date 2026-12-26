@@ -25,14 +25,21 @@ Use the repository-owned [release recovery procedure](release-recovery.md) for a
 
 ## AWS alternate contact readback
 
-After the inspection role reconciles, an agent with Actions dispatch access can
-check the account's billing and security alternate contacts from protected
-main.
+After the inspection role reconciles, an authorized agent operating as the
+registered maintainer can ask for one read of the billing and security
+alternate contacts. Use the existing repository connection. Sending the
+[named event](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)
+requires repository contents write access on the caller. Do not grant that
+access just for this check.
 
 ```sh
-gh workflow run inspect-aws-account-contacts.yaml --repo devantler-tech/platform \
-  --ref main -f confirm=inspect-aws-account-contacts
+gh api --method POST repos/devantler-tech/platform/dispatches \
+  -f event_type=inspect-aws-account-contacts
 ```
+
+The event type is the exact confirmation. It accepts no parameters and
+always uses the default branch. Check the resulting first-attempt run on
+protected main. An accepted event alone proves nothing about the contacts.
 
 The workflow uses a short-lived read-only identity for the portfolio AWS
 account. The role checks the repository ID, protected branch and workflow

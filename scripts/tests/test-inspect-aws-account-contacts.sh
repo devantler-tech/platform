@@ -51,14 +51,14 @@ STUB
 chmod +x "$work/aws"
 export PATH="$work:$PATH"
 export AWS_CONTACT_TEST_CALLS="$work/calls"
-export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/platform
+export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=repository_dispatch GITHUB_REPOSITORY=devantler-tech/platform
+export GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=26203420 GITHUB_REPOSITORY_ID=494599576 GITHUB_REF_PROTECTED=true
 export GITHUB_REF=refs/heads/main GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_ID=123 RUNNER_ENVIRONMENT=github-hosted
 export GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/inspect-aws-account-contacts.yaml@refs/heads/main
 export GITHUB_SHA=1234567890123456789012345678901234567890
 export GITHUB_WORKFLOW_SHA="$GITHUB_SHA"
-export AWS_CONTACT_CONFIRM=inspect-aws-account-contacts
 export GITHUB_EVENT_PATH="$work/dispatch.json"
-printf '%s\n' '{"inputs":{"confirm":"inspect-aws-account-contacts"}}' > "$GITHUB_EVENT_PATH"
+printf '%s\n' '{"action":"inspect-aws-account-contacts","sender":{"id":26203420,"login":"devantler"},"repository":{"id":494599576,"default_branch":"main"}}' > "$GITHUB_EVENT_PATH"
 
 check() {
   local expected_status=$1 expected_output=$2 expected_calls=$3 command=$4 actual_status=0 actual_output
@@ -80,7 +80,14 @@ check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_RUN_ATTEMPT=2
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REF=refs/heads/not-main
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_NAME=pull_request
 check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_WORKFLOW_REF=devantler-tech/platform/.github/workflows/other.yaml@refs/heads/main
-check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify AWS_CONTACT_CONFIRM=wrong
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_NAME=workflow_dispatch
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_ACTOR_ID=123
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REPOSITORY_ID=123
+check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_REF_PROTECTED=false
+for bad in '.action="wrong"' '.sender.id=123' '.repository.default_branch="other"' '.client_payload={"extra":"x"}' '.inputs={}' ; do
+  jq "$bad" "$GITHUB_EVENT_PATH" > "$work/wrong.json"
+  check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_PATH="$work/wrong.json"
+done
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_RETURNED_TYPE=OPERATIONS
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_BILLING=malformed@@fixture.invalid
@@ -96,6 +103,13 @@ check 0 'AWS_ACCOUNT_CONTACTS=MATCH' "$both_calls" --verify AWS_CONTACT_TEST_BIL
 workflow="$root/.github/workflows/inspect-aws-account-contacts.yaml"
 role="$root/k8s/bases/infrastructure/tenants/aws/role-account-contact-inspection.yaml"
 workflow_name=$(yq -r '.name' "$workflow")
+yq -o=json '.' "$workflow" |
+  jq -e '
+    (.on | keys) == ["pull_request", "repository_dispatch"] and
+    .on.repository_dispatch.types == ["inspect-aws-account-contacts"] and
+    .jobs.inspect.permissions == {"id-token":"write","contents":"read"} and
+    .jobs.fixtures.permissions == {"contents":"read"}
+  ' >/dev/null
 yq -o=json '.spec.forProvider' "$role" |
   jq -e --arg workflow "$workflow_name" '
     (.assumeRolePolicy | fromjson | .Statement) as $trust |

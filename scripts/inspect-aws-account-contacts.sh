@@ -14,17 +14,22 @@ unverified() {
 
 [[ $# == 1 && ( $1 == --preflight || $1 == --verify ) ]] || refuse
 [[ ${GITHUB_ACTIONS:-} == true &&
-  ${GITHUB_EVENT_NAME:-} == workflow_dispatch &&
+  ${GITHUB_EVENT_NAME:-} == repository_dispatch &&
+  ${GITHUB_ACTOR:-} == devantler && ${GITHUB_ACTOR_ID:-} == 26203420 &&
   ${GITHUB_REPOSITORY:-} == devantler-tech/platform &&
+  ${GITHUB_REPOSITORY_ID:-} == 494599576 && ${GITHUB_REF_PROTECTED:-} == true &&
   ${GITHUB_REF:-} == refs/heads/main &&
   ${GITHUB_WORKFLOW_REF:-} == devantler-tech/platform/.github/workflows/inspect-aws-account-contacts.yaml@refs/heads/main &&
   ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && ${GITHUB_SHA} == "${GITHUB_WORKFLOW_SHA:-}" &&
   ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ &&
   ${GITHUB_RUN_ATTEMPT:-} == 1 &&
   ${RUNNER_ENVIRONMENT:-} == github-hosted &&
-  ${AWS_CONTACT_CONFIRM:-} == inspect-aws-account-contacts &&
   -r ${GITHUB_EVENT_PATH:-} ]] || refuse
-jq -se 'length == 1 and (.[0].inputs | type == "object" and keys == ["confirm"] and .confirm == "inspect-aws-account-contacts")' \
+jq -se 'length == 1 and (.[0] |
+    .action == "inspect-aws-account-contacts" and
+    .repository.id == 494599576 and .repository.default_branch == "main" and
+    .sender.id == 26203420 and .sender.login == "devantler" and
+    (has("inputs") | not) and (.client_payload == null or .client_payload == {}))' \
   "$GITHUB_EVENT_PATH" >/dev/null 2>&1 || refuse
 [[ $1 == --verify ]] || exit 0
 

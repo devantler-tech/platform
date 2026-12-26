@@ -9,12 +9,9 @@ name: Inspect AWS Account Contacts
       - scripts/inspect-aws-account-contacts.sh
       - scripts/tests/test-inspect-aws-account-contacts.sh
       - k8s/bases/infrastructure/tenants/aws/role-account-contact-inspection.yaml
-  workflow_dispatch:
-    inputs:
-      confirm:
-        description: Type inspect-aws-account-contacts to check contact domains
-        required: true
-        type: string
+  # A single fixed request on the default branch. The job rejects additional data.
+  repository_dispatch:
+    types: [inspect-aws-account-contacts]
 
 permissions: {}
 
@@ -37,7 +34,13 @@ jobs:
 
   inspect:
     name: Read alternate contact domains
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'repository_dispatch' &&
+      github.event.action == 'inspect-aws-account-contacts' &&
+      github.actor == 'devantler' && github.actor_id == '26203420' &&
+      github.repository == 'devantler-tech/platform' && github.repository_id == '494599576' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     concurrency:
@@ -47,7 +50,6 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_CONTACT_CONFIRM: ${{ inputs.confirm }}
       AWS_PAGER: ""
       AWS_CLI_AUTO_PROMPT: "off"
       AWS_MAX_ATTEMPTS: "2"
