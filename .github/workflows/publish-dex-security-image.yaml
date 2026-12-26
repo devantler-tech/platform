@@ -15,6 +15,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-request-size.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   push:
     branches: [main]
@@ -30,6 +31,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-request-size.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   workflow_dispatch:
 

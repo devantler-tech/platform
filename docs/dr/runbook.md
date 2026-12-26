@@ -107,7 +107,36 @@ These steps are only for one failed permanent worker, which carries the label
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user
    path, not only its health endpoint.
-7. Release the merge queue.
+7. Check that no database has two members on the same server. The operator only
+   prefers different servers, so a rebuilt member can land beside another one:
+
+   ```bash
+   kubectl get pods -A -l cnpg.io/podRole=instance --no-headers \
+     -o custom-columns='DATABASE:.metadata.labels.cnpg\.io/cluster,SERVER:.spec.nodeName' |
+     sort | uniq -d
+   ```
+
+   No output means that every member has its own server. Run it once without
+   `uniq -d` too, because an empty list there means that nothing was read.
+8. If the portal database stays down, look at its pods:
+
+   ```bash
+   kubectl get pods -n business-site -l cnpg.io/cluster=business-site-portal-db -o wide
+   ```
+
+   If the primary has no pod while another member stays `Pending`, neither can
+   continue. **Release Stuck Database Member** removes only the waiting pod, so the
+   operator brings the primary back from its own disk:
+
+   - Run it from `main` with `observe-stuck-database-member` first, then with
+     `release-stuck-database-member`. It waits for a running production deploy.
+   - Exit 1 means it refused and changed nothing. Exit 3 or a cancelled run means
+     production may have changed: observe again before anything else. Read the
+     reason with `go run ./scripts/read-prod-operation-output <run-id>`.
+   - If the waiting pod is on a server that is down, bring that server back or
+     finish replacing it first. Otherwise the pod stays `Terminating` and the
+     operator keeps waiting.
+9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
 rebuild workflow for a single worker.
@@ -757,6 +786,24 @@ hcloud server list --selector hcloud/node-group
 hcloud server delete <server-id>
 ```
 
+### A workload cannot download its image
+
+`ImagePullFailing` in the in-cluster Alertmanager names a workload that has waited 15 minutes for
+an image. The platform alert publisher turns it into the `platform-alert` GitHub issue with a fixed
+message. Read the reason and the affected pods:
+
+```bash
+kubectl -n <namespace> get events --field-selector reason=Failed --sort-by=.lastTimestamp
+kubectl -n <namespace> get pods -o wide
+```
+
+- **`not found` or `manifest unknown`:** the tag or digest does not exist. Correct it in Git.
+- **`unauthorized` or `denied`:** the image is private or its pull credential is wrong.
+- **A timeout or a connection error:** compare the nodes the affected pods run on. When only some
+  nodes fail, the node or its route to the registry is the cause, not the image.
+
+The alert ends by itself within 45 minutes after the workload has its image.
+
 ### Stranded autoscaler nodes on a LIVE cluster (removed pool)
 
 Removing a pool from `ksail.prod.yaml` does **not** delete servers already
@@ -1052,11 +1099,51 @@ When a pull fails with 401 or 403:
 2. **A stale credential is still being presented.** GHCR answers a revoked
    basic-auth credential with 403 even for a public package. Check the client:
    a local `~/.docker/config.json` login (use an empty `DOCKER_CONFIG`), or a
-   Talos node whose containerd still holds the retired node credential.
-   containerd reads registry auth only at start, so a node keeps the retired
-   credential until it next reboots. Reboot such a node through the normal
-   rolling procedure (Scenario 2). Once every node has rebooted after #6272
-   deployed, no node can present it.
+   Talos node that still holds a retired login. A node can hold one in two
+   places, and **a reboot alone clears neither for good**, because containerd reads
+   the first one again when it starts:
+
+   - **Its machine configuration.** Talos reads the login there each time it
+     verifies an image signature. A login in the older
+     `machine.registries.config` block stays there after its patch file is
+     removed, and `ksail cluster update` reports no change
+     ([ksail#9249](https://github.com/devantler-tech/ksail/issues/9249)). A
+     `RegistryAuthConfig` document is removed as expected.
+   - **containerd's memory.** containerd reads registry logins only at start.
+
+   Repair the nodes with the `retire-registry-sign-in.yaml` workflow.
+   `scripts/retire-registry-sign-in/README.md` explains the exit codes. It covers the workers, not the control planes:
+
+   1. Run `check-registry-sign-in`. It changes nothing and says for each node, as
+      yes or no, whether its configuration holds a login. Never print the
+      configuration itself: it contains secrets.
+   2. Run `remove-registry-sign-in-worker-<n>` for each affected worker, and then the
+      check again: every one must say no. The removal does not reboot anything.
+   3. Run `restart-worker-<n>` for one worker. This is always needed: Talos cannot
+      restart containerd on its own, and until then containerd still presents the
+      login. The operation empties the worker, restarts it and opens it again as soon
+      as it is ready.
+   4. Check at once that the `cilium` and `cilium-envoy` pods on that worker are
+      ready, because the operation does not wait for them. If they are not after five
+      minutes, restart no other worker.
+   5. Prove the worker with the pull of a `ghcr.io` image it does not have yet. Only
+      then start the next one.
+   6. Run the check once more after the next deploy. `ksail cluster update` keeps a
+      login that a node still holds, but does not add one that is gone.
+
+   If a restart run was lost and the worker is ready but still closed, open it with
+   `open-worker-<n>`. While a worker is closed, pods can wait or land on another
+   worker that cannot pull their image yet.
+
+**Before you delete a registry token**, check that nothing presents it any more.
+Deleting it cannot be undone, and an affected node then fails on every image
+from that registry, public ones included. The last-used date of a token does not
+show who uses it. All of these must hold:
+
+- `check-registry-sign-in` says no for every node. It reads the running and the
+  saved configuration. One `unknown` means not checked.
+- Every node has booted after its configuration became clean.
+- No open issue says to keep the token.
 
 ## Related documents
 

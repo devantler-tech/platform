@@ -1,7 +1,7 @@
 # The lane's read-only view of the cluster. A run's sandbox has no credential and no route to the
 # Kubernetes API; Substrate's egress gateway lets it reach only this proxy
 # (egress-policy-cluster-reader.yaml), and the proxy reads the API as the cluster-reader service
-# account, which may only get and list what the live-health check needs. The gateway cannot carry
+# account, which may only get and list the kinds its role gives a reason for. The gateway cannot carry
 # the API's TLS itself: it trusts only public certificate authorities upstream.
 #
 # Two layers keep it read-only. RBAC grants no write verb at all, and the proxy refuses every method

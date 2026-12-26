@@ -38,6 +38,7 @@ data:
     iam.aws.m.upbound.io	v1beta1	UserPolicyAttachment	userpolicyattachments
     jwt.vault.m.upbound.io	v1alpha1	AuthBackend	authbackends
     jwt.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
+    kagent.m.crossplane.io	v1alpha1	Schedule	schedules
     kubernetes.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
     repo.github.m.upbound.io	v1alpha1	BranchProtection	branchprotections
     repo.github.m.upbound.io	v1alpha1	DefaultBranch	defaultbranches
@@ -663,6 +664,25 @@ data:
             group: jwt.vault.m.upbound.io
             version: v1alpha1
             kind: AuthBackendRole
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: kagent.m.crossplane.io
+            version: v1alpha1
+            kind: Schedule
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]

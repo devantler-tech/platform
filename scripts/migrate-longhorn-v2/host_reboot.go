@@ -61,7 +61,7 @@ var hostDatabases = map[string]struct {
 	"customer-identity/customer-identity-db":     {instances: 2, sinceVersion: 3},
 	"business-site/business-site-portal-db":      {instances: 2, sinceVersion: 3},
 	previewCNPGNamespace + "/" + previewCNPGName: {instances: 1, sinceVersion: 4},
-	"testkube/testkube-db":                       {instances: 1, sinceVersion: 5},
+	"testkube/testkube-db":                       {instances: 2, sinceVersion: 5},
 }
 
 // hostDatabaseReductions are member reductions a database's manifest declares
