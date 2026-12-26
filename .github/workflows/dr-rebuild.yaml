@@ -1044,4 +1044,7 @@ jobs:
             echo "- Databases and files were not restored; see docs/dr/runbook.md Scenario 5."
           fi
           kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A -o wide
+          # A database that did not come back holds up its stage, so the step that
+          # stopped may name another cause. This shows the state of each one.
+          kubectl get clusters.postgresql.cnpg.io -A
           kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded 2>/dev/null | head -30

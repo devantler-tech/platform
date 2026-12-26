@@ -67,7 +67,7 @@ Do not start, or stop before the next database, when any of these holds:
   18 images and archive names without `-pg19`. A cluster rebuild could not
   restore it.
 - For `business-site-portal-db`: `scripts/verify-portal-db-restore` accepts only
-  PostgreSQL 18 images and refuses any `serverName`.
+  PostgreSQL 18 images and refuses any `serverName` but the database's own name.
 - For `wedding-db`: `scripts/verify-wedding-dedicated-restore` accepts only
   PostgreSQL 18, and `scripts/verify-wedding-backup-cutover.sh` requires the
   current archive name.

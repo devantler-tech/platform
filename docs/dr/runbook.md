@@ -309,7 +309,9 @@ Flux reconciliation.
 >     - flux-system
 > EOF
 >
-> # 8. Restore any remaining CNPG databases from R2
+> # 8. Restore the CNPG databases from R2. The workflow does this for the ones in
+> #    scripts/restored-databases.yaml: each starts from its archive and then
+> #    writes to a new one. Write the new names in that file afterwards.
 > kubectl cnpg restore <new-cluster-name> \
 >   --backup <backup-name> \
 >   --target-time '<RFC3339-timestamp-or-omit-for-latest>'

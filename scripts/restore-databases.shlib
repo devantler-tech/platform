@@ -11,8 +11,9 @@
 rd_plugin=barman-cloud.cloudnative-pg.io
 
 # rd_policy <run> <JSON object: namespace/name to the archive to read>: prints
-# the policies. The second one refuses a listed database that names no archive, or
-# the one it is read from. Kept apart, so that a test can read them without a cluster.
+# the policies. The second one refuses a listed database that would start empty,
+# names no archive, or names the one it is read from. Kept apart, so that a test can
+# read them without a cluster.
 rd_policy() {
   jq -n --arg run "$1" --argjson archives "$2" --arg plugin "$rd_plugin" '
     ("restore-databases-" + $run) as $name |
@@ -48,8 +49,11 @@ rd_policy() {
             apiVersions: ["v1"], resources: ["clusters"], scope: "Namespaced"}]},
           matchConditions: [
             {name: "restored-database", expression: "(request.namespace + \"/\" + object.metadata.name) in \($archives | tojson)"}],
-          validations: [{message: "A restored database must write to a new archive.",
-            expression: ("object.spec.plugins.exists(p, p.name == \"\($plugin)\" && has(p.isWALArchiver) && p.isWALArchiver && " +
+          validations: [
+            {message: "A restored database must start from its archive.",
+              expression: "has(object.spec.bootstrap) && has(object.spec.bootstrap.recovery)"},
+            {message: "A restored database must write to a new archive.",
+              expression: ("object.spec.plugins.exists(p, p.name == \"\($plugin)\" && has(p.isWALArchiver) && p.isWALArchiver && " +
               "has(p.parameters) && \"serverName\" in p.parameters && p.parameters[\"serverName\"] != \"\" && " +
               "p.parameters[\"serverName\"] != \($archives | tojson)[request.namespace + \"/\" + object.metadata.name])")}]}},
       {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding",
@@ -103,7 +107,7 @@ release_databases() {
     --ignore-not-found --wait=true >/dev/null
   while IFS= read -r database; do
     deadline=$((SECONDS + 180))
-    # The API server may apply the deleted policy for a moment longer.
+    # The API server may apply the deleted policies for a moment longer.
     until rv_kube -n "${database%%/*}" get "clusters.postgresql.cnpg.io/${database#*/}" -o json |
       jq -e '.spec.bootstrap | has("initdb") and (has("recovery") | not)' >/dev/null; do
       ((SECONDS < deadline)) || rv_fail "$database does not match its manifest."

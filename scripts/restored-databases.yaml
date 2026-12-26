@@ -6,7 +6,10 @@
 # scripts/tests/test-restored-databases-list.sh checks this list.
 #
 # After a restore, write the new names here and in the manifests. The next
-# restore would otherwise read the older archive.
+# restore would otherwise read the older archive. These checks name the archives of
+# today too, and refuse the restored databases until they are changed:
+# scripts/verify-portal-db-restore, scripts/verify-wedding-dedicated-restore,
+# scripts/verify-wedding-backup-cutover.sh and scripts/wedding-backup-projection.mjs.
 #
 # umami/umami-db is not here: scripts/dr-restore-umami.sh restores it.
 business-site/business-site-portal-db:

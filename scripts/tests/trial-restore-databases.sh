@@ -178,6 +178,10 @@ for round in 1 2; do
   sleep 5
   ! database orders first | apply 2>"$work/refused" || rv_fail 'a database could write to the archive it is read from'
   grep -q 'must write to a new archive' "$work/refused" || rv_fail "refused for another reason: $(cat "$work/refused")"
+  # CloudNativePG gives a database without this part an empty start of its own.
+  ! database lost "lost-$round" | jq 'del(.spec.bootstrap)' | apply 2>"$work/refused" ||
+    rv_fail 'a database could start empty'
+  grep -q 'must start from its archive' "$work/refused" || rv_fail "refused for another reason: $(cat "$work/refused")"
   # In the second round the archive also cannot be reached for the first minutes.
   [[ $round == 1 ]] || docker pause made-up-storage >/dev/null
   database orders "second-$round" | apply
