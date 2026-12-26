@@ -72,21 +72,20 @@ spec:
             - name: EXECUTION_TIMEOUT
               value: 14400s
             # name|Agent|schedule|paused. The two subscriptions' Engineers
-            # alternate every two hours, to use each plan's week before it resets
-            # (maintainer direction, 2026-12-26; devantler-tech/monorepo#5687).
-            # Claude's runs take up to about 90 minutes and Codex's have taken
-            # under 20, so Codex starts 75 minutes after Claude. A run cannot read
-            # its weekly limit yet; the plan refuses it once the limit is spent.
+            # are offered a start every 30 minutes, to use each plan's week before
+            # it resets (maintainer direction, 2026-12-26;
+            # devantler-tech/monorepo#5687). A run reads the plan's weekly limit
+            # first and ends at once while its use is ahead of the week
+            # (LANE_PACE_LEAD), so the offers cost next to nothing. A limit it
+            # cannot read lets it work.
             # The OpenAI API runs more often to use the included credit. The
             # providers' Agents of a role share its memory, and a run waits up
             # to ten minutes while another holds it, then ends without running
             # (platform#6903). The Claude API's credit ran out early in December
-            # at two runs a day, so its Engineer runs once a day, a quarter of the
-            # cycle before the subscription's, and its Improver once a week,
-            # halfway between the subscription's. The OpenAI subscription's
-            # Improver runs halfway between its Engineer
-            # runs, because both its Agents hold the plan's one sign-in for a
-            # whole run. No schedule is paused: while the Anthropic workspace's
+            # at two runs a day, so its Engineer runs once a day and its Improver
+            # once a week, halfway between the subscription's. Both Agents of the
+            # OpenAI subscription hold the plan's one sign-in for a whole run, and
+            # wait for it in the same way. No schedule is paused: while the Anthropic workspace's
             # credit is used up, or the ChatGPT plan's limits are spent, the
             # provider refuses that lane's runs and each ends at once, and the
             # lane works again as soon as the provider allows it (maintainer
@@ -97,11 +96,11 @@ spec:
               value: |
                 agentic-engineer-claude-api|agentic-engineer-claude-api|5 0 * * *|false
                 agent-improver-claude-api|agent-improver-claude-api|0 12 * * 1|false
-                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */2 * * *|false
+                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|0,30 * * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
                 agentic-engineer-openai-api|agentic-engineer-openai-api|20 * * * *|false
                 agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
-                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|5 */2 * * *|false
+                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|10,40 * * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
             # Agent|session, one per line, of a scheduled run that holds a worker
             # and that kagent cannot end. The Job deletes each session with

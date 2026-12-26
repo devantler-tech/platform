@@ -1244,9 +1244,10 @@ codex_call() {
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
 # Only a turn the driver names as scheduled is paced, and only the Engineer's.
-for case in agentic-engineer:1:6h agentic-engineer::unset agent-improver:1:unset; do
-  IFS=: read -r role scheduled want <<<"${case}"
-  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}" \
+# The API's lane has no sign-in and no weekly limit.
+for case in agentic-engineer:1:plan:6h agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+  IFS=: read -r role scheduled plan want <<<"${case}"
+  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
     codex_call app-server --stdio >/dev/null
   [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
 done
