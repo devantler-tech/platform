@@ -34,8 +34,8 @@ spec:
       coroot.com/postgres-scrape-credentials-secret-password-key: password
       coroot.com/postgres-scrape-param-sslmode: require
   # Same quorum replication as the platform's other databases. While
-  # synchronous replication is active, every commit waits for one standby, so
-  # the most advanced standby holds every committed transaction. With
+  # synchronous replication is active, every commit waits for the standby, so
+  # a promoted standby holds every committed transaction. With
   # dataDurability: preferred, CNPG counts only healthy standbys, so writes
   # continue when the standby is unavailable (down or unhealthy), and commits
   # made then exist only on the primary until the standby or the WAL archive
