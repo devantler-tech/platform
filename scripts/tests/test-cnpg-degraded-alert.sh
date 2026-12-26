@@ -89,7 +89,8 @@ trap 'rm -rf "${work_root}"' EXIT
 # A Prometheus answer giving every database in these scenarios the same disk use.
 disk_answer() {
   jq -n --arg used "$1" '{status: "success", data: {resultType: "vector", result: [
-    ("/k8s/umami/umami-db-1/postgres", "/k8s/umami/umami-db-2/postgres", "/k8s/wedding-app/wedding-db-1/postgres")
+    ("/k8s/umami/umami-db-1/postgres", "/k8s/umami/umami-db-2/postgres", "/k8s/umami/umami-db-3/postgres",
+     "/k8s/wedding-app/wedding-db-1/postgres", "/k8s/wedding-app/wedding-db-2/postgres", "/k8s/wedding-app/wedding-db-3/postgres")
     | {metric: {container_id: .}, value: [0, $used]}]}}'
 }
 
@@ -421,11 +422,12 @@ pass "a database disk alerts at the limit and stays quiet below it"
 
 # Missing or broken disk figures are a fault, never "enough space". They must
 # not hide a degraded cluster either.
-for broken in error no_figures bad_answer; do
+for broken in error no_figures one_missing bad_answer; do
   dir="$(setup_scenario "disk_${broken}" 200 "${healthy_body}")"
   case "${broken}" in
     error) printf 503 >"${dir}/disk-code" ;;
     no_figures) printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json" ;;
+    one_missing) disk_answer 0.2 | jq 'del(.data.result[2])' >"${dir}/disk-body.json" ;;
     bad_answer) printf '{"status":"error"}' >"${dir}/disk-body.json" ;;
   esac
   if run_scenario "${dir}"; then

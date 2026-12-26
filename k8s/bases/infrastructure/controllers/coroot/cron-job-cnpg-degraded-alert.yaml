@@ -193,7 +193,7 @@ spec:
                       ][]
                   ' /tmp/body)
 
-                  # Disk space, for every instance, from the metrics Coroot's node
+                  # Disk space, for every ready instance, from the metrics Coroot's node
                   # agent already collects. A failed or incomplete read must not
                   # hide a finding above, so it is reported after them.
                   disk_error=""
@@ -215,9 +215,9 @@ spec:
                         | select(.metadata.creationTimestamp == null
                                  or ($now - (.metadata.creationTimestamp | fromdate)) >= $grace)
                         | "\(.metadata.namespace)/\(.metadata.name)" as $name
-                        | { $name, disks: [$disks[] | select(.id | startswith("/k8s/\($name)-"))
+                        | { $name, ready: .status.readyInstances, disks: [$disks[] | select(.id | startswith("/k8s/\($name)-"))
                                                     | select(.id | ltrimstr("/k8s/\($name)-") | test("^[0-9]+/postgres$"))] } ]
-                    | { missing: [.[] | select(.disks | length == 0) | .name],
+                    | { missing: [.[] | select((.disks | length) < .ready) | "\(.name) (\(.disks | length) of \(.ready) instances)"],
                         full: [.[] | .name as $name | .disks[] | select(.used >= $limit)
                                | "• `\($name)` — \(.id | split("/")[3]) has used \(.used)% of its disk"] }
                   ' /tmp/disk 2>/dev/null); then
