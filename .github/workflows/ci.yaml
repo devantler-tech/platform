@@ -1412,6 +1412,11 @@ jobs:
           shellcheck scripts/tests/test-flux-kustomization-prune.sh
           bash scripts/tests/test-flux-kustomization-prune.sh
 
+      - name: 🔒 Validate patched reports runtime publisher
+        run: |
+          shellcheck scripts/tests/test-kyverno-reports-runtime.sh
+          bash scripts/tests/test-kyverno-reports-runtime.sh
+
       - name: 🔐 Validate the documentation tenant scope
         run: |
           shellcheck scripts/tests/test-khoist-documentation-tenant.sh
