@@ -30,7 +30,7 @@ trap 'rm -f "$work"' EXIT
 ! grep -qxF -- "  - project: $project" "$record" || fail "$project is in the record already"
 
 # Where its databases are backed up can no longer be read once the project is out of Git.
-kubectl kustomize "$root/k8s/providers/hetzner/apps" >"$work"
+bash "$(dirname "${BASH_SOURCE[0]}")/render-hosted-apps.sh" "$root" >"$work"
 backups="$(PROJECT="$project" yq -N 'select(.kind == "ObjectStore" and .metadata.namespace == strenv(PROJECT)) | "      - " + .spec.configuration.destinationPath' "$work")"
 
 cat >"$policy" <<YAML

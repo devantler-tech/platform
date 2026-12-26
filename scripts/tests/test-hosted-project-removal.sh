@@ -45,7 +45,7 @@ drop() { # <project>: its directory and its line
 
 mkdir -p "$repo/scripts"
 cp -R "$root/k8s" "$root/go.mod" "$root/go.sum" "$repo/"
-cp -R "$root/scripts/offboard-hosted-project" "$root/scripts/guard-hosted-project-removal.sh" "$repo/scripts/"
+cp -R "$root/scripts/offboard-hosted-project" "$root/scripts/guard-hosted-project-removal.sh" "$root/scripts/render-hosted-apps.sh" "$repo/scripts/"
 printf 'projects: []\n' >"$repo/scripts/offboard-hosted-project/ended.yaml"
 git -C "$repo" init -q
 
@@ -93,6 +93,13 @@ for directory in "$root"/k8s/bases/apps/tenants/*/; do
   real=$((real + 1))
 done
 ((real >= 4)) || fail "only $real real projects were found"
+
+# Flux fills in the name of the shared bucket. The record holds the real one.
+bash "$root/scripts/end-hosted-project.sh" business-site "$(days_ago 5)" "$repo" >/dev/null
+yq -i '.resources += ["cilium-network-policy-hosting-ended.yaml"]' "$tenants/business-site/kustomization.yaml"
+allowed "$start" 'ending a project with backups in the shared bucket'
+grep -qxF "      - s3://platform-backups/cnpg/business-site-portal-db" "$repo/scripts/offboard-hosted-project/ended.yaml" || fail "the record lacks the real name of the shared bucket"
+back "$start"
 
 # Ending the hosting keeps every object and adds one policy.
 end() { # <days ago>

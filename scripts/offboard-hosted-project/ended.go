@@ -31,7 +31,7 @@ type ending struct {
 	Backups []string `yaml:"backups"`
 }
 
-var backupPath = regexp.MustCompile(`^s3://[^/ ]+/[^ ]*[^/ ]$`)
+var backupPath = regexp.MustCompile(`^s3://[^/ $]+/[^ $]*[^/ $]$`)
 
 func denmark() *time.Location {
 	location, err := time.LoadLocation("Europe/Copenhagen")

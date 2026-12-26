@@ -1415,7 +1415,7 @@ jobs:
           PR_BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          shellcheck scripts/end-hosted-project.sh scripts/guard-hosted-project-removal.sh scripts/tests/test-hosted-project-removal.sh
+          shellcheck scripts/end-hosted-project.sh scripts/guard-hosted-project-removal.sh scripts/render-hosted-apps.sh scripts/tests/test-hosted-project-removal.sh
           case "$EVENT_NAME" in
             pull_request) refspec="refs/heads/${PR_BASE_REF:?no base branch}" ;;
             merge_group) refspec="${MERGE_GROUP_BASE_SHA:?no base commit}" ;;

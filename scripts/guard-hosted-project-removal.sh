@@ -18,8 +18,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/base"
 git archive "$1" k8s | tar -x -C "$work/base"
-kubectl kustomize "$work/base/k8s/providers/hetzner/apps" >"$work/base.yaml"
-kubectl kustomize k8s/providers/hetzner/apps >"$work/head.yaml"
+bash scripts/render-hosted-apps.sh "$work/base" >"$work/base.yaml"
+bash scripts/render-hosted-apps.sh . >"$work/head.yaml"
 # The change that adds the record has a base without one.
 if git cat-file -e "$1:$record" 2>/dev/null; then
   git show "$1:$record" >"$work/ended.yaml"
