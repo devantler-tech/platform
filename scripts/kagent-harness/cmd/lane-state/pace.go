@@ -56,7 +56,7 @@ func (l *usageLimits) weekly() (usageWindow, bool) {
 func paceOf(limits *usageLimits, now time.Time, lead time.Duration, reserve float64) (ahead bool, fact string) {
 	w, ok := limits.weekly()
 	left := w.Resets.Sub(now)
-	if !ok || left <= 0 || left > week {
+	if !ok || left <= 0 || left > week || w.Used > 100 {
 		return false, "Pace: the week's limit could not be read, so the run works"
 	}
 	line := (100 - reserve) * min(1, float64(week-left)/float64(week-lead))

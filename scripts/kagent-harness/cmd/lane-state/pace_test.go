@@ -33,6 +33,7 @@ func TestThePaceIsALineToTheReset(t *testing.T) {
 		"Codex names the length":     {used: 51, left: 87 * time.Hour, name: "primary", mins: 10080, ahead: true, want: "ends before any work"},
 		"only a shorter limit":       {used: 99, left: time.Hour, name: "five_hour", mins: 300, want: "could not be read, so the run works"},
 		"a reset in the past":        {used: 100, left: -time.Hour, name: "seven_day", want: "could not be read, so the run works"},
+		"more than there is":         {used: 125, left: 87 * time.Hour, name: "seven_day", want: "could not be read, so the run works"},
 		"a reset too far away":       {used: 100, left: week + time.Hour, name: "seven_day", want: "could not be read, so the run works"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -95,6 +96,33 @@ func TestTheReserveIsASettingOfTheLane(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("reserve %q: %s, want %s: %q", reserve, got, want, record.Facts)
+		}
+	}
+}
+
+// The answer to account/rateLimits/read names the plan's limit twice. The one
+// under its own id counts.
+func TestThePlansOwnLimitCounts(t *testing.T) {
+	now := time.Now()
+	resets := now.Add(87 * time.Hour).Unix()
+	limit := func(id string, used int) string {
+		return fmt.Sprintf(`{"limitId":%q,"primary":{"usedPercent":%d,"windowDurationMins":10080,"resetsAt":%d}}`, id, used, resets)
+	}
+	for name, tc := range map[string]struct {
+		answer string
+		want   string
+	}{
+		"both agree":           {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 90) + `}}`, "90.0% of"},
+		"they disagree":        {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 10) + `}}`, "10.0% of"},
+		"another limit first":  {`{"rateLimits":` + limit("premium", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 10) + `,"premium":` + limit("premium", 90) + `}}`, "10.0% of"},
+		"only under its id":    {`{"rateLimitsByLimitId":{"codex":` + limit("", 10) + `}}`, "10.0% of"},
+		"its own one is empty": {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":{"primary":null}}}`, "90.0% of"},
+		"another limit alone":  {`{"rateLimits":` + limit("premium", 90) + `}`, "could not be read"},
+	} {
+		var limits usageLimits
+		limits.readCodex(json.RawMessage(tc.answer))
+		if _, fact := paceOf(&limits, now, 6*time.Hour, 0); !strings.Contains(fact, tc.want) {
+			t.Errorf("%s: %q, want %q", name, fact, tc.want)
 		}
 	}
 }

@@ -1275,9 +1275,10 @@ done
 without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: the check for a role'\''s things finds none in its run'
 unset GH_TOKEN KUBECONFIG
 # Only a turn the driver names as scheduled is paced, and only the Engineer's.
-for case in agentic-engineer:1:6h agentic-engineer::unset agent-improver:1:unset; do
-  IFS=: read -r role scheduled want <<<"${case}"
-  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}" \
+# The API's lane has no sign-in and no weekly limit.
+for case in agentic-engineer:1:plan:6h agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+  IFS=: read -r role scheduled plan want <<<"${case}"
+  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
     codex_call app-server --stdio >/dev/null
   [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
 done

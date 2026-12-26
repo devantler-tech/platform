@@ -94,15 +94,22 @@ func (l *usageLimits) readCodex(params json.RawMessage) {
 		WindowDurationMins int64
 		ResetsAt           int64
 	}
+	type limit struct {
+		LimitID            string
+		Primary, Secondary *window
+	}
 	var update struct {
-		RateLimits struct {
-			LimitID            string
-			Primary, Secondary *window
-		}
+		RateLimits limit
+		// The answer to account/rateLimits/read also names every limit by its id.
+		RateLimitsByLimitID map[string]limit
 	}
 	if json.Unmarshal(params, &update) != nil {
 		l.say(params)
 		return
+	}
+	if plan, ok := update.RateLimitsByLimitID["codex"]; ok && (plan.Primary != nil || plan.Secondary != nil) {
+		plan.LimitID = "codex"
+		update.RateLimits = plan
 	}
 	// Other limits, such as one model's own, say nothing about the plan.
 	if id := update.RateLimits.LimitID; id != "" && id != "codex" {
