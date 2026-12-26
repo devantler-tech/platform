@@ -34,7 +34,16 @@ spec:
       backendRefs:
         - name: customer-dex
           port: 5556
-    - filters:
+    # A sign-in is a series of page visits. Only the token address takes a form,
+    # from the portal. Any other method ends here (404).
+    - matches:
+        - method: GET
+        - method: HEAD
+        - method: POST
+          path:
+            type: Exact
+            value: /token
+      filters:
         - type: ResponseHeaderModifier
           responseHeaderModifier:
             set:
