@@ -95,7 +95,7 @@ deliberate deletion of what production protects from pruning.
      and an evicted candidate has still deleted the data. Treat the queue as the point of no
      return and make sure step 1 is done.
 - **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
-     releases or databases (item 5), so they keep running after the merge until you delete them.
+     releases or databases (item 6), so they keep running after the merge until you delete them.
 
 1. Delete `k8s/bases/apps/tenants/<tenant>/` and its line in
    `k8s/bases/apps/tenants/kustomization.yaml`. Delete the tenant's directory under
@@ -111,14 +111,19 @@ deliberate deletion of what production protects from pruning.
    `kustomization.yaml`. Some belong to a shared helper (a calendar seed, an SMTP seed): remove
    one only when it names this tenant alone
    ([TENANTS.md, section 3](../TENANTS.md#3-secrets)).
-3. Search for every other reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
+3. Remove the project from the restore lists: `scripts/restored-databases.yaml`,
+   `scripts/restored-volumes.yaml`, `scripts/restored-volumes-left-out.yaml` and
+   `scripts/check-restored-projects/projects-without-files.yaml`. CI refuses most entries of a project
+   that is gone, but not one left in `charts` in `scripts/tests/test-restored-volumes-list.sh`. Remove
+   that one too.
+4. Search for every other reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
-4. Open the pull request as a draft, run the repository checks, and merge it through the normal
+5. Open the pull request as a draft, run the repository checks, and merge it through the normal
    lane. A merge-queue candidate is deployed before it merges, so an evicted candidate that
    removes a tenant has already acted on production
    ([production lane](../production-lane.md)); keep the pull request to this removal only.
-5. **Hand-copied tenants only: production does not prune the protected objects.** Production
+6. **Hand-copied tenants only: production does not prune the protected objects.** Production
    disables pruning on every
    PersistentVolumeClaim, HelmRelease and Namespace, and a few hand-written annotations add
    CloudNativePG Clusters ([storage retention](../adr/storage-retention.md);
@@ -138,7 +143,7 @@ deliberate deletion of what production protects from pruning.
    resolve that; do not remove finalizers to force it.
    For a kro tenant, confirm instead that the namespace is gone (`kubectl get namespace <tenant>`)
    and delete any database Cluster or claim that outlived it, the same way.
-6. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
+7. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
    "prune-protected-orphan-check-$(date +%s)"`. This is a **partial check only**: the job skips
    objects with an owner reference or marked adopted, and objects whose Kustomization is not Ready,
    so it will not see a leftover kro-generated namespace. Rely on the namespace and volume

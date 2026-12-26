@@ -1,0 +1,16 @@
+# Hosted projects that store no files of their own, and where their data is instead.
+#
+# The claims of a project in its own repository cannot be seen here. So each folder
+# in apps/tenants/ needs an entry here, or a claim in scripts/restored-volumes.yaml.
+# The test in this folder checks that. Remove the entry when a project starts to
+# store files, before it stores the first one.
+- project: ascoachingogvaner
+  reason: It runs from its image and has no volume.
+- project: business-site
+  reason: Its data is in business-site-portal-db.
+- project: khoist-documentation
+  reason: It runs from its image and has no volume.
+- project: wedding-app
+  reason: Its data is in wedding-db.
+- project: world-at-ruin
+  reason: It runs from its image and has no volume.

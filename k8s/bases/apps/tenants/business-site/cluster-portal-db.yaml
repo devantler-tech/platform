@@ -98,3 +98,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: business-site-portal-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${business_site_portal_db_archive:=business-site-portal-db}
