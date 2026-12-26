@@ -536,7 +536,8 @@ reach another's backups. Before the database goes live:
 
 **Files.** Every project directory needs a decision about files, with or without a database. If the
 project stores files, add its claims to `scripts/restored-volumes.yaml` before it stores the first one.
-If it stores none, add it to `scripts/check-restored-projects/projects-without-files.yaml` with the
+A claim that only the project's own repository declares also goes, with the stage `apps`, into `charts` in
+`scripts/tests/test-restored-volumes-list.sh`, or that test refuses it. If the project stores none, add it to `scripts/check-restored-projects/projects-without-files.yaml` with the
 reason. The test in that folder refuses a project without a decision, and a backup store whose database
 is not on the restore list.
 
