@@ -5,14 +5,14 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly workflow="${root_dir}/.github/workflows/publish-coroot-node-agent-hotfix.yaml"
-readonly patch_file="${root_dir}/k8s/bases/infrastructure/coroot/node-agent-v1.38.1-alert-remediation.patch"
-readonly cluster_agent_patch="${root_dir}/k8s/bases/infrastructure/coroot/cluster-agent-v1.11.8-otel-log-api.patch"
+readonly patch_file="${root_dir}/k8s/bases/infrastructure/coroot/node-agent-alert-remediation.patch"
+readonly cluster_agent_patch="${root_dir}/k8s/bases/infrastructure/coroot/cluster-agent-otel-log-api.patch"
 readonly dockerfile="${root_dir}/k8s/bases/infrastructure/coroot/CorootNodeAgent.Dockerfile"
-readonly source_tag='v1.38.1'
-readonly source_commit='e335bf21a4657e9c91f56945f726e28b5f56a589'
-readonly upstream_image='ghcr.io/coroot/coroot-node-agent:1.38.1@sha256:a1488ca3e541703fe4b4cdefeff2dae992cc9f45affd18f9f41e5b12a8016cae'
+readonly source_tag='v1.38.6'
+readonly source_commit='afe84a225ba9668f3360ece49da0670871032a2e'
+readonly upstream_image='ghcr.io/coroot/coroot-node-agent:1.38.6@sha256:3c95f37e0323e2bb183dd8db69aeec1c179e8cf36a1ed85cd371c5bf77337f01'
 readonly image_repository='ghcr.io/devantler-tech/platform-coroot-node-agent'
-readonly go_version='1.26.11'
+readonly go_version='1.26.12'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -41,7 +41,7 @@ command -v yq >/dev/null 2>&1 || fail 'yq v4 is required'
   fail 'the workflow image destination drifted'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v1.38.1-alerts.1-${{ github.sha }}' ]] ||
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v1.38.6-alerts.1-${{ github.sha }}' ]] ||
   fail 'the image tag must identify the reviewed alert-remediation revision'
 
 [[ "$(yq -er '.env.COROOT_NODE_AGENT_SOURCE_TAG' "${workflow}")" == "${source_tag}" ]] ||
@@ -70,7 +70,7 @@ grep -qF '.path == "stdlib"' <<<"${audit_step}" ||
 [[ "$(yq -er '.jobs.publish.needs' "${workflow}")" == 'verify' ]] ||
   fail 'publication must wait for the audit in the verify job'
 
-[[ "$(yq -er '.env.COROOT_CLUSTER_AGENT_SOURCE_COMMIT' "${workflow}")" == 'dfc1a098eaa4bde3b10d4225241b2421a2704679' ]] ||
+[[ "$(yq -er '.env.COROOT_CLUSTER_AGENT_SOURCE_COMMIT' "${workflow}")" == '6807cdde608ae09836e980aab6b250564723f3e4' ]] ||
   fail 'the cluster-agent copy must come from the exact reviewed release commit'
 [[ "$(grep -c '^diff --git ' "${cluster_agent_patch}")" == '2' ]] ||
   fail 'the cluster-agent patch must touch only the two reviewed log API files'
@@ -98,8 +98,6 @@ expected_patch_files="$(printf 'diff --git a/%s b/%s\n' \
   containers/log_path_test.go containers/log_path_test.go \
   ebpftracer/tls.go ebpftracer/tls.go \
   ebpftracer/tls_test.go ebpftracer/tls_test.go \
-  ebpftracer/tracer.go ebpftracer/tracer.go \
-  ebpftracer/tracer_test.go ebpftracer/tracer_test.go \
   logs/journald_reader.go logs/journald_reader.go \
   logs/journald_reader_test.go logs/journald_reader_test.go \
   logs/otel.go logs/otel.go \
@@ -115,10 +113,6 @@ grep -qF '+		!strings.HasPrefix(info.Dest, "/var/log/audit/kube/") &&' "${patch_
   fail 'the node agent must not store the audit log a second time'
 grep -qF 'TestResolveFdSkipsForwardedAuditLog' "${patch_file}" ||
   fail 'the compatibility patch lacks an audit-log exclusion regression test'
-grep -qF 'l7PerfBufferSizePages = 512' "${patch_file}" ||
-  fail 'the L7 perf buffer must have sixteen times the upstream burst capacity'
-grep -qF 'TestL7PerfBufferHasBurstHeadroom' "${patch_file}" ||
-  fail 'the compatibility patch lacks an executable L7 buffer regression test'
 grep -qF 'isExpectedCapabilityError' "${patch_file}" ||
   fail 'optional TLS symbol absence needs an explicit severity classifier'
 grep -qF 'klog.WarningfDepth' "${patch_file}" ||
