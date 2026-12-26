@@ -47,10 +47,8 @@ spec:
   # standby always holds every committed transaction, and writes continue if
   # the standby is down.
   postgresql:
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
+    # Temporary: writes do not wait for the standbys while their storage is updated
+    # (#8298). Restore `synchronous` (any 1, preferred) right after.
     # Any pg_stat_statements.* parameter makes CNPG preload the extension and
     # create it in every database, which feeds Coroot's per-query view.
     parameters:
