@@ -62,6 +62,8 @@ spec:
         name: default-limitrange
         namespace: "{{request.object.metadata.name}}"
         synchronize: true
+        # Deleting this policy must not delete what it generated (#4999).
+        orphanDownstreamOnPolicyDelete: true
         generateExisting: true
         data:
           spec:
