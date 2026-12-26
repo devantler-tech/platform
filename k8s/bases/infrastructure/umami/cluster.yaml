@@ -75,10 +75,8 @@ spec:
   # for this low-write metadata DB where the extra in-cluster commit round-trip is
   # negligible.
   postgresql:
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
+    # Temporary: writes do not wait for the standbys while their storage is updated
+    # (#8298). Restore `synchronous` (any 1, preferred) right after.
   bootstrap:
     initdb:
       database: umami
