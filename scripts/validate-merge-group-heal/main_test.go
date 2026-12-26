@@ -583,7 +583,8 @@ func TestSharedProductionLockAnchor(t *testing.T) {
 	const lock = "    concurrency:\n      group: prod-deploy\n      cancel-in-progress: false\n      queue: max\n"
 	anchor := strings.Replace(lock, "concurrency:", "concurrency: &prod_lock", 1)
 	shared := strings.Replace(validWorkflow, "  changes:\n    runs-on: ubuntu-latest\n", "  changes:\n    runs-on: ubuntu-latest\n"+anchor, 1)
-	shared = strings.Replace(shared, "  deploy-prod:\n    runs-on: ubuntu-latest\n"+lock, "  deploy-prod:\n    runs-on: ubuntu-latest\n    concurrency: *prod_lock\n", 1)
+	before, deploy, _ := strings.Cut(shared, "\n  deploy-prod:\n")
+	shared = before + "\n  deploy-prod:\n" + strings.Replace(deploy, lock, "    concurrency: *prod_lock\n", 1)
 	if strings.Count(shared, "prod_lock") != 2 {
 		t.Fatal("fixture does not share the lock")
 	}
