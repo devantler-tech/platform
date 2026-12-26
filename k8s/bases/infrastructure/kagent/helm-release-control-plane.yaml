@@ -80,7 +80,7 @@ spec:
           # a run that ignores cancellation after its deadline (#7977).
           - name: ghcr.io/kagent-dev/kagent/controller
             newName: ghcr.io/devantler-tech/platform-kagent-controller
-            digest: sha256:76ede6180e288e33e36e02358af79cc414dc258011363c2c1a201ce11067413c
+            digest: sha256:97dd22bdfae090abdbc59e38389a28e5d9c1946353cff82afa560095ee7f55fc
           # The UI of the same release, pinned by digest.
           - name: ghcr.io/kagent-dev/kagent/ui
             digest: sha256:3d0cffb5aa62418e44f65e73b11ae55d92c5b1e5afa5ce5ec78acf8639ef43e3
