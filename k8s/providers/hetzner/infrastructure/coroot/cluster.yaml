@@ -122,10 +122,8 @@ spec:
     # "could not find common ancestor" loop (observed cluster-wide 2026-06-19).
     # `dataDurability: preferred` relaxes to async if BOTH standbys are down, so
     # the HA Coroot server's metadata DB stays writable rather than blocking.
-    synchronous:
-      method: any
-      number: 1
-      dataDurability: preferred
+    # Temporary: writes do not wait for the standbys while their storage is updated
+    # (#8298). Restore `synchronous` (any 1, preferred) right after.
   bootstrap:
     initdb:
       database: coroot
