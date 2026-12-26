@@ -1,0 +1,109 @@
+# Checks once a day that every running image has a current vulnerability result.
+# It runs the same read-only check as the collector (docs/kubescape-result-coverage.md),
+# looks only at the images, and fails when a result is missing or older than a week.
+#
+# The names stay in this Job's log. cronjob-failure-alert watches this CronJob and
+# reports it after two failed runs in a row, so an image that was deployed just
+# before a run has a day to get its result.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: image-scan-results
+  namespace: observability
+  annotations:
+    # The script uses shell variables, which Flux substitution would blank.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "41 13 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  # Two, so that the detector can see two failed runs in a row.
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: image-scan-results
+            app.kubernetes.io/part-of: coroot
+        spec:
+          restartPolicy: Never
+          serviceAccountName: coroot-security-progress
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  set -euo pipefail
+                  rc=0
+                  bash /config/check-kubescape-result-coverage.sh --cache-dir /tmp/kubectl \
+                    --reviewed-list /config/kubescape-unscanned-namespaces.tsv >/tmp/report || rc=$?
+                  # 1 means that some surface has a gap; anything higher, that it could not check.
+                  if [ "${rc}" -gt 1 ] || ! grep '^COVERAGE vulnerability expected=[1-9]' /tmp/report; then
+                    echo 'IMAGE_SCAN_RESULTS=UNKNOWN'
+                    exit 2
+                  fi
+                  if grep -E '^(MISSING|STALE) vulnerability ' /tmp/report; then
+                    echo 'IMAGE_SCAN_RESULTS=INCOMPLETE'
+                    exit 1
+                  fi
+                  echo 'IMAGE_SCAN_RESULTS=CURRENT'
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop: [ALL]
+                seccompProfile:
+                  type: RuntimeDefault
+                seLinuxOptions: {}
+              # The collector runs the same check within these limits.
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                  readOnly: true
+                - name: scratch
+                  mountPath: /tmp
+                - name: api-access
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+          volumes:
+            - name: config
+              configMap:
+                name: coroot-security-progress
+            - name: scratch
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: api-access
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt

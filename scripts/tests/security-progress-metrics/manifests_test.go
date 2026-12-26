@@ -67,8 +67,8 @@ func TestSecurityProgressComponentHasAnExplicitActivationBoundary(t *testing.T) 
 				count++
 			}
 		}
-		if count != 2 {
-			t.Fatalf("expected one collector and one reconciler, found %d", count)
+		if count != 3 {
+			t.Fatalf("expected one collector, one reconciler and one daily check, found %d", count)
 		}
 	}
 }

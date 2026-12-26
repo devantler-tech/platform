@@ -36,6 +36,8 @@
 #                                                   past its grace period (platform)
 #   * observability/crossplane-sync-alerter       — alerts on a Crossplane managed resource that reports
 #                                                   Ready but has stopped syncing (platform)
+#   * observability/image-scan-results          — checks daily that every running image has a current
+#                                                   vulnerability result, prod only (platform)
 #   * observability/posture-staleness-alert       — alerts when Kubescape's configuration-scan data
 #                                                   stops updating (platform)
 #   * observability/prune-protected-orphan-alert  — reports prune-protected resources a retirement left

@@ -60,8 +60,8 @@ pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
 # finding, and the platform alert publisher reads those CronJobs' last run and
 # staleness directly, so a watch here would open a second issue for the same
 # incident (#4683).
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
-  fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/image-scan-results:2:97200 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
+  fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the image scan check, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
 [ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
   fail 'the Kubescape CronJob grant must name only the host-data cleanup'
@@ -77,8 +77,8 @@ observability_role="${bundle_dir}/role-cronjob-failure-alert-observability.yaml"
 observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observability.yaml"
 [ "$(yq eval '.metadata.namespace' "$observability_role")" = observability ] ||
   fail 'observability Role must be namespaced to observability'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter ] ||
-  fail 'the observability CronJob grant must name only the stranded-node sensor'
+[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = image-scan-results,stranded-autoscaler-node-alerter ] ||
+  fail 'the observability CronJob grant must name only the image scan check and the stranded-node sensor'
 [ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$observability_role")" = get ] ||
   fail 'the observability CronJob grant must be get only'
 [ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$observability_role")" = list ] ||
