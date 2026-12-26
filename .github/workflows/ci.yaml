@@ -5092,13 +5092,16 @@ jobs:
           # This job holds the production lock, so no other deploy can be running. One that
           # GitHub still lists as running, with a runner, has just ended: read again. A deploy
           # that waits for the lock has no runner and no steps yet.
+          # A job without a name, or a deploy that ended without a result, is an incomplete
+          # answer, unless another job shows that the change has deployed.
           for run_id in ${run_ids}; do
             for attempt in 1 2 3; do
               deployed="$(read_api '
                 select(length > 0 and all(.[]; (.jobs | type) == "array"))
                 | select(([.[].jobs[]] | length) == .[0].total_count)
-                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
-                | if any(.[]; .conclusion == "success") then "yes"
+                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod" or (.name | type) != "string" or .name == "")]
+                | if any(.[]; .name == "🚀 Deploy to Prod" and .conclusion == "success") then "yes"
+                  elif any(.[]; .name != "🚀 Deploy to Prod" or ((.conclusion | type) != "string" and (.status | IN("in_progress", "pending", "queued", "requested", "waiting") | not))) then empty
                   elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
                   else "no" end' --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
                 unknown "The jobs of #${number} could not be read, or the answer was incomplete"
