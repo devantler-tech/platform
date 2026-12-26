@@ -1634,6 +1634,12 @@ spec:
                     changes+=("allowed only English and kept public organization registration off")
                   fi
                   guidance=$(jq -cn '{
+                    loginText: {
+                      loginNameLabel: "Email / E-mail",
+                      loginNamePlaceholder: "name@example.com",
+                      userNamePlaceholder: "name@example.com",
+                      externalUserDescription: "Or sign in with / Eller log ind med"
+                    },
                     selectAccountText: {
                       otherUser: "Use another account / Brug en anden konto",
                       description: ("For GitHub or another email address, choose Use another account. " +
@@ -1642,21 +1648,51 @@ spec:
                     passwordText: {description:
                       "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
                     initializeUserText: {
-                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
-                        "No code? Press Send a new code at the bottom. " +
-                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
-                        "Har du ingen kode? Tryk på Send ny kode nederst."),
+                      description: ("Choose a password. The code is in your welcome email. No code? Press Send a new code. " +
+                        "Already have a password? Sign in from the website. " +
+                        "Vælg en adgangskode. Koden står i din velkomstmail. Ingen kode? Tryk på Send ny kode. " +
+                        "Har du allerede en adgangskode? Log ind fra hjemmesiden."),
+                      title: "Choose your password / Vælg din adgangskode",
                       resendButtonText: "Send a new code / Send ny kode"
+                    },
+                    initializeDoneText: {
+                      title: "Your account is ready / Din konto er klar",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Next for at logge ind med din nye adgangskode.")
+                    },
+                    initPasswordDoneText: {
+                      title: "Password saved / Adgangskode gemt",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Next for at logge ind med din nye adgangskode.")
                     },
                     initPasswordText: {description:
                       "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
                     passwordResetDoneText: {description:
                       "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
-                    initMfaPromptText: {description:
-                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
-                    initMfaOtpText: {descriptionOtp:
-                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
-                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
+                    initMfaPromptText: {
+                      title: "Protect your account / Beskyt din konto",
+                      description: ("Pick one and press Next. An authenticator app works on all your devices. " +
+                        "Vælg en, og tryk på Next. En godkendelsesapp virker på alle dine enheder."),
+                      otpOption: "Authenticator app / Godkendelsesapp",
+                      u2fOption: "This device or a security key / Denne enhed eller en sikkerhedsnøgle"
+                    },
+                    initMfaDoneText: {
+                      title: "Your account is protected / Din konto er beskyttet",
+                      description: ("Confirm your sign-in this way each time. Press Next to continue. " +
+                        "Bekræft dit login på denne måde, hver gang du logger ind. Tryk på Next for at fortsætte.")
+                    },
+                    initMfaOtpText: {
+                      title: "Connect your app / Forbind din app",
+                      description: ("You need an authenticator app, such as Google Authenticator or Microsoft Authenticator. " +
+                        "Du skal bruge en godkendelsesapp, for eksempel Google Authenticator eller Microsoft Authenticator."),
+                      # ZITADEL shows no message for a wrong code here. It only clears the field.
+                      descriptionOtp: ("Scan the code with the app. On your phone: copy the key and paste it in the app. " +
+                        "Then enter the 6 digits from the app. If the field is cleared, enter the newest digits. " +
+                        "Scan koden med appen. På telefonen: Kopiér nøglen, og indsæt den i appen. " +
+                        "Skriv så de 6 cifre fra appen. Hvis feltet bliver tømt, så skriv de nyeste cifre."),
+                      secretLabel: "Key / Nøgle",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen"
+                    },
                     verifyMfaOtpText: {description:
                       "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
                   }')
@@ -1667,7 +1703,7 @@ spec:
                   desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
                     title: "Sign in to your client portal",
                     description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
-                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
+                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"},
                     footerText: {help: "Back to website (opens in a new tab)"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
                     jq -cS '.customText | del(.details, .isDefault, .language)
@@ -1703,7 +1739,7 @@ spec:
                       . * $guidance |
                       .loginText.title="Sign in to Devantler Tech" |
                       .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
-                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto. Need help? / Brug for hjælp? ned@devantler.tech") |
                       .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
                     if [[ $shared_text != "$desired_shared_text" ]]; then
                       api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null

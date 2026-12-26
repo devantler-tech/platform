@@ -20,7 +20,7 @@ metadata:
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
   replicas: 5
-  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
       configRef:

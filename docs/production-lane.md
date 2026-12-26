@@ -1,6 +1,27 @@
 # Production lane
 
-How to diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
+How to choose the next change, diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
+
+## Choosing and queueing the next change
+
+Nobody keeps this queue. Any run that is about to queue a change follows these steps.
+
+1. **Check that production is free and healthy.** The merge queue is empty or holds only changes that may go together (step 3), no deploy or heal is running, and the monorepo's `.claude/scripts/platform-live-health.sh` exits `0`.
+2. **Leave the website its gap.** A release of `business-site` rolls out to the same cluster. If one is running or announced, wait until it is verified. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
+3. **Queue one change at a time if it restarts a program, changes a database or touches the servers.** Changes that do none of these and don't affect each other may be queued together. For changes to the same workflow or Go package, first run that package's tests on the combined tree: a clean merge does not prove that they work together.
+4. **Give a change that cannot be undone its own deploy, and follow it until it is live.** Examples are growing a disk, a storage or database upgrade and removing a provider.
+5. **Take the first ready change, at any hour.** Repairs go first, then changes that must be live before a fixed date, then alerting, backup and recovery, then everything else. If the next one is not ready, the first ready one behind it goes. Nobody holds a place.
+6. **Check production after each deploy, before queueing the next change.** All servers are ready, Flux is ready, every database has all its copies, and no pod waits for an image or for memory. If one of these fails, queue nothing except the repair.
+
+When changes are stacked, queue only the last one if it contains the others, and close those once it has merged.
+
+**A change waits for a condition, not for a day.** Write the condition in the hold, for example "after #8626 is live" or "after the launch".
+
+A change that must wait keeps the `blocked` label and one note that names the open issue it waits for, as the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) describes. Only a date that somebody else sets, such as a customer, a provider or the law, is a real date; use a `Wait for:` issue for it.
+
+A finished change without a hold may be queued by any agent at any hour.
+
+## When a change leaves the queue or a deploy fails
 
 **Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo
 [merge policy's author-specific commands and queue
