@@ -15,7 +15,7 @@ set -euo pipefail
 # inspects a single node, which reads as a fleet-wide fault rather than a stale
 # pin.
 # renovate: datasource=github-releases depName=siderolabs/talos extractVersion=^v(?<version>.+)$
-TALOS_VERSION="1.13.12"
+TALOS_VERSION="1.13.14"
 # SHA-256 for each asset in this release's sha256sum.txt.
 TALOSCTL_SHA256="4ce4218764c24d6a6bd561097199b60ed8619db073792fce5b7cfce7fa8d12fc"
 TALOSCTL_ARM64_SHA256="35c304c378d70f241ec5d63612defde25305f8108e550256aa63f37da510b6be"
