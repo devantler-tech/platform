@@ -71,6 +71,17 @@
                     "modelConfigRef": {
                       "additionalProperties": false,
                       "properties": {
+                        "group": {
+                          "maxLength": 253,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "maxLength": 63,
+                          "minLength": 1,
+                          "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                          "type": "string"
+                        },
                         "name": {
                           "maxLength": 253,
                           "minLength": 1,
@@ -89,8 +100,8 @@
                       "type": "object",
                       "x-kubernetes-validations": [
                         {
-                          "message": "name must not be empty",
-                          "rule": "has(self.name) && self.name != ''"
+                          "message": "a group other than api.kagent.dev requires its own kind",
+                          "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
                         }
                       ]
                     },
@@ -134,6 +145,17 @@
                 "modelConfigRef": {
                   "additionalProperties": false,
                   "properties": {
+                    "group": {
+                      "maxLength": 253,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                      "type": "string"
+                    },
                     "name": {
                       "maxLength": 253,
                       "minLength": 1,
@@ -149,7 +171,13 @@
                   "required": [
                     "name"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "a group other than api.kagent.dev requires its own kind",
+                      "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
+                    }
+                  ]
                 },
                 "ttlDays": {
                   "minimum": 1,
@@ -159,13 +187,91 @@
               "required": [
                 "modelConfigRef"
               ],
-              "type": "object",
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "resources": {
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+              "x-kubernetes-int-or-string": true,
               "x-kubernetes-validations": [
                 {
-                  "message": "modelConfigRef name must not be empty",
-                  "rule": "self.modelConfigRef.name.size() > 0"
+                  "message": "cpu must be positive",
+                  "rule": "quantity(string(self)).isGreaterThan(quantity('0'))"
                 }
               ]
+            },
+            "memory": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+              "x-kubernetes-int-or-string": true,
+              "x-kubernetes-validations": [
+                {
+                  "message": "memory must be positive",
+                  "rule": "quantity(string(self)).isGreaterThan(quantity('0'))"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "securityContext": {
+          "additionalProperties": false,
+          "properties": {
+            "capabilities": {
+              "additionalProperties": false,
+              "properties": {
+                "add": {
+                  "items": {
+                    "enum": [
+                      "AUDIT_WRITE",
+                      "CHOWN",
+                      "DAC_OVERRIDE",
+                      "FOWNER",
+                      "FSETID",
+                      "KILL",
+                      "NET_BIND_SERVICE",
+                      "SETFCAP",
+                      "SETGID",
+                      "SETPCAP",
+                      "SETUID",
+                      "SYS_CHROOT"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array",
+                  "x-kubernetes-list-type": "set"
+                },
+                "drop": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array",
+                  "x-kubernetes-list-type": "set"
+                }
+              },
+              "type": "object"
             }
           },
           "type": "object"
@@ -190,10 +296,20 @@
               "additionalProperties": false,
               "properties": {
                 "name": {
-                  "default": "",
+                  "maxLength": 253,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                  "type": "string"
+                },
+                "namespace": {
+                  "maxLength": 63,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
                   "type": "string"
                 }
               },
+              "required": [
+                "name"
+              ],
               "type": "object",
               "x-kubernetes-map-type": "atomic"
             }
@@ -202,13 +318,7 @@
             "snapshotPolicy",
             "workerPoolRef"
           ],
-          "type": "object",
-          "x-kubernetes-validations": [
-            {
-              "message": "workerPoolRef name must not be empty",
-              "rule": "self.workerPoolRef.name.size() > 0"
-            }
-          ]
+          "type": "object"
         },
         "workload": {
           "additionalProperties": false,
@@ -218,6 +328,7 @@
                 "type": "string"
               },
               "maxItems": 64,
+              "minItems": 1,
               "type": "array"
             },
             "command": {
@@ -225,6 +336,7 @@
                 "type": "string"
               },
               "maxItems": 32,
+              "minItems": 1,
               "type": "array"
             },
             "image": {
@@ -241,12 +353,24 @@
       "type": "object",
       "x-kubernetes-validations": [
         {
-          "message": "BYO harnesses must specify workload.command",
-          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.command) && size(self.workload.command) > 0)"
+          "message": "the harness type (kagent, codex, claude, or byo) is immutable",
+          "rule": "has(self.kagent) == has(oldSelf.kagent) && has(self.codex) == has(oldSelf.codex) && has(self.claude) == has(oldSelf.claude) && has(self.byo) == has(oldSelf.byo)"
         },
         {
           "message": "BYO harnesses must specify workload.image",
           "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.image))"
+        },
+        {
+          "message": "BYO harnesses must specify workload.command",
+          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.command))"
+        },
+        {
+          "message": "Claude harnesses do not support workload.command or workload.args",
+          "rule": "!has(self.claude) || !has(self.workload) || (!has(self.workload.command) && !has(self.workload.args))"
+        },
+        {
+          "message": "Codex harnesses do not support workload.command or workload.args",
+          "rule": "!has(self.codex) || !has(self.workload) || (!has(self.workload.command) && !has(self.workload.args))"
         },
         {
           "message": "exactly one of the fields in [kagent codex claude byo] must be set",

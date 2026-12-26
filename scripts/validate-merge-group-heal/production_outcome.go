@@ -11,9 +11,10 @@ import (
 
 // The heal skips its restore deploy only on this one output (#4937). It may
 // claim that production was untouched only when the queue preflight refused the
-// entry and the composite never started, so the step that writes it is pinned:
+// entry and the composite never started, or when the composite stopped at a server
+// check before its first change (#8689), so the step that writes it is pinned:
 // its position (straight after the composite, last in a job of exactly five
-// steps), its unconditional run, the two outcomes it reads and its exact
+// steps), its unconditional run, the results it reads and its exact
 // script, which also stands down only on a first attempt: a re-run of a failed
 // deploy finds the PR already out of the queue and refuses, while an earlier
 // attempt may have left its artifact in production. Anything
@@ -25,7 +26,8 @@ const (
 	productionDeployCondition = "needs.changes.outputs.production != 'false'"
 	productionOutcomeOutput   = "${{ steps.production-outcome.outputs.stopped_before_production }}"
 	queuePreflightCommand     = "go run ./scripts/verify-merge-group-queued check"
-	productionOutcomeScript   = `if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+	productionOutcomeScript   = `if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && ( ( "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ) ||
+  ( "${PREFLIGHT_OUTCOME}" == 'success' && "${PRODUCTION_OUTCOME}" == 'failure' && "${SERVERS_STOPPED}" == 'true' ) ) ]]; then
   printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
 fi`
 )
@@ -97,10 +99,11 @@ func validateProductionOutcome(workflow string) error {
 	if outcome.Continue != nil || outcome.Uses != "" || outcome.Shell != "" {
 		return errors.New("the production-outcome step must be a plain run step that cannot suppress a failure")
 	}
-	if len(outcome.Env) != 2 ||
+	if len(outcome.Env) != 3 ||
+		outcome.Env["SERVERS_STOPPED"] != "${{ steps."+productionDeployStepID+".outputs.stopped_before_production }}" ||
 		outcome.Env["PREFLIGHT_OUTCOME"] != "${{ steps.queue-preflight.outcome }}" ||
 		outcome.Env["PRODUCTION_OUTCOME"] != "${{ steps."+productionDeployStepID+".outcome }}" {
-		return errors.New("the production-outcome step must read exactly the preflight and composite outcomes")
+		return errors.New("the production-outcome step must read exactly the preflight and composite outcomes and the composite's server stop")
 	}
 	if strings.TrimSpace(outcome.Run) != productionOutcomeScript {
 		return errors.New("the production-outcome step must run exactly the pinned script")

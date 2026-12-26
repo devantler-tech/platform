@@ -13,16 +13,16 @@ func restoredSignInPod(run, source, arch string) (object, error) {
 	meta["labels"] = object{ownerKey: run, "app.kubernetes.io/component": pairedFixtureSignInProbe}
 	pod := restrictedFixturePod(1000)
 	pod["serviceAccountName"] = pairedFixtureSignInProbe
-	pod["restartPolicy"], pod["activeDeadlineSeconds"], pod["terminationGracePeriodSeconds"] = "Never", float64(240), float64(5)
+	pod["restartPolicy"], pod["activeDeadlineSeconds"], pod["terminationGracePeriodSeconds"] = "Never", float64(900), float64(5)
 	pod["nodeSelector"] = object{"kubernetes.io/arch": arch, "kubernetes.io/os": "linux"}
 	pod["volumes"] = []any{
 		object{"name": "inputs", "secret": object{
 			"secretName": pairedFixtureSignInProbe, "defaultMode": float64(0440), "items": restoredSignInInputProjection(),
 		}},
-		object{"name": "program", "emptyDir": object{"sizeLimit": "16Mi"}},
+		object{"name": "program", "emptyDir": object{"sizeLimit": "32Mi"}},
 	}
 	pod["containers"] = []any{object{
-		"name": "probe", "image": pairedEntryProbeImage, "command": []any{"sleep", "240"},
+		"name": "probe", "image": pairedEntryProbeImage, "command": []any{"sleep", "900"},
 		"securityContext": restrictedFixtureContainer(), "resources": pairedFixtureWebResources(),
 		"volumeMounts": []any{
 			object{"name": "inputs", "mountPath": restoredSignInMount, "readOnly": true},

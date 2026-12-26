@@ -268,6 +268,34 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # The chart fixes the strategy to Recreate, which waits for a pod on a dead server
+  # to disappear before it starts a new one. Take the old pod down first, but do not
+  # wait for it: the plugin's leader lease keeps two pods from working at once.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: plugin-barman-cloud
+    patch: |-
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: plugin-barman-cloud
+          patch: |
+            - op: test
+              path: /spec/strategy/type
+              value: Recreate
+            - op: replace
+              path: /spec/strategy
+              value:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxSurge: 0
+                  maxUnavailable: 1
   # Serve the scan store from Longhorn V2 (#5582).
   - path: kubescape/patches/serve-storage-from-longhorn-v2.yaml
     target:

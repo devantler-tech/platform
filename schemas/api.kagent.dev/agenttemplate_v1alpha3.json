@@ -19,6 +19,17 @@
         "modelConfig": {
           "additionalProperties": false,
           "properties": {
+            "group": {
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+              "type": "string"
+            },
+            "kind": {
+              "maxLength": 63,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+              "type": "string"
+            },
             "name": {
               "maxLength": 253,
               "minLength": 1,
@@ -37,8 +48,8 @@
           "type": "object",
           "x-kubernetes-validations": [
             {
-              "message": "name must not be empty",
-              "rule": "has(self.name) && self.name != ''"
+              "message": "a group other than api.kagent.dev requires its own kind",
+              "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
             }
           ]
         },
@@ -345,39 +356,40 @@
                       "apiGroup": {
                         "type": "string"
                       },
+                      "group": {
+                        "maxLength": 253,
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                        "type": "string"
+                      },
                       "kind": {
+                        "default": "RemoteMCPServer",
+                        "maxLength": 63,
+                        "minLength": 1,
+                        "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
                         "type": "string"
                       },
                       "name": {
+                        "maxLength": 253,
+                        "minLength": 1,
                         "type": "string"
                       },
                       "namespace": {
+                        "maxLength": 63,
                         "type": "string"
                       }
                     },
                     "required": [
-                      "kind",
                       "name"
                     ],
                     "type": "object",
                     "x-kubernetes-validations": [
                       {
-                        "message": "kind must be RemoteMCPServer",
-                        "rule": "self.kind == 'RemoteMCPServer'"
-                      },
-                      {
-                        "message": "apiGroup must be omitted",
+                        "message": "use group instead of apiGroup",
                         "rule": "!has(self.apiGroup)"
                       },
                       {
-                        "fieldPath": ".name",
-                        "message": "name must contain between 1 and 253 characters",
-                        "rule": "size(self.name) > 0 && size(self.name) <= 253"
-                      },
-                      {
-                        "fieldPath": ".namespace",
-                        "message": "namespace must contain at most 63 characters",
-                        "rule": "!has(self.namespace) || size(self.namespace) <= 63"
+                        "message": "a group other than api.kagent.dev requires its own kind",
+                        "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'RemoteMCPServer')"
                       }
                     ]
                   },
@@ -401,6 +413,13 @@
                 "properties": {
                   "description": {
                     "minLength": 1,
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "Handoff",
+                      "AsTool"
+                    ],
                     "type": "string"
                   },
                   "name": {

@@ -17,26 +17,41 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "group": {
+                "maxLength": 253,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                "type": "string"
+              },
+              "kind": {
+                "maxLength": 63,
+                "minLength": 1,
+                "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                "type": "string"
+              },
               "name": {
-                "default": "",
+                "maxLength": 253,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
                 "type": "string"
               }
             },
+            "required": [
+              "name"
+            ],
             "type": "object",
-            "x-kubernetes-map-type": "atomic"
+            "x-kubernetes-validations": [
+              {
+                "message": "a group other than api.kagent.dev requires its own kind",
+                "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'EgressPolicy')"
+              }
+            ]
           },
           "maxItems": 16,
           "type": "array",
           "x-kubernetes-list-map-keys": [
             "name"
           ],
-          "x-kubernetes-list-type": "map",
-          "x-kubernetes-validations": [
-            {
-              "message": "egressPolicyRefs requires non-empty names",
-              "rule": "self.all(ref, has(ref.name) && ref.name != '')"
-            }
-          ]
+          "x-kubernetes-list-type": "map"
         },
         "harnessRef": {
           "additionalProperties": false,
@@ -52,6 +67,10 @@
             {
               "message": "harnessRef.name must not be empty",
               "rule": "has(self.name) && self.name != ''"
+            },
+            {
+              "message": "harnessRef is immutable",
+              "rule": "self.name == oldSelf.name"
             }
           ]
         },
@@ -67,6 +86,17 @@
                 "modelConfig": {
                   "additionalProperties": false,
                   "properties": {
+                    "group": {
+                      "maxLength": 253,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                      "type": "string"
+                    },
                     "name": {
                       "maxLength": 253,
                       "minLength": 1,
@@ -85,8 +115,8 @@
                   "type": "object",
                   "x-kubernetes-validations": [
                     {
-                      "message": "name must not be empty",
-                      "rule": "has(self.name) && self.name != ''"
+                      "message": "a group other than api.kagent.dev requires its own kind",
+                      "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
                     }
                   ]
                 },
@@ -393,39 +423,40 @@
                               "apiGroup": {
                                 "type": "string"
                               },
+                              "group": {
+                                "maxLength": 253,
+                                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                                "type": "string"
+                              },
                               "kind": {
+                                "default": "RemoteMCPServer",
+                                "maxLength": 63,
+                                "minLength": 1,
+                                "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
                                 "type": "string"
                               },
                               "name": {
+                                "maxLength": 253,
+                                "minLength": 1,
                                 "type": "string"
                               },
                               "namespace": {
+                                "maxLength": 63,
                                 "type": "string"
                               }
                             },
                             "required": [
-                              "kind",
                               "name"
                             ],
                             "type": "object",
                             "x-kubernetes-validations": [
                               {
-                                "message": "kind must be RemoteMCPServer",
-                                "rule": "self.kind == 'RemoteMCPServer'"
-                              },
-                              {
-                                "message": "apiGroup must be omitted",
+                                "message": "use group instead of apiGroup",
                                 "rule": "!has(self.apiGroup)"
                               },
                               {
-                                "fieldPath": ".name",
-                                "message": "name must contain between 1 and 253 characters",
-                                "rule": "size(self.name) > 0 && size(self.name) <= 253"
-                              },
-                              {
-                                "fieldPath": ".namespace",
-                                "message": "namespace must contain at most 63 characters",
-                                "rule": "!has(self.namespace) || size(self.namespace) <= 63"
+                                "message": "a group other than api.kagent.dev requires its own kind",
+                                "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'RemoteMCPServer')"
                               }
                             ]
                           },
@@ -449,6 +480,13 @@
                         "properties": {
                           "description": {
                             "minLength": 1,
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "Handoff",
+                              "AsTool"
+                            ],
                             "type": "string"
                           },
                           "name": {
@@ -534,6 +572,96 @@
               "rule": "(has(self.inline)?1:0)+(has(self.ref)?1:0) == 1"
             }
           ]
+        },
+        "workspace": {
+          "additionalProperties": false,
+          "properties": {
+            "repositories": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "credentialProvider": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "maxLength": 253,
+                        "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$",
+                        "type": "string",
+                        "x-kubernetes-validations": [
+                          {
+                            "message": "this credential provider name is reserved",
+                            "rule": "self != 'k8s.io' && self != 'kagent.dev' && !self.endsWith('.kagent.dev')"
+                          }
+                        ]
+                      },
+                      "path": {
+                        "maxLength": 512,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "credentialRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "optional": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object",
+                    "x-kubernetes-map-type": "atomic",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "credentialRef requires a Secret name and key and cannot be optional",
+                        "rule": "has(self.name) && self.name != '' && self.key != '' && (!has(self.optional) || !self.optional)"
+                      }
+                    ]
+                  },
+                  "ref": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+                    "type": "string"
+                  },
+                  "url": {
+                    "maxLength": 2048,
+                    "pattern": "^https://[^[:space:]@?#]+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref",
+                  "url"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "at most one of the fields in [credentialRef credentialProvider] may be set",
+                    "rule": "(has(self.credentialRef)?1:0)+(has(self.credentialProvider)?1:0) <= 1"
+                  }
+                ]
+              },
+              "maxItems": 1,
+              "type": "array",
+              "x-kubernetes-list-type": "atomic"
+            }
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -554,6 +682,7 @@
                 "type": "string"
               },
               "message": {
+                "default": "",
                 "maxLength": 32768,
                 "type": "string"
               },
@@ -584,7 +713,6 @@
             },
             "required": [
               "lastTransitionTime",
-              "message",
               "reason",
               "status",
               "type"

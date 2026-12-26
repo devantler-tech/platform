@@ -57,9 +57,9 @@ RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
 FROM go AS kagent-source
 
 # Use the controller publisher's source revision so the binaries agree with it on
-# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources
-# match, and the native harness is the one the 1.0.1 golang-adk image runs.
-ARG KAGENT_SOURCE_REVISION=558e3d761d8ed2b0d23bfef1867a9d1915210121
+# the scheduled invocation protocol. Their 1.1.1 base images below are the ones
+# in the 1.1.1 chart's harness catalog.
+ARG KAGENT_SOURCE_REVISION=1728858c3b60e94f5c637b3cd3227310f859ba94
 # hadolint ignore=DL3018
 RUN apk add --no-cache git
 RUN git init -q /upstream && \
@@ -107,8 +107,8 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
-FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=52a6eabc22b2efd5c5a6ebf55908c8a5202c34e3
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
+ARG AGENT_PLUGINS_COMMIT=4be03f5356d66dd58031b2fb96ebdcb57c07aa43
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -149,8 +149,8 @@ COPY --from=ksail /ksail /usr/local/bin/ksail
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
 
-# Match the built-in kagent image in the 1.0.1 chart's harness catalog.
-FROM ghcr.io/kagent-dev/kagent/golang-adk:1.0.1@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
+# Match the built-in kagent image in the 1.1.1 chart's harness catalog.
+FROM ghcr.io/kagent-dev/kagent/golang-adk:1.1.1@sha256:6dbe1c41417233d03f1b69d8ce6dd386c7aeeef0b10a0ff657e9b37fe20c2c28 AS native
 
 USER 0
 # The rebuilt harness takes the base image's place at its entrypoint, and runs
@@ -169,7 +169,7 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 HEALTHCHECK NONE
 
-FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
+FROM ghcr.io/kagent-dev/kagent/codex-harness:1.1.1@sha256:c7a7804c546b7a74821f1ada7aeb1e421bc0dcfb67bd57427f40009626e906a9 AS codex
 
 USER 0
 COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex
@@ -195,7 +195,7 @@ USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
 
-FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS claude
 
 USER 0
 COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude
