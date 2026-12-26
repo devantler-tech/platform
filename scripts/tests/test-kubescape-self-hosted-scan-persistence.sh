@@ -16,6 +16,7 @@ fail() {
 
 command -v yq >/dev/null 2>&1 || fail 'yq v4 is required to inspect the Kubescape HelmRelease'
 command -v helm >/dev/null 2>&1 || fail 'helm is required to render the pinned Kubescape chart'
+command -v jq >/dev/null 2>&1 || fail 'jq is required to read the rendered scanner configuration'
 command -v kubectl >/dev/null 2>&1 || fail 'kubectl is required to exercise the Flux Helm post-renderer'
 
 # Compare decimal strings because Bash arithmetic can overflow on a version
@@ -45,11 +46,11 @@ scanner_predates() {
 # kubevuln v0.3.159 swallows an exhausted conflict retry while updating a
 # VulnerabilityManifestSummary: it logs the original AlreadyExists result and
 # returns success. kubescape/kubevuln#745 fixed both error reporting and
-# propagation, first released in v0.3.404. Chart 1.42.0 selects v0.3.578,
-# which lacks published dependency advisory fixes, so the HelmRelease pins the
-# audited, signed v0.3.585 digest (#5553). Verify the rendered images below so
-# neither a later chart nor a dropped override can regress silently.
-readonly kubevuln_tag='v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee'
+# propagation, first released in v0.3.404. The HelmRelease pins the audited,
+# signed digest of the chart's own default release (#5553). Verify the rendered
+# images below so neither a later chart nor a dropped override can regress
+# silently.
+readonly kubevuln_tag='v0.3.615@sha256:97c9d75060586255ceb3bb447cdf72199a884c87490f5eb1cfb634e4e38232da'
 
 keep_local="$(yq -er '
   .spec.values.kubescapeScheduler.requestBody.commands[] |
@@ -410,6 +411,28 @@ rendered_kubevuln_image="$(yq ea -er '
 readonly rendered_kubevuln_image
 [[ "${rendered_kubevuln_image}" == "quay.io/kubescape/kubevuln:${kubevuln_tag}" ]] ||
   fail 'the rendered kubevuln Deployment does not use the conflict-safe image'
+
+# A digest pin does not move with the chart, so both must name the same release
+# (#5553).
+chart_kubevuln_tag="$(helm show values "${chart_archive}" | yq -er '.kubevuln.image.tag | select(tag == "!!str")')" ||
+  fail 'the default kubevuln release of the chart is missing'
+readonly chart_kubevuln_tag
+[[ "${kubevuln_tag%%@*}" == "${chart_kubevuln_tag}" ]] ||
+  fail "the pinned kubevuln ${kubevuln_tag%%@*} is not the chart's default ${chart_kubevuln_tag}: verify and audit that release, then move the pin"
+
+# From v0.3.615 kubevuln by default leaves out matches that kernel-header packages
+# get through the kernel source package, and matches fewer packages by name in
+# Red Hat-family images. Both settings have to reach the mounted configuration.
+scanner_config="$(yq ea -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | select(tag == "!!str")
+' "${rendered_chart}")" || fail 'the rendered scanner configuration is missing'
+readonly scanner_config
+jq -e '.matchUpstreamKernelHeaders == true' <<<"${scanner_config}" >/dev/null ||
+  fail 'the rendered scanner configuration does not keep kernel-header findings'
+jq -e '.cveMatchingMode == "adaptive" and
+  .trustedVendors == ["echo", "chainguard", "wolfi", "minimos"]' <<<"${scanner_config}" >/dev/null ||
+  fail 'the rendered scanner configuration does not keep name matching for Red Hat-family images'
 
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps

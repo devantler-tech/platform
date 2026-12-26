@@ -313,20 +313,27 @@ spec:
     # one core at a 25m request without raising the idle request (#4389).
     kubevuln:
       image:
-        # Chart 1.42.0 defaults kubevuln to v0.3.578, which embeds dependency
-        # and Go toolchain releases with published advisory fixes (#5553).
-        # v0.3.585 carries kubescape/kubevuln#1245, which moves them to their
-        # fixed releases. The multi-arch digest below verifies with Sigstore
-        # keyless signing from Kubescape's shared release workflow, run for
-        # kubescape/kubevuln at the v0.3.585 tag commit. The official Go
-        # auditor finds no remaining advisory with a published fix in source or
-        # in either shipped binary (the HTTP service and the SBOM scanner); the
-        # one record without any fix is retained as residual risk, not
-        # suppressed. The same tag serves the sbom-scanner sidecar. Syft,
-        # Grype and stereoscope are unchanged from v0.3.578, so the storage
-        # compatibility build above is unaffected. Drop this override once the
-        # chart's own default reaches a release that passes the same audit.
-        tag: "v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee"
+        # The chart's own default release, pinned by digest (#5553). The digest
+        # verifies with Sigstore keyless signing from Kubescape's shared release
+        # workflow, run for kubescape/kubevuln at the v0.3.615 commit. In both
+        # shipped binaries (the HTTP service and the SBOM scanner) the official
+        # Go auditor finds no advisory with a published fix; a record without
+        # any fix is retained as residual risk, not suppressed. The same tag
+        # serves the sbom-scanner sidecar. Move this pin together with the
+        # chart: test-kubescape-self-hosted-scan-persistence.sh fails when the
+        # two name different releases. Verify and audit the new digest first.
+        tag: "v0.3.615@sha256:97c9d75060586255ceb3bb447cdf72199a884c87490f5eb1cfb634e4e38232da"
+      config:
+        # Keep reporting what kernel-header packages match through the kernel
+        # source package. From v0.3.615 kubevuln ignores those by default.
+        matchUpstreamKernelHeaders: true
+        # Keep matching packages by name (CPE) in Red Hat-family images too. From
+        # v0.3.615 the default list also names those vendors, which turns it off.
+        trustedVendors:
+          - echo
+          - chainguard
+          - wolfi
+          - minimos
       resources:
         requests:
           cpu: 50m
