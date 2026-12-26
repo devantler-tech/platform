@@ -51,7 +51,7 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go \
     ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
 
 FROM go AS kagent-source
@@ -104,6 +104,17 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3e460d87977a3808927f069fccb58cb18f1 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
+# What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
+# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
+# packages 22.
+FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
+# The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
+ARG NPM_VERSION=11.21.3
+RUN npm install --global "npm@${NPM_VERSION}"
+FROM docker.io/alpine/helm:4.3.1@sha256:e3f8d5c462d75470fbb1fce79ad5c20063657096d1f98c0fcea869e2600e2e5e AS helm
+FROM reg.kyverno.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c AS kyverno
+FROM docker.io/koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d AS shellcheck
+
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
@@ -148,6 +159,11 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 COPY --from=ksail /ksail /usr/local/bin/ksail
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=helm /usr/bin/helm /usr/local/bin/helm
+COPY --from=kyverno /ko-app/kubectl-kyverno /usr/local/bin/kyverno
+COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 
 # Match the built-in kagent image in the 1.1.1 chart's harness catalog.
 FROM ghcr.io/kagent-dev/kagent/golang-adk:1.1.1@sha256:6dbe1c41417233d03f1b69d8ce6dd386c7aeeef0b10a0ff657e9b37fe20c2c28 AS native
