@@ -78,6 +78,130 @@ if bash -c 'set -euo pipefail; source "$1"; curl() { return 22; }; pinned_downlo
 fi
 [ ! -s "${scratch}/stdout" ] || fail 'a test must not continue without its file'
 
+# shellcheck disable=SC2329 # docker_download calls this stub.
+# Stand in for docker: fail with ${docker_error} until run ${docker_good_run}.
+docker() {
+  printf 'call\n' >>"${scratch}/calls"
+  if [ "$(wc -l <"${scratch}/calls")" -ge "${docker_good_run}" ]; then
+    echo built
+    return 0
+  fi
+  printf '%s\n' "${docker_error}" >&2
+  return 17
+}
+
+# Run a build that fails with message $1 until run $2. It must take $3 runs, end
+# with status $4 and show the message.
+docker_case() {
+  docker_error="$1" docker_good_run="$2" status=0
+  : >"${scratch}/calls"
+  DOCKER_DOWNLOAD_RETRY_DELAY=0 docker_download build . >"${scratch}/stdout" 2>"${scratch}/stderr" || status=$?
+  [ "$(wc -l <"${scratch}/calls")" -eq "$3" ] || fail "docker must run $3 time(s) for: $1"
+  [ "${status}" -eq "$4" ] || fail "docker must end with status $4 for: $1"
+  grep -qF -- "$1" "${scratch}/stderr" || fail "the log must show: $1"
+}
+
+status=0
+docker_good_run=1
+: >"${scratch}/calls"
+[ "$(docker_download build . 2>"${scratch}/stderr")" = built ] || fail 'a good build must print its output'
+[ ! -s "${scratch}/stderr" ] || fail 'a good build must print no error'
+while IFS= read -r message; do
+  docker_case "${message}" 3 3 0
+done <<'LOST'
+ERROR: failed to solve: failed to load cache key: invalid response status 503
+unexpected status from GET request to https://x.invalid/v2/a: 502 Bad Gateway
+unexpected HEAD status code https://x.invalid/v2/a: 503 Service Unavailable
+received unexpected HTTP status: 500 Internal Server Error
+error parsing HTTP 503 response body: invalid character
+toomanyrequests: retry-after: 1ms
+Get "https://x.invalid/v2/": EOF
+short read: expected 9 bytes but got 0: unexpected EOF
+net/http: TLS handshake timeout
+net/http: request canceled (Client.Timeout exceeded while awaiting headers)
+context deadline exceeded
+dial tcp 10.0.0.2:443: i/o timeout
+dial tcp 10.0.0.2:443: connect: connection refused
+dial tcp 10.0.0.2:443: connect: connection timed out
+read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer
+write tcp 10.0.0.1:1->10.0.0.2:443: write: broken pipe
+use of closed network connection
+http2: client connection lost
+stream error: stream ID 1; INTERNAL_ERROR
+http2: server sent GOAWAY and closed the connection
+connect: network is unreachable
+connect: no route to host
+dial tcp: lookup x.invalid: no such host
+lookup x.invalid on 10.0.0.3:53: server misbehaving
+Temporary failure in name resolution
+LOST
+docker_case 'invalid response status 503' 9 3 17
+while IFS= read -r message; do
+  docker_case "${message}" 9 1 17
+done <<'FINAL'
+ERROR: failed to solve: digest mismatch for https://x.invalid/a: sha256:0 (expected: sha256:1) after status 503
+unexpected commit digest sha256:0, expected sha256:1 after status 503
+filesystem layer verification failed for digest sha256:0 after status 503
+failed size validation: 1 != 2 after status 503
+failed to solve: process "/bin/sh -c false" did not complete successfully: exit code: 1
+invalid response status 404
+Error response from daemon: manifest unknown
+denied: requested access to the resource is denied
+FINAL
+
+# The last failure must show all of Docker's output, whether or not it was retried.
+for message in 'invalid response status 503' 'exit code: 1'; do
+  docker_error="step 1 of 2"$'\n'"ERROR: ${message}"$'\n'"Dockerfile:7" docker_good_run=9 status=0
+  : >"${scratch}/calls"
+  DOCKER_DOWNLOAD_RETRY_DELAY=0 docker_download build . >"${scratch}/stdout" 2>"${scratch}/stderr" || status=$?
+  runs="$(wc -l <"${scratch}/calls" | tr -d ' ')"
+  [ "$(tail -n 4 "${scratch}/stderr")" = "${docker_error}"$'\n'"FAIL: docker build ended with status 17 in run ${runs}" ] ||
+    fail "the log must end with all output for: ${message}"
+done
+
+# Print the commands in the shell files under $1 that pull or build an image
+# without the helper. The Coroot proof is left out: its workflow does not run
+# when only the helper changes. `docker run` can still pull by itself.
+direct_images() {
+  local option='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
+    ! -name test-pinned-download-lib.sh ! -path '*/coroot-security-native/*' | sort | while IFS= read -r file; do
+    awk -v file="${file#"$1"/}" '
+      line == "" && /^[[:space:]]*#/ { next }
+      { line = line $0 }
+      /\\$/ { sub(/\\$/, " ", line); next }
+      { print file ": " line; line = "" }
+    ' "${file}"
+  done | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:];)]|\$)" || true
+}
+mkdir -p "${scratch}/images"
+planted=0
+while IFS= read -r command; do
+  planted=$((planted + 1))
+  printf '%s\n' "${command}" >"${scratch}/images/a.shlib"
+  [ -n "$(direct_images "${scratch}/images")" ] || fail "the image scan misses: ${command}"
+done <<'PLANTED'
+docker pull "$image" >/dev/null
+  docker  build --network none .
+echo ${#a}; docker image pull x
+if ! docker buildx build .; then
+docker --context a pull x
+docker --debug pull x
+docker buildx --builder=b build .
+docker buildx --builder b build .
+docker compose -f a.yaml pull
+(docker compose pull)
+PLANTED
+[ "${planted}" -eq 10 ] || fail 'the planted image commands were not read'
+printf "docker %s\n  pull x\n" "\\" >"${scratch}/images/a.shlib"
+[ -n "$(direct_images "${scratch}/images")" ] || fail "the image scan misses a command that spans lines"
+printf '%s\n' "# Download the image \\" 'docker pull x' >"${scratch}/images/a.shlib"
+[ -n "$(direct_images "${scratch}/images")" ] || fail 'the image scan misses a command after a comment'
+printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker run --name a pull x' >"${scratch}/images/a.shlib"
+[ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
+unguarded="$(direct_images "${root_dir}/scripts/tests")"
+[ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
+
 # Print the commands in the shell files under $1 that download from the internet
 # without the helper: curl or wget with an https address, an HTTPS-only rule, or
 # permission to follow redirects. Commands can span lines. Calls to a
@@ -86,9 +210,10 @@ direct_downloads() {
   find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
     ! -name test-pinned-download-lib.sh | sort | while IFS= read -r file; do
     awk -v file="${file#"$1"/}" '
+      line == "" && /^[[:space:]]*#/ { next }
       { line = line $0 }
       /\\$/ { sub(/\\$/, " ", line); next }
-      { if (line !~ /^[[:space:]]*#/) print file ": " line; line = "" }
+      { print file ": " line; line = "" }
     ' "${file}"
   done | grep -E ':(.*[^[:alnum:]_./-])?(curl|wget)[[:space:]]' |
     grep -E 'https://|--proto(-redir)?[ =]["'"'"']?=https|--location|[[:space:]]-[[:alpha:]]*L' || true
@@ -114,6 +239,8 @@ PLANTED
 [ "${planted}" -eq 7 ] || fail 'the planted downloads were not read'
 printf 'curl --fail %s\n  "https://x.invalid/a" -o a\n' "\\" >"${scratch}/planted/lines.sh"
 [ -n "$(direct_downloads "${scratch}/planted")" ] || fail 'the scan misses a command that spans lines'
+printf '%s\n' "# Download the tool \\" 'curl -fsS https://x.invalid/a' >"${scratch}/planted/lines.sh"
+[ -n "$(direct_downloads "${scratch}/planted")" ] || fail 'the scan misses a command after a comment'
 printf '%s\n' '# curl https://x.invalid/a' 'curl -sS --max-time 5 "http://127.0.0.1:8080/a"' \
   'curl --proto "=http" http://127.0.0.1:8080/jmap' >"${scratch}/local/a.sh"
 [ -z "$(direct_downloads "${scratch}/local")" ] || fail 'the scan must leave local calls alone'

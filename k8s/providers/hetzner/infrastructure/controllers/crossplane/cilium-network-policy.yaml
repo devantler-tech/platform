@@ -15,8 +15,14 @@ spec:
         - 169.254.169.254/32
   egress:
     # Kube API for watching/updating managed resources and leader election.
+    # Only the API port: on a control plane this entity also covers the pod's own
+    # server. Cilium enforces after the Service is translated to that port.
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
     # Pinned by FQDN rather than world:443 so a compromised pod cannot reach
     # arbitrary external services:
     #   ghcr.io + pkg-containers.githubusercontent.com — provider package
@@ -118,7 +124,7 @@ spec:
             - port: "8200"
               protocol: TCP
     # Umami's API, in-cluster, for devantler-tech-provider-umami's management
-    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami
+    # of Umami's teams, websites and logins (monorepo#5328). The umami-umami-primary
     # Service sends to the primary pods on 3000; Umami's own ingress policy
     # admits only that provider's pods from this namespace.
     - toEndpoints:
@@ -141,4 +147,15 @@ spec:
       toPorts:
         - ports:
             - port: "8082"
+              protocol: TCP
+    # kagent's API, in-cluster, for devantler-tech-provider-kagent's schedules
+    # (platform#8470). kagent's own ingress policy admits only that provider's
+    # pods from this namespace, and only the calls it needs.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/component: controller
+      toPorts:
+        - ports:
+            - port: "8083"
               protocol: TCP

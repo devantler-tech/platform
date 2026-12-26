@@ -1,0 +1,38 @@
+---
+name: Prove Image Download
+
+# Temporary, for #8632: prove that one worker can download an image from ghcr.io.
+# Exit 0: proven. Exit 1: not proven, and the test pod is gone. After any other
+# exit code, or a cancelled run, the test pod may still be there.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: The worker that has to download an image
+        required: true
+        type: choice
+        options:
+          - prove-image-download-worker-3
+          - prove-image-download-worker-2
+          - prove-image-download-worker-1
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-image-download
+      timeout-minutes: 15

@@ -1152,9 +1152,10 @@ pass "exact benign control-plane and runtime fingerprints survive ID rotation wh
 # Longhorn 1.13.0 moves the four pinned upstream source lines (read at the
 # released tags: instance_manager_controller.go 305 -> 317, controller/utils.go
 # 181 -> 311, csi/server.go 136 -> 139, and the provisioner library's
-# controller.go 1569 -> 1633 with csi-provisioner v6.3.0). Both sets are
-# admitted so the exemptions hold on either side of the upgrade; any other
-# line stays visible.
+# controller.go 1569 -> 1633 with csi-provisioner v6.3.0). 1.13.1 moves two of
+# them again: controller/utils.go to 315 and controller.go to 1654 with
+# csi-provisioner v6.4.1. Every reviewed set is admitted so the exemptions hold
+# on either side of an upgrade; any other line stays visible.
 longhorn_lines() {
   sed -e "s/instance_manager_controller\\.go:305\\]/instance_manager_controller.go:$1]/" \
     -e "s/utils\\.go:181/utils.go:$2/" \
@@ -1173,6 +1174,15 @@ jq -e --slurpfile base "${pinned_logs_dir}/suppressed.json" \
   '(.ids | sort) == ($base[0].ids | sort)' "${upgraded_lines_dir}/suppressed.json" >/dev/null ||
   fail "the Longhorn 1.13.0 source lines did not keep the same reviewed exemptions"
 
+patched_lines_dir="$(setup_scenario patched-longhorn-lines false)"
+longhorn_lines 317 315 139 1654 >"${patched_lines_dir}/alerts.json"
+run_scenario "${patched_lines_dir}" >/dev/null
+[ -f "${patched_lines_dir}/suppressed.json" ] ||
+  fail "no alert was suppressed at the Longhorn 1.13.1 source lines"
+jq -e --slurpfile base "${pinned_logs_dir}/suppressed.json" \
+  '(.ids | sort) == ($base[0].ids | sort)' "${patched_lines_dir}/suppressed.json" >/dev/null ||
+  fail "the Longhorn 1.13.1 source lines did not keep the same reviewed exemptions"
+
 other_lines_dir="$(setup_scenario other-longhorn-lines false)"
 longhorn_lines 306 312 140 1634 >"${other_lines_dir}/alerts.json"
 run_scenario "${other_lines_dir}" >/dev/null
@@ -1180,7 +1190,7 @@ lost="$(jq -r --slurpfile base "${pinned_logs_dir}/suppressed.json" \
   '$base[0].ids - .ids | length' "${other_lines_dir}/suppressed.json")"
 [ "${lost}" = 4 ] ||
   fail "an unreviewed Longhorn source line was suppressed (expected 4 alerts to stay visible, got ${lost})"
-pass "Longhorn exemptions hold at both the 1.12 and 1.13 source lines and at no other line"
+pass "Longhorn exemptions hold at the 1.12, 1.13.0 and 1.13.1 source lines and at no other line"
 
 # The same four patterns exist a second time, in the path that reopens an
 # already-suppressed alert whose sample stopped matching. Replay the fixtures
@@ -1198,13 +1208,16 @@ reopened_ids() {
 }
 held_reopen="$(reopened_ids "$(setup_scenario held-longhorn-lines false)" 305 181 136 1569)"
 upgraded_reopen="$(reopened_ids "$(setup_scenario held-upgraded-longhorn-lines false)" 317 311 139 1633)"
+patched_reopen="$(reopened_ids "$(setup_scenario held-patched-longhorn-lines false)" 317 315 139 1654)"
 other_reopen="$(reopened_ids "$(setup_scenario held-other-longhorn-lines false)" 306 312 140 1634)"
 [ "${upgraded_reopen}" = "${held_reopen}" ] ||
   fail "a suppressed Longhorn alert was reopened at the 1.13.0 source lines: ${upgraded_reopen} vs ${held_reopen}"
+[ "${patched_reopen}" = "${held_reopen}" ] ||
+  fail "a suppressed Longhorn alert was reopened at the 1.13.1 source lines: ${patched_reopen} vs ${held_reopen}"
 extra="$(jq -n --argjson other "${other_reopen}" --argjson held "${held_reopen}" '$other - $held | length')"
 [ "${extra}" = 4 ] ||
   fail "a suppressed alert at an unreviewed Longhorn source line was not reopened (expected 4, got ${extra}): ${other_reopen} vs ${held_reopen}"
-pass "suppressed Longhorn alerts stay suppressed at both reviewed line sets and reopen at any other"
+pass "suppressed Longhorn alerts stay suppressed at every reviewed line set and reopen at any other"
 
 changed_controller_dir="$(setup_scenario changed-controller-pattern false)"
 cat >"${changed_controller_dir}/alerts.json" <<'JSON'

@@ -45,6 +45,16 @@ cat >"${work}/expected.json" <<'EXPECTED'
       "toPorts": [{"ports": [{"port": "8083", "protocol": "TCP"}]}]
     },
     {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "crossplane-system", "pkg.crossplane.io/provider": "devantler-tech-provider-kagent"}}],
+      "toPorts": [{
+        "ports": [{"port": "8083", "protocol": "TCP"}],
+        "rules": {"http": [{
+          "method": "^POST$",
+          "path": "^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRuns$"
+        }]}
+      }]
+    },
+    {
       "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "cnpg-system"}}],
       "toPorts": [{"ports": [{"port": "8000", "protocol": "TCP"}, {"port": "5432", "protocol": "TCP"}]}]
     }

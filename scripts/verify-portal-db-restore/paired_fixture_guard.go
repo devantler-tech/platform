@@ -69,12 +69,12 @@ func (p pairedFixtureProvider) provisionGrantGuard(ctx context.Context, run, ins
 	if err != nil {
 		return pairedFixtureGuardAuthorities{}, err
 	}
-	reader, err := p.mintFixtureGuardToken(ctx, org, "fixture-removal-reader", "/admin/v1/members", "IAM_OWNER_VIEWER")
+	_, reader, err := p.mintFixtureGuardToken(ctx, org, "fixture-removal-reader", "/admin/v1/members", "IAM_OWNER_VIEWER")
 	if err != nil || reader == p.token {
 		return pairedFixtureGuardAuthorities{}, refusal{"fixture-guard-reader"}
 	}
-	writer, err := p.mintFixtureGuardToken(ctx, org, "fixture-removal-writer", "/management/v1/orgs/me/members", "ORG_USER_MANAGER")
-	if err != nil || writer == reader || writer == p.token {
+	writerID, writer, err := p.mintFixtureGuardToken(ctx, org, "fixture-removal-writer", "/management/v1/orgs/me/members", "ORG_USER_MANAGER")
+	if err != nil || writer == reader || writer == p.token || writerID == control {
 		return pairedFixtureGuardAuthorities{}, refusal{"fixture-guard-writer"}
 	}
 	if !p.verifyFixtureWriterScope(ctx, writer, org, control, target.Registration.TargetID) {
@@ -84,7 +84,9 @@ func (p pairedFixtureProvider) provisionGrantGuard(ctx context.Context, run, ins
 		return pairedFixtureGuardAuthorities{}, err
 	}
 	target.Issuer, target.Organization, target.Instance, target.ReaderToken = p.issuer, org, instance, reader
-	return pairedFixtureGuardAuthorities{Reader: target, Writer: pairedFixtureGuardWriter{ControlID: control, Token: writer}}, nil
+	// The portal proves that an account is gone by a search that must still find
+	// the removal service's own machine account.
+	return pairedFixtureGuardAuthorities{Reader: target, Writer: pairedFixtureGuardWriter{ControlID: writerID, Token: writer}}, nil
 }
 
 func readPairedFixtureGuard(root *os.Root, users pairedFixtureUsers, digest string) (pairedFixtureGuardAuthorities, error) {
@@ -97,7 +99,8 @@ func readPairedFixtureGuard(root *os.Root, users pairedFixtureUsers, digest stri
 		return pairedFixtureGuardAuthorities{}, refusal{"fixture-guard-authority"}
 	}
 	reader, writer := authorities.Reader, authorities.Writer
-	if reader.Issuer != users.Issuer || reader.Organization != users.Organization || writer.ControlID != users.Users[1].ID ||
+	if reader.Issuer != users.Issuer || reader.Organization != users.Organization || !digits.MatchString(writer.ControlID) ||
+		writer.ControlID == users.Users[0].ID || writer.ControlID == users.Users[1].ID ||
 		!digits.MatchString(reader.Instance) || !digits.MatchString(reader.Registration.TargetID) ||
 		reader.Registration.Endpoint != pairedFixtureGuardEndpoint(users.Run) ||
 		!validFixtureGuardCredential(reader.SigningKey) || !validFixtureGuardCredential(reader.ReaderToken) ||
@@ -120,22 +123,22 @@ func (p pairedFixtureProvider) registerFixtureGuard(ctx context.Context, run, or
 	return pairedFixtureGuardReader{SigningKey: key, Registration: pairedFixtureGuardRegistration{TargetID: id, Endpoint: endpoint}}, nil
 }
 
-func (p pairedFixtureProvider) mintFixtureGuardToken(ctx context.Context, org, name, membership, role string) (string, error) {
+func (p pairedFixtureProvider) mintFixtureGuardToken(ctx context.Context, org, name, membership, role string) (string, string, error) {
 	created, err := p.request(ctx, http.MethodPost, "/management/v1/users/machine", org, object{"userName": name, "name": name})
 	user := str(created, "userId")
 	if err != nil || !digits.MatchString(user) {
-		return "", errRefused
+		return "", "", errRefused
 	}
 	if _, err := p.request(ctx, http.MethodPost, membership, org, object{"userId": user, "roles": []string{role}}); err != nil {
-		return "", errRefused
+		return "", "", errRefused
 	}
 	expires := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 	minted, err := p.request(ctx, http.MethodPost, "/management/v1/users/"+user+"/pats", org, object{"expirationDate": expires})
 	token := str(minted, "token")
 	if err != nil || !validFixtureGuardCredential(token) {
-		return "", errRefused
+		return "", "", errRefused
 	}
-	return token, nil
+	return user, token, nil
 }
 
 func validFixtureGuardCredential(credential string) bool {
