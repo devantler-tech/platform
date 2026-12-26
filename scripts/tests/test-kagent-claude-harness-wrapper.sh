@@ -166,6 +166,12 @@ grep -Fxq "test \"\$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)\" = local" "${instal
 if grep -Eq '^ENV (PATH|GO[A-Z]*)=' "${dockerfile}"; then
   fail "Go's setup rests on the image's ENV, which a run need not get"
 fi
+# The checks an agent runs use the same Kyverno as GitHub's, and npm runs no install scripts by default.
+kyverno_release="$(GITHUB_OUTPUT=/dev/stdout bash "${root}/.github/scripts/kyverno-version.sh")"
+grep -Fq "FROM reg.kyverno.io/kyverno/kyverno-cli:${kyverno_release#release=}@sha256:" "${context}/Dockerfile" ||
+  fail "the image's Kyverno is not the version the checks use"
+grep -Fxq 'npm config set --location=global ignore-scripts=true' "${installer}" ||
+  fail 'npm runs install scripts by default'
 if grep -Eq '^apk add .*[[:space:]]go([[:space:]]|$)' "${installer}"; then
   fail "Alpine's go package is back"
 fi
