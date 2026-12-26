@@ -100,7 +100,7 @@ for binding in ClusterRoleBinding RoleBinding; do
   subjects="$(q "$(doc agents.yaml "${binding}" agentic-engineer-cluster-reader)" '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(" ")')"
   [[ "${subjects}" == 'ServiceAccount/agentic-engineer/cluster-reader' ]] || fail "the ${binding} binds more than the reader: ${subjects}"
 done
-# The run reader: get on the two role stores' run readers' proxies, which serve runs/ only
+# The run reader: get on the role stores' run readers' proxies, which serve runs/ only
 # (test-agentic-engineer-lane-store.sh), in the lane's namespace, for this account and the
 # maintainer.
 run_role="$(doc agents.yaml Role run-reader)"
@@ -111,9 +111,9 @@ expect_ns "${run_role}" Role
 expect_ns "${run_binding}" RoleBinding
 run_grant="$(q "${run_role}" '[.rules[] | (.apiGroups | join(",")) + "|" + (.resources | join(",")) + "|" +
   (.resourceNames // [] | sort | join(",")) + "|" + (.verbs | join(","))] | join(";")')"
-[[ "${run_grant}" == '|services/proxy|agent-improver-lane-store-reader,agentic-engineer-lane-store-reader|get' ]] ||
+[[ "${run_grant}" == '|services/proxy|agent-improver-lane-store-reader,agentic-engineer-lane-store-reader,agentic-engineer-openai-lane-store-reader|get' ]] ||
   fail "the run reader grants more than get on the role stores' run readers: ${run_grant}"
-for reader in agent-improver-lane-store-reader agentic-engineer-lane-store-reader; do
+for reader in agent-improver-lane-store-reader agentic-engineer-lane-store-reader agentic-engineer-openai-lane-store-reader; do
   [[ -n "$(doc agents.yaml Service "${reader}")" ]] || fail "the run reader names ${reader}, which is not rendered"
 done
 run_holders="$(q "${run_binding}" '.roleRef.kind + "/" + .roleRef.name + "|" +
