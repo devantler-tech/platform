@@ -294,6 +294,11 @@ jobs:
         if: ${{ inputs.restore }}
         run: bash scripts/dr-restore-volumes.sh prepare
 
+      - name: 🗂️ Let the databases start from their archives
+        id: reserve_databases
+        if: ${{ inputs.restore }}
+        run: bash scripts/dr-restore-databases.sh prepare
+
       - name: 🔓 Detach the root source from its pull secret
         # ksail.prod.yaml gives the root source no credential (#6272), so a
         # fresh cluster already pulls anonymously and this takes no write. It
@@ -786,6 +791,13 @@ jobs:
         timeout-minutes: 45
         run: bash scripts/dr-restore-volumes.sh after-mail
 
+      - name: 💾 Verify the databases that started from their archives
+        # The last ones are in the applications stage, which waits for mail.
+        id: restore_databases
+        if: ${{ inputs.restore }}
+        timeout-minutes: 45
+        run: bash scripts/dr-restore-databases.sh verify
+
       - name: 🔁 Reconcile all Flux workloads
         id: reconcile
         run: ./scripts/run-ksail-prod.sh workload reconcile
@@ -996,6 +1008,7 @@ jobs:
           RESTORED: ${{ inputs.restore }}
           UMAMI_RECOVERED: ${{ steps.restore_umami.outcome }}
           VOLUMES_VERIFIED: ${{ steps.verify_restored_volumes.outcome }}
+          DATABASES_RECOVERED: ${{ steps.restore_databases.outcome }}
           KEYS_LOCKED: ${{ steps.lock_rebuilt_vault_keys.outcome }}
           NEW_VAULT_SEEDED: ${{ steps.seed_new_vault_recovery_credential.outcome }}
         run: |
@@ -1006,6 +1019,7 @@ jobs:
           if [ "${RESTORED}" = "true" ]; then
             echo "- Umami restore and new archive verification: ${UMAMI_RECOVERED}"
             echo "- Files of every volume in the backup: ${VOLUMES_VERIFIED}"
+            echo "- Databases from their archives, and their new archives: ${DATABASES_RECOVERED}"
           fi
           # Without a restore the cluster keeps a new vault, so these show as
           # annotations on the run page, not only in this log.
@@ -1024,7 +1038,10 @@ jobs:
             fi
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
-          echo "- Other CNPG databases: recover from Barman/R2 per docs/dr/runbook.md Scenario 5."
-          echo "- Per-app PVC data (actual-budget): already-running pods keep their fresh volumes; use the per-app reset dance from runbook Scenario 5 if old data is needed."
+          if [ "${RESTORED}" = "true" ]; then
+            echo "- Data left out on purpose, each with its reason: scripts/restored-volumes-left-out.yaml"
+          else
+            echo "- Databases and files were not restored; see docs/dr/runbook.md Scenario 5."
+          fi
           kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A -o wide
           kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded 2>/dev/null | head -30

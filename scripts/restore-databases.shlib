@@ -11,7 +11,8 @@
 rd_plugin=barman-cloud.cloudnative-pg.io
 
 # rd_policy <run> <JSON object: namespace/name to the archive to read>: prints
-# the two objects. Kept apart, so that a test can read them without a cluster.
+# the policies. The second one refuses a listed database that names no archive, or
+# the one it is read from. Kept apart, so that a test can read them without a cluster.
 rd_policy() {
   jq -n --arg run "$1" --argjson archives "$2" --arg plugin "$rd_plugin" '
     ("restore-databases-" + $run) as $name |
@@ -39,7 +40,21 @@ rd_policy() {
             "(has(variables.initdb.secret) ? [JSONPatch{op: \"add\", path: \"/spec/bootstrap/recovery/secret\", " +
             "value: dyn({\"name\": variables.initdb.secret.name})}] : [])")}}]}},
       {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicyBinding",
-        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}}]}'
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {failurePolicy: "Fail",
+          matchConstraints: {resourceRules: [{operations: ["CREATE", "UPDATE"], apiGroups: ["postgresql.cnpg.io"],
+            apiVersions: ["v1"], resources: ["clusters"], scope: "Namespaced"}]},
+          matchConditions: [
+            {name: "restored-database", expression: "(request.namespace + \"/\" + object.metadata.name) in \($archives | tojson)"}],
+          validations: [{message: "A restored database must write to a new archive.",
+            expression: ("object.spec.plugins.exists(p, p.name == \"\($plugin)\" && has(p.isWALArchiver) && p.isWALArchiver && " +
+              "has(p.parameters) && \"serverName\" in p.parameters && p.parameters[\"serverName\"] != \"\" && " +
+              "p.parameters[\"serverName\"] != \($archives | tojson)[request.namespace + \"/\" + object.metadata.name])")}]}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {policyName: $name, validationActions: ["Deny"]}}]}'
 }
 
 # use_archives <run> <JSON object>
@@ -84,6 +99,7 @@ recover_database() {
 release_databases() {
   local run=$1 database deadline patch
   rv_kube delete "mutatingadmissionpolicybinding/restore-databases-$run" "mutatingadmissionpolicy/restore-databases-$run" \
+    "validatingadmissionpolicybinding/restore-databases-$run" "validatingadmissionpolicy/restore-databases-$run" \
     --ignore-not-found --wait=true >/dev/null
   while IFS= read -r database; do
     deadline=$((SECONDS + 180))

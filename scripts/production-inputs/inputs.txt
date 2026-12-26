@@ -76,6 +76,7 @@ scripts/cosign-failure-lib.shlib
 scripts/detach-flux-root-pull-secret.sh
 scripts/dr-rebuild-context.shlib
 scripts/dr-rebuild-flux.sh
+scripts/dr-restore-databases.sh
 scripts/dr-restore-stalwart.sh
 scripts/dr-restore-umami.sh
 scripts/dr-restore-volumes.sh
@@ -92,7 +93,9 @@ scripts/register-talos-factory-schematic.sh
 scripts/rehearsal-session-handoff.shlib
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
+scripts/restore-databases.shlib
 scripts/restore-volumes.shlib
+scripts/restored-databases.yaml
 scripts/restored-volumes-left-out.yaml
 scripts/restored-volumes.yaml
 scripts/resync-velero-external-secrets.sh

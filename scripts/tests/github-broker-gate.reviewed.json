@@ -15,6 +15,11 @@
           "substituteFrom": [
             {
               "kind": "ConfigMap",
+              "name": "restored-database-archives",
+              "optional": true
+            },
+            {
+              "kind": "ConfigMap",
               "name": "variables-base"
             },
             {

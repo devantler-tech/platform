@@ -176,6 +176,8 @@ for round in 1 2; do
   [[ $round == 1 ]] || own_login=false
   kubectl create namespace made-up
   sleep 5
+  ! database orders first | apply 2>"$work/refused" || rv_fail 'a database could write to the archive it is read from'
+  grep -q 'must write to a new archive' "$work/refused" || rv_fail "refused for another reason: $(cat "$work/refused")"
   # In the second round the archive also cannot be reached for the first minutes.
   [[ $round == 1 ]] || docker pause made-up-storage >/dev/null
   database orders "second-$round" | apply
