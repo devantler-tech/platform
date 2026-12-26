@@ -272,7 +272,7 @@ spec:
               chmod 0640 "/snapshots/$LATEST" || discard_snapshot
         # --- 1. Auto-init + unseal ---
         - name: vault-init
-          image: quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806
+          image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
           securityContext:
             # The openbao image's own baked `openbao` user (openbao:x:100:1000
             # in its /etc/passwd) — see the checkov.io/skip2 rationale.
@@ -616,7 +616,7 @@ spec:
               echo "Secret openbao-unseal is excluded from Velero backups."
       containers:
         - name: vault-config
-          image: quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806
+          image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
           securityContext:
             # The openbao image's own baked `openbao` user (openbao:x:100:1000
             # in its /etc/passwd) — see the checkov.io/skip2 rationale.
