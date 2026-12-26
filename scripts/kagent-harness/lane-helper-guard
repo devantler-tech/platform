@@ -30,6 +30,15 @@ tool="$(field .tool_name)" && [ -n "${tool}" ] || refuse 'the call names no tool
 agent="$(field .agent_id)" || refuse 'the call has no readable agent'
 kind="$(field .agent_type)" || refuse 'the call has no readable agent type'
 helpers="${LANE_HELPERS:-0}"
+# The project defines lane-helper, so its name stands alone. A plugin's agent is called
+# plugin:name; one that calls itself lane-helper is not ours, whatever the lane allows.
+borrowed() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    lane-helper) [ "$1" != lane-helper ] ;;
+    *lane-helper*) true ;;
+    *) false ;;
+  esac
+}
 now="$(date +%s)" || refuse 'the time could not be read'
 
 if [ -z "${agent}" ]; then
@@ -38,6 +47,7 @@ if [ -z "${agent}" ]; then
     *) allow ;;
   esac
   wanted="$(field .tool_input.subagent_type)" || refuse 'the helper has no readable type'
+  ! borrowed "${wanted}" || refuse "${wanted} is not this project's lane-helper"
   if [ "${helpers}" = 0 ]; then
     [ "${wanted}" != lane-helper ] || refuse 'this lane has no helpers that write code'
     allow
@@ -51,6 +61,7 @@ if [ -z "${agent}" ]; then
   esac
 fi
 
+! borrowed "${kind}" || refuse "${kind} is not this project's lane-helper"
 if [ "${kind}" != lane-helper ]; then
   [ "${helpers}" != 0 ] || allow
   case "${kind}" in portfolio-surveyor | platform-security-surveyor) allow ;; esac

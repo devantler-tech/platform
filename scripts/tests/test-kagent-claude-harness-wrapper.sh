@@ -1032,7 +1032,6 @@ ln -s "${work}/guard/outside" "${helper_root}/one/link"
 ln -s "${work}/guard/outside/a" "${helper_root}/one/filelink"
 ln "${work}/guard/outside/a" "${helper_root}/one/hardlink"
 guard_started="$(date +%s)"
-guard_helpers=1
 guard() {
   local want="$1" what="$2" got=0
   jq -cn --arg agent "$3" --arg type "$4" --arg tool "$5" --argjson input "$6" \
@@ -1042,6 +1041,15 @@ guard() {
   [[ "${got}" == "${want}" ]] || fail "guard: ${what} ended with ${got}, not ${want}: $(cat "${work}/guard/err")"
 }
 writes() { guard "$1" "$2" "$3" lane-helper Write "$(jq -cn --arg path "$4" '{file_path:$path, content:"x"}')"; }
+# A plugin's agent carries the plugin's name. None of them is our helper, with or without helpers.
+for guard_helpers in 0 1; do
+  for kind in agentic-engineering:lane-helper other:lane-helper Lane-Helper; do
+    guard 2 "starting ${kind} with ${guard_helpers}" '' '' Agent "{\"subagent_type\":\"${kind}\"}"
+    for tool in Write Bash Read; do guard 2 "${kind} using ${tool} with ${guard_helpers}" a1 "${kind}" "${tool}" "{\"file_path\":\"${helper_root}/one/a\"}"; done
+  done
+done
+guard_helpers=1
+guard 2 "starting the plugin's own surveyor, which lacks this project's rules" '' '' Agent '{"subagent_type":"agentic-engineering:portfolio-surveyor"}'
 guard 0 'the Engineer runs a command' '' '' Bash '{"command":"git push"}'
 for kind in lane-helper portfolio-surveyor platform-security-surveyor; do guard 0 "starting ${kind}" '' '' Agent "{\"subagent_type\":\"${kind}\"}"; done
 for kind in '{}' '{"subagent_type":"general-purpose"}' '{"subagent_type":"Explore"}' '{"subagent_type":7}'; do guard 2 "starting ${kind}" '' '' Agent "${kind}"; done
