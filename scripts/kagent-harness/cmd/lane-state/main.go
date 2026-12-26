@@ -124,6 +124,16 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 			return nil, fmt.Errorf("remove the sign-in requirements: %w", err)
 		}
 	}
+	if !session && checkPace(processCtx, codex, args, record) {
+		record.started = time.Now().UTC()
+		terminal, err := endAhead(codex, stdin, stdout, record)
+		record.ended = time.Now().UTC()
+		// A run reports success only once the sign-in it refreshed is saved.
+		if err := errors.Join(err, signIn.close(ctx)); err != nil {
+			return nil, err
+		}
+		return terminal, nil
+	}
 	if retain != nil {
 		return store.runWithSnapshot(ctx, processCtx, runTurn, args, stdin, stdout, stderr, record, signIn, retain)
 	}
@@ -314,7 +324,9 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 			Subtype string `json:"subtype"`
 			IsError bool   `json:"is_error"`
 			Session string `json:"session_id"`
-			Origin  struct {
+			// Limits is what Claude Code says about the plan's limits in a rate_limit_event.
+			Limits json.RawMessage `json:"rate_limit_info"`
+			Origin struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 		}
@@ -322,6 +334,9 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 		// Every frame names the session; the first that does names it for the record.
 		if parsed && record.Session == "" {
 			record.Session = result.Session
+		}
+		if parsed && result.Type == "rate_limit_event" {
+			record.limits.readClaude(result.Limits)
 		}
 		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {

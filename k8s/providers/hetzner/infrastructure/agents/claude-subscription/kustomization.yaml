@@ -60,6 +60,13 @@ patches:
         value:
           name: LANE_FALLBACK_MODEL
           value: claude-opus-5-5
+      # A scheduled Engineer run ends at once while the week's use is ahead of an
+      # even line that reaches the whole limit this long before the reset.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_PACE_LEAD
+          value: 6h
       - op: add
         path: /spec/env/-
         value:

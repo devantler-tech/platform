@@ -30,6 +30,11 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
+    # A scheduled Engineer run of the subscription ends at once while the week's
+    # use is ahead of an even line that reaches the whole limit this long before
+    # the reset. The wrapper drops it for the API's Agents.
+    - name: LANE_PACE_LEAD
+      value: 6h
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

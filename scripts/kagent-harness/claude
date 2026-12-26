@@ -128,20 +128,41 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_PLUGIN_OCI+x}" = x ]; then
   lane_native_plugin=1
 fi
 if [ "${lane_prompt}" = 1 ]; then
+  # kagent names its workspace with --add-dir. The run starts in the checkout
+  # inside it, and only that folder's settings were checked above, so the rest
+  # of the workspace gives Claude Code no skills or instructions. Any other
+  # folder is refused.
   lane_value=0
   for lane_arg in "$@"; do
     shift
-    if [ "${lane_value}" = 1 ]; then
+    if [ "${lane_value}" = add-dir ] && [ "${lane_arg}" = /data/workspace ]; then
+      lane_value=0
+      continue
+    elif [ "${lane_value}" = add-dir ]; then
+      break
+    elif [ "${lane_value}" = 1 ]; then
       lane_arg="$(lane_with_project "${lane_arg}")"
       lane_value=0
     else
       case "${lane_arg}" in
+        --add-dir)
+          lane_value=add-dir
+          continue
+          ;;
+        --add-dir=*)
+          lane_value=add-dir
+          break
+          ;;
         --setting-sources) lane_value=1 ;;
         --setting-sources=*) lane_arg="--setting-sources=$(lane_with_project "${lane_arg#--setting-sources=}")" ;;
       esac
     fi
     set -- "$@" "${lane_arg}"
   done
+  if [ "${lane_value}" = add-dir ]; then
+    echo 'claude: a folder beside the workspace this lane knows; nothing was run' >&2
+    exit 1
+  fi
 fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
@@ -239,7 +260,7 @@ while [ "${lane_left}" -gt 0 ]; do
     -p | --print | --verbose | --include-partial-messages | --dangerously-skip-permissions) ;;
     --strict-mcp-config) continue ;;
     --settings | --setting-sources | --input-format | --output-format | --permission-prompt-tool | --model | \
-      --append-system-prompt-file | --agents | --mcp-config | --plugin-dir | --resume)
+      --append-system-prompt-file | --system-prompt-snapshot | --agents | --mcp-config | --plugin-dir | --resume)
       lane_value=given
       ;;
     *)
@@ -489,8 +510,13 @@ lane_limited() {
   lane_probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/lane-probe.XXXXXX")" || return 1
   trap 'rmdir "${lane_probe_dir}" 2>/dev/null; exit 143' HUP INT TERM
   lane_probe="$(cd "${lane_probe_dir}" && unset KAGENT_SCHEDULED_INVOCATION && printf 'Reply with the word ok.' |
-    LANE_PROBE=1 timeout --foreground 120 /usr/local/libexec/claude-code/claude -p --model "$1" --output-format json \
+    LANE_PROBE=1 timeout --foreground 120 /usr/local/libexec/claude-code/claude -p --model "$1" --output-format stream-json --verbose \
       --tools "" --max-turns 1 --strict-mcp-config --setting-sources project 2>/dev/null)" || :
+  # What it says about the plan's limits is for the run's pace. The rest is the answer.
+  lane_probe_limits="$(printf '%s\n' "${lane_probe}" |
+    jq -c 'select(type == "object" and .type == "rate_limit_event") | .rate_limit_info | select(type == "object")' 2>/dev/null | tail -n 5)" || :
+  lane_probe="$(printf '%s' "${lane_probe}" |
+    jq -cs 'map(select(type != "object" or .type == "result" or (has("type") | not))) | if length == 1 then .[0] else empty end' 2>/dev/null)" || :
   rmdir "${lane_probe_dir}" 2>/dev/null || :
   trap - HUP INT TERM
   lane_probe_answer="$(printf '%s' "${lane_probe}" | jq -rjs 'if length == 1 then (.[0] | if type == "array" then last else . end |
@@ -499,6 +525,12 @@ lane_limited() {
   printf '%s' "${lane_probe}" | jq -es 'length == 1 and (.[0] | if type == "array" then last else . end |
     type == "object" and .is_error == true and ((.result // "") | tostring | test("limit"; "i")))' >/dev/null 2>&1
 }
+# Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
+# Improver keeps its few set times, and a person's message is always answered.
+if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then
+  unset LANE_PACE_LEAD
+fi
+unset LANE_PACE_LIMITS
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
@@ -521,6 +553,28 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
     printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}'; ${lane_fallback} is the fallback" >"${lane_note:-/dev/null}" || :
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
+fi
+# Helpers that write code, for a scheduled run of the Engineer only (lane-helper-guard).
+# Every helper runs on the lane's model, or on its fallback when that is a Fable
+# model, whatever a call or a definition asks for. With neither, there are none.
+lane_helper_model="${lane_model}"
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) lane_helper_model="${lane_fallback}" ;; esac
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) LANE_HELPERS=0 ;; esac
+if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then LANE_HELPERS=0; fi
+case "${LANE_HELPERS:-0}" in
+  [1-3])
+    LANE_HELPER_ROOT="${LANE_HELPER_ROOT:-/data/workspace/helpers}"
+    mkdir -p "${LANE_HELPER_ROOT}"
+    LANE_RUN_STARTED="$(date +%s)"
+    export LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED CLAUDE_CODE_SUBAGENT_MODEL="${lane_helper_model}" \
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LANE_HELPERS}" CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
+    ;;
+  *) unset LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED ;;
+esac
+if [ -n "${LANE_PACE_LEAD:-}" ]; then
+  # Without a fallback nothing was asked yet.
+  if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi
+  export LANE_PACE_LIMITS="${lane_probe_limits:-}"
 fi
 set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
   --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}
