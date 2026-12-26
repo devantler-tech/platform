@@ -121,6 +121,8 @@ project_folder() {
       {apiVersion: "kustomize.toolkit.fluxcd.io/v1", kind: "Kustomization", metadata: $meta,
         spec: {interval: "1m", retryInterval: "20s", timeout: "5m", path: ".", prune: true, wait: true, serviceAccountName: $shop,
           targetNamespace: $shop, sourceRef: {kind: "Bucket", name: $shop},
+          healthCheckExprs: [{apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster",
+            current: "has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary) && status.currentPrimary != '\''\''"}],
           patches: [{target: {group: "postgresql.cnpg.io", kind: "Cluster", name: "\($shop)-db"},
             patch: "- op: add\n  path: /spec/plugins/0/parameters/serverName\n  value: ${made_up_shop_db_archive:=\($shop)-db}\n"}]}}]}' |
     yq -P '.items[] | split_doc' >"$1/project.yaml"
@@ -295,6 +297,7 @@ wait_stages() {
     kubectl -n flux-system wait "kustomization/$stage" --for=condition=Ready --timeout=15m
   done
   kubectl -n "$shop" wait "kustomization/$shop" --for=condition=Ready --timeout=15m
+  kubectl -n "$shop" wait "cluster.postgresql.cnpg.io/$shop-db" --for=condition=Ready --timeout=10m
 }
 
 # --- Files and rows ---------------------------------------------------------------
