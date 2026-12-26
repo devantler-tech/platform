@@ -41,9 +41,8 @@ spec:
           # mitigates longhorn/instance-manager churn), so it is patched here.
           # `dataDurability: preferred` relaxes to async if BOTH standbys are
           # unavailable, so the DB stays writable instead of blocking commits.
-          postgresql:
-            # Temporary: writes do not wait for the standbys while their storage is updated
-            # (#8298). Restore `synchronous` (any 1, preferred) right after.
+          # Temporary: writes do not wait for the standbys while their storage is updated
+          # (#8298). Restore `synchronous` (any 1, preferred) right after.
     - target:
         group: postgresql.cnpg.io
         kind: Cluster
