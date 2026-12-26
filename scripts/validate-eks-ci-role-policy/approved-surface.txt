@@ -202,7 +202,7 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||stranded-volume-attach-alert 67
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||vpa-updater-event-writer fc666baf304c515d6b0a46a777bd0478859e9485e39586f77850b0005efe7c90
 
-rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-cluster-reader 5b341206b6d2923f98a55fe4f2256130497d9cdf7830d18dc5ec4353b16d6b05
+rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-cluster-reader 5dce803297e80550adc686bb38d472df665757babda7cadb94bc616d37183961
 
 rbac.authorization.k8s.io/v1|ClusterRole||cert-manager-tenant-edit a8c843da74bcae63ea8b45955bcfaf0adafbb5a1b2b505fea4c737e645d886ab
 
@@ -368,7 +368,7 @@ rbac.authorization.k8s.io/v1|Role|data-product-controller|khoist-documentation 0
 
 rbac.authorization.k8s.io/v1|Role|fleetdm|fleetdm-port-forward 06633205f6115c109bb4f30414ccf2a0d999300de4e46135197525298aa2a981
 
-rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader 61b699fa66d3b045314055355bcc66d563bed04f48a0dcd4b48567b293b14b76
+rbac.authorization.k8s.io/v1|Role|flux-system|agentic-engineer-cluster-reader cd5e814d793c82a0cbe4b75e19d052958a37d55097071f13df1f1331e3e8405b
 
 rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 58fe9b18b8e648ade4d881e874707eaec42d11cbdd710d8dffc9dfa3fa16cbe0
 
