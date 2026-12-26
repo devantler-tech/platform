@@ -181,7 +181,7 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/
       .spec.systemPromptFrom as $from | $from.key | IN(($maps[$from.name] // [])[]))
   ' >/dev/null || fail 'an Agent or template names something the catalog does not have'
 # kagent's Codex harness compiles an OpenAI model with an address and the Responses API, and refuses
-# anything more (kagent v1.0.1, translator/codex): its Agents would never become ready.
+# anything more (kagent v1.1.1, translator/codex): its Agents would never become ready.
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
   jq -se '
     (map(select(.kind == "Harness" and (.spec | has("codex"))) | .metadata.name)) as $codex |
