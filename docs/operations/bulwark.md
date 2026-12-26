@@ -118,11 +118,11 @@ included, and
 `scripts/tests/test-oauth2-proxy-sso-redirects.sh` pins the shared Platform callbacks.
 The Bulwark test suite pins the dedicated mail browser callbacks and routes.
 
-The controllers layer grants access to the staged mail proxy before the public
-routes reconcile. The shared proxy keeps serving sign-ins on each mail host
-until that route switches. Remove the shared client's mail callbacks, route
-grants, and listeners after both public routes and GitHub sign-ins pass
-production checks.
+The controllers layer grants the two mail routes access to the mail proxy
+before the public routes reconcile. The mail proxy connects to a dedicated
+listener restricted to the two mail hosts. After both routes and GitHub
+sign-ins pass production checks, cleanup removes the shared proxy's callbacks,
+route grants, and listeners for mail.
 
 ## Limits
 

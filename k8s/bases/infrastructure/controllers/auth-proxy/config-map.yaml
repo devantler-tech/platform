@@ -110,7 +110,7 @@ data:
         # the real scheme.
         bulwark:
           rule: "Host(`mail.${domain}`)"
-          entryPoints: ["web", "mail"]
+          entryPoints: ["mail"]
           middlewares: ["mail-forwarded-headers"]
           service: bulwark
         # The mail server's own pages: sign-in, device sign-in, account and
@@ -123,7 +123,7 @@ data:
         # inert on local/CI.
         stalwart:
           rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?|ui-[0-9a-f]+[.](css|js)|auth/logout)?$`)"
-          entryPoints: ["web", "mail"]
+          entryPoints: ["mail"]
           middlewares: ["mail-forwarded-headers"]
           service: private-mail
       middlewares:

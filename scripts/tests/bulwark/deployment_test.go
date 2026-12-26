@@ -647,10 +647,9 @@ func TestBulwarkIsRoutedOnlyThroughTheSSOGate(t *testing.T) {
 		if meta["namespace"] == namespace && (kind != "HTTPRoute" || meta["name"] != "bulwark") {
 			t.Fatalf("%s %s: only the SSO route may exist in the bulwark namespace", kind, meta["name"])
 		}
-		// Keep the previous grant until both mail route changes have been verified.
-		transitionGrant := kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace &&
-			(meta["name"] == "allow-mail-browser-backends" || meta["name"] == "allow-oauth2-proxy-backends")
-		if meta["namespace"] == namespace || transitionGrant {
+		// The mail proxy grant is pinned below.
+		mailGrant := kind == "ReferenceGrant" && meta["namespace"] == ssoNamespace && meta["name"] == "allow-mail-browser-backends"
+		if meta["namespace"] == namespace || mailGrant {
 			continue
 		}
 		encoded, err := json.Marshal(item["spec"])
@@ -758,14 +757,14 @@ func TestBulwarkSitsBehindTheSSOChain(t *testing.T) {
 	root := mapping(t, dynamic["http"])
 	routers := mapping(t, root["routers"])
 	router := mapping(t, routers["bulwark"])
-	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"web", "mail"}, "middlewares": []any{"mail-forwarded-headers"}, "service": "bulwark"}
+	wantRouter := map[string]any{"rule": "Host(`mail.${domain}`)", "entryPoints": []any{"mail"}, "middlewares": []any{"mail-forwarded-headers"}, "service": "bulwark"}
 	if !reflect.DeepEqual(router, wantRouter) {
 		t.Fatalf("the auth-proxy must route mail.${domain} to Bulwark with the client's scheme restored, got %v", router)
 	}
 	for name, router := range routers {
 		want := []any{"web"}
 		if name == "bulwark" || name == "stalwart" {
-			want = append(want, "mail")
+			want = []any{"mail"}
 		}
 		if got := mapping(t, router)["entryPoints"]; !reflect.DeepEqual(got, want) {
 			t.Fatalf("auth-proxy route %s has entry points %v, want %v", name, got, want)
