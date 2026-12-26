@@ -518,6 +518,7 @@ rules:
             has(rule.match.resources) &&
             has(rule.match.resources.kinds) &&
             rule.match.resources.kinds.size() > 0 &&
+            has(rule.exclude) &&
             has(rule.exclude.resources) &&
             rule.match.resources.kinds.all(kind,
               kind.matches(
