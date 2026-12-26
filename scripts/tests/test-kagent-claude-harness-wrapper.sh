@@ -538,6 +538,16 @@ cp "${work}/settings.json" "${mon}/.claude/settings.json"
   fail "rewriting the sources split another argument: $(args otherspaced)"
 [[ "$(run notprompt '' --setting-sources '' --version)" == 0 && "$(args notprompt)" == '--setting-sources||--version|' ]] ||
   fail "a call without -p had its sources changed: $(args notprompt)"
+# kagent names its workspace with --add-dir: the run does not get that folder, whose settings nothing
+# checked, and any other folder stops it.
+[[ "$(run adddir '' -p --system-prompt-snapshot off --setting-sources '' --add-dir /data/workspace --settings s)" == 0 ]] ||
+  fail "a prompt run with kagent 1.1's arguments failed"
+[[ "$(args adddir)" == "-p|--system-prompt-snapshot|off|--setting-sources|project|--settings|s|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run got other arguments from kagent 1.1's: $(args adddir)"
+for given in '--add-dir /data' --add-dir=/data --add-dir=/data/workspace '--add-dir /data/workspace/other' --add-dir; do
+  # shellcheck disable=SC2086 # the words are the arguments
+  [[ "$(run otherdir '' -p ${given})" != 0 && ! -e "${work}/otherdir/args" ]] || fail "a prompt run started with ${given}"
+done
 # The long form is a prompt run too: it starts in the checkout, so project never loads another
 # folder's settings.
 [[ "$(run longprint '' --print --setting-sources '')" == 0 ]] || fail 'a --print run failed'
@@ -685,6 +695,10 @@ if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 
   fail "a signed-in run did not start in the checkout"
 fi
 clean_env signed-in
+call signed-in-kagent11 "${sign_in}" -p --system-prompt-snapshot off --setting-sources "" --add-dir /data/workspace
+[[ "${status}" == 0 ]] || fail "a signed-in run refused kagent 1.1's arguments: $(cat "${work}/signed-in-kagent11/err")"
+[[ "$(args signed-in-kagent11)" == "-p|--system-prompt-snapshot|off|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run got other arguments from kagent 1.1's: $(args signed-in-kagent11)"
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
 [[ "$(head -n 3 "${work}/signed-in/curl" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the sign-in is asked for without a limit, or with the settings of another'
@@ -908,7 +922,7 @@ call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --mod
 # limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
 # cannot name a fallback itself.
 round=0
-probe_args='-p|--model|claude-fable-5-2|--output-format|json|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
+probe_args='-p|--model|claude-fable-5-2|--output-format|stream-json|--verbose|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
 kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
 for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
   '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
@@ -943,6 +957,33 @@ for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · res
     fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
   grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
+# A lane that paces itself passes on what the question said about the plan's limits, and nothing else
+# of it. Only a scheduled run of the Engineer is paced.
+limits='{"status":"allowed","rateLimitType":"seven_day","utilization":0.4,"resetsAt":1798700400}'
+asked='{"type":"system","subtype":"init"}
+{"type":"rate_limit_event","rate_limit_info":'"${limits}"'}
+{"type":"assistant","message":{"content":"ok"}}
+{"type":"result","is_error":false,"result":"ok"}'
+paced() { grep -qx "LANE_PACE_LEAD=6h" "${work}/$1/env"; }
+for case in engineer:agentic-engineer:proof: no-fallback:agentic-engineer:proof:none improver:agent-improver:proof: person:agentic-engineer::; do
+  IFS=: read -r pace_case role proof fallback <<<"${case}"
+  pace_case="pace-${pace_case}"
+  mkdir -p "${work}/${pace_case}"
+  printf '%s\n' "${asked}" >"${work}/${pace_case}/probe"
+  [[ "${fallback}" == none ]] && fallback='' || fallback=claude-opus-5-5
+  LANE_PACE_LEAD=6h LANE_PACE_LIMITS=inherited LANE_AGENT_ROLE="${role}" KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" \
+    call "${pace_case}" "${sign_in}" -p --model claude-fable-5-2
+  [[ "${status}" == 0 ]] || fail "${pace_case} did not run: $(cat "${work}/${pace_case}/err")"
+  case "${pace_case}" in
+    pace-engineer | pace-no-fallback)
+      paced "${pace_case}" || fail "${pace_case} lost its pace"
+      grep -Fqx "LANE_PACE_LIMITS=${limits}" "${work}/${pace_case}/env" || fail "${pace_case} was not told the limits: $(grep PACE "${work}/${pace_case}/env")"
+      ;;
+    *) ! grep -q '^LANE_PACE_' "${work}/${pace_case}/env" || fail "${pace_case} is paced" ;;
+  esac
+done
+[[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
+[[ "$(args pace-no-fallback)" != *fallback* ]] || fail 'a lane without a fallback got one from its pace'
 # The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
 # its model. The line is added where Claude Code starts and before a main-thread reply from another
 # model, as text no model call produced, and the note it is read from does not outlive the run.
@@ -1169,6 +1210,7 @@ if [ "$1" = --resolve-binding ]; then
   exit 0
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
+printf '%s' "${LANE_PACE_LEAD-unset}" >"${STUB_ARGS}.pace"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1201,6 +1243,18 @@ codex_call() {
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
+# Only a turn the driver names as scheduled is paced, and only the Engineer's.
+for case in agentic-engineer:1:6h agentic-engineer::unset agent-improver:1:unset; do
+  IFS=: read -r role scheduled want <<<"${case}"
+  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}" \
+    codex_call app-server --stdio >/dev/null
+  [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
+done
+# shellcheck disable=SC2016 # the schedule's own text
+grep -Fq 'prompt="Scheduled run of the devantler-tech $role:' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules/job-schedule-agents.yaml" ||
+  fail "the schedules' prompt is not the one the Codex driver knows"
+grep -Fq 'strings.HasPrefix(turn.Prompt, "Scheduled run of the devantler-tech ")' "${context}/codex-terminal-frame.patch" ||
+  fail "the Codex driver does not know the schedules' prompt"
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
 mkdir "${work}/unsupported-ps"
