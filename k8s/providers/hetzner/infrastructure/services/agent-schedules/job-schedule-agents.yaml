@@ -1,7 +1,7 @@
 ---
 # The schedules of every provider's Agentic Engineer and Agent Improver Agents,
-# through the reconciler (kustomization.yaml): for each provider an Agentic
-# Engineer run every three hours and two Agent Improver runs a day. A Claude
+# through the reconciler (kustomization.yaml): each provider's Agentic
+# Engineer and Agent Improver at their own pace. A Claude
 # subscription run starts only while its switch issue is open
 # (infrastructure/agents/claude-subscription).
 apiVersion: batch/v1
@@ -71,12 +71,12 @@ spec:
             # a run that took more than half of it.
             - name: EXECUTION_TIMEOUT
               value: 14400s
-            # name|Agent|schedule|paused. The subscription shares the account's
-            # weekly allowance with the maintainer's own sessions, and a kagent
-            # run cannot read it yet, so the lane starts at a low pace: the
-            # Engineer every three hours and the Improver twice a day
-            # (maintainer decision, 2026-12-06). It moves to the Claude row of
-            # the cadence table once a run skips itself when ahead of the week.
+            # name|Agent|schedule|paused. The two subscriptions' Engineers
+            # alternate every two hours, to use each plan's week before it resets
+            # (maintainer direction, 2026-12-26; devantler-tech/monorepo#5687).
+            # Claude's runs take up to about 90 minutes and Codex's have taken
+            # under 20, so Codex starts 75 minutes after Claude. A run cannot read
+            # its weekly limit yet; the plan refuses it once the limit is spent.
             # The OpenAI API runs more often to use the included credit. The
             # providers' Agents of a role share its memory, and a run waits up
             # to ten minutes while another holds it, then ends without running
@@ -97,11 +97,11 @@ spec:
               value: |
                 agentic-engineer-claude-api|agentic-engineer-claude-api|5 0 * * *|false
                 agent-improver-claude-api|agent-improver-claude-api|0 12 * * 1|false
-                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */3 * * *|false
+                agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|50 */2 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
                 agentic-engineer-openai-api|agentic-engineer-openai-api|20 * * * *|false
                 agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
-                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|35 1,4,7,10,13,16,19,22 * * *|false
+                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|5 */2 * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
             # Agent|session, one per line, of a scheduled run that holds a worker
             # and that kagent cannot end. The Job deletes each session with
