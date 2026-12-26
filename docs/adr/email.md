@@ -350,7 +350,7 @@ accepted only as input to reconciliation to the active image's verified pin.
 
 Apply the private plan with the official Stalwart CLI pinned for the selected
 server profile. The deployed 1.2.1 profile requires CLI 2.0.1. The 0.16.27
-profile, the way back, uses CLI 1.0.13. Authenticate through the environment from
+profile, the way back, uses CLI 1.0.14. Authenticate through the environment from
 mounted credentials. Capture both output streams privately, check every
 operation and read back the resulting policy.
 Do not enable debug output, print plans or put passwords in command arguments.
@@ -417,7 +417,7 @@ its native property names, audited normal-user permissions, Web Interface 2.1.2
 and spam-filter v3.0.5. It also turns off what 0.16.27 does not have: learning
 the keys of outside senders, and showing every account when the others are busy.
 Its inventory and alias checks reject foreign or mixed schema fields. Before a server opens
-the datastore, every profile requires its exact server version and CLI: 1.0.13
+the datastore, every profile requires its exact server version and CLI: 1.0.14
 for 0.16.27, and 2.0.1 for 1.2.1.
 To stage the verified 1.2.1 asset, run this from the repository root with
 `build_dir` set to an existing absolute build directory.

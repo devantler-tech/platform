@@ -65,7 +65,7 @@ network="${name}-network"
 proxy_name="${name}-client-proxy"
 proxy_started=0
 server='ghcr.io/stalwartlabs/stalwart:v0.16.27@sha256:c429b311c93db5606598abc1c68225a85a6953183848ae01bee9c6a98885836c'
-cli='ghcr.io/stalwartlabs/cli:1.0.13@sha256:9a1e07307d6f890a193322c4b737fc0868405f0f8486a19922cbf362f43884fd'
+cli='ghcr.io/stalwartlabs/cli:1.0.14@sha256:5b70732cb69cdab3ff0894c501544cf0bfa180fa75bcd0eeba4eebe04c1064e1'
 cleanup() {
   local rc=$? cleanup_rc=0
   trap - EXIT
