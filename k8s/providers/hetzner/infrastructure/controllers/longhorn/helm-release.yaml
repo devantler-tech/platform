@@ -61,7 +61,7 @@ spec:
       # The upgrade keeps each pod and its arguments, so do not change a data
       # engine setting together with a Longhorn version. Removing this line does
       # not stop an upgrade; set it to '{"v2":"false"}' instead.
-      allowInstanceManagerAutomaticUpgrade: '{"v2":"true"}'
+      allowInstanceManagerAutomaticUpgrade: '{"v2":"false"}'
       # Match the number of workers so every volume is replicated across
       # all available nodes.
       defaultReplicaCount: ${longhorn_replica_count:=3}
