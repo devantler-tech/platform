@@ -196,7 +196,9 @@ spec:
                   # Disk space, for every ready instance, from the metrics Coroot's node
                   # agent already collects. It sometimes sees the data disk only through
                   # the backup container beside the database, so any container of the
-                  # instance counts. A backed-up database must have figures for every
+                  # instance counts. Only the data disk is read: a database that keeps its log
+                  # on a disk of its own needs that path added here.
+                  # A backed-up database must have figures for every
                   # instance; one without backups may lack them. A failed or incomplete
                   # read must not hide a finding above, so it is reported after them.
                   disk_error=""
