@@ -149,6 +149,9 @@ func validateWorkflowContract(workflow string) error {
 	if err := validateProductionOutcome(workflow); err != nil {
 		return err
 	}
+	if err := validateNewerDeploy(workflow); err != nil {
+		return err
+	}
 
 	return validateOrphanCheck(healJob)
 }

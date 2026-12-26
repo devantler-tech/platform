@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
 
   deploy-prod:
+    name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     runs-on: ubuntu-latest
     concurrency:
       group: prod-deploy
@@ -78,7 +79,16 @@ jobs:
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
     steps:
+      - id: newer-deploy
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
       - uses: actions/checkout@example
         with:
           ref: main
@@ -513,8 +523,8 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "heal job suppresses failure",
-			old:         "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@example\n",
-			replacement: "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - uses: actions/checkout@example\n",
+			old:         "    permissions:\n      actions: read\n      pull-requests: read\n    steps:\n",
+			replacement: "    permissions:\n      actions: read\n      pull-requests: read\n    continue-on-error: true\n    steps:\n",
 			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 	}
@@ -573,7 +583,8 @@ func TestSharedProductionLockAnchor(t *testing.T) {
 	const lock = "    concurrency:\n      group: prod-deploy\n      cancel-in-progress: false\n      queue: max\n"
 	anchor := strings.Replace(lock, "concurrency:", "concurrency: &prod_lock", 1)
 	shared := strings.Replace(validWorkflow, "  changes:\n    runs-on: ubuntu-latest\n", "  changes:\n    runs-on: ubuntu-latest\n"+anchor, 1)
-	shared = strings.Replace(shared, "  deploy-prod:\n    runs-on: ubuntu-latest\n"+lock, "  deploy-prod:\n    runs-on: ubuntu-latest\n    concurrency: *prod_lock\n", 1)
+	before, deploy, _ := strings.Cut(shared, "\n  deploy-prod:\n")
+	shared = before + "\n  deploy-prod:\n" + strings.Replace(deploy, lock, "    concurrency: *prod_lock\n", 1)
 	if strings.Count(shared, "prod_lock") != 2 {
 		t.Fatal("fixture does not share the lock")
 	}

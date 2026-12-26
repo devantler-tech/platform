@@ -68,6 +68,13 @@ neither a runner nor a runner group was assigned. The read uses no production lo
 conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
 
+The heal also stops, without touching production, when the change that is first in the queue has already
+deployed but not merged yet. That change replaced the failed artifact, and its own run restores `main`
+if it leaves the queue. The heal stops as well when GitHub gives no complete answer about the queue.
+The job then fails with **Heal not needed** or **Heal stopped**. After **Heal stopped**, the hourly
+`restore-stranded-prod.yaml` restores `main` once the queue is empty. To restore it sooner, first check that
+the merge queue is empty, then dispatch `CD` on `main`.
+
 **A deploy does not start during server maintenance.** It stops before its first change while a permanent
 server is not ready, closed for new programs or missing, and no heal starts (#8689). Finish the maintenance and
 queue the change again. A heal still restores the manifests of `main` but leaves out the cluster update. See
