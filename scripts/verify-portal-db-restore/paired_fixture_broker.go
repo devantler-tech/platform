@@ -170,8 +170,15 @@ func matchesFixtureBrokerService(service object, binding pairedRestoreBinding) b
 }
 
 func (k client) matchHeldBrokerService(binding pairedRestoreBinding, expected pairedRestoreService) bool {
+	return k.checkHeldBrokerService(binding, expected) == nil
+}
+
+func (k client) checkHeldBrokerService(binding pairedRestoreBinding, expected pairedRestoreService) error {
 	service, err := k.get(pairedRestoreNamespace+binding.Run, "services", pairedFixtureDexServiceName)
-	return err == nil && matchesFixtureBrokerService(service, binding) && expected == pairedServiceRef(service)
+	if err != nil || !matchesFixtureBrokerService(service, binding) || expected != pairedServiceRef(service) {
+		return refuseObject("fixture-broker-service", err)
+	}
+	return nil
 }
 
 func pairedFixtureBrokerPolicies(run, namespace string) [2]object {

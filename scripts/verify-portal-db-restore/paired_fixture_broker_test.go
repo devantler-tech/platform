@@ -125,6 +125,9 @@ func TestRestoredFixtureBrokerStartsOnlyBehindTheHeldIdentity(t *testing.T) {
 					t.Fatalf("result does not bind the exact broker and portal credential: %+v", result)
 				}
 				assertFixtureBrokerSecrets(t, resources, material.ca)
+				assertFixtureEntryReads(t, f.client, pairedFixtureHeldEntryInput{
+					Import: input.Import, Identity: identity, Broker: result,
+				})
 			}
 		})
 	}

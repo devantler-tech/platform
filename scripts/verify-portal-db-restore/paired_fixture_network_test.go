@@ -73,6 +73,15 @@ func TestPairedFixtureNetworkInventoryRefusesUnplannedIngress(t *testing.T) {
 			if accepted := f.client.matchesPairedFixtureHeldNetwork(binding); accepted != (fault == "") {
 				t.Fatalf("unexpected held network qualification: %v", accepted)
 			}
+			if fault == "partial inventory" || fault == "changed policy" {
+				want := "network-policy-changed"
+				if fault == "partial inventory" {
+					want = "network-policy-read"
+				}
+				if err := f.client.checkPairedFixtureHeldNetwork(binding); err != (refusal{want}) {
+					t.Fatal("expected a separate reason for unreadable and changed policies")
+				}
+			}
 		})
 	}
 }
