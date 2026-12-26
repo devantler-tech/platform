@@ -35,7 +35,7 @@ rd_policy() {
               "\"secret\": dyn({\"name\": variables.initdb.secret.name})}}",
             "JSONPatch{op: \"add\", path: \"/spec/externalClusters\", value: [{\"name\": dyn(\"archive\"), " +
               "\"plugin\": dyn({\"name\": dyn(\"\($plugin)\"), \"parameters\": dyn({\"barmanObjectName\": " +
-              "variables.store, \"serverName\": variables.archive})})}]}"] | join(", ")) + "]")}}]}},
+              "dyn(variables.store), \"serverName\": dyn(variables.archive)})})}]}"] | join(", ")) + "]")}}]}},
       {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicyBinding",
         metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}}]}'
 }
