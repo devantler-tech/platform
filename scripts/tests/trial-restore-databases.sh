@@ -7,7 +7,7 @@
 # the same database twice, each time in a new cluster: all rows must be back, the
 # old archive unchanged and the new one in use. The unchanged manifest is applied
 # again afterwards, as Flux does. A database whose archive does not exist must
-# not start.
+# not start, and one whose archive cannot be reached for some minutes must recover.
 #
 # Not covered: production's storage class and R2, a large database, and a
 # recovery to a chosen time.
@@ -172,9 +172,19 @@ for round in 1 2; do
   use_archives "trial-$round" "$archives"
   kubectl create namespace made-up
   sleep 5
+  # In the second round the archive also cannot be reached for the first minutes.
+  [[ $round == 1 ]] || docker pause made-up-storage >/dev/null
   database orders "second-$round" | apply
   sleep 45
   credentials
+  if [[ $round == 2 ]]; then
+    sleep 180
+    printf 'While the archive cannot be reached: '
+    kubectl -n made-up get cluster.postgresql.cnpg.io orders -o 'jsonpath={.status.phase}{"\n"}'
+    ! kubectl -n made-up wait --for=condition=Ready cluster.postgresql.cnpg.io/orders --timeout=1s 2>/dev/null ||
+      rv_fail 'the database was ready before its archive could be reached'
+    docker unpause made-up-storage >/dev/null
+  fi
   recover_database "trial-$round" made-up/orders first
   [[ "$(sql "$fingerprint")" == "$before" ]] || rv_fail 'the rows differ'
   diff "$work/first-before" <(archive_files first) || rv_fail 'the first archive changed'
@@ -183,8 +193,16 @@ for round in 1 2; do
   database lost "lost-$round" | apply
   ! kubectl -n made-up wait --for=condition=Ready cluster.postgresql.cnpg.io/lost --timeout=3m 2>/dev/null ||
     rv_fail 'a database started without its archive'
-  [[ -z "$(kubectl -n made-up get pods -l cnpg.io/cluster=lost,cnpg.io/podRole=instance -o name)" ]] ||
-    rv_fail 'a database without its archive has a running member'
+  # Its pod exists and retries the recovery; the database itself must never have run.
+  kubectl -n made-up get pods -l cnpg.io/cluster=lost -o json | jq -e '[.items[].status.containerStatuses[]? | select(.name == "postgres")] |
+    length > 0 and all(.[]; .restartCount == 0 and .state.waiting != null and .lastState == {})' >/dev/null ||
+    rv_fail 'a database ran without its archive'
+  s3 "$endpoint/$bucket?list-type=2&prefix=orders/lost-$round/" >"$work/listing"
+  grep -q '<ListBucketResult' "$work/listing" || rv_fail 'the archive could not be listed'
+  ! grep -q '<Key>' "$work/listing" || rv_fail 'a database without its archive wrote to a new one'
+  printf 'What it reported: '
+  kubectl -n made-up get cluster.postgresql.cnpg.io lost -o 'jsonpath={.status.phase}{"\n"}'
+  kubectl -n made-up logs -l cnpg.io/cluster=lost -c bootstrap-instance --tail=40 | grep -i '"level":"error"' | tail -2 | cut -c1-400 || true
   kubectl -n made-up delete cluster.postgresql.cnpg.io lost --wait >/dev/null
 
   step "Round $round: the manifest is applied again while the policy is in force, and after it"
