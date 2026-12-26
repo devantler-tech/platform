@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,6 +21,10 @@ jobs:
   deploy-prod:
     name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
     steps:
@@ -59,6 +64,7 @@ jobs:
     concurrency:
       group: prod-deploy
       cancel-in-progress: false
+      queue: max
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
@@ -338,18 +344,6 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 			wantError:   "missing deploy dependencies",
 		},
 		{
-			name:        "missing production lock",
-			old:         "      group: prod-deploy",
-			replacement: "      group: other-deploy",
-			wantError:   "missing shared production lock",
-		},
-		{
-			name:        "preempting production lock",
-			old:         "      cancel-in-progress: false",
-			replacement: "      cancel-in-progress: true",
-			wantError:   "missing non-preempting production lock",
-		},
-		{
 			name:        "missing main checkout",
 			old:         "          ref: main",
 			replacement: "          ref: merge-group",
@@ -549,6 +543,55 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 				t.Fatalf("validateWorkflowContract() error = %v, want containing %q", err, tt.wantError)
 			}
 		})
+	}
+}
+
+// TestProductionLocks breaks each part of the lock on the deploy and the heal in turn, in the
+// fixture and in the real workflow. Without any one of them two deploys could overlap or a
+// waiting one could be dropped.
+func TestProductionLocks(t *testing.T) {
+	actual, err := os.ReadFile("../../.github/workflows/ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, workflow := range map[string]string{"fixture": validWorkflow, "ci.yaml": string(actual)} {
+		for key, label := range map[string]string{"deploy-prod": "deploy", "heal-prod-on-failure": "heal"} {
+			for _, tc := range []struct{ old, replacement, wantError string }{
+				{"      group: prod-deploy\n", "      group: other-deploy\n", "missing shared production lock"},
+				{"      cancel-in-progress: false\n", "      cancel-in-progress: true\n", "missing non-preempting production lock"},
+				{"      cancel-in-progress: false\n", "", "missing non-preempting production lock"},
+				{"      queue: max\n", "", "missing queued production lock"},
+			} {
+				t.Run(source+" "+label+" "+strings.TrimSpace(tc.old)+" to "+strconv.Quote(strings.TrimSpace(tc.replacement)), func(t *testing.T) {
+					before, job, found := strings.Cut(workflow, "\n  "+key+":\n")
+					broken := strings.Replace(job, tc.old, tc.replacement, 1)
+					if !found || broken == job {
+						t.Fatalf("%q did not change the %s job", tc.old, label)
+					}
+					err := validateWorkflowContract(before + "\n  " + key + ":\n" + broken)
+					if err == nil || err.Error() != label+" job is "+tc.wantError {
+						t.Fatalf("validateWorkflowContract() error = %v, want %s job is %s", err, label, tc.wantError)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestSharedProductionLockAnchor accepts a deploy that takes its lock from an anchor in another job.
+func TestSharedProductionLockAnchor(t *testing.T) {
+	const lock = "    concurrency:\n      group: prod-deploy\n      cancel-in-progress: false\n      queue: max\n"
+	anchor := strings.Replace(lock, "concurrency:", "concurrency: &prod_lock", 1)
+	shared := strings.Replace(validWorkflow, "  changes:\n    runs-on: ubuntu-latest\n", "  changes:\n    runs-on: ubuntu-latest\n"+anchor, 1)
+	shared = strings.Replace(shared, "  deploy-prod:\n    runs-on: ubuntu-latest\n"+lock, "  deploy-prod:\n    runs-on: ubuntu-latest\n    concurrency: *prod_lock\n", 1)
+	if strings.Count(shared, "prod_lock") != 2 {
+		t.Fatal("fixture does not share the lock")
+	}
+	if err := validateWorkflowContract(shared); err != nil {
+		t.Fatalf("shared lock refused: %v", err)
+	}
+	if err := validateWorkflowContract(strings.Replace(shared, "group: prod-deploy", "group: other-deploy", 1)); err == nil || err.Error() != "deploy job is missing shared production lock" {
+		t.Fatalf("wrong shared lock reported: %v", err)
 	}
 }
 

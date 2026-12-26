@@ -1,5 +1,5 @@
-# Alerts when a watched self-healing reconcile CronJob keeps failing, or stops
-# finishing runs at all (platform#2915).
+# Alerts when a CronJob keeps failing, or when a watched one stops finishing runs
+# at all (platform#2915, #6269).
 #
 # The detector watches reconcile CronJobs with different cadences. Each WATCH
 # token carries its own failure threshold and staleness window as
@@ -37,9 +37,14 @@
 # CronJob that no longer exists alerts too: a watch list naming nothing must not
 # read as "all watched CronJobs are healthy".
 #
-# READ-ONLY BY CONSTRUCTION. Each watched namespace grants this ServiceAccount
-# get on the watched CronJob by name and list on Jobs, nothing else. Any API
-# error fails this Job loudly instead of reporting a silent zero.
+# EVERY OTHER CRONJOB is judged by one rule without tuning, so a new CronJob is
+# covered from the start: its newest finished run failed and it has not succeeded
+# for REPEAT_SECONDS. Suspended CronJobs and those in REPORTED_ELSEWHERE are left
+# out. WATCH stays for jobs that also need a staleness window.
+#
+# READ-ONLY BY CONSTRUCTION. The ClusterRole grants get and list on CronJobs and
+# list on Jobs, nothing else. Any API error fails this Job loudly instead of
+# reporting a silent zero.
 #
 # REPEATS ARE DELIBERATE: a loop still failing on the next check fails this Job
 # again until it recovers.
@@ -98,7 +103,7 @@ spec:
               imagePullPolicy: IfNotPresent
               env:
                 # Space-separated namespace/name:failure-threshold:stale-seconds
-                # entries. Each namespace needs its own Role and RoleBinding.
+                # entries.
                 - name: WATCH
                   value: "umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600"
                 - name: FAILURE_THRESHOLD
@@ -107,6 +112,29 @@ spec:
                 - name: STALE_SECONDS
                   # Default: four missed */15 ticks.
                   value: "3600"
+                - name: REPEAT_SECONDS
+                  # Every other CronJob: failing when its newest run failed and its last
+                  # success is this old.
+                  value: "3600"
+                - name: REPORTED_ELSEWHERE
+                  # CronJobs that already have a report of their own, so a finding here
+                  # would be a second one: the detectors whose last run the alert publisher
+                  # reads (its DETECTORS list, which the test compares with this one), and
+                  # the alert publisher and the two heartbeats, which Healthchecks watches
+                  # from outside the cluster.
+                  value: >-
+                    observability/cnpg-backup-alert
+                    observability/cnpg-degraded-alert
+                    observability/cronjob-failure-alert
+                    observability/crossplane-provider-unhealthy-alert
+                    observability/posture-staleness-alert
+                    observability/prune-protected-orphan-alert
+                    observability/stranded-volume-attach-alert
+                    observability/velero-backup-result-alert
+                    observability/velero-maintenance-oom-alert
+                    observability/mail-alert-publisher
+                    healthchecks/alert-publisher-heartbeat
+                    healthchecks/cluster-heartbeat
               command:
                 - /bin/sh
                 - -c
@@ -155,8 +183,7 @@ spec:
                   findings=""
                   checked=0
                   # A target the detector cannot read is a finding, not a reason to drop the
-                  # others: its grant lives with its app and can lag this WATCH during a
-                  # rollout. Like any finding, it fails the run.
+                  # others. Like any finding, it fails the run.
                   for entry in $WATCH; do
                     target=${entry%%:*}
                     tuning=${entry#*:}
@@ -195,7 +222,7 @@ spec:
                     fi
                     if [ "$code" != "200" ]; then
                       echo "ERROR: kube API returned HTTP $code reading CronJob ${target}" >&2
-                      findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot read this CronJob (HTTP ${code}); check its cronjob-failure-alert Role and RoleBinding"
+                      findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot read this CronJob (HTTP ${code}); check the cronjob-failure-alert ClusterRole and ClusterRoleBinding"
                       continue
                     fi
                     # A streak longer than the failed runs Kubernetes keeps can
@@ -209,7 +236,7 @@ spec:
                     code=$(api_get "/apis/batch/v1/namespaces/${ns}/jobs" /tmp/jobs.json)
                     if [ "$code" != "200" ]; then
                       echo "ERROR: kube API returned HTTP $code listing Jobs in ${ns}" >&2
-                      findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot list its Jobs (HTTP ${code}); check its cronjob-failure-alert Role and RoleBinding"
+                      findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot list its Jobs (HTTP ${code}); check the cronjob-failure-alert ClusterRole and ClusterRoleBinding"
                       continue
                     fi
                     if ! jq -e '(.items | type) == "array"' /tmp/jobs.json >/dev/null; then
@@ -266,12 +293,81 @@ spec:
                     echo "${target}: healthy ($runs finished run(s) retained; newest $(jq -r '.[0] | "\(.job) \(if .failed then "failed" else "succeeded" end)"' /tmp/runs.json))."
                   done
 
+                  # ---- Every other CronJob (#6269) ----
+                  # WATCH tunes the jobs above. Any other CronJob is failing when its
+                  # newest finished run failed and it has not succeeded for
+                  # REPEAT_SECONDS. A job that runs every few minutes must therefore
+                  # fail several times in a row; an hourly or daily one alerts on its
+                  # first failure, because its last success is already that old.
+                  read_pages() { # path jq-filter output-file
+                    : > "$3"
+                    seen=0 page=0 next=""
+                    while :; do
+                      page=$((page + 1))
+                      [ "$page" -le 50 ] || return 1
+                      code=$(api_get "$1?limit=50$next" /tmp/page.json) || code=000
+                      if [ "$code" != "200" ]; then
+                        echo "ERROR: kube API returned HTTP $code listing $1" >&2
+                        return 1
+                      fi
+                      if ! jq -e '(.items | type) == "array"' /tmp/page.json >/dev/null 2>&1 ||
+                        ! jq -c "$2" /tmp/page.json >> "$3"; then
+                        echo "ERROR: unexpected response shape listing $1" >&2
+                        return 1
+                      fi
+                      seen=$((seen + $(jq -r '.items | length' /tmp/page.json)))
+                      next=$(jq -r '.metadata.continue // ""' /tmp/page.json) || return 1
+                      [ -n "$next" ] || return 0
+                      next="&continue=$next"
+                    done
+                  }
+                  CRONJOBS='.items[]
+                    | { target: "\(.metadata.namespace)/\(.metadata.name)", suspended: (.spec.suspend // false),
+                        created: .metadata.creationTimestamp, succeeded: .status.lastSuccessfulTime,
+                        scheduled: .status.lastScheduleTime, active: ((.status.active // []) | length) }'
+                  FAILURES='.items[]
+                    | .metadata as $m
+                    | first($m.ownerReferences[]? | select(.kind == "CronJob")) as $owner
+                    | first(.status.conditions[]? | select(.type == "Failed" and .status == "True")) as $c
+                    | { target: "\($m.namespace)/\($owner.name)", job: $m.name,
+                        at: ($c.lastTransitionTime // $m.creationTimestamp), reason: ($c.reason // "") }'
+                  others=0
+                  if read_pages /apis/batch/v1/cronjobs "$CRONJOBS" /tmp/all-cronjobs.jsonl && [ "$seen" -gt 0 ] &&
+                    read_pages /apis/batch/v1/jobs "$FAILURES" /tmp/failures.jsonl &&
+                    jq -n --slurpfile cronjobs /tmp/all-cronjobs.jsonl --slurpfile failures /tmp/failures.jsonl \
+                      --arg watch "$WATCH" --arg elsewhere "$REPORTED_ELSEWHERE" \
+                      --argjson now "$NOW_EPOCH" --argjson repeat "$REPEAT_SECONDS" '
+                      def ts: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+                      def names: split(" ") | map(select(. != "") | split(":")[0]);
+                      (($watch | names) + ($elsewhere | names)) as $skip
+                      | [ $cronjobs[] | select(.suspended | not)
+                          | select(.target as $t | any($skip[]; . == $t) | not) ] as $judged
+                      | { count: ($judged | length),
+                          failing: [ $judged[] | .target as $t
+                            | (if .succeeded then (.succeeded | ts) else 0 end) as $ok
+                            | ([ $failures[] | select(.target == $t) | .at |= ts ] | max_by(.at)) as $bad
+                            | select($now - ([$ok, (.created | ts)] | max) >= $repeat)
+                            # A failed run that is no longer retained still shows: a run was
+                            # scheduled after the last success and none is active.
+                            | select(($bad != null and $bad.at > $ok)
+                                or (.active == 0 and .scheduled != null and (.scheduled | ts) > $ok))
+                            | "• `\($t)` — runs keep failing; last success \(if $ok > 0 then ($ok | todate) else "never" end)"
+                              + (if $bad != null and $bad.at > $ok then "; newest failed run `\($bad.job)`: \($bad.reason)" else "" end) ] }
+                    ' > /tmp/others.json; then
+                    others=$(jq -r '.count' /tmp/others.json)
+                    more=$(jq -r '.failing | join("\n")' /tmp/others.json)
+                    [ -z "$more" ] || findings="${findings}${findings:+$nl}${more}"
+                  else
+                    echo "ERROR: could not judge the CronJobs outside WATCH" >&2
+                    findings="${findings}${findings:+$nl}• the detector could not read or judge the CronJobs outside its WATCH list"
+                  fi
+
                   if [ -z "$findings" ]; then
-                    echo "Checked $checked watched CronJob(s); none failing consecutively or stalled."
+                    echo "Checked $checked watched and $others other CronJob(s); none failing consecutively or stalled."
                     exit 0
                   fi
 
-                  echo "Failing or stalled reconcile CronJob(s) detected:"
+                  echo "Failing or stalled CronJob(s) detected:"
                   echo "$findings"
                   # A finding fails the Job (#4683). The platform alert publisher
                   # reads this CronJob's last run and opens or updates one GitHub
