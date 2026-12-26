@@ -147,6 +147,43 @@ func TestOnlyTheModelProxyIDsMayWaitForTheirSource(t *testing.T) {
 	}
 }
 
+// AWS might refuse the witness trial's sign-in provider while the trial's public
+// address is off, and nothing in production uses the trial (platform#6395). Only its
+// three objects may wait. Every other AWS identity still holds the stage.
+func TestOnlyTheWitnessTrialIdentityMayWaitForAWS(t *testing.T) {
+	spec := tenantStage(t, "infrastructure-tenants")
+	exempt := map[string]bool{
+		"OpenIDConnectProvider/world-at-ruin-witness-trial": true,
+		"Role/world-at-ruin-witness-trial-custodian":        true,
+		"Role/world-at-ruin-witness-trial-lifecycle":        true,
+	}
+	waiting, gated := 0, 0
+	for _, object := range tenantStageResources(t, spec) {
+		kind, _ := object["kind"].(string)
+		if group(object["apiVersion"]) != "iam.aws.m.upbound.io" || (kind != "OpenIDConnectProvider" && kind != "Role") {
+			continue
+		}
+		metadata, _ := object["metadata"].(map[string]any)
+		name := fmt.Sprintf("%s/%v", kind, metadata["name"])
+		want := "InProgress"
+		if exempt[name] {
+			want = "Current"
+			waiting++
+		} else {
+			gated++
+		}
+		object["status"] = map[string]any{
+			"conditions": []any{map[string]any{"type": "Ready", "status": "False"}},
+		}
+		if result := healthOf(t, spec, "iam.aws.m.upbound.io", kind, object); result != want {
+			t.Errorf("%s with Ready=False: got %s, want %s", name, result, want)
+		}
+	}
+	if waiting != len(exempt) || gated == 0 {
+		t.Fatalf("checked %d exempt and %d gated identities, want %d and at least one", waiting, gated, len(exempt))
+	}
+}
+
 func TestPlatformServiceAccessMustReconcile(t *testing.T) {
 	testInfrastructureCredentials(t, "infrastructure-services", []infrastructureCredential{
 		{"external-secrets.io", "ExternalSecret", "umami", "umami-provider-credentials"},

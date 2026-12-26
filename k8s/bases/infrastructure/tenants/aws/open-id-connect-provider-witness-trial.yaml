@@ -1,0 +1,24 @@
+---
+# Lets AWS check the sign-in tokens of World at Ruin's custody witness trial
+# (platform#6395). The issuer is the public address of the trial's own R2 bucket.
+# It is off between trials, and then AWS cannot fetch its keys.
+#
+# Registering an issuer grants nothing by itself. Only the custodian role
+# (role-witness-trial-custodian.yaml) trusts it. The aws tenant may write this kind
+# (role.yaml), so its release could remove or change this object. That can stop a
+# trial, but it gives no access: the role pins the issuer, audience and subject.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: OpenIDConnectProvider
+metadata:
+  name: world-at-ruin-witness-trial
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    url: https://pub-25b0cdfb4a974f0aa8087049cbfd0f26.r2.dev
+    clientIdList:
+      - urn:world-at-ruin:custody-witness-fixture
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

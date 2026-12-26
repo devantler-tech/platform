@@ -22,6 +22,9 @@ resources:
   - access-key-business-site-smtp.yaml
   - service-account-business-site-smtp-seed.yaml
   - role-ses-account-setup.yaml
+  - open-id-connect-provider-witness-trial.yaml
+  - role-witness-trial-custodian.yaml
+  - role-witness-trial-lifecycle.yaml
   - dns-endpoint.yaml
   - external-secret.yaml
   - oci-repository.yaml
