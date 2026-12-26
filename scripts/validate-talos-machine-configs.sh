@@ -34,6 +34,15 @@ ksail --config ksail.prod.yaml --experimental cluster render "$out/prod" --endpo
 for role in controlplane worker; do
   reject_unexpanded "$out/prod/$role.yaml"
   talosctl validate -c "$out/prod/$role.yaml" -m cloud >/dev/null
+  # Talos accepts a kubelet without these, so a patch that removes the generated document would
+  # quietly drop them. The document form always refuses static pod files.
+  yq -e -N 'select(.kind == "KubeletConfig" or (.machine.kubelet | has("image"))) |
+    (.defaultRuntimeSeccompProfileEnabled == true) or
+    (.machine.kubelet.defaultRuntimeSeccompProfileEnabled == true and .machine.kubelet.disableManifestsDirectory == true)' \
+    "$out/prod/$role.yaml" >/dev/null || {
+    printf '::error::Production %s: the kubelet lost its default seccomp profile or accepts static pod files\n' "$role" >&2
+    exit 1
+  }
   printf 'Production %s: rendered and validated\n' "$role"
 done
 
@@ -46,7 +55,9 @@ fi
 
 variables=$(patch_variables talos-local)
 mkdir "$out/local"
-talosctl gen config ci-validate https://192.0.2.1:6443 --output-dir "$out/local" >/dev/null
+# ksail.yaml names no Talos version. KSail then writes the settings the way its default bootstrap
+# release (DefaultHetznerTalosVersion, 1.12) does, and newer Talos releases still accept that.
+talosctl gen config ci-validate https://192.0.2.1:6443 --talos-version v1.12 --output-dir "$out/local" >/dev/null
 
 for role in control-planes workers; do
   case "$role" in

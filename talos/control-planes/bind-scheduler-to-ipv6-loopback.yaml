@@ -1,0 +1,9 @@
+---
+# Same Talos localhost probe and IPv4-only listener mismatch as the
+# controller-manager (see gc-terminated-pods-sooner.yaml). This remains
+# loopback-only and removes the kubelet's false failed-upstream signal without
+# weakening Coroot inspection.
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+extraArgs:
+  bind-address: "::1"

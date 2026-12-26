@@ -402,10 +402,12 @@ issuer_config() {
   # Talos merges extraArgs key by key, so the same flag in another patch would replace this list, and a
   # deletion ($patch) or a JSON patch (a list) could take it away. So every other file KSail could load,
   # whatever it is called, is parsed, and may set only what the reviewed patches set today: of the
-  # documents these kinds, of the cluster's settings these five, of the API server's these three, of
-  # its environment only the soft memory limit in MiB, and of its flags these (a later Talos configures
-  # the API server in documents of its own). Every key is plain text, and a placeholder KSail expands
-  # before parsing is only a bare variable: a default would bring text of its own.
+  # documents these kinds, of the cluster's settings these two, of the API server's these three, of
+  # its environment only the soft memory limit in MiB, and of its flags these. Talos 1.14 can also
+  # configure the API server in documents of its own, and those kinds are refused. Two generated
+  # documents may be deleted, by a patch that says nothing else: kube-proxy's and the kubelet's.
+  # Every other key is plain text, and a placeholder KSail expands before parsing is only a bare
+  # variable: a default would bring text of its own.
   while IFS= read -r -d '' file; do
     [[ "${file}" != "${patch}" ]] || continue
     if grep -oE '[$][{][^}]*[}]?' "${file}" | grep -vE '^[$][{][A-Z0-9_]+[}]$' >/dev/null; then
@@ -420,11 +422,14 @@ issuer_config() {
       def beyond($allowed): [keys_unsorted[]] - $allowed | if length > 0 then join(" ") else empty end;
       [.[] | select(. != null) |
         if type != "object" then "a patch that is not a mapping"
+        elif . == {apiVersion: "v1alpha1", kind: "KubeProxyConfig", "$patch": "delete"}
+          or . == {apiVersion: "v1alpha1", kind: "KubeletConfig", "$patch": "delete"} then empty
         else
           (.. | objects | keys_unsorted[] | select(test("^[A-Za-z0-9._/-]+$") | not) | "another patch has a key that is not plain: \(.)"),
           ({(.kind // "machine and cluster" | tostring): 1} | beyond(["machine and cluster", "HostnameConfig", "ImageVerificationConfig",
+            "KubeControllerManagerConfig", "KubeSchedulerConfig", "SecurityProfileConfig",
             "NetworkDefaultActionConfig", "NetworkRuleConfig", "RawVolumeConfig", "VolumeConfig"]) | "another patch is a document of another kind: \(.)"),
-          (.cluster // {} | beyond(["apiServer", "controllerManager", "scheduler", "network", "proxy"]) | "another patch sets more of the cluster: \(.)"),
+          (.cluster // {} | beyond(["apiServer", "network"]) | "another patch sets more of the cluster: \(.)"),
           (.cluster.apiServer // {} | beyond(["auditPolicy", "env", "extraArgs"]) | "another patch sets more of the API server: \(.)"),
           (.cluster.apiServer.env // {} | to_entries[] |
             select(.key != "GOMEMLIMIT" or (.value | type != "string" or (test("\\A[1-9][0-9]{3}MiB\\z") | not))) |
@@ -510,6 +515,11 @@ control-planes/second.yaml	more of the cluster	cluster:\n  serviceAccount:\n    
 control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
 control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeAuthenticationConfig\n
 cluster/second.yaml	another kind	machine: {}\n---\napiVersion: v1alpha1\nkind: KubeAPIServerConfig\n
+control-planes/second.yaml	not plain	apiVersion: v1alpha1\nkind: KubeAPIServerConfig\n$patch: delete\n
+control-planes/second.yaml	not plain	apiVersion: v1alpha1\nkind: KubeAuthenticationConfig\n$patch: delete\n
+control-planes/second.yaml	not plain	apiVersion: v1alpha1\nkind: KubeProxyConfig\n$patch: delete\nextraArgs: {}\n
+control-planes/second.yaml	another kind	apiVersion: v1alpha1\nkind: KubeletConfig\nextraArgs: {}\n
+control-planes/second.yaml	more of the cluster	cluster:\n  controllerManager:\n    extraArgs: {}\n
 control-planes/second.yaml	not a mapping	- op: remove\n  path: /cluster/apiServer/extraArgs\n
 control-planes/second.json	not a mapping	[{"op":"remove","path":"/cluster/apiServer/extraArgs"}]
 control-planes/second.yaml	cannot be read	cluster: [\n

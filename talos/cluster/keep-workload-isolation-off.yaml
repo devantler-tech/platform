@@ -1,0 +1,8 @@
+---
+# Talos 1.14 can isolate workloads from the host more strictly. It is on for new
+# clusters and off for upgraded ones, and KSail renders the setting for new ones.
+# Longhorn, Cilium and Tetragon work closely with the host here, so the upgrade
+# keeps today's behaviour. Turning it on is a change of its own.
+apiVersion: v1alpha1
+kind: SecurityProfileConfig
+workloadIsolation: false

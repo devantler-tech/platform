@@ -6,10 +6,10 @@ config=${1:-"$root_dir/talos/cluster/enable-apparmor.yaml"}
 schematic=${2:-"$root_dir/talos/factory-schematic.yaml"}
 cluster_config="$root_dir/ksail.prod.yaml"
 ci_workflow="$root_dir/.github/workflows/ci.yaml"
-expected_talos_version='v1.13.12'
-# v1.13.12 pins pkgs 19e92dc; kernel/build/config-amd64 retains the same
-# CONFIG_LSM inventory. Preserve that list while testing the required order.
-expected_modules='apparmor,bpf,integrity,landlock,loadpin,lockdown,safesetid,selinux,yama'
+expected_talos_version='v1.14.9'
+# v1.14.9 pins pkgs 0d77e64; its kernel/build/config-amd64 drops loadpin from
+# CONFIG_LSM. Preserve that list while testing the required order.
+expected_modules='apparmor,bpf,integrity,landlock,lockdown,safesetid,selinux,yama'
 
 if ! grep -Fq "'scripts/tests/test-talos-apparmor-lsm.sh'" "$ci_workflow" ||
   ! grep -Fq "'scripts/tests/test-talos-apparmor-lsm-regressions.sh'" "$ci_workflow" ||
