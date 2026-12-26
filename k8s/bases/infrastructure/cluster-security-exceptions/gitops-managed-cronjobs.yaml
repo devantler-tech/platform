@@ -12,9 +12,7 @@
 # why each is legitimate:
 #   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
 #                                                   publisher keeps succeeding (platform)
-#   * healthchecks/cluster-heartbeat              — external-uptime heartbeat ping (platform)
-#   * healthchecks/customer-services-heartbeat    — pings Healthchecks while the website, portal and
-#                                                   sign-in services answer (platform)
+#   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)
 #   * kubescape/kubevuln-scheduler                — Kubescape image-vuln-scan scheduler (Kubescape chart)
@@ -32,8 +30,8 @@
 #   * observability/coroot-custom-cloud-pricing   — applies Hetzner per-unit pricing to Coroot (platform)
 #   * observability/coroot-risk-acceptance-reconciler — re-applies the reviewed Coroot availability-risk
 #                                                   allowlist (platform)
-#   * observability/cronjob-failure-alert         — alerts on a reconcile CronJob failing on consecutive runs
-#                                                   or no longer finishing (platform)
+#   * observability/cronjob-failure-alert         — alerts on a CronJob that keeps failing or no longer
+#                                                   finishes (platform)
 #   * observability/crossplane-provider-unhealthy-alert — alerts on a Crossplane Provider not Healthy
 #                                                   past its grace period (platform)
 #   * observability/crossplane-sync-alerter       — alerts on a Crossplane managed resource that reports
@@ -43,7 +41,8 @@
 #   * observability/prune-protected-orphan-alert  — reports prune-protected resources a retirement left
 #                                                   running (platform)
 #   * observability/stranded-autoscaler-node-alerter — alerts on an autoscaler node whose pool is
-#                                                   no longer declared, prod only (platform)
+#                                                   no longer declared, a Longhorn disk that fills up, or a
+#                                                   workload that cannot download its image, prod only (platform)
 #   * observability/stranded-volume-attach-alert  — alerts on a pod whose volume has been stuck
 #                                                   attaching for longer than an attach takes (platform)
 #   * observability/velero-backup-result-alert    — alerts when the nightly Velero backup is not Completed,
@@ -78,7 +77,7 @@ spec:
     All CronJobs on this cluster are GitOps-managed platform components delivered
     by Flux after PR review (the review is the approval): Cilium Hubble cert
     rotation, the Kubescape scan schedulers / stale host-data cleanup, Longhorn
-    stale-node cleanup, the cluster and customer services heartbeat pings, the observability alerting
+    stale-node cleanup, the cluster heartbeat ping, the observability alerting
     jobs (CNPG degraded
     cluster, stranded volume attach, stranded autoscaler node, reconcile-CronJob
     failure, Crossplane sync, unhealthy Crossplane provider, posture-scan
