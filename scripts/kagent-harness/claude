@@ -554,6 +554,23 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
 fi
+# Helpers that write code, for a scheduled run of the Engineer only (lane-helper-guard).
+# Every helper runs on the lane's model, or on its fallback when that is a Fable
+# model, whatever a call or a definition asks for. With neither, there are none.
+lane_helper_model="${lane_model}"
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) lane_helper_model="${lane_fallback}" ;; esac
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) LANE_HELPERS=0 ;; esac
+if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then LANE_HELPERS=0; fi
+case "${LANE_HELPERS:-0}" in
+  [1-3])
+    LANE_HELPER_ROOT="${LANE_HELPER_ROOT:-/data/workspace/helpers}"
+    mkdir -p "${LANE_HELPER_ROOT}"
+    LANE_RUN_STARTED="$(date +%s)"
+    export LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED CLAUDE_CODE_SUBAGENT_MODEL="${lane_helper_model}" \
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LANE_HELPERS}" CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
+    ;;
+  *) unset LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED ;;
+esac
 if [ -n "${LANE_PACE_LEAD:-}" ]; then
   # Without a fallback nothing was asked yet.
   if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi

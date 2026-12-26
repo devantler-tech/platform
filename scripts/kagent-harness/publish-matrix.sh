@@ -62,7 +62,7 @@ if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
       "$context"/lane-bootstrap)
         targets+=" claude codex"
         ;;
-      "$context"/claude | "$context"/lane-redact | "$context"/scheduled-invocation.patch | "$context"/CLAUDE-HARNESS-NOTICE)
+      "$context"/claude | "$context"/lane-redact | "$context"/lane-helper-guard | "$context"/claude-managed-settings.json | "$context"/scheduled-invocation.patch | "$context"/CLAUDE-HARNESS-NOTICE)
         targets+=" claude"
         ;;
       "$context"/codex | "$context"/codex-system.toml | "$context"/codex-terminal-frame.patch | "$context"/CODEX-HARNESS-NOTICE)
