@@ -72,7 +72,7 @@ spec:
         # Vuln scan: kubevuln builds an SBOM per workload image, so it pulls
         # manifests + layer blobs from every registry the cluster runs images
         # from (docker.io, quay.io, ghcr.io, registry.k8s.io, reg.kyverno.io,
-        # xpkg.upbound.io).
+        # xpkg.upbound.io, xpkg.crossplane.io, cr.agentgateway.dev).
         # Without these every image fails with "creating SBOM, skipping scan:
         # ... i/o timeout" and vulnerabilityScan reports nothing. Each registry
         # serves blobs from its own CDN, so the API host alone is not enough.
@@ -107,6 +107,10 @@ spec:
         # own egress policy):
         - matchName: "xpkg.upbound.io"
         - matchName: "d3qrbvrml4iuq4.cloudfront.net"
+        # xpkg.crossplane.io and cr.agentgateway.dev — registries that front ghcr.io.
+        # Their blobs come from the GitHub package CDN allowed above:
+        - matchName: "xpkg.crossplane.io"
+        - matchName: "cr.agentgateway.dev"
       toPorts:
         - ports:
             - port: "443"
