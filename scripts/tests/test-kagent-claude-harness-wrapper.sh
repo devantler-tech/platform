@@ -538,6 +538,16 @@ cp "${work}/settings.json" "${mon}/.claude/settings.json"
   fail "rewriting the sources split another argument: $(args otherspaced)"
 [[ "$(run notprompt '' --setting-sources '' --version)" == 0 && "$(args notprompt)" == '--setting-sources||--version|' ]] ||
   fail "a call without -p had its sources changed: $(args notprompt)"
+# kagent names its workspace with --add-dir: the run does not get that folder, whose settings nothing
+# checked, and any other folder stops it.
+[[ "$(run adddir '' -p --system-prompt-snapshot off --setting-sources '' --add-dir /data/workspace --settings s)" == 0 ]] ||
+  fail "a prompt run with kagent 1.1's arguments failed"
+[[ "$(args adddir)" == "-p|--system-prompt-snapshot|off|--setting-sources|project|--settings|s|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run got other arguments from kagent 1.1's: $(args adddir)"
+for given in '--add-dir /data' --add-dir=/data --add-dir=/data/workspace '--add-dir /data/workspace/other' --add-dir; do
+  # shellcheck disable=SC2086 # the words are the arguments
+  [[ "$(run otherdir '' -p ${given})" != 0 && ! -e "${work}/otherdir/args" ]] || fail "a prompt run started with ${given}"
+done
 # The long form is a prompt run too: it starts in the checkout, so project never loads another
 # folder's settings.
 [[ "$(run longprint '' --print --setting-sources '')" == 0 ]] || fail 'a --print run failed'
@@ -685,6 +695,10 @@ if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 
   fail "a signed-in run did not start in the checkout"
 fi
 clean_env signed-in
+call signed-in-kagent11 "${sign_in}" -p --system-prompt-snapshot off --setting-sources "" --add-dir /data/workspace
+[[ "${status}" == 0 ]] || fail "a signed-in run refused kagent 1.1's arguments: $(cat "${work}/signed-in-kagent11/err")"
+[[ "$(args signed-in-kagent11)" == "-p|--system-prompt-snapshot|off|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run got other arguments from kagent 1.1's: $(args signed-in-kagent11)"
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
 [[ "$(head -n 3 "${work}/signed-in/curl" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the sign-in is asked for without a limit, or with the settings of another'
