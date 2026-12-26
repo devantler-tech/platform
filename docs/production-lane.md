@@ -15,7 +15,9 @@ Nobody keeps this queue. Any run that is about to queue a change follows these s
 
 When changes are stacked, queue only the last one if it contains the others, and close those once it has merged.
 
-**A change waits for a condition, not for a day.** Write the condition in the hold, for example "after #8626 is live" or "after the launch". A change that must wait keeps the `blocked` label and one note that names the open issue it waits for, as the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) describes. Only a date that somebody else sets, such as a customer, a provider or the law, is a real date; use a `Wait for:` issue for it. A finished change without a hold may be queued by any agent at any hour.
+**A change waits for a condition, not for a day.** Write the condition in the hold, for example "after #8626 is live" or "after the launch".
+
+A change that must wait keeps the `blocked` label and one note that names the open issue it waits for, as the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) describes. Only a date that somebody else sets, such as a customer, a provider or the law, is a real date; use a `Wait for:` issue for it. A finished change without a hold may be queued by any agent at any hour.
 
 ## When a change leaves the queue or a deploy fails
 
