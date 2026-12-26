@@ -12,7 +12,5 @@ spec:
   workload:
     image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:a4c081a722413ca39d9aaa066e6e4fb19764b89059be2e046755ddcb45654f71
   substrate:
-    workerPoolRef:
-      name: agent-workers
     snapshotPolicy:
       location: gs://ate-snapshots/claude-subscription/

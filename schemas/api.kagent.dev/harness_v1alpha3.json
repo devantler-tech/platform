@@ -1,0 +1,262 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "byo": {
+          "type": "object"
+        },
+        "claude": {
+          "type": "object"
+        },
+        "codex": {
+          "type": "object"
+        },
+        "env": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "kagent": {
+          "additionalProperties": false,
+          "properties": {
+            "compaction": {
+              "additionalProperties": false,
+              "properties": {
+                "compactionInterval": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "eventRetentionSize": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "overlapSize": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "summarizer": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "modelConfigRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                          "type": "string"
+                        },
+                        "namespace": {
+                          "maxLength": 63,
+                          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-validations": [
+                        {
+                          "message": "name must not be empty",
+                          "rule": "has(self.name) && self.name != ''"
+                        }
+                      ]
+                    },
+                    "promptTemplate": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "promptTemplate must contain {conversation_history}",
+                      "rule": "!has(self.promptTemplate) || self.promptTemplate.contains('{conversation_history}')"
+                    }
+                  ]
+                },
+                "tokenThreshold": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "tokenThreshold and eventRetentionSize must be specified together",
+                  "rule": "has(self.tokenThreshold) == has(self.eventRetentionSize)"
+                },
+                {
+                  "message": "overlapSize requires compactionInterval",
+                  "rule": "!has(self.overlapSize) || has(self.compactionInterval)"
+                },
+                {
+                  "message": "at least one of the fields in [compactionInterval tokenThreshold] must be set",
+                  "rule": "has(self.compactionInterval)||has(self.tokenThreshold)"
+                }
+              ]
+            },
+            "memory": {
+              "additionalProperties": false,
+              "properties": {
+                "modelConfigRef": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "maxLength": 253,
+                      "minLength": 1,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "maxLength": 63,
+                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "ttlDays": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "modelConfigRef"
+              ],
+              "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "modelConfigRef name must not be empty",
+                  "rule": "self.modelConfigRef.name.size() > 0"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "substrate": {
+          "additionalProperties": false,
+          "properties": {
+            "snapshotPolicy": {
+              "additionalProperties": false,
+              "properties": {
+                "location": {
+                  "pattern": "^[^[:space:]]+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "location"
+              ],
+              "type": "object"
+            },
+            "workerPoolRef": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "default": "",
+                  "type": "string"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-map-type": "atomic"
+            }
+          },
+          "required": [
+            "snapshotPolicy",
+            "workerPoolRef"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "workerPoolRef name must not be empty",
+              "rule": "self.workerPoolRef.name.size() > 0"
+            }
+          ]
+        },
+        "workload": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            },
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            "image": {
+              "pattern": "^[^[:space:]@]+@sha256:[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "substrate"
+      ],
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "BYO harnesses must specify workload.command",
+          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.command) && size(self.workload.command) > 0)"
+        },
+        {
+          "message": "BYO harnesses must specify workload.image",
+          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.image))"
+        },
+        {
+          "message": "exactly one of the fields in [kagent codex claude byo] must be set",
+          "rule": "(has(self.kagent)?1:0)+(has(self.codex)?1:0)+(has(self.claude)?1:0)+(has(self.byo)?1:0) == 1"
+        }
+      ]
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}

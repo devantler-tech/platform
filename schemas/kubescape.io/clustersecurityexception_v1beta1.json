@@ -1,0 +1,203 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "match": {
+          "additionalProperties": false,
+          "properties": {
+            "images": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "namespaceSelector": {
+              "type": "object",
+              "x-kubernetes-preserve-unknown-fields": true
+            },
+            "objectSelector": {
+              "type": "object",
+              "x-kubernetes-preserve-unknown-fields": true
+            },
+            "resources": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "apiGroup": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "posture": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "ignore",
+                  "alert_only"
+                ],
+                "type": "string"
+              },
+              "controlID": {
+                "type": "string"
+              },
+              "frameworkName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "controlID",
+              "action"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "vulnerabilities": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actionStatement": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "expiredOnFix": {
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "impactStatement": {
+                "type": "string"
+              },
+              "justification": {
+                "enum": [
+                  "component_not_present",
+                  "vulnerable_code_not_present",
+                  "vulnerable_code_not_in_execute_path",
+                  "vulnerable_code_cannot_be_controlled_by_adversary",
+                  "inline_mitigations_already_exist"
+                ],
+                "type": "string"
+              },
+              "response": {
+                "items": {
+                  "enum": [
+                    "can_not_fix",
+                    "will_not_fix",
+                    "update",
+                    "rollback",
+                    "workaround_available"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "status": {
+                "enum": [
+                  "not_affected",
+                  "affected",
+                  "fixed",
+                  "under_investigation"
+                ],
+                "type": "string"
+              },
+              "subcomponents": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "vulnerability": {
+                "additionalProperties": false,
+                "properties": {
+                  "aliases": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "vulnerability",
+              "status"
+            ],
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "justification is required when status is not_affected",
+                "rule": "self.status != 'not_affected' || has(self.justification)"
+              },
+              {
+                "message": "actionStatement is required when status is affected",
+                "rule": "self.status != 'affected' || has(self.actionStatement)"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "at least one of spec.vulnerabilities or spec.posture must be set",
+          "rule": "(has(self.vulnerabilities) && size(self.vulnerabilities) > 0) || (has(self.posture) && size(self.posture) > 0)"
+        }
+      ]
+    },
+    "status": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}

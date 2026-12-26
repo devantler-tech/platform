@@ -1,0 +1,150 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "destinations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "authentication": {
+                "additionalProperties": false,
+                "properties": {
+                  "actorJwt": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "audiences": {
+                        "items": {
+                          "maxLength": 512,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "maxItems": 16,
+                        "minItems": 1,
+                        "type": "array",
+                        "x-kubernetes-list-type": "set",
+                        "x-kubernetes-validations": [
+                          {
+                            "message": "the runtime control-plane audience is reserved",
+                            "rule": "!self.exists(a, a == 'kagent-runtime')"
+                          }
+                        ]
+                      },
+                      "expirationSeconds": {
+                        "default": 900,
+                        "format": "int64",
+                        "maximum": 3600,
+                        "minimum": 300,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "audiences"
+                    ],
+                    "type": "object"
+                  },
+                  "header": {
+                    "maxLength": 256,
+                    "pattern": "^[!#$%&'*+.^_|~0-9A-Za-z-]+$",
+                    "type": "string",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "this header cannot carry an egress credential",
+                        "rule": "!(self.lowerAscii() in ['host', 'connection', 'content-length', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'keep-alive', 'proxy-authorization', 'proxy-authenticate', 'cookie'])"
+                      }
+                    ]
+                  },
+                  "prefix": {
+                    "maxLength": 256,
+                    "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$",
+                    "type": "string"
+                  },
+                  "secretKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "optional": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object",
+                    "x-kubernetes-map-type": "atomic",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "secretKeyRef requires a name and key",
+                        "rule": "has(self.name) && self.name != '' && self.key != ''"
+                      },
+                      {
+                        "message": "egress credentials cannot be optional",
+                        "rule": "!has(self.optional) || !self.optional"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "header"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "exactly one of the fields in [secretKeyRef actorJwt] must be set",
+                    "rule": "(has(self.secretKeyRef)?1:0)+(has(self.actorJwt)?1:0) == 1"
+                  }
+                ]
+              },
+              "origin": {
+                "maxLength": 270,
+                "pattern": "^https?://(\\*\\.([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+|([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin"
+            ],
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "authentication requires an exact HTTP(S) origin",
+                "rule": "!has(self.authentication) || !self.origin.contains('*')"
+              }
+            ]
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "origin"
+          ],
+          "x-kubernetes-list-type": "map"
+        }
+      },
+      "required": [
+        "destinations"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}
