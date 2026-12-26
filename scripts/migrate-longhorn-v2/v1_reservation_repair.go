@@ -204,7 +204,7 @@ func verifyV1ReservationSettings(ctx context.Context, c client) error {
 }
 
 func verifyV1Settings(ctx context.Context, c client, percents ...int) error {
-	for name, accepted := range map[string][]int{"storage-over-provisioning-percentage": percents, "storage-minimal-available-percentage": {25}} {
+	for name, accepted := range map[string][]int{"storage-over-provisioning-percentage": percents, "storage-minimal-available-percentage": {longhornMinimalAvailablePercent}} {
 		setting, err := c.get(ctx, "settings.longhorn.io", "longhorn-system", name, false)
 		if err != nil || !slices.ContainsFunc(accepted, func(percent int) bool { return text(setting, "value") == strconv.Itoa(percent) }) {
 			return errors.New("live scheduling settings differ from the reviewed V1 budget")
