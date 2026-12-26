@@ -1039,7 +1039,7 @@ jobs:
           fi
           echo "- DNS: external-dns (policy: sync) repoints the Cloudflare records automatically once HTTPRoutes are Ready — verify with: kubectl -n external-dns logs deploy/external-dns"
           if [ "${RESTORED}" = "true" ]; then
-            echo "- Data left out on purpose, each with its reason: scripts/restored-volumes-left-out.yaml"
+            echo "- Some data is left out on purpose. The list of volumes left out gives each reason."
           else
             echo "- Databases and files were not restored; see docs/dr/runbook.md Scenario 5."
           fi
