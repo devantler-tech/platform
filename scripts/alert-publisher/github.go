@@ -78,6 +78,12 @@ type githubRemote struct {
 	client   *github.Client
 	now      func() time.Time
 	verified bool
+	// created is the issue this run opened for one operation. GitHub's issue list
+	// can lag behind a new issue, so find reads that issue directly.
+	created struct {
+		operation string
+		number    int
+	}
 }
 
 func newGitHubRemote(token string, base http.RoundTripper) (*githubRemote, error) {
@@ -189,6 +195,9 @@ func (a *githubRemote) find(ctx context.Context, op operation) (receipt, error) 
 			return receipt{}, errQuarantined
 		}
 		if response.NextPage == 0 {
+			if result.Issue == 0 && op.Issue == 0 && a.created.number > 0 && a.created.operation == op.ID {
+				return a.findCreated(ctx, op)
+			}
 			return result, nil
 		}
 		if response.NextPage != page+1 {
@@ -197,6 +206,24 @@ func (a *githubRemote) find(ctx context.Context, op operation) (receipt, error) 
 	}
 	return receipt{}, errQuarantined
 }
+
+// findCreated reads the issue this run just opened. The number is only where to
+// look: the author and the exact body still have to match.
+func (a *githubRemote) findCreated(ctx context.Context, op operation) (receipt, error) {
+	i, _, err := a.client.Issues.Get(ctx, repositoryOwner, repositoryName, a.created.number)
+	var missing *github.ErrorResponse
+	if errors.As(err, &missing) && missing.Response != nil && missing.Response.StatusCode == http.StatusNotFound {
+		return receipt{}, nil // still unconfirmed; the next run reconciles it
+	}
+	if err != nil {
+		return receipt{}, a.apiError(err, false)
+	}
+	if !trustedIssue(i) || i.GetNumber() != a.created.number || i.GetBody() != op.body() {
+		return receipt{}, errQuarantined
+	}
+	return receipt{Issue: i.GetNumber()}, nil
+}
+
 func (a *githubRemote) write(ctx context.Context, op operation) error {
 	// The engine verifies identity before committing Sent=true. No pre-write
 	// GET belongs after that commit: its failure cannot make an unsent POST
@@ -208,7 +235,11 @@ func (a *githubRemote) write(ctx context.Context, op operation) error {
 	var response *github.Response
 	var err error
 	if op.Issue == 0 {
-		_, response, err = a.client.Issues.Create(ctx, repositoryOwner, repositoryName, &github.IssueRequest{Title: github.Ptr(routes[op.Route]), Body: github.Ptr(op.body()), Type: github.Ptr("Bug")})
+		var issue *github.Issue
+		issue, response, err = a.client.Issues.Create(ctx, repositoryOwner, repositoryName, &github.IssueRequest{Title: github.Ptr(routes[op.Route]), Body: github.Ptr(op.body()), Type: github.Ptr("Bug")})
+		if err == nil {
+			a.created.operation, a.created.number = op.ID, issue.GetNumber()
+		}
 	} else {
 		_, response, err = a.client.Issues.CreateComment(ctx, repositoryOwner, repositoryName, op.Issue, &github.IssueComment{Body: github.Ptr(op.body())})
 	}

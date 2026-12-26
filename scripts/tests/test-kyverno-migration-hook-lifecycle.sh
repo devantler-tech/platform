@@ -21,7 +21,7 @@ for tool in helm jq kubectl yq; do
 done
 
 job='kyverno-migrate-resources'
-image='ghcr.io/devantler-tech/platform-kyverno-migrate:v1.19.2-migration.1-eed5caab082e10a1ee7c02ac636b66f257c4cfb3@sha256:ee142d6feae09ff8970286261a17ce6f6e9eb0c848a601db31c78933a189ef42'
+image='ghcr.io/devantler-tech/platform-kyverno-migrate:v1.19.2-migration.1-28791913958ee253ed188b052cf290440675795c@sha256:eba201b426a3c461d72846530f7e61434290d568419d342ecd0a3d5b07af9a11'
 
 [[ "$(yq -r '.spec.postRenderStrategy' "${release}")" == combined ]] ||
   fail 'hooks reach a post-renderer only through the combined strategy'

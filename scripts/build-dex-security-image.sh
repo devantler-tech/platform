@@ -21,6 +21,14 @@ git -C "$source_dir" apply --index --unidiff-zero "$mail_profile_patch"
 git -C "$source_dir" diff --cached --check
 patched_source_tree="$(git -C "$source_dir" write-tree)"
 [[ "$patched_source_tree" == 6cda30473afa90798fe7d29defff709c55b8e3e4 ]]
+# Upstream's retry for sign-ins that PostgreSQL stops because they overlap
+# (dexidp/dex#5313). Drop this patch when the pinned Dex release contains it.
+login_retry_patch="$root/k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch"
+git -C "$source_dir" apply --index --check "$login_retry_patch"
+git -C "$source_dir" apply --index "$login_retry_patch"
+git -C "$source_dir" diff --cached --check
+patched_source_tree="$(git -C "$source_dir" write-tree)"
+[[ "$patched_source_tree" == f5b8dd33707f852ccdd75004d05a8c3f64b5ffe6 ]]
 
 export GOTOOLCHAIN=local GOWORK=off
 export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOVCS='*:off'
@@ -28,6 +36,9 @@ export GOPRIVATE='' GONOPROXY='' GONOSUMDB=''
 CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -timeout=5m \
   ./cmd/dex ./server ./server/authflow ./server/connectors ./server/consent ./server/grants ./server/signer \
   ./server/tokens ./storage/memory ./connector/github ./connector/oidc
+# Without a database the PostgreSQL tests skip themselves and still pass.
+: "${DEX_POSTGRES_HOST:?the sign-in retry must be tested against PostgreSQL}"
+CGO_ENABLED=1 go -C "$source_dir" test -mod=readonly -count=1 -timeout=5m ./storage/sql
 git -C "$source_dir" diff --exit-code
 [[ -z $(git -C "$source_dir" ls-files --others --exclude-standard) ]]
 # A controlled non-shipping executable keeps serving its original certificate.
