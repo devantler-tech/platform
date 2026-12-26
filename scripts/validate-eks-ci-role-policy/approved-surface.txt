@@ -136,6 +136,8 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment 476eb5a94506213e542
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset b83706f5c38b874dfded3d73026cd2c5553bac529ad87941384188a74659e0f7
 
+policies.kyverno.io/v1|MutatingPolicy||add-baseline-context f6a370ae4af4f5cbb5e811e28f8406f2b8484cae9586bc7e7e6720982aeecab7
+
 policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
 
 policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683

@@ -95,7 +95,7 @@ spec:
     # initContainer above CAN use readOnlyRootFilesystem:true.)
     podSecurityContext:
       # C-0211 set-fsgroupchangepolicy-value. Kyverno's
-      # add-baseline-context-optin-* rules supply this at admission, but
+      # add-baseline-context policy supplies this at admission, but
       # Kubescape scores the STORED spec, so the template must carry it
       # itself (#3522). Inert at runtime here: it only governs ownership
       # relabelling on volume mount, and fsGroup is already set above.
@@ -261,7 +261,7 @@ spec:
       podLabels:
         platform.devantler.tech/node-agent-config-generation: config-f25abc9f0e9090f1
       # C-0211 non-privilege fields for the node-agent DaemonSet's STORED
-      # template (#3522). Kyverno's add-baseline-context-optin-* rules supply
+      # template (#3522). Kyverno's add-baseline-context policy supplies
       # these at admission, but Kubescape scores the stored spec, so the
       # template has to carry them itself.
       #

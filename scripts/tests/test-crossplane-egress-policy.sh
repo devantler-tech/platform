@@ -1013,6 +1013,41 @@ for target in network-policy-kind update-operation missing-namespace other-names
     'reject-cel-policy-producers'
 done
 
+# #4997: the baseline policy only adds two inert security-context fields to new
+# Pods, in namespaces that opt in. Its whole spec is the reviewed exception too.
+baseline_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-baseline-context.yaml")"
+assert_helm_rules_accept \
+  'baseline-policy' "${baseline_fixture}" \
+  'the complete reviewed baseline policy must be accepted'
+for target in network-policy-kind extra-kind operations missing-namespace-selector missing-condition condition-side-effect label-patch patch-side-effect fourth-mutation missing-mutation background autogen mutate-existing target-constraints variables beta-version; do
+  baseline_candidate="${test_temp_root}/baseline-${target}.yaml"
+  printf '%s\n' "${baseline_fixture}" >"${baseline_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${baseline_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["services"]' "${baseline_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${baseline_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${baseline_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions)' "${baseline_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${baseline_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/securityContext/fsGroupChangePolicy"; "/metadata/labels/app")' "${baseline_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[2].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${baseline_candidate}" ;;
+    fourth-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${baseline_candidate}" ;;
+    missing-mutation) yq -i 'del(.spec.mutations[1])' "${baseline_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${baseline_candidate}" ;;
+    autogen) yq -i 'del(.spec.autogen)' "${baseline_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${baseline_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${baseline_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${baseline_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${baseline_candidate}" ;;
+  esac
+  changed_baseline_fixture="$(cat "${baseline_candidate}")"
+  [ "${changed_baseline_fixture}" != "${baseline_fixture}" ] || fail "baseline/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "baseline-policy-${target}" "${changed_baseline_fixture}" \
+    'an altered baseline policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # #4997: the user-namespaces policy only sets hostUsers on new Pods, in namespaces
 # that opt in. Its whole spec is the reviewed exception too.
 userns_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-user-namespaces.yaml")"
