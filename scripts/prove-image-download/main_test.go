@@ -23,6 +23,7 @@ type cluster struct {
 	removeErr error
 	getErr    error
 	onEvents  func()
+	onCreate  func()
 	exists    bool
 	deletes   int
 	clock     time.Time
@@ -31,6 +32,12 @@ type cluster struct {
 func (c *cluster) call(ctx context.Context, body []byte, args ...string) ([]byte, error) {
 	switch {
 	case args[0] == "create":
+		if c.onCreate != nil {
+			c.onCreate()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if c.createErr != nil {
 			return nil, c.createErr
 		}
@@ -77,7 +84,7 @@ func (c *cluster) run(ctx context.Context) (string, error) {
 	err := operation{
 		call: c.call, out: &out,
 		now:   func() time.Time { return c.clock },
-		sleep: func(d time.Duration) { c.clock = c.clock.Add(d) },
+		sleep: func(_ context.Context, d time.Duration) { c.clock = c.clock.Add(d) },
 	}.prove(ctx, "prod-worker-3")
 	return out.String(), err
 }
@@ -146,13 +153,22 @@ func TestProve(t *testing.T) {
 }
 
 func TestCancelledRunRemovesItsPod(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	c := cluster{t: t, onEvents: cancel}
-	if _, err := c.run(ctx); !errors.Is(err, context.Canceled) || exitCode(err) != 1 {
-		t.Fatalf("got %v", err)
-	}
-	if c.exists {
-		t.Fatal("the test pod was left behind")
+	for name, at := range map[string]func(*cluster, func()){
+		"while creating": func(c *cluster, cancel func()) { c.onCreate = cancel },
+		"while waiting":  func(c *cluster, cancel func()) { c.onEvents = cancel },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := cluster{t: t}
+			at(&c, cancel)
+			if _, err := c.run(ctx); !errors.Is(err, context.Canceled) || exitCode(err) != 1 {
+				t.Fatalf("got %v", err)
+			}
+			if c.exists || c.deletes != 1 {
+				t.Fatal("the test pod was not removed exactly once")
+			}
+		})
 	}
 }
 

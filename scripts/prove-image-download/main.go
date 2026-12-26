@@ -62,7 +62,7 @@ type operation struct {
 	call  kubectl
 	out   io.Writer
 	now   func() time.Time
-	sleep func(time.Duration)
+	sleep func(context.Context, time.Duration)
 }
 
 // testPod asks for one worker and always asks the registry, even when the image is
@@ -107,7 +107,8 @@ func (o operation) prove(ctx context.Context, worker string) (err error) {
 	if err != nil {
 		return err
 	}
-	raw, err := o.call(ctx, body, "create", "--filename=-", "--output=json")
+	// Not cancelled half-way: only an answer tells which pod to remove again.
+	raw, err := o.call(context.WithoutCancel(ctx), body, "create", "--filename=-", "--output=json")
 	if err != nil {
 		// Without an answer the pod may exist. A pod that is there already belongs
 		// to an earlier run and is not touched.
@@ -131,14 +132,15 @@ func (o operation) prove(ctx context.Context, worker string) (err error) {
 // downloaded waits until the worker reports that it pulled the image for this pod.
 func (o operation) downloaded(ctx context.Context, pod corev1.Pod, worker string) error {
 	last := "nothing reported"
-	for deadline := o.now().Add(proofTimeout); o.now().Before(deadline); o.sleep(pollInterval) {
+	for deadline := o.now().Add(proofTimeout); o.now().Before(deadline); o.sleep(ctx, pollInterval) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		raw, err := o.call(ctx, nil, "get", "events", "-n", namespace, "-o", "json",
 			"--field-selector=involvedObject.uid="+string(pod.UID))
 		if err != nil {
-			return err
+			last = err.Error()
+			continue
 		}
 		var events corev1.EventList
 		if err := json.Unmarshal(raw, &events); err != nil {
@@ -158,7 +160,7 @@ func (o operation) downloaded(ctx context.Context, pod corev1.Pod, worker string
 			}
 		}
 	}
-	return fmt.Errorf("%s did not download the image within %s, last warning: %s", worker, proofTimeout, last)
+	return fmt.Errorf("%s did not download the image within %s, last problem: %s", worker, proofTimeout, last)
 }
 
 // remove deletes only the pod this run created and waits until it is gone.
@@ -174,7 +176,7 @@ func (o operation) remove(ctx context.Context, pod corev1.Pod) error {
 	if _, err := o.call(ctx, body, "delete", "--raw="+path, "--filename=-"); err != nil {
 		return err
 	}
-	for ; ctx.Err() == nil; o.sleep(pollInterval) {
+	for ; ctx.Err() == nil; o.sleep(ctx, pollInterval) {
 		uid, err := o.call(ctx, nil, "get", "pod", pod.Name, "-n", namespace, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}")
 		if err != nil {
 			return err
@@ -184,6 +186,14 @@ func (o operation) remove(ctx context.Context, pod corev1.Pod) error {
 		}
 	}
 	return ctx.Err()
+}
+
+// pause sleeps, but not longer than the run lasts.
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 func exitCode(err error) int {
@@ -205,7 +215,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := operation{call: native, out: os.Stdout, now: time.Now, sleep: time.Sleep}.prove(ctx, worker)
+	err := operation{call: native, out: os.Stdout, now: time.Now, sleep: pause}.prove(ctx, worker)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 	}
