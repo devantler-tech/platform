@@ -389,7 +389,7 @@ kubectl create -f "$nightly/config-maps/config-map-daily-volumes.yaml"
 yq -e -o=json '.spec.values.schedules.daily-full.template' "$controllers/velero/helm-release.yaml" "$nightly/patches/enable-csi-snapshots.yaml" |
   jq -e -s '.[0] * .[1] | {apiVersion: "velero.io/v1", kind: "Backup", spec: .,
     metadata: {name: "full", namespace: "velero", labels: {"velero.io/schedule-name": "velero-daily-full"}}}' | kubectl create -f -
-kubectl -n velero wait backup/full --for=jsonpath='{.status.phase}'=Completed --timeout=20m
+kubectl -n velero wait backups.velero.io/full --for=jsonpath='{.status.phase}'=Completed --timeout=20m
 sleep 2
 export DR_RECOVERY_CUTOFF
 DR_RECOVERY_CUTOFF="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -414,7 +414,7 @@ rebuild scripts/dr-restore-databases.sh verify
 wait_stages
 
 step 'Restore everything else, with the command of the rebuild'
-BACKUP=full BACKUP_UID="$(kubectl -n velero get backup full -o 'jsonpath={.metadata.uid}')"
+BACKUP=full BACKUP_UID="$(kubectl -n velero get backups.velero.io full -o 'jsonpath={.metadata.uid}')"
 export BACKUP BACKUP_UID
 yq -e '.jobs.rebuild.steps[] | select(.id == "restore_velero") | .run' "$root/.github/workflows/dr-rebuild.yaml" >"$work/restore-velero.sh"
 bash "$work/restore-velero.sh"
