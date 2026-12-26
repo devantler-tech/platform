@@ -167,7 +167,10 @@ spec:
           - preferred_username
           - groups
       expiry:
-        authRequests: 5m
+        # A new customer may need minutes to set a password and an authenticator app.
+        # When Dex forgets the sign-in first, they end on its bare "Bad Request" page.
+        # The portal ends its own attempt after 10 minutes, with a way to try again.
+        authRequests: 20m
         idTokens: 5m
         signingKeys: 6h
       oauth2:
