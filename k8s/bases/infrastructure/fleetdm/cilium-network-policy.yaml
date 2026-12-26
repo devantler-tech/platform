@@ -10,6 +10,14 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: fleetdm
+    # The configuration job (../tenants/fleetdm). Only the Fleet server listens on this port.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: fleet-config
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
   egress:
     # Intra-namespace (fleet → mysql, fleet → redis)
     - toEndpoints:

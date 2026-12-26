@@ -43,6 +43,8 @@ readonly first_party_pairs=(
   'KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml'
   'KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml'
+  'KSV-0048:k8s/bases/infrastructure/tenants/fleetdm/role.yaml'
+  'KSV-0049:k8s/bases/infrastructure/tenants/fleetdm/role.yaml'
 )
 
 # Reviewed NON-RBAC dispositions for these same check ids, as exact CHECK:PATH pairs. Kept

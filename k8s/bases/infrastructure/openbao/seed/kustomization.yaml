@@ -7,6 +7,7 @@ resources:
   - password-fleetdm-mysql-password.yaml
   - password-fleetdm-redis-password.yaml
   - password-fleetdm-server-private-key.yaml
+  - password-fleetdm-enroll-secret.yaml
   - password-umami-app-secret.yaml
   - password-umami-admin-password.yaml
   - password-umami-ascoachingogvaner-password.yaml
@@ -20,6 +21,8 @@ resources:
   - push-secret-push-fleetdm-redis-password.yaml
   - external-secret-generated-fleetdm-server-private-key.yaml
   - push-secret-push-fleetdm-server-key.yaml
+  - external-secret-generated-fleetdm-enroll-secret.yaml
+  - push-secret-push-fleetdm-enroll-secret.yaml
   - external-secret-generated-umami-app-secret.yaml
   - push-secret-push-umami-app-secret.yaml
   - external-secret-generated-umami-admin-password.yaml

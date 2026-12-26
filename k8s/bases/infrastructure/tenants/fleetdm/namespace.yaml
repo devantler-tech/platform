@@ -1,0 +1,10 @@
+---
+# Only for the job that configures Fleet, apart from the server (namespace `fleetdm`): a release can
+# then reach neither the server's Secrets nor its database.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fleet-config
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

@@ -4,6 +4,7 @@ resources:
   - anthropic/
   - aws/
   - cloudflare/
+  - fleetdm/
   - github-config/
   - healthchecks/
   - openbao/
