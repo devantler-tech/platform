@@ -23,6 +23,7 @@ org_label() { printf '%s' "$1"; }
 assert_bilingual_guidance() {
   jq -e '
     (.loginText.description | contains("Log ind"))
+    and (.loginText | .description + (.userMustBeMemberOfOrg // "") | contains("Need help? / Brug for hjælp? ned@devantler.tech"))
     and (.selectAccountText.otherUser == "Use another account / Brug en anden konto")
     and (.selectAccountText.description | contains("For GitHub or another email address, choose Use another account.")
       and contains("Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse."))
@@ -31,9 +32,24 @@ assert_bilingual_guidance() {
     and (.initializeUserText.resendButtonText == "Send a new code / Send ny kode")
     and (.initPasswordText.description | contains("koden fra din e-mail"))
     and (.passwordResetDoneText.description | contains("Tjek din e-mail"))
-    and (.initMfaPromptText.description | contains("bekræfte dit login"))
-    and (.initMfaOtpText.descriptionOtp | contains("Scan the QR code") and contains("opsætningsnøglen"))
     and (.verifyMfaOtpText.description | contains("koden fra din godkendelsesapp"))
+    and (.loginText | .loginNameLabel == "Email / E-mail" and .loginNamePlaceholder == "name@example.com" and .userNamePlaceholder == "name@example.com"
+      and .externalUserDescription == "Or sign in with / Eller log ind med")
+    and (.initializeUserText.title == "Choose your password / Vælg din adgangskode")
+    and (.initializeUserText.description | contains("Already have a password?") and contains("Har du allerede en adgangskode?"))
+    and (.initializeDoneText.title == "Your account is ready / Din konto er klar")
+    and (.initPasswordDoneText.title == "Password saved / Adgangskode gemt")
+    and ([.initializeDoneText, .initPasswordDoneText, .initMfaDoneText]
+      | all(.description | contains("Press Next") and contains("Tryk på Next")))
+    and (.initMfaPromptText | .title == "Protect your account / Beskyt din konto"
+      and .otpOption == "Authenticator app / Godkendelsesapp"
+      and .u2fOption == "This device or a security key / Denne enhed eller en sikkerhedsnøgle")
+    and (.initMfaDoneText.title == "Your account is protected / Din konto er beskyttet")
+    and (.initMfaPromptText.description | contains("press Next") and contains("tryk på Next"))
+    and (.initMfaOtpText | .title == "Connect your app / Forbind din app" and .secretLabel == "Key / Nøgle"
+      and .codeLabel == "6 digits from the app / 6 cifre fra appen"
+      and (.description | contains("You need an authenticator app") and contains("Du skal bruge en godkendelsesapp"))
+      and (.descriptionOtp | length <= 500 and contains("If the field is cleared") and contains("Hvis feltet bliver tømt")))
   ' <<<"$1" >/dev/null || fail 'Missing bilingual sign-in or recovery instructions'
 }
 api() {
@@ -69,7 +85,7 @@ api() {
       assert_bilingual_guidance "$body"
       jq -e '.footerText.help == "Back to website (opens in a new tab)"
         and (.loginText.description | contains("The portal is invitation-only.") and contains("kun adgang med invitation"))
-        and .loginText.userMustBeMemberOfOrg == "Sign in with the account from your invitation email."' <<<"$body" >/dev/null || fail 'Wrong login text'
+        and .loginText.userMustBeMemberOfOrg == "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"' <<<"$body" >/dev/null || fail 'Wrong login text'
       printf '%s\n' "$body" >"$scratch/texts.json"
       printf 'texts\n' >>"$scratch/writes"
       ;;
