@@ -10,6 +10,29 @@ labels:
     includeSelectors: true
     includeTemplates: true
 patches:
+  # Place the store where there is room. A pod with a node affinity of its own
+  # gets none from the policy prefer-baseline-nodes, so its preference is
+  # repeated here.
+  - target:
+      kind: Deployment
+      name: lane-store
+    patch: |-
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                preference:
+                  matchExpressions:
+                    - key: ksail.io/autoscaled
+                      operator: DoesNotExist
   - target:
       kind: EgressPolicy
       name: lane-store
