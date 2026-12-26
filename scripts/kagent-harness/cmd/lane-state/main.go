@@ -314,7 +314,9 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 			Subtype string `json:"subtype"`
 			IsError bool   `json:"is_error"`
 			Session string `json:"session_id"`
-			Origin  struct {
+			// Limits is what Claude Code says about the plan's limits in a rate_limit_event.
+			Limits json.RawMessage `json:"rate_limit_info"`
+			Origin struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 		}
@@ -322,6 +324,9 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 		// Every frame names the session; the first that does names it for the record.
 		if parsed && record.Session == "" {
 			record.Session = result.Session
+		}
+		if parsed && result.Type == "rate_limit_event" {
+			record.limits.readClaude(result.Limits)
 		}
 		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
