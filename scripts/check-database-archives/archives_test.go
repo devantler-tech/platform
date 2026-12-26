@@ -1,5 +1,8 @@
-// Package archives checks that every production database either has an archive
-// outside the cluster or is listed with the reason why it has none.
+// Package archives checks that every CloudNativePG database in production either
+// has an archive outside the cluster or is listed with the reason why it has none.
+//
+// It reads no other kind of database. FleetDM's MySQL, which a chart brings, is
+// not covered here.
 //
 // Databases in tenants' own repositories are not rendered here. For those it only
 // checks the ones this repository patches: such a patch must name their archive.
@@ -13,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +30,9 @@ const (
 	cnpg    = "postgresql.cnpg.io/"
 	fluxAPI = "kustomize.toolkit.fluxcd.io/"
 )
+
+// outside matches the storage outside the cluster that an archive may use.
+var outside = regexp.MustCompile(`^(\$\{r2_endpoint\}|https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com)$`)
 
 type object struct {
 	APIVersion string `yaml:"apiVersion"`
@@ -115,6 +122,16 @@ func problems(objects []object, list []leftOut) (int, []string) {
 		switch {
 		case o.Kind == "ObjectStore" && strings.HasPrefix(o.APIVersion, "barmancloud.cnpg.io/"):
 			stores[o.id()] = true
+			var spec struct {
+				Configuration struct {
+					Endpoint string `yaml:"endpointURL"`
+				} `yaml:"configuration"`
+			}
+			if err := o.Spec.Decode(&spec); err != nil {
+				report("%s: unreadable archive: %v", o.id(), err)
+			} else if !outside.MatchString(spec.Configuration.Endpoint) {
+				report("%s: archive is not in storage outside the cluster: %q", o.id(), spec.Configuration.Endpoint)
+			}
 		case o.Kind == "ScheduledBackup" && strings.HasPrefix(o.APIVersion, cnpg):
 			var spec struct {
 				Cluster struct {
@@ -180,47 +197,105 @@ func problems(objects []object, list []leftOut) (int, []string) {
 	return len(databases), found
 }
 
+// selects tells whether a field of a patch's target matches a value. Flux reads the
+// field as a regular expression for the whole value, and an empty one matches all.
+func selects(field, value string) (bool, error) {
+	if field == "" {
+		return true, nil
+	}
+	return regexp.MatchString("^(?:"+field+")$", value)
+}
+
 // tenantProblems reports a tenant's database that is patched without an archive name.
+//
+// The name must come from a JSON patch of the serverName field itself. A merge
+// patch, or a patch of a whole parameters map, is refused on purpose, even when it
+// names the archive: this way there is one place to look for the name. The patches
+// count in their order, so a later one that removes or replaces the name wins.
 func tenantProblems(o object) []string {
 	var spec struct {
 		Patches []struct {
 			Patch  string `yaml:"patch"`
-			Target struct {
-				Kind string `yaml:"kind"`
-				Name string `yaml:"name"`
+			Target *struct {
+				Group string `yaml:"group"`
+				Kind  string `yaml:"kind"`
+				Name  string `yaml:"name"`
 			} `yaml:"target"`
 		} `yaml:"patches"`
 	}
 	if err := o.Spec.Decode(&spec); err != nil {
 		return []string{fmt.Sprintf("%s: unreadable patches: %v", o.id(), err)}
 	}
-	named := map[string]bool{}
-	for _, patch := range spec.Patches {
-		if patch.Target.Kind != "Cluster" {
-			continue
+	var found []string
+	report := func(format string, values ...any) { found = append(found, fmt.Sprintf(format, values...)) }
+	named := map[string]string{} // Database to the path of its archive's name, if it has one.
+	for number, patch := range spec.Patches {
+		if patch.Target != nil {
+			group, groupErr := selects(patch.Target.Group, "postgresql.cnpg.io")
+			kind, kindErr := selects(patch.Target.Kind, "Cluster")
+			if err := errors.Join(groupErr, kindErr); err != nil {
+				report("%s: patch %d has an unreadable target: %v", o.id(), number+1, err)
+				continue
+			}
+			if !group || !kind {
+				continue
+			}
+			if patch.Target.Kind == "" {
+				report("%s: patch %d has a target without a kind, which could be a database", o.id(), number+1)
+				continue
+			}
+			if _, seen := named[patch.Target.Name]; !seen {
+				named[patch.Target.Name] = ""
+			}
 		}
 		var operations []struct {
 			Op    string `yaml:"op"`
 			Path  string `yaml:"path"`
 			Value any    `yaml:"value"`
 		}
-		if _, seen := named[patch.Target.Name]; !seen {
-			named[patch.Target.Name] = false
+		if patch.Target != nil && yaml.Unmarshal([]byte(patch.Patch), &operations) == nil {
+			for _, operation := range operations {
+				value, _ := operation.Value.(string)
+				switch path := named[patch.Target.Name]; {
+				case operation.Op == "test":
+				case (operation.Op == "add" || operation.Op == "replace") && strings.HasSuffix(operation.Path, "/parameters/serverName"):
+					named[patch.Target.Name] = ""
+					if value != "" {
+						named[patch.Target.Name] = operation.Path
+					}
+				case path == operation.Path || strings.HasPrefix(path, operation.Path+"/"):
+					named[patch.Target.Name] = ""
+				}
+			}
+			continue
 		}
-		if yaml.Unmarshal([]byte(patch.Patch), &operations) != nil {
-			continue // A merge patch, which names no archive.
+		bodies, err := parse([]byte(patch.Patch))
+		if err != nil {
+			report("%s: patch %d is unreadable: %v", o.id(), number+1, err)
+			continue
 		}
-		for _, operation := range operations {
-			value, _ := operation.Value.(string)
-			if operation.Op != "remove" && strings.HasSuffix(operation.Path, "/parameters/serverName") && value != "" {
-				named[patch.Target.Name] = true
+		for _, body := range bodies {
+			name := body.Metadata.Name
+			if patch.Target != nil {
+				name = patch.Target.Name
+			} else if body.Kind != "Cluster" {
+				continue
+			}
+			var changed struct {
+				Plugins yaml.Node `yaml:"plugins"`
+			}
+			if err := body.Spec.Decode(&changed); err != nil && !body.Spec.IsZero() {
+				report("%s: patch %d is unreadable: %v", o.id(), number+1, err)
+				continue
+			}
+			if _, seen := named[name]; !seen || !changed.Plugins.IsZero() {
+				named[name] = ""
 			}
 		}
 	}
-	var found []string
-	for name, ok := range named {
-		if !ok {
-			found = append(found, fmt.Sprintf("%s/%s: patched here without the name of its archive", o.Metadata.Namespace, name))
+	for name, path := range named {
+		if path == "" {
+			report("%s/%s: patched here without the name of its archive", o.Metadata.Namespace, name)
 		}
 	}
 	return found
@@ -261,6 +336,7 @@ spec: {plugins: [{name: barman-cloud.cloudnative-pg.io, isWALArchiver: true, par
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata: {name: store, namespace: shop}
+spec: {configuration: {endpointURL: "${r2_endpoint}"}}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
@@ -275,6 +351,15 @@ spec:
     - target: {kind: Cluster, name: guests}
       patch: "[{op: add, path: /spec/plugins/0/parameters/serverName, value: guests-1}]"
 `
+
+const (
+	unnamed = "tenant/guests: patched here without"
+	last    = ", value: guests-1}]\"\n"
+	// A patch without a target, which names the database in its body.
+	bodyOnly = "    - patch: '{apiVersion: postgresql.cnpg.io/v1, kind: Cluster, metadata: {name: menus}, spec: {instances: 3}}'\n"
+	merged   = "    - target: {kind: Cluster, name: guests}\n" +
+		"      patch: '{kind: Cluster, metadata: {name: guests}, spec: {plugins: [{name: barman-cloud.cloudnative-pg.io, parameters: {serverName: guests-2}}]}}'\n"
+)
 
 func TestEachMistakeIsNoticed(t *testing.T) {
 	t.Parallel()
@@ -297,7 +382,23 @@ func TestEachMistakeIsNoticed(t *testing.T) {
 		"listed without reason":  {old: "plugins: [{", new: "other: [{", list: []leftOut{{Database: "shop/orders", Lost: "orders"}}, want: "without what is lost or why"},
 		"listed twice":           {old: "plugins: [{", new: "other: [{", list: append(slices.Clone(listed), listed...), want: "listed twice"},
 		"listed, but gone":       {list: []leftOut{{Database: "shop/gone", Lost: "nothing", Reason: "made up"}}, want: "no manifest declares it"},
-		"tenant without a name":  {old: "parameters/serverName", new: "parameters/other", want: "tenant/guests: patched here without"},
+		"tenant without a name":  {old: "parameters/serverName", new: "parameters/other", want: unnamed},
+		"archive in the cluster": {old: "${r2_endpoint}", new: "http://rustfs.storage.svc:9000", want: "not in storage outside the cluster"},
+		"archive by address":     {old: "${r2_endpoint}", new: "https://10.0.0.1", want: "not in storage outside the cluster"},
+		"archive without a home": {old: "endpointURL", new: "other", want: "not in storage outside the cluster"},
+		"archive written out":    {old: "${r2_endpoint}", new: "https://0a1b.r2.cloudflarestorage.com"},
+		"target without a kind":  {old: "kind: Cluster, name: guests", new: "name: guests", want: "target without a kind"},
+		"kind as an expression":  {old: last, new: last + "    - target: {kind: Clust.*, name: menus}\n      patch: '{spec: {instances: 3}}'\n", want: "tenant/menus: patched here without"},
+		"another group":          {old: last, new: last + "    - target: {group: '.+\\.example\\.org'}\n      patch: '{spec: {instances: 3}}'\n"},
+		"unreadable target":      {old: "kind: Cluster, name: guests", new: "kind: '(', name: guests", want: "unreadable target"},
+		"another kind":           {old: "kind: Cluster, name: guests", new: "kind: Service, name: guests"},
+		"only a body":            {old: last, new: last + bodyOnly, want: "tenant/menus: patched here without"},
+		"name emptied":           {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters/serverName, value: ''}]\"\n", want: unnamed},
+		"name removed":           {old: last, new: ", value: guests-1}, {op: remove, path: /spec/plugins/0/parameters/serverName}]\"\n", want: unnamed},
+		"parameters replaced":    {old: last, new: ", value: guests-1}, {op: replace, path: /spec/plugins/0/parameters, value: {serverName: guests-2}}]\"\n", want: unnamed},
+		"plugins replaced later": {old: last, new: last + merged, want: unnamed},
+		"named again":            {old: last, new: ", value: ''}, {op: replace, path: /spec/plugins/0/parameters/serverName, value: guests-2}]\"\n"},
+		"another field removed":  {old: last, new: ", value: guests-1}, {op: remove, path: /spec/plugins/0/parameters/serverNameOld}]\"\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
