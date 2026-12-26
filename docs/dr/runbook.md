@@ -757,6 +757,24 @@ hcloud server list --selector hcloud/node-group
 hcloud server delete <server-id>
 ```
 
+### A workload cannot download its image
+
+`ImagePullFailing` in the in-cluster Alertmanager names a workload that has waited 15 minutes for
+an image. The platform alert publisher turns it into the `platform-alert` GitHub issue with a fixed
+message. Read the reason and the affected pods:
+
+```bash
+kubectl -n <namespace> get events --field-selector reason=Failed --sort-by=.lastTimestamp
+kubectl -n <namespace> get pods -o wide
+```
+
+- **`not found` or `manifest unknown`:** the tag or digest does not exist. Correct it in Git.
+- **`unauthorized` or `denied`:** the image is private or its pull credential is wrong.
+- **A timeout or a connection error:** compare the nodes the affected pods run on. When only some
+  nodes fail, the node or its route to the registry is the cause, not the image.
+
+The alert ends by itself within 45 minutes after the workload has its image.
+
 ### Stranded autoscaler nodes on a LIVE cluster (removed pool)
 
 Removing a pool from `ksail.prod.yaml` does **not** delete servers already

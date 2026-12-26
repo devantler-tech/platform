@@ -12,10 +12,9 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
 readonly bundle_dir="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert"
 readonly manifest="${bundle_dir}/cron-job-cronjob-failure-alert.yaml"
-readonly role="${bundle_dir}/role-cronjob-failure-alert-umami.yaml"
-readonly binding="${bundle_dir}/role-binding-cronjob-failure-alert-umami.yaml"
-readonly kubescape_role="${bundle_dir}/role-cronjob-failure-alert-kubescape.yaml"
-readonly kubescape_binding="${bundle_dir}/role-binding-cronjob-failure-alert-kubescape.yaml"
+readonly role="${bundle_dir}/cluster-role-cronjob-failure-alert.yaml"
+readonly binding="${bundle_dir}/cluster-role-binding-cronjob-failure-alert.yaml"
+readonly publisher="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml"
 readonly kustomization="${bundle_dir}/kustomization.yaml"
 readonly hetzner_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml"
 readonly alerting_doc="${root_dir}/docs/dr/alerting.md"
@@ -40,21 +39,13 @@ fi
 env_value() { yq eval "${container_path}.env[] | select(.name == \"$1\") | .value" "$manifest"; }
 
 # ---- Static contract -------------------------------------------------------
-[ "$(yq eval '.metadata.namespace' "$role")" = umami ] || fail 'Role must be namespaced to umami'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$role")" = get ] ||
-  fail 'the CronJob grant must be get only'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$role")" = umami-provision-tenants,umami-retention,umami-usage-report ] ||
-  fail 'the CronJob grant must name only the watched CronJobs'
-[ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$role")" = list ] ||
-  fail 'the Job grant must be list only'
-[ "$(yq eval '[.rules[].resources[]] | sort | join(",")' "$role")" = cronjobs,jobs ] ||
-  fail 'Role may read only cronjobs and jobs'
-[ "$(yq eval '[.rules[].apiGroups[]] | unique | join(",")' "$role")" = batch ] || fail 'Role may use only the batch API group'
-[ "$(yq eval '.roleRef.kind' "$binding")" = Role ] || fail 'binding must reference the namespaced Role'
-[ "$(yq eval '.subjects | length' "$binding")" = 1 ] || fail 'binding must have exactly one subject'
-[ "$(yq eval '.subjects[0].namespace + "/" + .subjects[0].name' "$binding")" = observability/cronjob-failure-alert ] ||
-  fail 'binding must grant only the detector ServiceAccount'
-pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
+[ "$(yq eval -o=json -I=0 '.rules' "$role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"verbs":["get","list"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
+  fail 'the ClusterRole may only get and list CronJobs and list Jobs'
+[ "$(yq eval '.roleRef.kind + "/" + .roleRef.name' "$binding")" = ClusterRole/cronjob-failure-alert ] ||
+  fail 'the binding must reference the detector ClusterRole'
+[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
+  fail 'the binding must grant only the detector ServiceAccount'
+pass 'RBAC is read-only on CronJobs and Jobs, for the detector alone'
 
 # velero-backup-result-alert and cnpg-backup-alert fail their own Job on a
 # finding, and the platform alert publisher reads those CronJobs' last run and
@@ -62,83 +53,23 @@ pass 'RBAC is get on the watched CronJobs and list on Jobs in umami'
 # incident (#4683).
 [ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
   fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
-[ "$(yq eval '.metadata.namespace' "$kubescape_role")" = kubescape ] || fail 'Kubescape Role must be namespaced to kubescape'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$kubescape_role")" = kubescape-hostdata-cleanup ] ||
-  fail 'the Kubescape CronJob grant must name only the host-data cleanup'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$kubescape_role")" = get ] ||
-  fail 'the Kubescape CronJob grant must be get only'
-[ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$kubescape_role")" = list ] ||
-  fail 'the Kubescape Job grant must be list only'
-[ "$(yq eval '.subjects[0].namespace + "/" + .subjects[0].name' "$kubescape_binding")" = observability/cronjob-failure-alert ] ||
-  fail 'Kubescape binding must grant only the detector ServiceAccount'
-pass 'Kubescape cleanup has the same narrow read-only alert grant'
+# A CronJob is left out of the general rule only when something else reports it:
+# the publisher reads the detectors itself, and Healthchecks watches the
+# publisher and the heartbeats from outside the cluster.
+detectors="$(yq eval '.spec.jobTemplate.spec.template.spec.initContainers[] | select(.name == "observe-platform") | .env[] | select(.name == "DETECTORS") | .value' "$publisher")"
+[ -n "$detectors" ] && [ "$detectors" != null ] || fail 'could not read the publisher DETECTORS list'
+expected_elsewhere="$({
+  for entry in $detectors; do printf 'observability/%s\n' "${entry%%:*}"; done
+  printf '%s\n' observability/mail-alert-publisher healthchecks/alert-publisher-heartbeat healthchecks/cluster-heartbeat
+} | sort)"
+actual_elsewhere="$(for entry in $(env_value REPORTED_ELSEWHERE); do printf '%s\n' "$entry"; done | sort)"
+[ "$actual_elsewhere" = "$expected_elsewhere" ] ||
+  fail 'REPORTED_ELSEWHERE must be exactly the publisher DETECTORS, the publisher and the two heartbeats'
+pass 'only CronJobs with a report of their own are left out of the general rule'
 
-observability_role="${bundle_dir}/role-cronjob-failure-alert-observability.yaml"
-observability_binding="${bundle_dir}/role-binding-cronjob-failure-alert-observability.yaml"
-[ "$(yq eval '.metadata.namespace' "$observability_role")" = observability ] ||
-  fail 'observability Role must be namespaced to observability'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | join(",")' "$observability_role")" = stranded-autoscaler-node-alerter ] ||
-  fail 'the observability CronJob grant must name only the stranded-node sensor'
-[ "$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .verbs[]] | join(",")' "$observability_role")" = get ] ||
-  fail 'the observability CronJob grant must be get only'
-[ "$(yq eval '[.rules[] | select(.resources[] == "jobs") | .verbs[]] | join(",")' "$observability_role")" = list ] ||
-  fail 'the observability Job grant must be list only'
-[ "$(yq eval '[.rules[].resources[]] | sort | join(",")' "$observability_role")" = cronjobs,jobs ] ||
-  fail 'observability Role may read only cronjobs and jobs'
-[ "$(yq eval '.subjects | length' "$observability_binding")" = 1 ] ||
-  fail 'observability binding must have exactly one subject'
-[ "$(yq eval '.subjects[0].namespace + "/" + .subjects[0].name' "$observability_binding")" = observability/cronjob-failure-alert ] ||
-  fail 'observability binding must grant only the detector ServiceAccount'
-pass 'the observability sensors have the same narrow read-only alert grant'
-
-# The mail grant is owned by Stalwart alongside its namespace and drift-check job.
-mail_dir="${root_dir}/k8s/bases/infrastructure/stalwart/drift-check"
-mail_role="${mail_dir}/role-cronjob-failure-alert.yaml"
-mail_binding="${mail_dir}/role-binding-cronjob-failure-alert.yaml"
-[ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$mail_role")" = private-mail/cronjob-failure-alert ] ||
-  fail 'mail Role must be namespaced to private-mail'
-[ "$(yq eval -o=json -I=0 '.rules' "$mail_role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"resourceNames":["private-mail-drift-check"],"verbs":["get"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
-  fail 'the mail grant must be get on the drift check and list on Jobs'
-[ "$(yq eval '.metadata.namespace + "/" + .roleRef.kind + "/" + .roleRef.name' "$mail_binding")" = private-mail/Role/cronjob-failure-alert ] ||
-  fail 'mail binding must reference the namespaced Role'
-[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$mail_binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
-  fail 'mail binding must grant only the detector ServiceAccount'
-pass 'the mail drift check has the same narrow read-only alert grant'
-
-# The ZITADEL setup grant is owned by its app, like the mail one.
-identity_dir="${root_dir}/k8s/bases/apps/customer-identity"
-identity_role="${identity_dir}/role-cronjob-failure-alert.yaml"
-identity_binding="${identity_dir}/role-binding-cronjob-failure-alert.yaml"
-[ "$(yq eval '.metadata.namespace + "/" + .metadata.name' "$identity_role")" = customer-identity/cronjob-failure-alert ] ||
-  fail 'ZITADEL setup Role must be namespaced to customer-identity'
-[ "$(yq eval -o=json -I=0 '.rules' "$identity_role")" = '[{"apiGroups":["batch"],"resources":["cronjobs"],"resourceNames":["customer-identity-setup"],"verbs":["get"]},{"apiGroups":["batch"],"resources":["jobs"],"verbs":["list"]}]' ] ||
-  fail 'the ZITADEL setup grant must be get on the setup CronJob and list on Jobs'
-[ "$(yq eval '.metadata.namespace + "/" + .roleRef.kind + "/" + .roleRef.name' "$identity_binding")" = customer-identity/Role/cronjob-failure-alert ] ||
-  fail 'ZITADEL setup binding must reference the namespaced Role'
-[ "$(yq eval '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(",")' "$identity_binding")" = ServiceAccount/observability/cronjob-failure-alert ] ||
-  fail 'ZITADEL setup binding must grant only the detector ServiceAccount'
-pass 'the ZITADEL setup has the same narrow read-only alert grant'
-
-# Every watched namespace must carry its own grant, or the check fails at 403.
-for target in $(env_value WATCH); do
-  target=${target%%:*}
-  ns=${target%%/*}
-  app_dir=
-  case "$ns" in
-    private-mail) app_dir=$mail_dir ;;
-    customer-identity) app_dir=$identity_dir ;;
-  esac
-  if [ -n "$app_dir" ]; then
-    for resource in role role-binding; do
-      grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "${app_dir}/kustomization.yaml" ||
-        fail "watched namespace ${ns} has no ${resource} in its app"
-    done
-    continue
-  fi
-  grep -Fq "role-cronjob-failure-alert-${ns}.yaml" "$kustomization" ||
-    fail "watched namespace ${ns} has no Role in the component"
-  grep -Fq "role-binding-cronjob-failure-alert-${ns}.yaml" "$kustomization" ||
-    fail "watched namespace ${ns} has no RoleBinding in the component"
+for resource in cluster-role cluster-role-binding; do
+  grep -Fqx "  - ${resource}-cronjob-failure-alert.yaml" "$kustomization" ||
+    fail "$resource manifest is missing from the component"
 done
 for resource in service-account cron-job; do
   grep -Fq "${resource}-cronjob-failure-alert.yaml" "$kustomization" ||
@@ -195,6 +126,23 @@ cronjob() { # created-seconds-ago [suspend]
     '{kind:"CronJob", metadata:{name:"umami-provision-tenants", creationTimestamp:$c}, spec:{suspend:$s, failedJobsHistoryLimit:3}}'
 }
 
+any_list() { jq -sc '{metadata:{}, items:.}'; }
+# namespace/name created-ago succeeded-ago|never scheduled-ago [active] [suspend]
+any_cronjob() {
+  jq -cn --arg t "$1" --arg c "$(iso $((now_epoch - $2)))" --arg l "$(iso $((now_epoch - $4)))" \
+    --arg s "$([ "$3" = never ] || iso $((now_epoch - $3)))" --argjson a "${5:-0}" --argjson p "${6:-false}" '
+      ($t | split("/")) as $n
+      | {metadata:{namespace:$n[0], name:$n[1], creationTimestamp:$c}, spec:{suspend:$p},
+         status:({lastScheduleTime:$l} + (if $s == "" then {} else {lastSuccessfulTime:$s} end)
+           + (if $a > 0 then {active:[range($a) | {name:"run"}]} else {} end))}'
+}
+# namespace job-name owner failed-ago
+any_failure() {
+  jq -cn --arg ns "$1" --arg j "$2" --arg o "$3" --arg at "$(iso $((now_epoch - $4)))" '
+    {metadata:{namespace:$ns, name:$j, creationTimestamp:$at, ownerReferences:[{kind:"CronJob", name:$o}]},
+     status:{conditions:[{type:"Failed", status:"True", reason:"DeadlineExceeded", lastTransitionTime:$at}]}}'
+}
+
 setup_scenario() {
   local name=$1
   local dir="${work_root}/${name}"
@@ -205,6 +153,11 @@ setup_scenario() {
   cronjob 8640000 >"${dir}/cronjob.body"
   printf 200 >"${dir}/jobs.code"
   printf '' | job_list >"${dir}/jobs.body"
+  # The general rule reads every CronJob and Job. By default: one healthy CronJob.
+  printf 200 >"${dir}/all-cronjobs.code"
+  any_cronjob other/healthy 86400 60 60 | any_list >"${dir}/all-cronjobs.body"
+  printf 200 >"${dir}/all-jobs.code"
+  printf '' | any_list >"${dir}/all-jobs.body"
   # Serves the Kubernetes API reads. Any other request is a delivery attempt,
   # which the detector must never make.
   cat >"${dir}/bin/curl" <<'STUB'
@@ -220,6 +173,9 @@ for arg in "$@"; do
 done
 if [ -n "$out" ] && [ -n "$url" ]; then
   case "$url" in
+    */apis/batch/v1/cronjobs\?limit=50) key=all-cronjobs ;;
+    */apis/batch/v1/cronjobs\?limit=50\&continue=next) key=all-cronjobs-2 ;;
+    */apis/batch/v1/jobs\?limit=50) key=all-jobs ;;
     */apis/batch/v1/namespaces/umami/cronjobs/umami-provision-tenants) key=cronjob ;;
     */apis/batch/v1/namespaces/umami/jobs) key=jobs ;;
     */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup)
@@ -253,6 +209,8 @@ run_scenario() { # dir [shell]
     printf 'export WATCH=%q\n' "${WATCH_OVERRIDE:-umami/umami-provision-tenants}"
     printf 'export FAILURE_THRESHOLD=%q\n' "${THRESHOLD_OVERRIDE:-$(env_value FAILURE_THRESHOLD)}"
     printf 'export STALE_SECONDS=%q\n' "$(env_value STALE_SECONDS)"
+    printf 'export REPEAT_SECONDS=%q\n' "$(env_value REPEAT_SECONDS)"
+    printf 'export REPORTED_ELSEWHERE=%q\n' "$(env_value REPORTED_ELSEWHERE)"
     printf 'SA_OVERRIDE=%q\n' "${dir}/sa"
     # shellcheck disable=SC2016
     printf '%s\n' "$script_body" |
@@ -416,6 +374,98 @@ dir="$(setup_scenario suspended)"
 cronjob 8640000 true >"${dir}/cronjob.body"
 # A suspension stops the reconcile loop, so it is judged by the same staleness rule as any stall.
 expect_firing "$dir" 'a suspended CronJob with no recent run alerts like any stalled loop' 'no retained run has finished'
+
+# ---- Every other CronJob (#6269) ----
+healthy_watch() { job run-1 Complete 60 | job_list >"$1/jobs.body"; }
+
+# A job that runs every 15 minutes: three failures in a row are still quiet, and
+# the run after an hour without a success alerts. A success then clears it.
+dir="$(setup_scenario other-frequent)"
+healthy_watch "$dir"
+any_cronjob apps/sync 864000 3000 300 | any_list >"${dir}/all-cronjobs.body"
+{
+  any_failure apps sync-2 sync 1200
+  any_failure apps sync-3 sync 240
+} | any_list >"${dir}/all-jobs.body"
+expect_quiet "$dir" 'a frequent job failing for under an hour stays quiet' 'watched and 1 other CronJob(s)'
+any_cronjob apps/sync 864000 3600 300 | any_list >"${dir}/all-cronjobs.body"
+expect_firing "$dir" 'a frequent job without a success for an hour alerts, naming its newest failed run' \
+  'apps/sync' 'runs keep failing' 'sync-3' DeadlineExceeded
+grep -Fq 'sync-2' "${dir}/stdout" && fail 'an older failed run was named'
+any_cronjob apps/sync 864000 60 90 | any_list >"${dir}/all-cronjobs.body"
+expect_quiet "$dir" 'the alert clears after one success, although the failed runs are retained' 'none failing'
+
+# A daily job alerts on its first failure, also while its next run is active.
+dir="$(setup_scenario other-daily)"
+healthy_watch "$dir"
+any_cronjob apps/nightly 8640000 86700 30 1 | any_list >"${dir}/all-cronjobs.body"
+any_failure apps nightly-9 nightly 200 | any_list >"${dir}/all-jobs.body"
+expect_firing "$dir" 'a daily job alerts on its first failed run' 'apps/nightly' nightly-9
+printf '' | any_list >"${dir}/all-jobs.body"
+expect_quiet "$dir" 'a daily run in progress is not a failure' 'none failing'
+any_cronjob apps/nightly 8640000 7200 7300 | any_list >"${dir}/all-cronjobs.body"
+any_failure apps nightly-8 nightly 93600 | any_list >"${dir}/all-jobs.body"
+expect_quiet "$dir" 'a failed run from before the last success does not count' 'none failing'
+
+dir="$(setup_scenario other-never)"
+healthy_watch "$dir"
+any_cronjob apps/new 7200 never 300 | any_list >"${dir}/all-cronjobs.body"
+any_failure apps new-1 new 200 | any_list >"${dir}/all-jobs.body"
+expect_firing "$dir" 'a job that never succeeded alerts' 'apps/new' 'last success never'
+any_cronjob apps/new 1800 never 300 | any_list >"${dir}/all-cronjobs.body"
+expect_quiet "$dir" 'a new job gets an hour before it alerts' 'none failing'
+
+dir="$(setup_scenario other-not-retained)"
+healthy_watch "$dir"
+any_cronjob apps/clean 864000 7200 300 | any_list >"${dir}/all-cronjobs.body"
+expect_firing "$dir" 'a failed run that is no longer retained still alerts' 'apps/clean'
+
+# Failures belong to the CronJob in the same namespace, and only to it.
+dir="$(setup_scenario other-namesake)"
+healthy_watch "$dir"
+{
+  any_cronjob apps/sync 864000 7200 7300
+  any_cronjob other/sync 864000 60 90
+} | any_list >"${dir}/all-cronjobs.body"
+any_failure other sync-1 sync 200 | any_list >"${dir}/all-jobs.body"
+expect_quiet "$dir" 'a failure in another namespace is not this job'"'"'s' 'watched and 2 other'
+
+# Suspended, watched and separately reported CronJobs are not judged twice.
+dir="$(setup_scenario other-left-out)"
+healthy_watch "$dir"
+{
+  any_cronjob apps/off 864000 7200 300 0 true
+  any_cronjob umami/umami-provision-tenants 864000 7200 300
+  for target in $(env_value REPORTED_ELSEWHERE); do any_cronjob "$target" 864000 7200 300; done
+} | any_list >"${dir}/all-cronjobs.body"
+expect_quiet "$dir" 'suspended, watched and separately reported jobs are left out' 'watched and 0 other'
+
+# A finding on a later page counts.
+dir="$(setup_scenario other-pages)"
+healthy_watch "$dir"
+jq -c '.metadata.continue = "next"' "${dir}/all-cronjobs.body" >"${dir}/page" && mv "${dir}/page" "${dir}/all-cronjobs.body"
+printf 200 >"${dir}/all-cronjobs-2.code"
+any_cronjob apps/late 864000 7200 300 | any_list >"${dir}/all-cronjobs-2.body"
+expect_firing "$dir" 'every page of the list is judged' 'apps/late'
+
+# A read that fails is never "none failing", and never hides a watched finding.
+for list in all-cronjobs all-jobs; do
+  dir="$(setup_scenario "other-broken-${list}")"
+  {
+    job run-4 Failed 60
+    job run-3 Failed 960
+  } | job_list >"${dir}/jobs.body"
+  printf 403 >"${dir}/${list}.code"
+  expect_alert_and_error "$dir" "an unreadable ${list} list fails the run beside the watched finding" \
+    'HTTP 403' 'the last 2 runs all failed' 'could not read or judge'
+  printf 200 >"${dir}/${list}.code"
+  printf '{"kind":"Status"}' >"${dir}/${list}.body"
+  expect_alert_and_error "$dir" "a malformed ${list} list fails the run" 'unexpected response shape' 'could not read or judge'
+done
+dir="$(setup_scenario other-empty)"
+healthy_watch "$dir"
+printf '' | any_list >"${dir}/all-cronjobs.body"
+expect_alert_and_error "$dir" 'an empty CronJob list is a broken read' 'could not judge' 'could not read or judge'
 
 # Silent-zero guards: a broken read fails the Job instead of reporting health.
 dir="$(setup_scenario cronjob-403)"
