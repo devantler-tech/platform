@@ -108,6 +108,7 @@ func TestActualNewerDeployStep(t *testing.T) {
 		{name: "deploy stays listed as running", queue: first, runs: run, jobs: jobsOf(1, running), reads: 5, says: "as running"},
 		{name: "deployed in an earlier attempt of its run", queue: first, runs: run, jobs: jobsOf(2, job(deploy, success), job(deploy, `"cancelled"`)), reads: 3, says: "Heal not needed"},
 		{name: "job list spans two pages", queue: first, runs: run, jobs: jobsOf(2, other) + "\n" + jobsOf(2, job(deploy, success)), reads: 3, says: "Heal not needed"},
+		{name: "deployed, though another job has no name", queue: first, runs: run, jobs: jobsOf(2, `{"status":"completed","conclusion":"success"}`, job(deploy, success)), reads: 3, says: "Heal not needed"},
 
 		// A real failure is restored at once, whatever else is queued.
 		{name: "newer change already merged or left", queue: queueOf(0), reads: 1, restores: true},
@@ -126,6 +127,7 @@ func TestActualNewerDeployStep(t *testing.T) {
 		{name: "incomplete queue answer is read again", queue: queueOf(2, entry(1, 8, newer)), laterQueue: queueOf(0), reads: 2, restores: true},
 		{name: "incomplete runs are read again", queue: first, runs: runsOf(1), laterRuns: runsOf(0), reads: 3, restores: true},
 		{name: "incomplete jobs are read again", queue: first, runs: run, jobs: jobsOf(2, other), laterJobs: jobsOf(1, job(deploy, success)), reads: 4, says: "Heal not needed"},
+		{name: "missing result is read again", queue: first, runs: run, jobs: jobsOf(1, `{"name":"🚀 Deploy to Prod","status":"completed","conclusion":null}`), laterJobs: jobsOf(1, job(deploy, `"failure"`)), reads: 4, restores: true},
 
 		// Without a complete answer nothing is restored, and the tries are bounded.
 		{name: "GitHub does not answer", queue: queueOf(0), failures: 9, reads: 3, says: "could not be read"},
@@ -139,6 +141,10 @@ func TestActualNewerDeployStep(t *testing.T) {
 		{name: "runs belong to another commit", queue: first, runs: runsOf(1, `{"id":5,"head_sha":"other"}`), reads: 4, says: "incomplete"},
 		{name: "jobs are cut short", queue: first, runs: run, jobs: jobsOf(2, other), reads: 5, says: "incomplete"},
 		{name: "jobs are missing", queue: first, runs: run, jobs: `{"message":"Not Found"}`, reads: 5, says: "incomplete"},
+		{name: "deploy ended without a result", queue: first, runs: run, jobs: jobsOf(1, `{"name":"🚀 Deploy to Prod","status":"completed","conclusion":null}`), reads: 5, says: "incomplete"},
+		{name: "deploy has neither a status nor a result", queue: first, runs: run, jobs: jobsOf(1, `{"name":"🚀 Deploy to Prod"}`), reads: 5, says: "incomplete"},
+		{name: "successful job has no name", queue: first, runs: run, jobs: jobsOf(1, `{"status":"completed","conclusion":"success"}`), reads: 5, says: "incomplete"},
+		{name: "job has an empty name", queue: first, runs: run, jobs: jobsOf(1, job("", success)), reads: 5, says: "incomplete"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
