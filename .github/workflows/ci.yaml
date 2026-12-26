@@ -5007,7 +5007,7 @@ jobs:
         # answer here holds for the whole job. Such a change needs no heal: it already
         # replaced the failed artifact, and its own run restores main if it leaves the
         # queue. Stop instead of waiting for it, which would keep the lock. An answer that
-        # cannot be read stops the heal too, after a few tries.
+        # cannot be read, or is incomplete, stops the heal too, after a few tries.
         # This runs before the checkout, because main can predate a script it would need.
         id: newer-deploy
         timeout-minutes: 5
@@ -5015,12 +5015,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Prints what the jq filter in $1 makes of the answer. The filter gives nothing for
+          # an answer that is incomplete, and that is read again like one that failed.
           read_api() {
-            local attempt body
+            local filter="$1" attempt body answer
+            shift
             for attempt in 1 2 3; do
-              # Print only a complete answer, never the start of one that failed.
-              if body="$(timeout 15s gh api "$@")"; then
-                printf '%s\n' "${body}"
+              if body="$(timeout 15s gh api "$@")" &&
+                answer="$(jq --slurp --exit-status --raw-output --arg sha "${commit:-}" "${filter}" <<<"${body}")"; then
+                printf '%s\n' "${answer}"
                 return 0
               fi
               if [[ "${attempt}" != 3 ]]; then sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"; fi
@@ -5033,45 +5036,42 @@ jobs:
           }
           # shellcheck disable=SC2016 # GraphQL variables, not shell expansions.
           query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"main"){entries(first:100){totalCount nodes{position headCommit{oid} pullRequest{number}}}}}}'
-          queue="$(read_api graphql -f query="${query}" -f owner="${GITHUB_REPOSITORY%%/*}" -f name="${GITHUB_REPOSITORY#*/}")" ||
-            unknown 'The merge queue could not be read'
           # The first entry has no commit until its merge group is built, and cannot have deployed.
-          first="$(jq --slurp --exit-status --raw-output '
+          first="$(read_api '
             select(length == 1) | .[0].data.repository.mergeQueue.entries
             | select((.nodes | type) == "array" and (.nodes | length) == .totalCount)
             | if .totalCount == 0 then "none none" else
                 [.nodes[] | select(.position == 1)] | select(length == 1) | .[0]
                 | select((.pullRequest.number | type) == "number" and has("headCommit"))
-                | "\(.pullRequest.number) \(if .headCommit == null then "none" else .headCommit.oid end)"
-              end' <<<"${queue}")" || unknown 'The merge queue answer was incomplete'
+                | "\(.pullRequest.number) \(if .headCommit == null then "none" else (.headCommit.oid | select(test("^[0-9a-f]{40}$"))) end)"
+              end' graphql -f query="${query}" -f owner="${GITHUB_REPOSITORY%%/*}" -f name="${GITHUB_REPOSITORY#*/}")" ||
+            unknown 'The merge queue could not be read, or the answer was incomplete'
           # The failed change itself is no newer change, whatever an earlier attempt did.
           read -r number commit <<<"${first}"
           if [[ "${commit}" == none || "${commit}" == "${GITHUB_SHA}" ]]; then
             echo 'No newer change that is still in the queue has deployed. Restoring main.'
             exit 0
           fi
-          [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || unknown 'The merge queue answer was incomplete'
-          runs="$(read_api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?event=merge_group&head_sha=${commit}&per_page=100")" ||
-            unknown "The runs of #${number} could not be read"
-          run_ids="$(jq --slurp --exit-status --raw-output --arg sha "${commit}" '
+          # shellcheck disable=SC2016 # A jq variable, not a shell expansion.
+          run_ids="$(read_api '
             select(length == 1) | .[0]
             | select((.workflow_runs | type) == "array" and (.workflow_runs | length) == .total_count)
             | select(all(.workflow_runs[]; .head_sha == $sha and (.id | type) == "number"))
-            | [.workflow_runs[].id] | join(" ")' <<<"${runs}")" || unknown "The runs of #${number} were incomplete"
+            | [.workflow_runs[].id] | join(" ")' "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?event=merge_group&head_sha=${commit}&per_page=100")" ||
+            unknown "The runs of #${number} could not be read, or the answer was incomplete"
           # This job holds the production lock, so no other deploy can be running. One that
           # GitHub still lists as running, with a runner, has just ended: read again. A deploy
           # that waits for the lock has no runner and no steps yet.
           for run_id in ${run_ids}; do
             for attempt in 1 2 3; do
-              jobs="$(read_api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
-                unknown "The jobs of #${number} could not be read"
-              deployed="$(jq --slurp --exit-status --raw-output '
+              deployed="$(read_api '
                 select(length > 0 and all(.[]; (.jobs | type) == "array"))
                 | select(([.[].jobs[]] | length) == .[0].total_count)
                 | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
                 | if any(.[]; .conclusion == "success") then "yes"
                   elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
-                  else "no" end' <<<"${jobs}")" || unknown "The jobs of #${number} were incomplete"
+                  else "no" end' --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
+                unknown "The jobs of #${number} could not be read, or the answer was incomplete"
               [[ "${deployed}" == running && "${attempt}" != 3 ]] || break
               sleep "${NEWER_DEPLOY_RETRY_SECONDS:-10}"
             done

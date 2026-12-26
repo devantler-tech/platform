@@ -94,8 +94,8 @@ func TestActualNewerDeployStep(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
 		queue, runs, jobs string
-		// laterJobs answers every read of the jobs after the first, when it is set.
-		laterJobs string
+		// These answer every read of the same kind after the first, when set.
+		laterQueue, laterRuns, laterJobs string
 		// failures is how many reads GitHub fails before it answers.
 		failures int
 		reads    int
@@ -123,19 +123,22 @@ func TestActualNewerDeployStep(t *testing.T) {
 		{name: "next change's deploy was cancelled", queue: first, runs: run, jobs: jobsOf(1, job(deploy, `"cancelled"`)), reads: 3, restores: true},
 		{name: "next change deploys nothing", queue: first, runs: run, jobs: jobsOf(1, job(nothing, success)), reads: 3, restores: true},
 		{name: "one lost read is tried again", queue: queueOf(0), failures: 1, reads: 2, restores: true},
+		{name: "incomplete queue answer is read again", queue: queueOf(2, entry(1, 8, newer)), laterQueue: queueOf(0), reads: 2, restores: true},
+		{name: "incomplete runs are read again", queue: first, runs: runsOf(1), laterRuns: runsOf(0), reads: 3, restores: true},
+		{name: "incomplete jobs are read again", queue: first, runs: run, jobs: jobsOf(2, other), laterJobs: jobsOf(1, job(deploy, success)), reads: 4, says: "Heal not needed"},
 
 		// Without a complete answer nothing is restored, and the tries are bounded.
 		{name: "GitHub does not answer", queue: queueOf(0), failures: 9, reads: 3, says: "could not be read"},
-		{name: "queue answer is not JSON", queue: "gateway error", reads: 1, says: "incomplete"},
-		{name: "queue is missing", queue: `{"data":{"repository":{"mergeQueue":null}}}`, reads: 1, says: "incomplete"},
-		{name: "queue is cut short", queue: queueOf(2, entry(1, 8, newer)), reads: 1, says: "incomplete"},
-		{name: "queue has no first entry", queue: queueOf(1, entry(2, 8, newer)), reads: 1, says: "incomplete"},
-		{name: "first entry has a malformed commit", queue: queueOf(1, entry(1, 8, "main")), reads: 1, says: "incomplete"},
-		{name: "first entry omits its commit", queue: queueOf(1, `{"position":1,"pullRequest":{"number":8}}`), reads: 1, says: "incomplete"},
-		{name: "runs are cut short", queue: first, runs: runsOf(2, `{"id":5,"head_sha":"`+newer+`"}`), reads: 2, says: "incomplete"},
-		{name: "runs belong to another commit", queue: first, runs: runsOf(1, `{"id":5,"head_sha":"other"}`), reads: 2, says: "incomplete"},
-		{name: "jobs are cut short", queue: first, runs: run, jobs: jobsOf(2, other), reads: 3, says: "incomplete"},
-		{name: "jobs are missing", queue: first, runs: run, jobs: `{"message":"Not Found"}`, reads: 3, says: "incomplete"},
+		{name: "queue answer is not JSON", queue: "gateway error", reads: 3, says: "incomplete"},
+		{name: "queue is missing", queue: `{"data":{"repository":{"mergeQueue":null}}}`, reads: 3, says: "incomplete"},
+		{name: "queue is cut short", queue: queueOf(2, entry(1, 8, newer)), reads: 3, says: "incomplete"},
+		{name: "queue has no first entry", queue: queueOf(1, entry(2, 8, newer)), reads: 3, says: "incomplete"},
+		{name: "first entry has a malformed commit", queue: queueOf(1, entry(1, 8, "main")), reads: 3, says: "incomplete"},
+		{name: "first entry omits its commit", queue: queueOf(1, `{"position":1,"pullRequest":{"number":8}}`), reads: 3, says: "incomplete"},
+		{name: "runs are cut short", queue: first, runs: runsOf(2, `{"id":5,"head_sha":"`+newer+`"}`), reads: 4, says: "incomplete"},
+		{name: "runs belong to another commit", queue: first, runs: runsOf(1, `{"id":5,"head_sha":"other"}`), reads: 4, says: "incomplete"},
+		{name: "jobs are cut short", queue: first, runs: run, jobs: jobsOf(2, other), reads: 5, says: "incomplete"},
+		{name: "jobs are missing", queue: first, runs: run, jobs: `{"message":"Not Found"}`, reads: 5, says: "incomplete"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -148,8 +151,10 @@ func TestActualNewerDeployStep(t *testing.T) {
 			write("queue", tt.queue, 0o600)
 			write("runs", tt.runs, 0o600)
 			write("jobs", tt.jobs, 0o600)
-			if tt.laterJobs != "" {
-				write("later", tt.laterJobs, 0o600)
+			for name, content := range map[string]string{"queue": tt.laterQueue, "runs": tt.laterRuns, "jobs": tt.laterJobs} {
+				if content != "" {
+					write("later-"+name, content, 0o600)
+				}
 			}
 			write("reads", "", 0o600)
 			// A failed read also prints the start of an answer, which must not be used.
@@ -164,7 +169,7 @@ case "$*" in
 esac
 echo "$answer" >>"$FIXTURE/reads"
 if (( $(wc -l <"$FIXTURE/reads") <= FAILURES )); then echo '{"data":'; exit 1; fi
-if [[ "$answer" == jobs && -e "$FIXTURE/later" ]] && (( $(grep -c jobs "$FIXTURE/reads") > 1 )); then answer=later; fi
+if [[ -e "$FIXTURE/later-$answer" ]] && (( $(grep -c "$answer" "$FIXTURE/reads") > 1 )); then answer="later-$answer"; fi
 cat "$FIXTURE/$answer"
 `, 0o700)
 			write("timeout", "#!/bin/bash\n[[ \"$1\" == 15s ]]\nshift\nexec \"$@\"\n", 0o700)
