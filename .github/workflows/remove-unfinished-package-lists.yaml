@@ -1,0 +1,37 @@
+---
+name: Remove Unfinished Package Lists
+
+# Temporary, for #6947: after the node agent has stopped making package lists,
+# remove the ones it left unfinished, so that kubevuln makes them again.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Show the unfinished lists, or remove them
+        required: true
+        type: choice
+        default: observe-unfinished-package-lists
+        options:
+          - observe-unfinished-package-lists
+          - remove-unfinished-package-lists
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  remove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/remove-unfinished-package-lists
+      args: ${{ inputs.operation == 'remove-unfinished-package-lists' && 'remove' || 'observe' }}
