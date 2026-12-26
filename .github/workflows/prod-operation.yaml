@@ -11,7 +11,7 @@ name: Production Operation
 # - dispatched on devantler-tech/platform, from refs/heads/main, first attempt
 #   only (a re-run never reuses an earlier approval);
 # - triggered by devantler, or by one of the agents' two GitHub Apps for a fixed list of
-#   operations that only read;
+#   operations;
 # - on a GitHub-hosted runner;
 # - the typed confirmation equals the operation name.
 # The prod environment additionally admits only protected branches, and the
@@ -104,9 +104,11 @@ jobs:
           [[ "${GITHUB_RUN_ATTEMPT}" == 1 ]] || refuse 'a re-run never reuses an earlier approval'
           case "${GITHUB_ACTOR}" in
             devantler) ;;
-            # The scheduled agents may start what only reads, so that no person has to do it for
-            # them (devantler-tech/monorepo#4737). Name, program and arguments count together. An
-            # operation that creates, changes or deletes anything never goes on this list.
+            # The scheduled agents may start these, so that no person has to do it for them
+            # (devantler-tech/monorepo#4288). Name, program and arguments count together. The first
+            # group only reads. The second repairs one server or one pod: its program checks that
+            # nothing is lost, and its caller records who started it and why. Anything else that
+            # creates, changes or deletes something stays off this list.
             "botantler-1[bot]" | "botantler-2[bot]")
               case "${PROD_OPERATION}|${PROD_OPERATION_PROGRAM}|${PROD_OPERATION_ARGS}" in
                 "observe-kagent-identities|scripts/observe-kagent-identities|") ;;
@@ -115,6 +117,13 @@ jobs:
                 "read-alert-routes|scripts/read-alert-routes|") ;;
                 "verify-mail-settings|scripts/verify-mail-settings|") ;;
                 "verify-stalwart-generated-secrets|scripts/verify-stalwart-generated-secrets|") ;;
+                "restart-worker-1|scripts/retire-registry-sign-in|" | \
+                  "restart-worker-2|scripts/retire-registry-sign-in|" | \
+                  "restart-worker-3|scripts/retire-registry-sign-in|") ;;
+                "open-worker-1|scripts/retire-registry-sign-in|" | \
+                  "open-worker-2|scripts/retire-registry-sign-in|" | \
+                  "open-worker-3|scripts/retire-registry-sign-in|") ;;
+                "recreate-waiting-pods|scripts/recreate-waiting-pods|recreate") ;;
                 *) refuse 'not an operation the agents may start' ;;
               esac
               ;;

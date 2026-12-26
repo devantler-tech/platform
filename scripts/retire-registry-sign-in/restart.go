@@ -157,6 +157,9 @@ func (o operation) restart(ctx context.Context, name string) error {
 	if found.machine {
 		return errors.New("the server still has the old sign-in, so a restart would not help; nothing changed")
 	}
+	if reason := o.quiet(ctx); reason != "" {
+		return fmt.Errorf("%s; nothing changed", reason)
+	}
 	if reason := o.notReady(ctx, name, health.complete); reason != "" {
 		return fmt.Errorf("%s; nothing changed", reason)
 	}
@@ -222,6 +225,35 @@ func (o operation) restart(ctx context.Context, name string) error {
 	}
 	o.print("%s old-block=no; everything is healthy", name)
 	return nil
+}
+
+// quietReadings in a row without a run mean that no agent works. At the poll of a
+// real run they take three minutes, because a run that starts uses little at first.
+const quietReadings = 36
+
+// quiet waits for a gap between agent runs, because the restart moves programs that
+// every run depends on. An agent may start this as the last act of its own run, so it
+// waits instead of refusing at once. It returns why there was no gap, or nothing.
+func (o operation) quiet(ctx context.Context) string {
+	reason, quiet := "", 0
+	if !o.wait(ctx, 20*time.Minute, func() bool {
+		busy, err := o.cluster.busyWorkers(ctx)
+		switch {
+		case err != nil:
+			reason, quiet = "the agent workers could not be read", 0
+		case busy > 0:
+			reason, quiet = "an agent run is active", 0
+		default:
+			quiet++
+		}
+		return quiet >= quietReadings
+	}) {
+		if reason == "" {
+			return "the wait for a gap between agent runs was cancelled"
+		}
+		return reason
+	}
+	return ""
 }
 
 // reopen opens a worker that a lost restart run left closed. It works the same

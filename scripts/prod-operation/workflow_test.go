@@ -274,9 +274,9 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 	}
 }
 
-// The agents' Apps may start exactly the operations that only read, each with its own program and
+// The agents' Apps may start exactly the reviewed operations, each with its own program and
 // arguments, and every one of them exists as a caller.
-func TestGuardLetsTheAgentsStartOnlyReadOperations(t *testing.T) {
+func TestGuardLetsTheAgentsStartOnlyReviewedOperations(t *testing.T) {
 	j, _ := operate(t)
 	admitted := func(actor, triggering, operation, program, args string) bool {
 		env := goodDispatch()
@@ -290,20 +290,27 @@ func TestGuardLetsTheAgentsStartOnlyReadOperations(t *testing.T) {
 		}
 		return cmd.Run() == nil
 	}
-	reads := map[string][2]string{
+	reviewed := map[string][2]string{
 		"observe-kagent-identities":         {"scripts/observe-kagent-identities", ""},
 		"observe-runtime-health":            {"scripts/observe-runtime-health", ""},
 		"observe-waiting-pods":              {"scripts/recreate-waiting-pods", "observe"},
 		"read-alert-routes":                 {"scripts/read-alert-routes", ""},
 		"verify-mail-settings":              {"scripts/verify-mail-settings", ""},
 		"verify-stalwart-generated-secrets": {"scripts/verify-stalwart-generated-secrets", ""},
+		"recreate-waiting-pods":             {"scripts/recreate-waiting-pods", "recreate"},
+		"restart-worker-1":                  {"scripts/retire-registry-sign-in", ""},
+		"restart-worker-2":                  {"scripts/retire-registry-sign-in", ""},
+		"restart-worker-3":                  {"scripts/retire-registry-sign-in", ""},
+		"open-worker-1":                     {"scripts/retire-registry-sign-in", ""},
+		"open-worker-2":                     {"scripts/retire-registry-sign-in", ""},
+		"open-worker-3":                     {"scripts/retire-registry-sign-in", ""},
 	}
-	for operation, with := range reads {
+	for operation, with := range reviewed {
 		for _, agent := range []string{"botantler-1[bot]", "botantler-2[bot]"} {
 			if !admitted(agent, agent, operation, with[0], with[1]) {
 				t.Errorf("%s may not start %s", agent, operation)
 			}
-			if admitted(agent, agent, operation, with[0], "recreate") || admitted(agent, agent, operation, "scripts/retire-kubevirt", with[1]) {
+			if admitted(agent, agent, operation, with[0], "apply") || admitted(agent, agent, operation, "scripts/retire-kubevirt", with[1]) {
 				t.Errorf("%s may start %s with another program or argument", agent, operation)
 			}
 		}
@@ -314,7 +321,9 @@ func TestGuardLetsTheAgentsStartOnlyReadOperations(t *testing.T) {
 		}
 	}
 	for _, c := range [][5]string{
-		{"botantler-1[bot]", "botantler-1[bot]", "recreate-waiting-pods", "scripts/recreate-waiting-pods", "recreate"},
+		{"botantler-1[bot]", "botantler-1[bot]", "observe-waiting-pods", "scripts/recreate-waiting-pods", "recreate"},
+		{"botantler-1[bot]", "botantler-1[bot]", "remove-registry-sign-in-worker-1", "scripts/retire-registry-sign-in", ""},
+		{"botantler-1[bot]", "botantler-1[bot]", "restart-worker-4", "scripts/retire-registry-sign-in", ""},
 		{"botantler-1[bot]", "botantler-1[bot]", "retire-kubevirt", "scripts/retire-kubevirt", "apply"},
 		{"botantler-1[bot]", "botantler-2[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
 		{"devantler", "botantler-1[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
@@ -785,8 +794,16 @@ func TestCallersAreThinDispatchWrappers(t *testing.T) {
 		// Offboarding is the one operation that must be told its target. Its program refuses
 		// every project that Git still names, and deletes only a list whose code it is given.
 		offboarding := name == "offboard-hosted-project.yaml"
+		// A repair names the issue that says why. The number reaches the run's name and nothing else.
+		repair := name == "retire-registry-sign-in.yaml" || name == "recreate-waiting-pods.yaml"
+		const record = "run-name: \"${{ inputs.operation }} by ${{ github.actor }}, see #${{ inputs.issue }}\"\n"
+		issue, _ := inputs["issue"].(map[string]any)
+		if repair && (issue["required"] != true || issue["type"] != "number" ||
+			!strings.Contains(string(raw), record) || strings.Count(string(raw), "inputs.issue") != 1) {
+			t.Fatalf("%s: a repair must record who started it and why", name)
+		}
 		for key := range inputs {
-			if key != "confirm" && key != "operation" &&
+			if key != "confirm" && key != "operation" && !(repair && key == "issue") &&
 				!(offboarding && (key == "command" || key == "project" || key == "details")) {
 				t.Fatalf("%s: dispatch input %q could steer the operation", name, key)
 			}
