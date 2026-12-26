@@ -56,6 +56,11 @@ neither a runner nor a runner group was assigned. The read uses no production lo
 conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
 
+**A deploy does not start during server maintenance.** It stops before its first change while a permanent
+server is not ready, closed for new programs or missing, and no heal starts (#8689). Finish the maintenance and
+queue the change again. A heal still restores the manifests of `main` but leaves out the cluster update. See
+[deploys during server maintenance](deploys-during-server-maintenance.md) for the one reviewed exception.
+
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale
 merge-group runs cannot reach the step that refuses them, a rejected deploy starts a heal that waits

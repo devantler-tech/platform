@@ -46,7 +46,7 @@ func runRestoredSignInProbe(ctx context.Context, run string, inputs *os.Root) er
 		routes[host] = transport
 		defer transport.CloseIdleConnections()
 	}
-	probeContext, stop := context.WithTimeout(ctx, time.Minute)
+	probeContext, stop := context.WithTimeout(ctx, 3*time.Minute)
 	defer stop()
 	if err := waitForRestoredSignInListeners(probeContext, routes, origins[:]); err != nil {
 		return err
@@ -116,9 +116,11 @@ func restoredSignInTLSTransport(host, target string, certificatePEM []byte) (*ht
 			}
 			return dialer.DialContext(ctx, network, target)
 		},
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: host},
-		TLSHandshakeTimeout:    4 * time.Second,
-		ResponseHeaderTimeout:  8 * time.Second,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: host},
+		TLSHandshakeTimeout: 4 * time.Second,
+		// Checking a password takes about a second of processor time, and the
+		// provider reserves only a tenth of a processor.
+		ResponseHeaderTimeout:  30 * time.Second,
 		MaxResponseHeaderBytes: 64 << 10,
 	}, nil
 }
