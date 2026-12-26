@@ -777,6 +777,7 @@ jobs:
               - 'scripts/restored-volumes.yaml'
               - 'scripts/tests/test-restored-volumes-list.sh'
               - 'scripts/tests/trial-restore-volumes.sh'
+              - 'scripts/tests/trial-restore-project.sh'
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/select-stalwart-rebuild-snapshot.jq'
               - 'scripts/tests/test-dr-data-recovery.sh'
@@ -3171,6 +3172,7 @@ jobs:
           bash scripts/tests/test-restored-volumes-list.sh
           shellcheck -x scripts/dr-restore-databases.sh scripts/restore-databases.shlib scripts/tests/test-restored-databases-list.sh scripts/tests/trial-restore-databases.sh
           bash scripts/tests/test-restored-databases-list.sh
+          shellcheck -x scripts/tests/trial-restore-project.sh
 
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'
