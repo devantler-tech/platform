@@ -527,19 +527,47 @@ reach another's backups. Before the database goes live:
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-8. **Add it to the restore lists.** In `scripts/restored-databases.yaml`, add the database, the name of
-   its archive and a variable for that name. Its manifest must take the name from the variable: patch
-   the database as `wedding-app` does
-   (`k8s/providers/hetzner/apps/tenants/wedding-app/patches/`), or declare it in the project's
-   directory. Add its volumes to `scripts/restored-volumes-left-out.yaml`, since the database comes back
-   from its archive.
+8. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
+   name is the plugin's `serverName`, not the name of the `ObjectStore`. For a new database it is
+   `<project>-db`. For one that already writes to an archive, keep today's name: with another name, a
+   running database starts a new, empty archive.
 
-**Files.** Every project directory needs a decision about files, with or without a database. If the
-project stores files, add its claims to `scripts/restored-volumes.yaml` before it stores the first one.
-A claim that only the project's own repository declares also goes, with the stage `apps`, into `charts` in
-`scripts/tests/test-restored-volumes-list.sh`, or that test refuses it. If the project stores none, add it to `scripts/check-restored-projects/projects-without-files.yaml` with the
-reason. The test in that folder refuses a project without a decision, and a backup store whose database
-is not on the restore list.
+   Add the database to `scripts/restored-databases.yaml`:
+
+   ```yaml
+   <project>/<project>-db:
+     archive: <project>-db
+     variable: <project>_db_archive # underscores, no hyphens
+   ```
+
+   Add this patch to the project's Flux `Kustomization`, as
+   [`wedding-app`](../k8s/providers/hetzner/apps/tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml)
+   does. The name after `:=` must equal `archive` above:
+
+   ```yaml
+   - target:
+       group: postgresql.cnpg.io
+       kind: Cluster
+       name: <project>-db
+     patch: |
+       - op: add
+         path: /spec/plugins/0/parameters/serverName
+         value: ${<project>_db_archive:=<project>-db}
+   ```
+
+   If the database is declared in the project's directory here, write the same value in its manifest
+   instead. Last, add `<project>/<project>-db-*` to the claims of the databases that start from their
+   own archives in `scripts/restored-volumes-left-out.yaml`.
+
+**Files.** Every project directory needs a decision about files, with or without a database:
+
+- **It stores files:** before it stores the first one, add each claim as `<project>/<claim>` under
+  `after-mail` in `scripts/restored-volumes.yaml`. If only the project's own repository declares the claim,
+  also add `"<project>/<claim>": "apps"` to `charts` in `scripts/tests/test-restored-volumes-list.sh`.
+- **It stores none:** add the project to `scripts/check-restored-projects/projects-without-files.yaml`
+  with the reason.
+
+CI refuses a project without a decision, and a backup store whose database is not on the restore list.
 
 `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's
 key, a bucket with another name and a longer window in a project's directory.

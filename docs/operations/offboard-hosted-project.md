@@ -114,7 +114,8 @@ deliberate deletion of what production protects from pruning.
 3. Remove the project from the restore lists: `scripts/restored-databases.yaml`,
    `scripts/restored-volumes.yaml`, `scripts/restored-volumes-left-out.yaml` and
    `scripts/check-restored-projects/projects-without-files.yaml`. CI refuses most entries of a project
-   that is gone.
+   that is gone, but not one left in `charts` in `scripts/tests/test-restored-volumes-list.sh`. Remove
+   that one too.
 4. Search for every other reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
