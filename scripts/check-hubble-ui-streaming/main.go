@@ -284,10 +284,10 @@ func validFrontendIndex(status int, contentType string, body []byte, readErr err
 	if err != nil || mediaType != "text/html" {
 		return false
 	}
-	// /app/index.html from the chart's immutable v0.13.6 frontend image
-	// (sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0).
-	// The released minifier omits the optional opening html tag. Verify its
-	// exact entry point instead of accepting an arbitrary HTML-looking body.
+	// /app/index.html from the chart's immutable v0.13.7 frontend image
+	// (sha256:1773bca237e3fc3d922b50f6d0e40ef17f8eca3fe5cd1abc6620eef88a640346).
+	// Verify its exact entry point instead of accepting an arbitrary
+	// HTML-looking body.
 	digest := sha256.Sum256(body)
-	return hex.EncodeToString(digest[:]) == "c93d8bfc9217a3fb3d91a7a1672191641efe7a6aa046dfd7f03818fc7f3a87ff"
+	return hex.EncodeToString(digest[:]) == "786991e87d1fe3f772a9d9a4b2d3ac6f0c408b5b336f21d7785fb9517b7a7a1d"
 }

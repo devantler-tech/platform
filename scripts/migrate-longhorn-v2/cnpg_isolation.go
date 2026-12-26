@@ -15,10 +15,10 @@ import (
 // These are native Parse -> RulesToPolicyEntries results, not a second
 // implementation of Cilium's Kubernetes policy normalization.
 //
-//go:embed testdata/cnpg-isolation-input-cilium-1.20.5.json
+//go:embed testdata/cnpg-isolation-input-cilium-1.20.6.json
 var recoveryIsolationInput []byte
 
-//go:embed testdata/cnpg-isolation-entries-cilium-1.20.5.json
+//go:embed testdata/cnpg-isolation-entries-cilium-1.20.6.json
 var recoveryIsolationEntries []byte
 
 type recoveryCiliumConfig struct {
@@ -27,7 +27,7 @@ type recoveryCiliumConfig struct {
 }
 
 func supportedRecoveryCiliumConfig(cfg recoveryCiliumConfig) bool {
-	return cfg == (recoveryCiliumConfig{Version: "1.20.5", Cluster: "default", Enforcement: "default", DefaultLocalCluster: true, NonDefaultDeny: true, L7: true, RestoreState: true})
+	return cfg == (recoveryCiliumConfig{Version: "1.20.6", Cluster: "default", Enforcement: "default", DefaultLocalCluster: true, NonDefaultDeny: true, L7: true, RestoreState: true})
 }
 
 var isolationNamespace = regexp.MustCompile(`^longhorn-db-proof-(umami-db|coroot-db|wedding-db|customer-identity-db|business-site-portal-db)-[1-9][0-9]{0,19}$`)

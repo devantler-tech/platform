@@ -1,4 +1,4 @@
 {
-  "cilium": "1.20.5",
-  "image": "quay.io/cilium/cilium-envoy@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7"
+  "cilium": "1.20.6",
+  "image": "quay.io/cilium/cilium-envoy@sha256:1e8c95f83ea8b4837790e8277d0cacf585e8dfca29bcb0807967bc1a2c6e8411"
 }

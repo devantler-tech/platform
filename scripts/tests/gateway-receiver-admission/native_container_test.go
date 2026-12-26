@@ -15,9 +15,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// This public multi-platform image is the default in Cilium's reviewed 1.20.5
+// This public multi-platform image is the default in Cilium's reviewed 1.20.6
 // chart. Audit the image and HCM defaults again when that chart changes.
-const nativeEnvoyImage = "quay.io/cilium/cilium-envoy@sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7"
+const nativeEnvoyImage = "quay.io/cilium/cilium-envoy@sha256:1e8c95f83ea8b4837790e8277d0cacf585e8dfca29bcb0807967bc1a2c6e8411"
 
 func verifyNativeEnvoyProfile(t *testing.T) {
 	t.Helper()
@@ -50,7 +50,7 @@ func verifyNativeEnvoyProfile(t *testing.T) {
 		if object.Kind != "HelmRelease" || object.Metadata.Name != "cilium" {
 			continue
 		}
-		if found || object.Metadata.Namespace != "kube-system" || object.Spec.Chart.Spec.Version != "1.20.5" {
+		if found || object.Metadata.Namespace != "kube-system" || object.Spec.Chart.Spec.Version != "1.20.6" {
 			t.Fatal("audit the native proxy image for the rendered Cilium chart")
 		}
 		found = true

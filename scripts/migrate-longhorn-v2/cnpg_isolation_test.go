@@ -8,7 +8,7 @@ import (
 )
 
 func reviewedRecoveryCiliumConfig() recoveryCiliumConfig {
-	return recoveryCiliumConfig{Version: "1.20.5", Cluster: "default", Enforcement: "default", DefaultLocalCluster: true, NonDefaultDeny: true, L7: true, RestoreState: true}
+	return recoveryCiliumConfig{Version: "1.20.6", Cluster: "default", Enforcement: "default", DefaultLocalCluster: true, NonDefaultDeny: true, L7: true, RestoreState: true}
 }
 
 func isolationFixture(t *testing.T, cluster string) (object, []object) {
@@ -25,7 +25,7 @@ func isolationFixture(t *testing.T, cluster string) (object, []object) {
 	p := resources[1]
 	p["metadata"].(object)["uid"] = "11111111-1111-4111-8111-111111111111"
 	p["metadata"].(object)["generation"] = float64(1)
-	raw, err := os.ReadFile("testdata/cnpg-isolation-entries-cilium-1.20.5.json")
+	raw, err := os.ReadFile("testdata/cnpg-isolation-entries-cilium-1.20.6.json")
 	if err != nil {
 		t.Fatal(err)
 	}

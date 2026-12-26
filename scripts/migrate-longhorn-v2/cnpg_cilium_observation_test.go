@@ -21,8 +21,8 @@ func recoveryObservationFixture(t *testing.T, change func(string, int, object)) 
 	pod["metadata"].(object)["ownerReferences"] = []any{object{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "restore", "uid": "55555555-5555-4555-8555-555555555555", "controller": true}}
 	input := recoveryCiliumObservation{Agent: agent, DaemonSet: ds, Node: node, Pod: pod, Policy: policy, ArchiveEndpoint: "https://" + strings.Repeat("a", 32) + ".r2.cloudflarestorage.com"}
 	config := []byte(`{"ClusterName":"default","EnableNonDefaultDenyPolicies":true,"EnableL7Proxy":true,"RestoreState":true,"policy-enforcement":"default"}`)
-	version := []byte(`{"Client":{"Version":"1.20.5","Revision":"15012141"},"Daemon":{"Version":"1.20.5","Revision":"15012141"}}`)
-	endpoint, err := os.ReadFile("testdata/synthetic-endpoint-get-cilium-1.20.5.json")
+	version := []byte(`{"Client":{"Version":"1.20.6","Revision":"377d3a6a"},"Daemon":{"Version":"1.20.6","Revision":"377d3a6a"}}`)
+	endpoint, err := os.ReadFile("testdata/synthetic-endpoint-get-cilium-1.20.6.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 // TestRecoveryIsolationAccountsForTheReviewedGeneratedBaseline uses released compiler output.
 func TestRecoveryIsolationAccountsForTheReviewedGeneratedBaseline(t *testing.T) {
 	policy, entries := isolationFixture(t, "umami-db")
-	raw, err := os.ReadFile("testdata/cnpg-baseline-entries-cilium-1.20.5.json")
+	raw, err := os.ReadFile("testdata/cnpg-baseline-entries-cilium-1.20.6.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestRecoveryIsolationAccountsForTheReviewedGeneratedBaseline(t *testing.T) 
 // Cilium's native Kubernetes NetworkPolicy parser emits null peers and ports for default-deny.
 func TestRecoveryIsolationAcceptsKubernetesDefaultDeny(t *testing.T) {
 	policy, entries := isolationFixture(t, "umami-db")
-	raw, err := os.ReadFile("testdata/cnpg-baseline-knp-entries-cilium-1.20.5.json")
+	raw, err := os.ReadFile("testdata/cnpg-baseline-knp-entries-cilium-1.20.6.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestRecoveryIsolationCannotWidenTheGeneratedResolverAllowance(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			policy, entries := isolationFixture(t, "umami-db")
-			raw, err := os.ReadFile("testdata/cnpg-baseline-entries-cilium-1.20.5.json")
+			raw, err := os.ReadFile("testdata/cnpg-baseline-entries-cilium-1.20.6.json")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const recoveryCiliumSourceCommit = "150121410c147fad575ac5dcbce6de923be69042"
+const recoveryCiliumSourceCommit = "377d3a6afa357478bf7cabc31ffd86cbc68dab3b"
 
 var recoveryCiliumRevision = regexp.MustCompile(`^[0-9a-f]{8,40}$`)
 
@@ -40,7 +40,7 @@ func readRecoveryCiliumConfiguration(configJSON, versionJSON []byte) (recoveryCi
 	daemonRevision, clientRevision := text(version, "Daemon", "Revision"), text(version, "Client", "Revision")
 	// The native version command can return success with an empty Daemon object.
 	// A matching CLI version by itself never establishes a running daemon.
-	if cfg.Version != "1.20.5" || text(version, "Client", "Version") != cfg.Version || daemonRevision != clientRevision || !recoveryCiliumRevision.MatchString(daemonRevision) || !strings.HasPrefix(recoveryCiliumSourceCommit, daemonRevision) {
+	if cfg.Version != "1.20.6" || text(version, "Client", "Version") != cfg.Version || daemonRevision != clientRevision || !recoveryCiliumRevision.MatchString(daemonRevision) || !strings.HasPrefix(recoveryCiliumSourceCommit, daemonRevision) {
 		return recoveryCiliumConfig{}, errors.New("native Cilium daemon or client does not identify the reviewed build")
 	}
 	cfg.Cluster = text(config, "ClusterName")

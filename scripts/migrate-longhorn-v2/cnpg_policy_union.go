@@ -6,11 +6,11 @@ import (
 	"errors"
 )
 
-// Native Cilium 1.20.5 output for the reviewed namespace default-deny and DNS
+// Native Cilium 1.20.6 output for the reviewed namespace default-deny and DNS
 // generation rules. These fixed effects grant only the existing resolver path;
 // empty-peer rules grant nothing. See the fixture provenance document.
 //
-//go:embed testdata/cnpg-baseline-entries-cilium-1.20.5.json
+//go:embed testdata/cnpg-baseline-entries-cilium-1.20.6.json
 var recoveryBaselinePolicies []byte
 
 // verifyRecoveryPolicyAllowances checks every potentially applicable allowance,

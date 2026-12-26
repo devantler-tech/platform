@@ -8,7 +8,7 @@ import (
 
 func runtimeCiliumFixture() (object, object) {
 	c := object{"ClusterName": "default", "EnableNonDefaultDenyPolicies": true, "EnableL7Proxy": true, "RestoreState": true, "policy-enforcement": "default"}
-	v := object{"Client": object{"Version": "1.20.5", "Revision": "15012141"}, "Daemon": object{"Version": "1.20.5", "Revision": "15012141"}}
+	v := object{"Client": object{"Version": "1.20.6", "Revision": "377d3a6a"}, "Daemon": object{"Version": "1.20.6", "Revision": "377d3a6a"}}
 	return c, v
 }
 
@@ -56,7 +56,7 @@ func TestRecoveryRefusesMissingOrChangedAgentRuntimeEvidence(t *testing.T) {
 		"daemon unavailable with successful JSON": func(_, v object) { v["Daemon"] = object{} },
 		"daemon changed":          func(_, v object) { v["Daemon"].(object)["Version"] = "1.20.4" },
 		"unreviewed daemon build": func(_, v object) { v["Daemon"].(object)["Revision"] = "aaaaaaaa" },
-		"different client build":  func(_, v object) { v["Client"].(object)["Revision"] = "150121410" },
+		"different client build":  func(_, v object) { v["Client"].(object)["Revision"] = "377d3a6af" },
 		"unbound short revision": func(_, v object) {
 			v["Client"].(object)["Revision"] = "150"
 			v["Daemon"].(object)["Revision"] = "150"
