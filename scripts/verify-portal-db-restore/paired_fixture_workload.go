@@ -176,9 +176,19 @@ func (k client) installHeldFixturePolicy(binding pairedRestoreBinding, workload 
 }
 
 func (k client) matchHeldFixturePolicy(binding pairedRestoreBinding, expected object, uid string) bool {
+	return k.checkHeldFixturePolicy(binding, expected, uid) == nil
+}
+
+func (k client) checkHeldFixturePolicy(binding pairedRestoreBinding, expected object, uid string) error {
 	namespace := pairedRestoreNamespace + binding.Run
 	live, err := k.get(namespace, "ciliumnetworkpolicies.cilium.io", str(expected, "metadata", "name"))
-	return err == nil && matchesFixturePolicy(live, expected, binding, namespace, uid)
+	if err != nil {
+		return refusal{"probe-policy-read"}
+	}
+	if !matchesFixturePolicy(live, expected, binding, namespace, uid) {
+		return refusal{"probe-policy-changed"}
+	}
+	return nil
 }
 
 func matchesFixturePolicy(live, expected object, binding pairedRestoreBinding, namespace, uid string) bool {

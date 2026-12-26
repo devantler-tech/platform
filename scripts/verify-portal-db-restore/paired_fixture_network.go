@@ -65,30 +65,41 @@ func matchesGeneratedFixturePolicy(policy object, binding pairedRestoreBinding, 
 		policy["specs"] == nil && reflect.DeepEqual(policy["spec"], spec)
 }
 
+func (k client) matchesPairedFixtureHeldNetwork(binding pairedRestoreBinding, extra ...object) bool {
+	return k.checkPairedFixtureHeldNetwork(binding, extra...) == nil
+}
+
 // All namespaced allow rules are additive. Check the complete fixture policy
 // inventory, since checking only known policy names would miss another allow.
 // The recovery rehearsal needs a network probe to observe packet denial.
-func (k client) matchesPairedFixtureHeldNetwork(binding pairedRestoreBinding, extra ...object) bool {
+func (k client) checkPairedFixtureHeldNetwork(binding pairedRestoreBinding, extra ...object) error {
+	changed := refusal{"network-policy-changed"}
 	run := binding.Run
 	if !digits.MatchString(run) {
-		return false
+		return refusal{"fixture-network-binding"}
 	}
 	namespace := pairedRestoreNamespace + run
 	standard, err := k.list(namespace, "networkpolicies.networking.k8s.io")
+	if err != nil {
+		return refusal{"network-policy-read"}
+	}
 	pureDeny := object{"podSelector": object{}, "policyTypes": []any{"Ingress", "Egress"}}
-	if err != nil || len(standard) != 1 || !matchesGeneratedFixturePolicy(standard[0], binding,
+	if len(standard) != 1 || !matchesGeneratedFixturePolicy(standard[0], binding,
 		"networking.k8s.io/v1", "NetworkPolicy", "default-deny", "generate-default-deny-networkpolicy", pureDeny) {
-		return false
+		return changed
 	}
 	standardUID := str(standard[0], "metadata", "uid")
 	if !distinctPairedResourceUIDs(binding.NamespaceUID, standardUID) {
-		return false
+		return changed
 	}
 	live, err := k.list(namespace, "ciliumnetworkpolicies.cilium.io")
+	if err != nil {
+		return refusal{"network-policy-read"}
+	}
 	wanted := append(pairedFixtureHeldPolicyPlan(run, namespace), extra...)
 	generated := pairedGeneratedCiliumSpecs()
-	if err != nil || len(live) != len(wanted)+len(generated) {
-		return false
+	if len(live) != len(wanted)+len(generated) {
+		return changed
 	}
 	expected := make(map[string]object, len(wanted))
 	for _, policy := range wanted {
@@ -98,12 +109,12 @@ func (k client) matchesPairedFixtureHeldNetwork(binding pairedRestoreBinding, ex
 	for _, policy := range live {
 		name, uid := str(policy, "metadata", "name"), str(policy, "metadata", "uid")
 		if seenUIDs[uid] || !uuid.MatchString(uid) {
-			return false
+			return changed
 		}
 		seenUIDs[uid] = true
 		if spec, platformGenerated := generated[name]; platformGenerated {
 			if !matchesGeneratedFixturePolicy(policy, binding, "cilium.io/v2", "CiliumNetworkPolicy", name, "generate-"+name, spec) {
-				return false
+				return changed
 			}
 			delete(generated, name)
 			continue
@@ -115,9 +126,12 @@ func (k client) matchesPairedFixtureHeldNetwork(binding pairedRestoreBinding, ex
 			value(policy, "metadata", "generation") != float64(1) || policy["specs"] != nil ||
 			!reflect.DeepEqual(policy["spec"], planned["spec"]) ||
 			name == isolationPolicy && !binding.Policy.matches(policy) {
-			return false
+			return changed
 		}
 		delete(expected, name)
 	}
-	return len(expected) == 0 && len(generated) == 0 && k.matchesPairedRestoreBinding(binding)
+	if len(expected) != 0 || len(generated) != 0 {
+		return changed
+	}
+	return k.checkPairedRestoreBinding(binding)
 }

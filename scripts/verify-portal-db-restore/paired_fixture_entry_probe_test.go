@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
@@ -135,6 +136,65 @@ func TestRetireHeldEntryProbeChecksUIDAndAbsenceBeforeReusingTheName(t *testing.
 			}
 			if (err == nil) != (trial.name == "both fresh observations") || calls != trial.wantCalls {
 				t.Fatalf("unexpected probe cleanup outcome: %v, %d calls", err, calls)
+			}
+		})
+	}
+}
+
+func TestFixtureEntryAfterCleanup(t *testing.T) {
+	binding := newPairedReplayEvidenceFixture(t).proof.Binding
+	input := pairedFixtureHeldEntryInput{Import: pairedFixtureImportReceipt{Binding: binding}}
+	targets := [3]pairedEntryProbePod{{name: "one"}, {name: "two"}, {name: "three"}}
+	policy := pairedFixtureEntryProbePlan(binding.Run)[1]
+	uid := brokerTestUID(92)
+	for _, tc := range []struct {
+		fault string
+		want  string
+	}{
+		{"target read", "fixture-entry-target-services-read"},
+		{"target check", "fixture-entry-target-services"},
+		{"target changed", "targets-changed"},
+		{"policy read", "probe-policy-read"},
+		{"policy changed", "probe-policy-changed"},
+		{"unchanged", ""},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			reads := 0
+			k := client{ctx: t.Context(), command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+				reads++
+				if reads != 1 || !slices.Contains(args, "get") {
+					t.Fatal("unexpected second read or non-read operation")
+				}
+				if tc.fault == "target read" || tc.fault == "policy read" {
+					return []byte("fictional response"), errors.New("fictional read error")
+				}
+				return json.Marshal(object{"metadata": object{"name": "replacement"}})
+			}}
+			current := targets
+			var err error
+			switch tc.fault {
+			case "target read", "target check":
+				current, err = k.fixtureEntryTargets(input)
+			case "target changed":
+				current[2].node = "different"
+			}
+			checked := false
+			err = fixtureEntryAfterCleanup(targets, current, err, func() error {
+				checked = true
+				if tc.fault == "unchanged" {
+					return nil
+				}
+				return k.checkHeldFixturePolicy(binding, policy, uid)
+			})
+			if checked != (tc.fault == "unchanged" || tc.fault == "policy read" || tc.fault == "policy changed") {
+				t.Fatal("policy check was skipped or ran after a target failure")
+			}
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal("unchanged entry was rejected")
+				}
+			} else if err == nil || err.Error() != "refused in phase fixture-entry-hold-after-cleanup/"+tc.want {
+				t.Fatal("expected only the cleanup phase and the sanitized failure category")
 			}
 		})
 	}

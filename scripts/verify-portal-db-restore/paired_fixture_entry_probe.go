@@ -94,10 +94,13 @@ func (k client) probePairedFixtureEntryListeners(input pairedFixtureHeldEntryInp
 	binding := input.Import.Binding
 	run, ns := binding.Run, pairedRestoreNamespace+binding.Run
 	probePolicy := policies[0]
-	held := func() bool {
-		return k.matchHeldFixturePolicy(binding, probePolicy, policyUID) && k.matchesPairedFixtureHeldNetwork(binding, policies...)
+	held := func() error {
+		if err := k.checkHeldFixturePolicy(binding, probePolicy, policyUID); err != nil {
+			return err
+		}
+		return k.checkPairedFixtureHeldNetwork(binding, policies...)
 	}
-	if !held() {
+	if held() != nil {
 		return refusal{"fixture-entry-hold-before-probe"}
 	}
 	created, err := k.create(plan)
@@ -114,7 +117,7 @@ func (k client) probePairedFixtureEntryListeners(input pairedFixtureHeldEntryInp
 		return err
 	}
 	for index, target := range targets {
-		if !held() {
+		if held() != nil {
 			return refusal{"fixture-entry-hold-before-probe"}
 		}
 		agent, node, err := k.fixtureEntryObserver(target.node)
@@ -130,15 +133,26 @@ func (k client) probePairedFixtureEntryListeners(input pairedFixtureHeldEntryInp
 		}
 	}
 	currentProbe, err := k.boundFixtureEntryProbe(run, uid, plan)
-	if err != nil || currentProbe != probe || !held() {
+	if err != nil || currentProbe != probe || held() != nil {
 		return refusal{"fixture-entry-hold-after-probe"}
 	}
 	if err := k.retireHeldFixtureEntryProbe(binding, currentProbe); err != nil {
 		return err
 	}
 	currentTargets, err := k.fixtureEntryTargets(input)
-	if err != nil || currentTargets != targets || !held() {
-		return refusal{"fixture-entry-hold-after-cleanup"}
+	return fixtureEntryAfterCleanup(targets, currentTargets, err, held)
+}
+
+func fixtureEntryAfterCleanup(targets, currentTargets [3]pairedEntryProbePod, err error, held func() error) error {
+	phase := refusal{"fixture-entry-hold-after-cleanup"}
+	if err != nil {
+		return phase.because(err)
+	}
+	if currentTargets != targets {
+		return phase.because(refusal{"targets-changed"})
+	}
+	if err := held(); err != nil {
+		return phase.because(err)
 	}
 	return nil
 }
@@ -170,12 +184,12 @@ func (k client) fixtureEntryTargets(input pairedFixtureHeldEntryInput) ([3]paire
 	service, err := k.get(ns, "services", pairedFixturePortalAppName)
 	if err != nil || !matchesFixtureGatewayService(service, binding) || gateway.Service != pairedServiceRef(service) ||
 		!k.matchesFixturePortalBroker(input.Broker) || !k.matchesFixtureIdentity(input.Identity) {
-		return endpoints, refusal{"fixture-entry-target-services"}
+		return endpoints, refuseObject("fixture-entry-target-services", err)
 	}
 	deployment, err := k.get(ns, "deployments.apps", pairedGatewayWorkload.deployment)
 	if err != nil || gateway.Deployment.Generation != 1 || !fixtureDeploymentAvailable(deployment, gateway.Deployment) ||
 		!pairedFixtureDeploymentMatches(deployment, pairedFixtureGatewayDeployment(run, ns), binding, gateway.Deployment) {
-		return endpoints, refusal{"fixture-entry-gateway"}
+		return endpoints, refuseObject("fixture-entry-gateway", err)
 	}
 	spec, _ := value(deployment, "spec", "template", "spec").(object)
 	gatewayUID, err := k.verifyHeldFixturePod(binding, pairedGatewayWorkload, gateway.Deployment, spec)
@@ -189,7 +203,7 @@ func (k client) fixtureEntryTargets(input pairedFixtureHeldEntryInput) ([3]paire
 	for index, listener := range pairedEntryListeners {
 		pods, err := k.fixtureWorkloadPods(run, ns, listener.workload.component)
 		if err != nil || len(pods) != 1 {
-			return endpoints, refusal{"fixture-entry-target-pod"}
+			return endpoints, refuseObject("fixture-entry-target-pod", err)
 		}
 		endpoints[index] = addressedPairedEntryPod(pods[0], ns, run, uids[index])
 		if endpoints[index].name == "" {
