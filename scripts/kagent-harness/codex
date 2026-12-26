@@ -39,6 +39,12 @@ if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
     exit 1
   fi
   export LANE_CODEX_CHECKOUT GH_TELEMETRY=0
+  # Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
+  # Improver keeps its few set times, and a person's message is always answered.
+  # An API lane has no sign-in and no weekly limit, so it is not paced either.
+  if [ "${lane_binding#* }" = "${lane_binding##* }" ] || [ "${lane_role}" != agentic-engineer ] || [ "${LANE_TURN_SCHEDULED:-}" != 1 ]; then
+    unset LANE_PACE_LEAD
+  fi
   lane_stores="${lane_binding#* }"
   lane_origin="${lane_stores%% *}"
   if [ "${lane_origin}" != "${lane_stores}" ]; then

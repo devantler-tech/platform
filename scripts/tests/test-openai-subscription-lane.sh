@@ -78,6 +78,9 @@ shared Harness openai | holds 'the Codex harness must receive the shared OCI plu
   [.spec.env[] | select(.name == "LANE_PLUGIN_OCI")] ==
     [{name: "LANE_PLUGIN_OCI", value: $plugin}]
 ' --arg plugin "${plugin_oci}"
+shared Harness openai | holds 'the subscription is not paced against its week' '
+  [.spec.env[] | select(.name == "LANE_PACE_LEAD")] == [{name: "LANE_PACE_LEAD", value: "6h"}]
+'
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
 object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \

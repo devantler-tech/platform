@@ -314,6 +314,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 			return nil, false, errors.New("invalid app-server frame")
 		}
 		invocation.models.read(frame)
+		if frame.Method == "account/rateLimits/updated" {
+			record.limits.readCodex(frame.Params)
+		}
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
 			var result struct{ Turn codexTurn }
