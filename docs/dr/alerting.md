@@ -304,6 +304,19 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   mail one. A watched CronJob the detector cannot read, for example while its
   app's grant lags a rollout, is reported in the Job log with the HTTP code,
   next to the other watches' findings, and the run fails like any finding.
+  The job also sends one test message through the customer mail relay on every
+  run, so a relay that stops delivering raises this alert too. A refused test
+  shows as a failed `POST` ending in `/_test` in the Job log. Bring sign-in mail
+  back first: in ZITADEL's console, open the instance's notification settings and
+  activate the shared SMTP sender. This works only while that sender's password
+  is unchanged. The job leaves it active only as long as its own test message
+  fails. If the test succeeds but real mail does not arrive, or only one sign-in
+  pod is affected, the job switches back to the relay within 15 minutes. So also
+  set `ZITADEL_MAIL_RELAY_MODE` to `stage` right away, in
+  `k8s/providers/hetzner/apps/customer-identity/patches/activate-mail-relay.yaml`.
+  If the relay container does not run at all, its sign-in pod is not ready. When
+  that affects both pods, the console is down too, and the way back is to remove
+  the relay container from the sign-in pods.
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged

@@ -1,5 +1,5 @@
-# Registers the relay in ZITADEL without using it: the existing sender keeps
-# delivering. `active` switches to the relay, and `stage` switches back.
+# Sends customer sign-in mail through the relay. `stage` switches back to the
+# shared SMTP sender, which stays configured in ZITADEL.
 - op: test
   path: /spec/jobTemplate/spec/template/spec/containers/0/name
   value: setup
@@ -7,4 +7,4 @@
   path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
   value:
     name: ZITADEL_MAIL_RELAY_MODE
-    value: stage
+    value: active

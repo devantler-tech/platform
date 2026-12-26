@@ -10,7 +10,8 @@
 #   when it is missing, the placeholder or refused (for example after a
 #   database restore), it issues a new one into secret-dex-zitadel-client.yaml;
 # - notification mail: the shared SES SMTP provider is maintained by default.
-#   Stage the workload-identity relay before selecting it as the active sender;
+#   `stage` registers the workload-identity relay without using it. `active` also
+#   makes it the sender, and tests its delivery on every run;
 # - the administrator's one-time password: until the maintainer's first
 #   sign-in replaces it, it stays equal to zitadel-first-admin, so the
 #   commissioning step works even after that Secret is regenerated. Once he has
@@ -365,11 +366,7 @@ spec:
                   [[ -s $TOKEN_FILE ]] || fail "no signed token at $TOKEN_FILE"
                   printf 'Authorization: Bearer %s\n' "$(<"$TOKEN_FILE")" > "$work/auth"
                   case "$mail_relay_mode" in
-                    off|stage)
-                      smtp_user=$(read_secret "$smtp_dir/username" "SMTP username")
-                      smtp_password=$(read_secret "$smtp_dir/password" "SMTP password")
-                      ;;
-                    active) ;;
+                    off|stage|active) ;;
                     *) fail "invalid mail relay mode" ;;
                   esac
                   admin_password=$(read_secret "$admin_password_file" "administrator one-time password")
@@ -635,7 +632,9 @@ spec:
 
                   # --- SMTP --------------------------------------------------------------------
                   reconcile_shared_smtp() {
-                    local fingerprint providers provider recorded
+                    local fingerprint providers provider recorded smtp_user smtp_password
+                    smtp_user=$(read_secret "$smtp_dir/username" "SMTP username")
+                    smtp_password=$(read_secret "$smtp_dir/password" "SMTP password")
                     fingerprint=$(printf '%s\n%s' "$smtp_user" "$smtp_password" | sha256sum | cut -d' ' -f1)
                     providers=$(api POST /admin/v1/smtp/_search)
                     provider=$(jq -c --arg h "$smtp_host" --arg s "$smtp_sender" \
@@ -665,39 +664,44 @@ spec:
 
                   reconcile_mail_relay() {
                     local relay_host=127.0.0.1:2525 relay_name="Customer identity mail relay"
-                    local candidates candidate candidate_id current
+                    local candidates candidate candidate_id current state=EMAIL_PROVIDER_INACTIVE
                     candidates=$(api POST /admin/v1/email/_search '{"query":{"limit":100}}' |
-                      jq -ce --arg host "$relay_host" --arg name "$relay_name" '
+                      jq -ce --arg host "$relay_host" --arg name "$relay_name" --arg shared "$smtp_host" '
                         (.result // []) as $providers |
                         select((.details | type) == "object" and ($providers | type) == "array" and
                           (.details.totalResult // "0" | tonumber) == ($providers | length)) |
-                        [$providers[] | select(.description == $name or .smtp.host == $host)]') ||
+                        [$providers[] | select(.description == $name or .smtp.host == $host)] |
+                        # ZITADEL can briefly list nothing after a restore. Without the shared sender in
+                        # the list, a missing relay is no reason to register another one.
+                        select(length > 0 or any($providers[]; .smtp.host == $shared))') ||
                       fail "could not read the complete mail provider list"
                     case "$(jq length <<<"$candidates")" in
                       0)
-                        [[ $mail_relay_mode == stage ]] || fail "the mail relay must be staged before activation"
-                        api POST /admin/v1/email/smtp "$(jq -nc --arg host "$relay_host" --arg name "$relay_name" \
+                        candidate_id=$(api POST /admin/v1/email/smtp "$(jq -nc --arg host "$relay_host" --arg name "$relay_name" \
                           --arg sender "$smtp_sender" --arg sender_name "$smtp_sender_name" \
                           '{host:$host, description:$name, senderAddress:$sender, senderName:$sender_name, tls:false, none:{}}')" |
-                          jq -e '.id | strings | test("^[0-9]+$")' >/dev/null || fail "the mail relay registration was not acknowledged"
+                          jq -er '.id | strings | select(test("^[0-9]+$"))') || fail "the mail relay registration was not acknowledged"
                         changes+=("registered inactive mail relay")
-                        return
                         ;;
-                      1) candidate=$(jq -c '.[0]' <<<"$candidates") ;;
+                      1)
+                        candidate=$(jq -c '.[0]' <<<"$candidates")
+                        state=$(jq -r '.state' <<<"$candidate")
+                        candidate_id=$(jq -er --arg host "$relay_host" --arg name "$relay_name" \
+                          --arg sender "$smtp_sender" --arg sender_name "$smtp_sender_name" '
+                            select(.description == $name and (.state == "EMAIL_PROVIDER_INACTIVE" or .state == "EMAIL_PROVIDER_ACTIVE") and
+                              (.smtp | .host == $host and .senderAddress == $sender and .senderName == $sender_name and
+                                (.tls // false) == false and (.user // "") == "" and (.replyToAddress // "") == "" and
+                                .none == {} and (has("plain") or has("xoauth2") | not))) |
+                            .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
+                        ;;
                       *) fail "more than one mail relay provider" ;;
                     esac
-                    candidate_id=$(jq -er --arg host "$relay_host" --arg name "$relay_name" \
-                      --arg sender "$smtp_sender" --arg sender_name "$smtp_sender_name" '
-                        select(.description == $name and (.state == "EMAIL_PROVIDER_INACTIVE" or .state == "EMAIL_PROVIDER_ACTIVE") and
-                          (.smtp | .host == $host and .senderAddress == $sender and .senderName == $sender_name and
-                            (.tls // false) == false and (.user // "") == "" and (.replyToAddress // "") == "" and
-                            .none == {} and (has("plain") or has("xoauth2") | not))) |
-                        .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
                     [[ $mail_relay_mode == active ]] || return 0
-                    if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
-                      # Send one message through the relay to Amazon's mailbox simulator first.
-                      # When that fails, the run stops and the previous sender stays active.
-                      api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
+                    # Every run sends one message through the relay to Amazon's mailbox simulator, so a
+                    # relay that stops delivering fails the job. Before activation, a refused message
+                    # leaves the previous sender active.
+                    api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
+                    if [[ $state == EMAIL_PROVIDER_INACTIVE ]]; then
                       api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
                       changes+=("activated mail relay")
                     fi
@@ -722,7 +726,6 @@ spec:
                       active) reconcile_mail_relay ;;
                     esac
                   }
-                  reconcile_mail_provider
 
                   # --- The administrator's one-time password -------------------------------------
                   # ZITADEL set it once, when it created the instance, from zitadel-first-admin.
@@ -2117,6 +2120,9 @@ spec:
                     unset CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
                     changes+=("issued the $crossplane_account token ($crossplane_reissue)")
                   fi
+
+                  # Last, so that a mail problem fails the run without skipping sign-in recovery.
+                  reconcile_mail_provider
 
                   summary="project=$project_id client=$client_id application=$app_id smtp=$smtp_id administrator=$admin_state idp=$admin_idp_id customers=$customers_org_id customer_github=$customer_github"
                   if ((${#changes[@]})); then

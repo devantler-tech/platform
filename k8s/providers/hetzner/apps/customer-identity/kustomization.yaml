@@ -17,4 +17,4 @@ patches:
       kind: CronJob
       name: customer-identity-setup
       namespace: customer-identity
-    path: patches/stage-mail-relay.yaml
+    path: patches/activate-mail-relay.yaml
