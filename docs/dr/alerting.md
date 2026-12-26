@@ -450,8 +450,9 @@ When Healthchecks opens an issue for `customer-services`:
    `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
    `database` means the portal's database did not answer in time. `order-mail`
    means an order email is waiting: look at the operator's order page and the
-   mail server. No such line usually means that the request never reached the portal:
-   look at its Pods and its route.
+   mail server. `ok` covers our order emails only, not every email we send. No
+   such line usually means that the request never reached the portal: look at its
+   Pods and its route.
 5. The sign-in page or the accounts service: both run in `customer-identity`.
    Look at their Pods and at the database they use.
 
