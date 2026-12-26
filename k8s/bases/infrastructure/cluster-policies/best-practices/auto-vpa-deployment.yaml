@@ -3,8 +3,21 @@
 # policies/best-practices/auto-vpa-generating-policy.yaml at
 # 8a36995dcf62df42448f494e024681533ebbe48a (#5408).
 # Keep this consumer's existing <name>-deployment naming and namespace exclusion.
+# Memory is capped at 2Gi, not the 6Gi of the catalog. The limit follows the request, so a
+# limit of up to 4 times the request stops at 8Gi, below the size of a server. In
+# scripts/tests/production-authorization-rules.yaml, keep-autoscaler-memory-cap checks
+# the cap and keep-autoscaled-memory-limits-below-a-server checks the ratio. FleetDM has a
+# much higher limit than request, so it gets RequestsOnly: its limit stays as written (#8675).
+# There is also a lower memory ceiling for the pods in crossplane-system that
+# run beside the API server on the control planes (#7922): 640Mi for the three AWS
+# providers and 1280Mi for Crossplane itself. The limit follows the request, so
+# without a ceiling it could grow past what a control plane has free. With it the
+# limits stop at 1536Mi and 1920Mi, above the 7-day peaks of 1227Mi and 1342Mi.
+# The ceiling applies when a pod is created. The updater never lists a pod that has
+# no node, so one that is already unschedulable keeps its request until its
+# Deployment rolls out a new pod.
 # The upstream required-UID expression is inlined so the existing closed producer
-# contract still permits no CEL variables. Sizing and update modes are unchanged.
+# contract still permits no CEL variables. Update modes are unchanged.
 # scripts/tests/crossplane-egress-policy-rules.yaml pins the complete resulting expression.
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
@@ -34,7 +47,7 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["deployments"]
-    # PLATFORM ADDITION (the only change from the catalog file): prod ships
+    # PLATFORM ADDITION: prod ships
     # static VPAs for the controllers in these namespaces
     # (k8s/providers/hetzner/infrastructure/vertical-pod-autoscalers/), so a
     # generated one would put a second VPA on each of those pods.
@@ -80,9 +93,17 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
-                      "minAllowed": dyn({"cpu": "50m", "memory": "64Mi"}),
-                      "maxAllowed": dyn({"cpu": "3", "memory": "6Gi"})
+                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
+                      "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
+                      "maxAllowed": dyn({
+                        "cpu": "3",
+                        "memory": string(object.metadata.namespace) == "crossplane-system" &&
+                          string(object.metadata.name) == "crossplane" ? "1280Mi" :
+                          string(object.metadata.namespace) == "crossplane-system" &&
+                          (string(object.metadata.name).startsWith("provider-aws-iam-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "2Gi"
+                      })
                     }
                   ]
                 })

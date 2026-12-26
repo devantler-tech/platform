@@ -19,20 +19,15 @@
 
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/guard-assertions.shlib
+source "$(dirname "${BASH_SOURCE[0]}")/lib/guard-assertions.shlib" || exit 1
+repo_root="$(helm_guard_fixture_root)" || exit 1
 guard="$repo_root/scripts/guard-helm-post-renderers.sh"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-for tool in git helm jq kubectl yq; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    printf 'FAIL: %s is required\n' "$tool" >&2
-    exit 1
-  }
-done
-
-failures=0
-assertions=0
+initialize_helm_guard_fixture
+HELM_SHIM_REAL="$(command -v helm)" || {
+  printf 'FAIL: helm is required\n' >&2
+  exit 1
+}
 
 if [ -z "${CONTROLLER_HELM:-}" ]; then
   export CONTROLLER_HELM="$scratch/controller-helm"
@@ -43,37 +38,7 @@ fi
 # records each pull. Every other subcommand runs the real helm.
 mkdir -p "$scratch/bin" "$scratch/charts"
 export HELM_SHIM_REAL HELM_SHIM_CHARTS="$scratch/charts" HELM_SHIM_LOG="$scratch/pulls.log"
-HELM_SHIM_REAL="$(command -v helm)"
-cat >"$scratch/bin/helm" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = version ] && [ -n "${HELM_SHIM_VERSION:-}" ]; then
-  printf '%s\n' "$HELM_SHIM_VERSION"
-  exit 0
-fi
-if [ "${1:-}" = pull ]; then
-  shift
-  ref='' repo='' version='' destination=''
-  while [ "$#" -gt 0 ]; do
-    case $1 in
-      --destination) destination="$2"; shift 2 ;;
-      --version) version="$2"; shift 2 ;;
-      --repo) repo="$2"; shift 2 ;;
-      -*) shift ;;
-      *) ref="$1"; shift ;;
-    esac
-  done
-  printf '%s|%s|%s\n' "$ref" "$repo" "$version" >>"$HELM_SHIM_LOG"
-  name="${ref##*/}"
-  name="${name%%@*}"
-  [ -d "$HELM_SHIM_CHARTS/$name" ] || { printf 'Error: chart "%s" not found\n' "$name" >&2; exit 1; }
-  if [ -n "$version" ]; then
-    exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --version "$version" --destination "$destination"
-  fi
-  exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --destination "$destination"
-fi
-exec "$HELM_SHIM_REAL" "$@"
-EOF
-chmod +x "$scratch/bin/helm"
+cp "$repo_root/scripts/tests/lib/helm-fixture.sh" "$scratch/bin/helm"
 
 export GREP_SHIM_REAL
 GREP_SHIM_REAL="$(command -v grep)"
@@ -158,36 +123,6 @@ run_guard() { # <tree> [guard-args...]
   else
     GUARD_RC=$?
   fi
-}
-
-ok() { printf '  ok   %s\n' "$1"; }
-bad() {
-  printf '  FAIL %s\n' "$1"
-  printf '%s\n' "$GUARD_OUT" | sed 's/^/       | /'
-  failures=$((failures + 1))
-}
-
-assert_rc() { # <label> <expected-rc>
-  assertions=$((assertions + 1))
-  if [ "$2" = "$GUARD_RC" ]; then ok "$1 (exit $GUARD_RC)"; else bad "$1: expected exit $2, got $GUARD_RC"; fi
-}
-
-assert_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  # A here-string, not a pipe: under pipefail an early `grep -q` match SIGPIPEs the writer.
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then ok "$1"; else bad "$1: output did not contain '$2'"; fi
-}
-
-assert_not_contains() { # <label> <needle>
-  assertions=$((assertions + 1))
-  if grep -qF -- "$2" <<<"$GUARD_OUT"; then bad "$1: output contained '$2'"; else ok "$1"; fi
-}
-
-assert_pulls() { # <label> <expected-count>
-  assertions=$((assertions + 1))
-  local count
-  count="$(grep -c . "$HELM_SHIM_LOG")"
-  if [ "$count" = "$2" ]; then ok "$1 ($count pull(s))"; else bad "$1: expected $2 chart pull(s), got $count: $(tr '\n' ' ' <"$HELM_SHIM_LOG")"; fi
 }
 
 assert_pulled() { # <label> <ref|repo|version>
@@ -929,6 +864,50 @@ new_tree
 yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
 run_guard "$TREE"
 assert_rc 'revision-dependent charts cannot be proven by --is-upgrade revision one' 2
+# A chart that names the revision is accepted only as a reviewed archive whose reads stay unreached.
+reviewed_chart="$scratch/charts/revision-sensitive"
+rev="$reviewed_chart/templates/revision.yaml"
+rev_original="$(cat "$rev")"
+pack_chart() { # a new archive of the chart, which every pull then returns
+  rm -f "$scratch/packed/revision-sensitive-0.50.0.tgz"
+  "$HELM_SHIM_REAL" package "$reviewed_chart" --version 0.50.0 --destination "$scratch/packed" >/dev/null || exit 1
+}
+review_chart() {
+  pack_chart
+  FLUX_RENDER_REVIEWED_CHARTS="$(sha256sum <"$HELM_SHIM_ARCHIVE" | cut -d ' ' -f 1)  revision-sensitive-0.50.0"
+}
+refused_despite_review() { # <label>
+  run_guard "$TREE"
+  assert_rc "$1" 2
+  assert_contains "$1: says why" 'revision-dependent chart'
+}
+export HELM_SHIM_ARCHIVE="$scratch/packed/revision-sensitive-0.50.0.tgz" FLUX_RENDER_REVIEWED_CHARTS=''
+pr_3580 | release
+yq -i '.spec.chart.spec.chart = "revision-sensitive"' "$TREE/k8s/controllers/test/helm-release.yaml"
+printf '%s\n' '{{ if .Values.revisionSensitive }}' "$rev_original" '{{ end }}' >"$rev"
+pack_chart
+refused_despite_review 'an unreached read in a chart nobody reviewed is refused'
+review_chart
+run_guard "$TREE"
+assert_rc 'an unreached read in a reviewed chart is accepted' 0
+yq -i '.spec.values.extra = "{{ .Release.Revision }}"' "$TREE/k8s/controllers/test/helm-release.yaml"
+refused_despite_review 'a read in the release values is refused'
+yq -i 'del(.spec.values.extra) | .spec.values.revisionSensitive = true' "$TREE/k8s/controllers/test/helm-release.yaml"
+refused_despite_review 'a reviewed read that the values reach is refused'
+yq -i 'del(.spec.values.revisionSensitive)' "$TREE/k8s/controllers/test/helm-release.yaml"
+printf '%s\n' '{{/* any other file */}}' >"$reviewed_chart/templates/_helper.tpl"
+pack_chart
+refused_despite_review 'a reviewed chart that changed anywhere is refused until it is read again'
+rm "$reviewed_chart/templates/_helper.tpl"
+# shellcheck disable=SC2016 # Helm template variables, not shell expansions.
+for read in '{{ $x := .Release.Revision }}' '{{ if .Release.IsUpgrade }}{{ $x := .Release.Revision }}{{ end }}' \
+  '{{ if false }}{{ .Release.Revision }}{{ end }}{{ $r := .Release }}{{ if false }}{{ $r.Revision }}{{ end }}'; do
+  printf '%s\n' "$read" >"$rev"
+  review_chart
+  refused_despite_review "a reviewed chart is still refused with: $read"
+done
+unset HELM_SHIM_ARCHIVE FLUX_RENDER_REVIEWED_CHARTS
+printf '%s\n' "$rev_original" >"$rev"
 # shellcheck disable=SC2016 # Helm template variables, not shell expansions.
 printf '%s\n' '{{ $r := .Release }}{{ if eq $r.Revision 1 }}' 'apiVersion: v1' 'kind: ConfigMap' 'metadata:' '  name: revision-one' '{{ end }}' \
   >"$scratch/charts/revision-sensitive/templates/revision.yaml"

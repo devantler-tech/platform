@@ -37,9 +37,9 @@ const (
 	credentialTimeout    = 90 * time.Second
 	probeLogLimit        = 1024
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
-	stalwartRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:2248b9266ef81948b39de820176cffa758b42dccf772afffd2ae8941d4492ccf"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:147c3401371b070bacf989379da3b0a78ae7c3f2f8d936dc5fa4df94fbd30f28"
 
+	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
 )
@@ -52,6 +52,9 @@ var googleProjectionYAML string
 
 //go:embed icloud-projection.yaml
 var iCloudProjectionYAML string
+
+//go:embed icloud-acceptance-projection.yaml
+var iCloudAcceptanceProjectionYAML string
 
 //go:embed stalwart-projection.yaml
 var stalwartProjectionYAML string
@@ -75,14 +78,20 @@ type providerCheck struct {
 	projection string
 }
 
-func selectProviderCheck(provider string) (providerCheck, error) {
+func selectProviderCheck(provider, stalwartDigest string) (providerCheck, error) {
 	switch provider {
 	case "google":
 		return providerCheck{provider, googleRuntimeImage, googleProjectionYAML}, nil
 	case "icloud":
 		return providerCheck{provider, iCloudRuntimeImage, iCloudProjectionYAML}, nil
+	case iCloudAcceptanceProvider:
+		return providerCheck{provider, iCloudRuntimeImage, iCloudAcceptanceProjectionYAML}, nil
 	case "stalwart":
-		return providerCheck{provider, stalwartRuntimeImage, stalwartProjectionYAML}, nil
+		image := "ghcr.io/devantler-tech/business-site@" + stalwartDigest
+		if !runtimeImage.MatchString(image) {
+			return providerCheck{}, errors.New("the Stalwart check requires the approved serving image digest")
+		}
+		return providerCheck{provider, image, stalwartProjectionYAML}, nil
 	case companyStripeProvider:
 		return providerCheck{provider, companyStripeRuntimeImage, companyStripeProjectionYAML}, nil
 	default:
@@ -91,10 +100,21 @@ func selectProviderCheck(provider string) (providerCheck, error) {
 }
 
 func (c providerCheck) operation() string {
-	if c.provider == companyStripeProvider {
+	switch c.provider {
+	case iCloudAcceptanceProvider:
+		return "icloud-calendar"
+	case companyStripeProvider:
 		return companyStripeProvider
+	default:
+		return c.provider + "-calendar"
 	}
-	return c.provider + "-calendar"
+}
+
+func (c providerCheck) command() string {
+	if c.provider == iCloudAcceptanceProvider {
+		return "icloud-calendar-acceptance"
+	}
+	return c.operation()
 }
 
 func (c providerCheck) policyName() string {
@@ -112,6 +132,11 @@ func main() {
 	}
 	if os.Args[1] == "stalwart" {
 		fmt.Println("Stalwart availability, appointment creation and cleanup verified")
+		fmt.Printf("Serving Business Site digest verified before and after the check: %s\n", os.Getenv("STALWART_IMAGE_DIGEST"))
+		return
+	}
+	if os.Args[1] == iCloudAcceptanceProvider {
+		fmt.Println("iCloud booking availability markers verified and temporary resources removed")
 		return
 	}
 	fmt.Println("Calendar free/busy verified and temporary resources removed")
@@ -123,7 +148,7 @@ func run() error {
 		os.Getenv("GITHUB_RUN_ATTEMPT") != "1" || os.Getenv("KUBECONFIG") == "" {
 		return errors.New("portal provider check requires a protected first-attempt dispatch")
 	}
-	check, err := selectProviderCheck(os.Args[1])
+	check, err := selectProviderCheck(os.Args[1], os.Getenv("STALWART_IMAGE_DIGEST"))
 	if err != nil {
 		return err
 	}
@@ -149,7 +174,19 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
 	defer cancel()
-	return verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if check.provider == "stalwart" {
+		if err := verifyStalwartServingImage(ctx, kube, check.image); err != nil {
+			return err
+		}
+	}
+	err = verifyProvider(ctx, kube, strictSecretMetadata(metadataClient), boundedProbeLogs(metadataClient), os.Getenv("GITHUB_RUN_ID"), check, credentialTimeout)
+	if err != nil {
+		return err
+	}
+	if check.provider == "stalwart" {
+		return verifyStalwartServingImage(ctx, kube, check.image)
+	}
+	return nil
 }
 
 func productionConfig(path string) (*rest.Config, error) {
@@ -354,7 +391,7 @@ func providerFailureMessage(provider, output string) error {
 	}
 	const google = "could not verify Google Calendar free/busy: "
 	banner := google
-	if provider == "icloud" {
+	if provider == "icloud" || provider == iCloudAcceptanceProvider {
 		banner = "could not verify iCloud Calendar free/busy: "
 		// Only return fixed iCloud verifier verdicts. The underlying error may contain private data.
 		for _, verdict := range [...]string{
@@ -365,6 +402,20 @@ func providerFailureMessage(provider, output string) error {
 			"availability report rejected",
 			"availability response unreadable",
 			"availability response invalid",
+			"calendar listing empty or invalid",
+			"entry status unexpected",
+			"entry address unexpected",
+			"entry host unexpected",
+			"entry version unexpected",
+			"event set mismatch",
+			"event recurrence not expanded",
+			"event timing missing or repeated",
+			"event timing unreadable",
+			"event component unexpected",
+			"event field unexpected",
+			"event time not usable as UTC",
+			"event start or end unusable",
+			"calendar changed during the check",
 			"expected busy interval absent",
 		} {
 			if message == banner+verdict {
@@ -402,6 +453,7 @@ func decodeResources(name string, check providerCheck) ([]*unstructured.Unstruct
 	render := strings.NewReplacer(
 		"RUN_RESOURCE_NAME", name,
 		"CHECK_VERIFIER", check.policyName(),
+		"CHECK_COMMAND", check.command(),
 		"CHECK_OPERATION", check.operation(),
 	)
 	job := strings.Replace(jobYAML, googleRuntimeImage, check.image, 1)

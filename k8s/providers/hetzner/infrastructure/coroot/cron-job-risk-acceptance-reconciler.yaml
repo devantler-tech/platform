@@ -101,6 +101,8 @@ spec:
                   HEALTHCHECKS_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-healthchecks-[0-9a-f]{12}\z'
                   ANTHROPIC_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-anthropic-[0-9a-f]{12}\z'
                   CLOUDFLARE_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-cloudflare-[0-9a-f]{12}\z'
+                  KAGENT_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-kagent-[0-9a-f]{12}\z'
+                  STALWART_PROVIDER_PATTERN='^crossplane-system:Deployment:devantler-tech-provider-stalwart-[0-9a-f]{12}\z'
                   ZITADEL_PROVIDER_PATTERN='^crossplane-system:Deployment:loafoe-provider-zitadel-[0-9a-f]{12}\z'
                   jq -e --arg instance_manager_pattern "$LONGHORN_INSTANCE_MANAGER_PATTERN" \
                     --arg github_provider_pattern "$GITHUB_PROVIDER_PATTERN" \
@@ -113,6 +115,8 @@ spec:
                     --arg healthchecks_provider_pattern "$HEALTHCHECKS_PROVIDER_PATTERN" \
                     --arg anthropic_provider_pattern "$ANTHROPIC_PROVIDER_PATTERN" \
                     --arg cloudflare_provider_pattern "$CLOUDFLARE_PROVIDER_PATTERN" \
+                    --arg kagent_provider_pattern "$KAGENT_PROVIDER_PATTERN" \
+                    --arg stalwart_provider_pattern "$STALWART_PROVIDER_PATTERN" \
                     --arg zitadel_provider_pattern "$ZITADEL_PROVIDER_PATTERN" '
                     type == "array" and
                     all(.[];
@@ -143,6 +147,10 @@ spec:
                           (.reason | startswith("platform#7417: "))) or
                          (.application_pattern == $cloudflare_provider_pattern and
                           (.reason | startswith("cloudflare#128: "))) or
+                         (.application_pattern == $kagent_provider_pattern and
+                          (.reason | startswith("platform#8470: "))) or
+                         (.application_pattern == $stalwart_provider_pattern and
+                          (.reason | startswith("monorepo#5328: "))) or
                          (.application_pattern == $zitadel_provider_pattern and
                           (.reason | startswith("platform#7306: ")))))) and
                       .category == "Availability" and
@@ -150,7 +158,7 @@ spec:
                         ["single-instance-app", "single-node-app", "single-az-app", "spot-only-app", "unreplicated-database"] |
                         index($type) != null)
                     ) and
-                    ([.[] | select(has("application_pattern"))] | length <= 12) and
+                    ([.[] | select(has("application_pattern"))] | length <= 14) and
                     ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | length) ==
                       ([.[] | [(.application // .application_pattern), .category, .type] | @tsv] | unique | length)
                   ' "$ACCEPTANCES_FILE" >/dev/null || {

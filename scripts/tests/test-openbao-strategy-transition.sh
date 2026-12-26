@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbao-strategy-api.XXXXXX")"
 trap 'rm -rf -- "${scratch}"' EXIT
 : "${OPENBAO_TRANSITION_MANIFEST:?actual post-rendered StatefulSet required}"
@@ -24,19 +26,8 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-  --fail --silent --show-error --connect-timeout 10 --max-time 180 \
-  "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
-  --output "${scratch}/envtest.tar.gz"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual_sha="$(sha256sum "${scratch}/envtest.tar.gz" | cut -d ' ' -f 1)"
-else
-  actual_sha="$(shasum -a 256 "${scratch}/envtest.tar.gz" | cut -d ' ' -f 1)"
-fi
-[[ "${actual_sha}" == "${expected_sha}" ]] || {
-  echo 'FAIL: local API archive checksum changed' >&2
-  exit 1
-}
+pinned_download "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
+  "${expected_sha}" "${scratch}/envtest.tar.gz"
 tar -xzf "${scratch}/envtest.tar.gz" -C "${scratch}"
 cd "${root_dir}/scripts/tests/openbao-strategy-transition"
 KUBEBUILDER_ASSETS="${scratch}/controller-tools/envtest" go test -count=1 -timeout=3m .

@@ -1,21 +1,25 @@
-# Cluster-level dead-man's-switch. Every 5 minutes a pod pings the
+# The cluster heartbeat. Every minute a pod lists the nodes and reports to the
 # `cluster-heartbeat` Healthchecks check, which the devantler-tech/healthchecks
-# tenant declares as a Crossplane Check in this namespace. Healthchecks alerts
-# out-of-band when the pings STOP. A successful ping proves the cluster as a
-# whole is alive: a node, the scheduler, kubelet, the CNI, DNS and egress all
-# worked. That is the one failure in-cluster alerting can never report about
-# itself.
+# tenant declares as a Crossplane Check in this namespace. Healthchecks opens an
+# issue out-of-band, from outside the cluster:
+#   * every server is ready: a normal ping. It also proves that a node, the
+#     scheduler, kubelet, the CNI, DNS, egress and the API server all work;
+#   * a server has not been ready for a minute, or a permanent one is gone: a
+#     failure report, which Healthchecks acts on at once;
+#   * the nodes cannot be read, or this Job cannot run: no ping, so the check
+#     goes down when its timeout and grace have passed.
+# Repeated failure reports open no further issues while the check is down.
 #
-# The ping is deliberately UNCONDITIONAL. It is not gated on any component:
-# component health is alerted on in-cluster by Coroot's own notification
-# integrations, and gating the ping on a component conflates a component outage
-# with "the cluster is down", which is the only thing this switch exists to
-# signal.
+# Planned restarts are quiet: a cordoned server, or one the autoscaler is
+# removing, gets 30 minutes from the moment it stops being ready. That pause
+# needs no switch and ends by itself. So cordon a server before restarting it.
+# A server younger than 10 minutes is still joining, and is left out.
 #
-# Cadence: the Check's timeout is 5 minutes with a 10 minute grace, and a
-# dead-man monitor alarms on timeout+grace elapsing since the LAST ping, so
-# pinging more often cannot detect an outage any faster. */5 matches the Check
-# while avoiding pod churn every minute.
+# Only node readiness is read. Component health is alerted on in-cluster, and is
+# deliberately not mixed in here.
+#
+# The issue quotes the report's text, and issues are public: the text is fixed
+# and never names a server.
 #
 # The ping URL is the Check's own capability: anyone who has it can report the
 # cluster alive. The provider writes it to the Check's connection Secret,
@@ -27,39 +31,40 @@ kind: CronJob
 metadata:
   name: cluster-heartbeat
   namespace: healthchecks
+  annotations:
+    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
-  schedule: "*/5 * * * *"
-  concurrencyPolicy: Forbid
+  schedule: "* * * * *"
+  # Allow, not Forbid: a run whose own server just stopped can hang until
+  # Kubernetes clears its pod, and must not hold back the next report.
+  concurrencyPolicy: Allow
   startingDeadlineSeconds: 30
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
       backoffLimit: 0
-      # Headroom for a slow tick: pod scheduling + Cilium's L7 DNS proxy
-      # resolving the external host + curl's own --retry budget (below) can
-      # exceed a tight 30s, which marks the Job Failed (reason: DeadlineExceeded)
-      # even though `|| true` swallowed curl's exit code -- a false failure event.
-      # 120s sits well above the worst case (4 attempts x --max-time 10 + delays)
-      # and far below the */5 schedule, so a genuinely-down cluster still stops
-      # pinging within one period.
-      activeDeadlineSeconds: 120
+      # Sits above the slowest useful run (one API read, then four tries of 10
+      # seconds with their delays), so a slow run is not counted as a failed Job.
+      activeDeadlineSeconds: 90
       template:
         metadata:
           labels:
             app: cluster-heartbeat
         spec:
           restartPolicy: Never
-          # Only the public heartbeat hostname is resolved. Try it before
+          # Try each name as written before the
           # cluster search suffixes, preserving the cluster DNS server and
           # normal fallback search behavior for names that do not resolve.
           dnsConfig:
             options:
               - name: ndots
                 value: "1"
-          # curl-only heartbeat; it never calls the Kubernetes API, so no
-          # ServiceAccount token is mounted (kubescape C-0034).
+          serviceAccountName: cluster-heartbeat
+          # The token is projected below with a short lifetime (kubescape C-0034).
           automountServiceAccountToken: false
+          enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -80,38 +85,78 @@ spec:
               type: RuntimeDefault
           containers:
             - name: heartbeat
-              image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              env:
+                # controlPlanes + workers in ksail.prod.yaml; a test keeps them equal.
+                - name: PERMANENT_SERVERS
+                  value: "6"
               command:
                 - /bin/sh
                 - -c
                 - |
                   set -eu
 
-                  HEARTBEAT_URL=$(cat /etc/cluster-heartbeat/url)
-
+                  url=$(cat /etc/cluster-heartbeat/url)
                   # The value becomes a curl CONFIG directive below, where a
-                  # newline starts a SECOND directive -- so an LF in the Secret
-                  # would let the config say `output = ...` or anything else curl
-                  # accepts. A valid URL cannot contain a control character, so
-                  # rejecting them costs nothing and turns a malformed Secret into
-                  # a loud failure instead of a silently reconfigured request.
-                  if [ "$(printf '%s' "$HEARTBEAT_URL" | tr -d '[:cntrl:]')" != "$HEARTBEAT_URL" ]; then
+                  # newline starts a SECOND directive. A valid URL holds no
+                  # control character, so a malformed Secret fails loudly here.
+                  if [ "$(printf '%s' "$url" | tr -d '[:cntrl:]')" != "$url" ]; then
                     echo "ERROR: heartbeat URL contains control characters" >&2
                     exit 1
                   fi
+                  token=$(head -c 8193 /identity/token)
+                  case "$token" in '' | *[!A-Za-z0-9._-]*)
+                    echo "ERROR: the service account token is unusable" >&2
+                    exit 1
+                    ;;
+                  esac
 
-                  # Passed via --config on stdin, not as an argv element, so the
-                  # URL never appears in /proc/<pid>/cmdline.
-                  #
-                  # `|| true` is retained deliberately: the alarm signal is the
-                  # ABSENCE of pings observed externally, never this Job's exit
-                  # code, so an unreachable monitor must not flap the Job into a
-                  # failed state. It does not mask the guard above, which exits
-                  # before curl runs.
-                  printf 'url = %s\n' "$HEARTBEAT_URL" |
-                    curl -sf --max-time 10 \
+                  # Prints true only when every listed server passes and none of the
+                  # permanent ones is missing. A server the autoscaler added,
+                  # known by its label or its name, may leave. An empty, cut-off or
+                  # unreadable list prints nothing.
+                  ready=$(printf 'oauth2-bearer = "%s"\n' "$token" |
+                    curl --disable --silent --fail --noproxy '*' --proto '=https' \
+                      --connect-timeout 3 --max-time 10 --max-filesize 4194304 \
+                      --cacert /identity/ca.crt --config - \
+                      https://kubernetes.default.svc/api/v1/nodes |
+                    jq -r --argjson now "$(date -u +%s)" --argjson permanent "$PERMANENT_SERVERS" '
+                      select(.kind == "NodeList" and (.items | length) > 0)
+                      | ([.items[].metadata
+                            | select(.labels["ksail.io/autoscaled"] != "true" and (.name | startswith("autoscale-") | not))] | length) >= $permanent
+                        and all(.items[];
+                          (.metadata.creationTimestamp | fromdateiso8601) as $created
+                          | ([.status.conditions[]? | select(.type == "Ready")] | first) as $ready
+                          | (if .spec.unschedulable == true
+                                or any(.spec.taints[]?; .key == "ToBeDeletedByClusterAutoscaler")
+                             then 1800 else 60 end) as $allowed
+                          | $ready.status == "True"
+                            or $now - $created < 600
+                            or $now - ($ready.lastTransitionTime // .metadata.creationTimestamp | fromdateiso8601) < $allowed)') || ready=''
+
+                  # The URL is passed on stdin, so it never appears in
+                  # /proc/<pid>/cmdline. `|| true`: Healthchecks raises the alarm,
+                  # never this exit code, so an unreachable monitor must not make
+                  # the Job fail.
+                  report() {
+                    curl --silent --fail --max-time 10 --output /dev/null \
                       --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
                       --config - || true
+                  }
+                  case "$ready" in
+                    true)
+                      printf 'url = "%s"\n' "$url" | report
+                      echo "Every server is ready: pinged."
+                      ;;
+                    false)
+                      printf 'url = "%s/fail"\ndata = "A server is not ready."\n' "$url" | report
+                      echo "A server is not ready: reported a failure."
+                      ;;
+                    *)
+                      echo "The nodes could not be read: no ping."
+                      ;;
+                  esac
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -125,6 +170,9 @@ spec:
                   drop:
                     - ALL
               volumeMounts:
+                - name: identity
+                  mountPath: /identity
+                  readOnly: true
                 - name: heartbeat-url
                   mountPath: /etc/cluster-heartbeat
                   readOnly: true
@@ -136,8 +184,19 @@ spec:
                   # CPU limit set for kubescape C-0270; generous (10x request) so
                   # the short-lived curl never throttles.
                   cpu: 50m
-                  memory: 32Mi
+                  memory: 64Mi
           volumes:
+            - name: identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
             # The Check's connection Secret. The provider publishes the ping URL
             # under the key `pingURL`; only that key is projected, as `url`.
             #

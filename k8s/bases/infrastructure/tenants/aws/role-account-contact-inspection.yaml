@@ -29,6 +29,8 @@ spec:
             "Condition": {
               "StringEquals": {
                 "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:repository_id": "494599576",
+                "token.actions.githubusercontent.com:workflow": "Inspect AWS Account Contacts",
                 "token.actions.githubusercontent.com:sub": "repo:devantler-tech/platform:ref:refs/heads/main"
               }
             }

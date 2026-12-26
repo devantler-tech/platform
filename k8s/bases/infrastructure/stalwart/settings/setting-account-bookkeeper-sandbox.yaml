@@ -1,0 +1,38 @@
+# Observed by devantler-tech-provider-stalwart, never written: the startup apply
+# still sets this value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: Account
+  name: account-bookkeeper-sandbox
+  namespace: private-mail
+spec:
+  forProvider:
+    match:
+      name: bookkeeper-sandbox
+    object: Account
+    references:
+      - match:
+          name: devantler.tech
+        object: Domain
+        property: domainId
+    value:
+      '@type': User
+      description: Managed Bookkeeper synthetic receipt mailbox
+      permissions:
+        '@type': Replace
+        disabledPermissions:
+          emailReceive: true
+        enabledPermissions:
+          authenticate: true
+          jmapBlobGet: true
+          jmapEmailGet: true
+          jmapEmailQuery: true
+          jmapEmailUpdate: true
+          jmapMailboxGet: true
+      roles:
+        '@type': User
+  managementPolicies:
+    - Observe

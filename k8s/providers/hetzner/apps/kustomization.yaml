@@ -9,12 +9,18 @@ resources:
   - bulwark/
   # Customer sign-in for the business-site portal (ZITADEL, business-site#302).
   - customer-identity/
+  # The two mail senders' own AWS identities (#8072, #8075).
+  - business-site-ses/
+  - customer-identity-ses/
   # Actual Budget on Longhorn V2 (#5809).
   - actual-budget/persistent-volume-claim-data-v2.yaml
+  - actual-budget/oidc/
   # OpenBao configuration as Crossplane managed resources (platform#7304),
   # reconciled by upbound-provider-vault, whose CRDs the infrastructure layer
   # installs. Prod-only, like the provider.
   - openbao/
+  # The sign-in proxy and its rotating cookie key need External Secrets.
+  - oauth2-proxy/
   # The `devantler` PAT behind the Agents' opt-in upstream GitHub route; its
   # OpenBao role and policy are in openbao/ above.
   - agent-github-upstream/
@@ -35,6 +41,15 @@ patches:
   # workloads apart from Actual Budget below.
   - path: whoami/patches/enable-user-namespaces.yaml
   - path: homepage/patches/enable-user-namespaces.yaml
+  # Actual Budget signs in through its own Dex client (#8124). Keep this before
+  # the storage patch, which puts the data volume first.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: actual-budget
+      namespace: actual-budget
+    path: actual-budget/patches/use-dedicated-sign-in-client.yaml
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

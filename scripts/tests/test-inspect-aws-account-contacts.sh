@@ -84,9 +84,35 @@ check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify AWS_CONTACT_CONFIRM=wrong
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_RETURNED_TYPE=OPERATIONS
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_BILLING=malformed@@fixture.invalid
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid..example
+check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid-.example
 check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY
 check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=billing@devantler.tech.fixture.invalid
 check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@recovery.devantler.tech
 check 0 'AWS_ACCOUNT_CONTACTS=MATCH' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=Billing@Devantler.Tech
+
+# The trust policy must match this workflow and the original repository even
+# if a different repository takes over the same name.
+workflow="$root/.github/workflows/inspect-aws-account-contacts.yaml"
+role="$root/k8s/bases/infrastructure/tenants/aws/role-account-contact-inspection.yaml"
+workflow_name=$(yq -r '.name' "$workflow")
+yq -o=json '.spec.forProvider' "$role" |
+  jq -e --arg workflow "$workflow_name" '
+    (.assumeRolePolicy | fromjson | .Statement) as $trust |
+    ($trust | length) == 1 and
+    ($trust[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      "token.actions.githubusercontent.com:sub": "repo:devantler-tech/platform:ref:refs/heads/main",
+      "token.actions.githubusercontent.com:repository_id": "494599576",
+      "token.actions.githubusercontent.com:workflow": $workflow
+    }) and
+    (.inlinePolicy | length) == 1 and
+    (.inlinePolicy[0].policy | fromjson | .Statement |
+      length == 1 and .[0].Action == "account:GetAlternateContact" and
+      .[0].Condition == {
+        "ForAllValues:StringEquals": {"account:AlternateContactTypes":["BILLING","SECURITY"]},
+        "Null": {"account:AlternateContactTypes":"false"}
+      })
+  ' >/dev/null
 finished=1
 printf '%s\n' 'AWS contact inspection fixtures passed.'

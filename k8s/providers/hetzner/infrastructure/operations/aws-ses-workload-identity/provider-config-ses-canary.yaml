@@ -1,0 +1,15 @@
+---
+apiVersion: aws.m.upbound.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: ses-workload-identity-canary
+  namespace: aws
+spec:
+  credentials:
+    source: WebIdentity
+    webIdentity:
+      roleARN: arn:aws:iam::939001610192:role/platform-workload-identity-ses-canary
+      tokenConfig:
+        source: Filesystem
+        fs:
+          path: /var/run/secrets/sts.amazonaws.com/token

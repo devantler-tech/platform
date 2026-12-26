@@ -1,0 +1,24 @@
+# Managed by devantler-tech-provider-stalwart. The startup apply still sets the
+# same value (monorepo#5328). Kept equal to it by
+# scripts/private-mail-config/observed_settings_test.go.
+apiVersion: stalwart.m.crossplane.io/v1alpha1
+kind: Setting
+metadata:
+  annotations:
+    crossplane.io/external-name: SpfReportSettings
+  name: spf-report-settings
+  namespace: private-mail
+spec:
+  forProvider:
+    object: SpfReportSettings
+    value:
+      dkimSignDomain:
+        else: "false"
+        match: {}
+      sendFrequency:
+        else: "false"
+        match: {}
+  managementPolicies:
+    - Observe
+    - Create
+    - Update

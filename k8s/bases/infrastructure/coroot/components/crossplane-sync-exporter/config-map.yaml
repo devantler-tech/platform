@@ -8,13 +8,38 @@ data:
   # `managed` category. A provider addition therefore alerts before this
   # exporter receives access to the new kind.
   managed-resources.tsv: |
+    actions.github.m.upbound.io	v1alpha1	ActionsVariable	actionsvariables
+    actions.github.m.upbound.io	v1alpha1	OrganizationActionsVariable	organizationactionsvariables
     actions.github.m.upbound.io	v1alpha1	RepositoryPermissions	repositorypermissions
     actions.github.m.upbound.io	v1alpha1	RunnerGroup	runnergroups
+    anthropic.m.crossplane.io	v1alpha1	FederationIssuer	federationissuers
+    anthropic.m.crossplane.io	v1alpha1	FederationRule	federationrules
+    anthropic.m.crossplane.io	v1alpha1	ServiceAccount	serviceaccounts
+    anthropic.m.crossplane.io	v1alpha1	Workspace	workspaces
+    cloudflare.m.crossplane.io	v1alpha1	AccountToken	accounttokens
+    cloudflare.m.crossplane.io	v1alpha1	BotManagement	botmanagements
+    cloudflare.m.crossplane.io	v1alpha1	DNSRecord	dnsrecords
+    cloudflare.m.crossplane.io	v1alpha1	R2Bucket	r2buckets
+    cloudflare.m.crossplane.io	v1alpha1	R2BucketLifecycle	r2bucketlifecycles
+    cloudflare.m.crossplane.io	v1alpha1	R2BucketLock	r2bucketlocks
+    cloudflare.m.crossplane.io	v1alpha1	R2ManagedDomain	r2manageddomains
+    cloudflare.m.crossplane.io	v1alpha1	Zone	zones
+    cloudflare.m.crossplane.io	v1alpha1	ZoneSetting	zonesettings
+    database.vault.m.upbound.io	v1alpha1	SecretBackendConnection	secretbackendconnections
+    database.vault.m.upbound.io	v1alpha1	SecretBackendStaticRole	secretbackendstaticroles
     dns.unifi.m.crossplane.io	v1alpha1	Record	records
     enterprise.github.m.upbound.io	v1alpha1	OrganizationRuleset	organizationrulesets
+    healthchecks.m.crossplane.io	v1alpha1	Check	checks
+    iam.aws.m.upbound.io	v1beta1	AccessKey	accesskeys
     iam.aws.m.upbound.io	v1beta1	OpenIDConnectProvider	openidconnectproviders
     iam.aws.m.upbound.io	v1beta1	Policy	policies
     iam.aws.m.upbound.io	v1beta1	Role	roles
+    iam.aws.m.upbound.io	v1beta1	User	users
+    iam.aws.m.upbound.io	v1beta1	UserPolicyAttachment	userpolicyattachments
+    jwt.vault.m.upbound.io	v1alpha1	AuthBackend	authbackends
+    jwt.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
+    kagent.m.crossplane.io	v1alpha1	Schedule	schedules
+    kubernetes.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
     repo.github.m.upbound.io	v1alpha1	BranchProtection	branchprotections
     repo.github.m.upbound.io	v1alpha1	DefaultBranch	defaultbranches
     repo.github.m.upbound.io	v1alpha1	Environment	environments
@@ -24,10 +49,23 @@ data:
     repo.github.m.upbound.io	v1alpha1	RepositoryCustomProperty	repositorycustomproperties
     repo.github.m.upbound.io	v1alpha1	RepositoryRuleset	repositoryrulesets
     route.unifi.m.crossplane.io	v1alpha1	TrafficRoute	trafficroutes
+    sesv2.aws.m.upbound.io	v1beta1	EmailIdentity	emailidentities
+    sesv2.aws.m.upbound.io	v1beta1	EmailIdentityMailFromAttributes	emailidentitymailfromattributes
+    stalwart.m.crossplane.io	v1alpha1	Setting	settings
     team.github.m.upbound.io	v1alpha1	Team	teams
     team.github.m.upbound.io	v1alpha1	TeamMembership	teammemberships
     team.github.m.upbound.io	v1alpha1	TeamRepository	teamrepositories
+    transit.vault.m.upbound.io	v1alpha1	SecretBackendKey	secretbackendkeys
+    umami.m.crossplane.io	v1alpha1	Team	teams
+    umami.m.crossplane.io	v1alpha1	TeamUser	teamusers
+    umami.m.crossplane.io	v1alpha1	User	users
+    umami.m.crossplane.io	v1alpha1	Website	websites
+    vault.vault.m.upbound.io	v1alpha1	Mount	mounts
+    vault.vault.m.upbound.io	v1alpha1	Policy	policies
     vpn.unifi.m.crossplane.io	v1alpha1	Client	clients
+    zitadel.m.crossplane.io	v1alpha1	OIDCApplication	oidcapplications
+    zitadel.m.crossplane.io	v1alpha1	Organization	organizations
+    zitadel.m.crossplane.io	v1alpha1	Project	projects
 
   # Reads a Kubernetes CustomResourceDefinitionList on stdin and prints every
   # installed Crossplane managed kind whose configured version is not served.
@@ -74,6 +112,44 @@ data:
         - groupVersionKind:
             group: actions.github.m.upbound.io
             version: v1alpha1
+            kind: ActionsVariable
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: actions.github.m.upbound.io
+            version: v1alpha1
+            kind: OrganizationActionsVariable
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: actions.github.m.upbound.io
+            version: v1alpha1
             kind: RepositoryPermissions
           metricNamePrefix: crossplane
           labelsFromPath:
@@ -94,6 +170,291 @@ data:
             group: actions.github.m.upbound.io
             version: v1alpha1
             kind: RunnerGroup
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: anthropic.m.crossplane.io
+            version: v1alpha1
+            kind: FederationIssuer
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: anthropic.m.crossplane.io
+            version: v1alpha1
+            kind: FederationRule
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: anthropic.m.crossplane.io
+            version: v1alpha1
+            kind: ServiceAccount
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: anthropic.m.crossplane.io
+            version: v1alpha1
+            kind: Workspace
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: AccountToken
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: BotManagement
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: DNSRecord
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: R2Bucket
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: R2BucketLifecycle
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: R2BucketLock
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: R2ManagedDomain
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: Zone
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: cloudflare.m.crossplane.io
+            version: v1alpha1
+            kind: ZoneSetting
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: database.vault.m.upbound.io
+            version: v1alpha1
+            kind: SecretBackendConnection
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: database.vault.m.upbound.io
+            version: v1alpha1
+            kind: SecretBackendStaticRole
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]
@@ -132,6 +493,44 @@ data:
             group: enterprise.github.m.upbound.io
             version: v1alpha1
             kind: OrganizationRuleset
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: healthchecks.m.crossplane.io
+            version: v1alpha1
+            kind: Check
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: iam.aws.m.upbound.io
+            version: v1beta1
+            kind: AccessKey
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]
@@ -189,6 +588,120 @@ data:
             group: iam.aws.m.upbound.io
             version: v1beta1
             kind: Role
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: iam.aws.m.upbound.io
+            version: v1beta1
+            kind: User
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: iam.aws.m.upbound.io
+            version: v1beta1
+            kind: UserPolicyAttachment
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: jwt.vault.m.upbound.io
+            version: v1alpha1
+            kind: AuthBackend
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: jwt.vault.m.upbound.io
+            version: v1alpha1
+            kind: AuthBackendRole
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: kagent.m.crossplane.io
+            version: v1alpha1
+            kind: Schedule
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: kubernetes.vault.m.upbound.io
+            version: v1alpha1
+            kind: AuthBackendRole
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]
@@ -376,6 +889,63 @@ data:
                     reason: [reason]
                   valueFrom: [status]
         - groupVersionKind:
+            group: sesv2.aws.m.upbound.io
+            version: v1beta1
+            kind: EmailIdentity
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: sesv2.aws.m.upbound.io
+            version: v1beta1
+            kind: EmailIdentityMailFromAttributes
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: stalwart.m.crossplane.io
+            version: v1alpha1
+            kind: Setting
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
             group: team.github.m.upbound.io
             version: v1alpha1
             kind: Team
@@ -433,9 +1003,199 @@ data:
                     reason: [reason]
                   valueFrom: [status]
         - groupVersionKind:
+            group: transit.vault.m.upbound.io
+            version: v1alpha1
+            kind: SecretBackendKey
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: umami.m.crossplane.io
+            version: v1alpha1
+            kind: Team
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: umami.m.crossplane.io
+            version: v1alpha1
+            kind: TeamUser
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: umami.m.crossplane.io
+            version: v1alpha1
+            kind: User
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: umami.m.crossplane.io
+            version: v1alpha1
+            kind: Website
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: vault.vault.m.upbound.io
+            version: v1alpha1
+            kind: Mount
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: vault.vault.m.upbound.io
+            version: v1alpha1
+            kind: Policy
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
             group: vpn.unifi.m.crossplane.io
             version: v1alpha1
             kind: Client
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: zitadel.m.crossplane.io
+            version: v1alpha1
+            kind: OIDCApplication
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: zitadel.m.crossplane.io
+            version: v1alpha1
+            kind: Organization
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: zitadel.m.crossplane.io
+            version: v1alpha1
+            kind: Project
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]

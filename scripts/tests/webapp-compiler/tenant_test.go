@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -57,6 +58,13 @@ func TestCommittedTenant(t *testing.T) {
 	if features.FeatureGate.Enabled(features.ConservativeCRDComparison) {
 		t.Fatal("Tenant upgrades must use the deployed CRD comparison")
 	}
+	var release map[string]interface{}
+	readYAML(t, filepath.Join(root, "k8s/bases/infrastructure/controllers/kro/helm-release.yaml"), &release)
+	retain, _, err := unstructured.NestedBool(release, "spec", "values", "config", "featureGates", "DeletionPolicy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	featuregatetesting.SetFeatureGateDuringTest(t, features.FeatureGate, features.DeletionPolicy, retain)
 	var definition kroapi.ResourceGraphDefinition
 	readYAML(t, filepath.Join(root, "k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml"), &definition)
 	if definition.APIVersion != "kro.run/v1alpha1" || definition.Kind != "ResourceGraphDefinition" || definition.Name != "tenant.kro.run" {
@@ -233,6 +241,12 @@ func TestCommittedTenant(t *testing.T) {
 		}
 		assertPreviewSourceVerifier(t, root, previewChildren["ociRepository"])
 		productChildren, _ := desiredTenant(t, engine, &definition, &prod)
+		if got := krometadata.DeletionPolicyOf(previewChildren["tenantNamespace"]); got != krometadata.DeletionPolicyOrphaned {
+			t.Fatalf("the practice namespace must survive its Tenant handoff, got %q", got)
+		}
+		if got := krometadata.DeletionPolicyOf(productChildren["tenantNamespace"]); got != krometadata.DeletionPolicyDelete {
+			t.Fatalf("the production tenant namespace must keep its normal deletion policy, got %q", got)
+		}
 		input := preview.DeepCopy()
 		// Even an admitted object that asks for these capabilities must render only
 		// the isolated source. The admission policy also rejects those requests.
@@ -321,24 +335,20 @@ func TestCommittedTenant(t *testing.T) {
 		assertDefaultSubjectTrustsOnlyOwnRelease(t, source, "tenant-fixture")
 		writeTenantFixture(t, "default", objects)
 	})
-	t.Run("source-only", func(t *testing.T) {
-		input := instance("source-only-fixture", map[string]interface{}{
+	// A project can exist before its first release: with its application off it has
+	// no source either, which could never become ready (#7926).
+	t.Run("application-off-has-no-source", func(t *testing.T) {
+		input := instance("application-off-fixture", map[string]interface{}{
 			"source": map[string]interface{}{"reconcileApplication": false},
 		})
 		if err := admit(input); err != nil {
-			t.Fatalf("valid source-only input must be admitted: %v", err)
+			t.Fatalf("a Tenant with its application off must be admitted: %v", err)
 		}
 		objects, ignored := desiredTenant(t, engine, &definition, input)
 		assertTenantChildren(t, objects, ignored, false)
 		t.Run("controller-ownership", func(t *testing.T) {
 			assertTenantNetworkFloor(ctx, t, config, root, objects)
 		})
-		source := objects["ociRepository"]
-		ref, _, _ := unstructured.NestedMap(source.Object, "spec", "ref")
-		if !reflect.DeepEqual(ref, releaseRef()) {
-			t.Fatalf("source-only tenant must still follow every stable release: %v", ref)
-		}
-		assertTenantIdentity(t, source, defaultTenantSubject)
 	})
 	// The own-release alternative is built from the tenant name, regex-escaped. A
 	// name carrying `.` must not become a wildcard. The graph refuses such a name at
@@ -474,6 +484,17 @@ func TestCommittedTenant(t *testing.T) {
 						t.Fatal(err)
 					}
 					objects, _ := desiredTenant(t, engine, &definition, input)
+					// A project committed with its app off and no preview has no package source.
+					reconcile, set, _ := unstructured.NestedBool(input.Object, "spec", "source", "reconcileApplication")
+					if set && !reconcile && input.GetName() != name+"-dev" {
+						if objects["ociRepository"] != nil || objects["kustomization"] != nil {
+							t.Fatalf("committed tenant %s has its app off but still gets a package source", name)
+						}
+						return
+					}
+					if objects["ociRepository"] == nil {
+						t.Fatalf("committed tenant %s (%s) has no package source", name, mode)
+					}
 					matcher := compiledSubject(t, objects["ociRepository"])
 					// Each tenant trusts only the workflow it releases from (#6306):
 					// cd.yaml, and publish-runtime.yaml for business-site.
@@ -506,7 +527,60 @@ func TestCommittedTenant(t *testing.T) {
 			}
 		}
 	})
-	t.Run("source-only-can-activate", func(t *testing.T) {
+	// The emergency pin in docs/TENANTS.md, rehearsed on the deployed KRO engine: pin one
+	// tenant, let recovery restore the previous graph, and follow stable releases again.
+	t.Run("emergency-pin-and-resume", func(t *testing.T) {
+		const pinned = "3.12.0"
+		following := definition.DeepCopy()
+		setSourceVersion(t, following, ">=0.0.0")
+		pin := definition.DeepCopy()
+		setSourceVersion(t, pin, `${schema.spec.name == "business-site" ? "`+pinned+`" : ">=0.0.0"}`)
+
+		api := func(definition *kroapi.ResourceGraphDefinition) extv1.CustomResourceDefinitionSpec {
+			got, err := builder.NewResourceGraphDefinition(definition, graph.Config{MaxCollectionDimensionSize: 5})
+			if err != nil {
+				t.Fatalf("compile the graph: %v", err)
+			}
+			if err := completeTenant(got); err != nil {
+				t.Fatal(err)
+			}
+			return got.CRD.Spec
+		}
+		// The pin adds no API field. KRO refuses to remove one, so a field would block recovery.
+		if got, want := api(pin), api(following); !reflect.DeepEqual(got, want) {
+			t.Fatalf("an emergency pin must not change the Tenant API: got %+v, want %+v", got, want)
+		}
+
+		versions := func(graph *kroapi.ResourceGraphDefinition) map[string]interface{} {
+			got := map[string]interface{}{}
+			for label, file := range map[string]string{"production": "tenant.yaml", "preview": "practice/tenant.yaml"} {
+				var tenant unstructured.Unstructured
+				readYAML(t, filepath.Join(root, "k8s/bases/apps/tenants/business-site", file), &tenant)
+				tenant.SetNamespace("default")
+				if err := admit(&tenant); err != nil {
+					t.Fatal(err)
+				}
+				children, _ := desiredTenant(t, engine, graph, &tenant)
+				got[label], _, _ = unstructured.NestedMap(children["ociRepository"].Object, "spec", "ref")
+			}
+			other := instance("pin-bystander", map[string]interface{}{})
+			if err := admit(other); err != nil {
+				t.Fatal(err)
+			}
+			children, _ := desiredTenant(t, engine, graph, other)
+			got["other"], _, _ = unstructured.NestedMap(children["ociRepository"].Object, "spec", "ref")
+			assertTenantIdentity(t, children["ociRepository"], defaultTenantSubject)
+			return got
+		}
+		held := map[string]interface{}{"semver": pinned, "semverFilter": stableReleases}
+		if got, want := versions(pin), map[string]interface{}{"production": held, "preview": held, "other": releaseRef()}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("the pin must hold only its tenant: got %v, want %v", got, want)
+		}
+		if got, want := versions(following), map[string]interface{}{"production": releaseRef(), "preview": releaseRef(), "other": releaseRef()}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("removing the pin must resume every stable release: got %v, want %v", got, want)
+		}
+	})
+	t.Run("application-off-can-activate", func(t *testing.T) {
 		input := instance("activation-fixture", map[string]interface{}{
 			"source": map[string]interface{}{"reconcileApplication": false},
 		})
@@ -523,8 +597,9 @@ func TestCommittedTenant(t *testing.T) {
 		assertTenantChildren(t, objects, ignored, true)
 		ref, _, _ := unstructured.NestedMap(objects["ociRepository"].Object, "spec", "ref")
 		if !reflect.DeepEqual(ref, releaseRef()) {
-			t.Fatal("activation must not change the selected source")
+			t.Fatal("activation must follow every stable release")
 		}
+		assertTenantIdentity(t, objects["ociRepository"], defaultTenantSubject)
 	})
 	t.Run("upgrade-clears-stored-digest-pin", func(t *testing.T) {
 		key := client.ObjectKey{Name: compiled.CRD.Name}
@@ -724,6 +799,30 @@ func completeTenant(compiled *graph.Graph) error {
 	return nil
 }
 
+// setSourceVersion changes only the release the graph's source follows.
+func setSourceVersion(t *testing.T, definition *kroapi.ResourceGraphDefinition, version string) {
+	t.Helper()
+	for _, resource := range definition.Spec.Resources {
+		if resource.ID != "ociRepository" {
+			continue
+		}
+		var template map[string]interface{}
+		if err := json.Unmarshal(resource.Template.Raw, &template); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedField(template, version, "spec", "ref", "semver"); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resource.Template.Raw = raw
+		return
+	}
+	t.Fatal("the Tenant graph has no ociRepository resource")
+}
+
 // desiredTenant renders the Tenant's children through the controller's instance
 // runtime and reports the children its inclusion conditions leave out.
 func desiredTenant(t *testing.T, engine *gecompiler.Compiler, definition *kroapi.ResourceGraphDefinition, input *unstructured.Unstructured) (map[string]*unstructured.Unstructured, []string) {
@@ -734,12 +833,12 @@ func desiredTenant(t *testing.T, engine *gecompiler.Compiler, definition *kroapi
 func assertTenantChildren(t *testing.T, objects map[string]*unstructured.Unstructured, ignored []string, reconcile bool) {
 	t.Helper()
 	assertTenantControllerMetadata(t, objects)
-	want := []string{"defaultDeny", "ociRepository", "roleBinding", "serviceAccount", "tenantNamespace"}
+	want := []string{"defaultDeny", "roleBinding", "serviceAccount", "tenantNamespace"}
 	wantIgnored := []string{"externalDnsGateway", "externalDnsHttproutes", "externalDnsNamespaces", "limitRange", "resourceQuota", "webAppBinding"}
 	if reconcile {
-		want = append(want, "kustomization")
+		want = append(want, "kustomization", "ociRepository")
 	} else {
-		wantIgnored = append(wantIgnored, "kustomization")
+		wantIgnored = append(wantIgnored, "kustomization", "ociRepository")
 	}
 	slices.Sort(want)
 	slices.Sort(wantIgnored)

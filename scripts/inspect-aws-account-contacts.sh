@@ -46,6 +46,7 @@ classify_contact() {
       select(type == "string" and length <= 254) |
       capture("^[^@\\s]+@(?<domain>[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,})$").domain |
       ascii_downcase |
+      select(split(".") | all(.[]; test("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"))) |
       if . == "devantler.tech" then "business"
       elif endswith(".devantler.tech") then "subdomain"
       else "outside"

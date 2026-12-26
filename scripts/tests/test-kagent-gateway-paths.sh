@@ -2,9 +2,9 @@
 # Prove that a kagent run reaches only what it needs of kagent's controller.
 #
 # Runs reach the controller through Substrate's egress gateway. This renders what production applies
-# and compares the namespace's main network policy with the reviewed one, so any change to who may
-# reach the controller, and with what, is a change to this file too. Cilium adds policies together, so
-# no other policy may admit anything from Substrate's namespace, or from everywhere, into this one.
+# and compares its network policies with the reviewed controller paths. The shared memory service
+# has a separate, controller-only identity lookup. Cilium adds policies together, so every other
+# policy must exclude Substrate's namespace, the runs' namespace and unrestricted sources.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -45,6 +45,16 @@ cat >"${work}/expected.json" <<'EXPECTED'
       "toPorts": [{"ports": [{"port": "8083", "protocol": "TCP"}]}]
     },
     {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "crossplane-system", "pkg.crossplane.io/provider": "devantler-tech-provider-kagent"}}],
+      "toPorts": [{
+        "ports": [{"port": "8083", "protocol": "TCP"}],
+        "rules": {"http": [{
+          "method": "^POST$",
+          "path": "^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRuns$"
+        }]}
+      }]
+    },
+    {
       "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "cnpg-system"}}],
       "toPorts": [{"ports": [{"port": "8000", "protocol": "TCP"}, {"port": "5432", "protocol": "TCP"}]}]
     }
@@ -65,6 +75,33 @@ jq -s '[.[] | select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "
 jq -e --slurpfile expected "${work}/expected.json" 'length == 1 and (.[0] | has("specs") | not) and .[0].spec == $expected[0]' "${work}/actual.json" >/dev/null ||
   fail "the policy is not the reviewed one: $(jq -c . "${work}/actual.json")"
 
+# Keep the memory admission path independent of the permissions given to runs.
+cat >"${work}/expected-memory.json" <<'EXPECTED_MEMORY'
+{
+  "endpointSelector": {"matchLabels": {"app.kubernetes.io/component": "controller"}},
+  "ingress": [{
+    "fromEndpoints": [{"matchLabels": {
+      "k8s:io.kubernetes.pod.namespace": "agentic-engineer",
+      "k8s:io.cilium.k8s.policy.serviceaccount": "portfolio-memory",
+      "app.kubernetes.io/name": "portfolio-memory",
+      "app.kubernetes.io/component": "private-agent-endpoint"
+    }}],
+    "toPorts": [{
+      "ports": [{"port": "8083", "protocol": "TCP"}],
+      "rules": {"http": [{
+        "method": "^POST$",
+        "path": "^/kagent[.]api[.]v1[.]AgentIdentityService/ResolveAgentIdentity$"
+      }]}
+    }]
+  }]
+}
+EXPECTED_MEMORY
+jq -s '[.[] | select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "kagent" and .metadata.name == "allow-portfolio-memory-controller-identity")]' \
+  "${work}/policies.json" >"${work}/memory.json"
+jq -e --slurpfile expected "${work}/expected-memory.json" \
+  'length == 1 and .[0].apiVersion == "cilium.io/v2" and (.[0] | has("specs") | not) and .[0].spec == $expected[0]' \
+  "${work}/memory.json" >/dev/null || fail "the memory identity policy must admit only the reviewed controller lookup"
+
 # The others that can reach this namespace's pods: its own, and the clusterwide ones that do not select
 # another namespace. Each rule must name where it admits from, and that must not be Substrate's
 # namespace, the runs' namespace, nodes' workloads, or everywhere. One evaluation over all of them, so
@@ -77,7 +114,8 @@ jq -s '
     and (.fromEndpoints // [] | length > 0)
     and all(.fromEndpoints[]; (.matchLabels["k8s:io.kubernetes.pod.namespace"] // "everywhere")
       | IN("everywhere", "ate-system", "agentic-engineer") | not);
-  map(select(.kind != "CiliumNetworkPolicy" or .metadata.name != "allow-kagent" or .metadata.namespace != "kagent"))
+  map(select(.kind != "CiliumNetworkPolicy" or .metadata.namespace != "kagent"
+    or (.metadata.name | IN("allow-kagent", "allow-portfolio-memory-controller-identity") | not)))
   | map(select(.metadata.namespace == "kagent"
       or (.kind == "CiliumClusterwideNetworkPolicy" and (specs | any(.[]; (has("nodeSelector") | not) and namespace == "kagent")))))
   | {

@@ -181,36 +181,27 @@ readonly snapshot_success_history
 [[ "${snapshot_success_history}" == '1' ]] ||
   fail 'the OpenBao snapshot CronJob must retain only its latest successful Job object'
 
+# The selectors and values are proved below by applying the policy. This pins only
+# what applying it cannot show: it acts on new Pods alone. An UPDATE would try to
+# change an existing Pod's immutable resolver settings.
 resolver_policy_count="$(
   yq ea -N -r '
     [select(
-      .kind == "ClusterPolicy" and
+      .kind == "MutatingPolicy" and
       .metadata.name == "set-observability-dns-ndots" and
-      (.spec.rules | length) == 2 and
-      ([.spec.rules[] |
-        select(
-          (.match.any[0].resources.kinds | length) == 1 and
-          .match.any[0].resources.kinds[0] == "Pod" and
-          (.match.any[0].resources.operations | length) == 1 and
-          .match.any[0].resources.operations[0] == "CREATE" and
-          (.match.any[0].resources.namespaces | length) == 1 and
-          .match.any[0].resources.namespaces[0] == "observability" and
-          (.mutate.patchStrategicMerge.spec.dnsConfig.options | length) == 1 and
-          .mutate.patchStrategicMerge.spec.dnsConfig.options[0].name == "ndots"
-        )] | length) == 2 and
-      .spec.rules[0].mutate.patchStrategicMerge.spec.dnsConfig.options[0].value == "3" and
-      .spec.rules[1].mutate.patchStrategicMerge.spec.dnsConfig.options[0].value == "1" and
-      .spec.rules[0].match.any[0].resources.selector.matchLabels."app.kubernetes.io/part-of" == "coroot" and
-      .spec.rules[0].match.any[0].resources.selector.matchLabels."app.kubernetes.io/managed-by" == "coroot-operator" and
-      (.spec.rules[0].match.any[0].resources.selector.matchLabels | length) == 2 and
-      .spec.rules[1].match.any[0].resources.selector.matchLabels."cnpg.io/cluster" == "coroot-db" and
-      (.spec.rules[1].match.any[0].resources.selector.matchLabels | length) == 1
+      (.spec.autogen.podControllers.controllers | length) == 0 and
+      (.spec.autogen.podControllers | has("controllers")) and
+      (.spec.matchConstraints.resourceRules | length) == 1 and
+      (.spec.matchConstraints.resourceRules[0].resources | length) == 1 and
+      .spec.matchConstraints.resourceRules[0].resources[0] == "pods" and
+      (.spec.matchConstraints.resourceRules[0].operations | length) == 1 and
+      .spec.matchConstraints.resourceRules[0].operations[0] == "CREATE"
     )] | length
   ' - <<<"${policies}"
 )"
 readonly resolver_policy_count
 [[ "${resolver_policy_count}" == '1' ]] ||
-  fail 'the resolver policy must scope ndots:3 to Coroot and preserve ndots:1 for CNPG on creation'
+  fail 'the resolver policy must change Pods only, and only when they are created'
 
 apply_resolver_policy() {
   local labels="$1"

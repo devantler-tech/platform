@@ -4,6 +4,8 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
 readonly root_dir
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbao-canary.XXXXXX")"
 readonly scratch
@@ -67,15 +69,8 @@ case "$(uname -s)/$(uname -m)" in
     ;;
   *) fail 'the native TLS regression needs a reviewed server archive for this host' ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 --fail --silent --show-error --retry 2 --max-time 120 \
-  "https://github.com/openbao/openbao/releases/download/v2.7.3/${native_asset}" \
-  --output "${scratch}/native.tar.gz"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual_native_sha="$(sha256sum "${scratch}/native.tar.gz" | cut -d ' ' -f 1)"
-else
-  actual_native_sha="$(shasum -a 256 "${scratch}/native.tar.gz" | cut -d ' ' -f 1)"
-fi
-[[ "${actual_native_sha}" == "${native_sha}" ]] || fail 'the pinned native OpenBao archive checksum changed'
+pinned_download "https://github.com/openbao/openbao/releases/download/v2.7.3/${native_asset}" \
+  "${native_sha}" "${scratch}/native.tar.gz"
 mkdir "${scratch}/native"
 tar -xzf "${scratch}/native.tar.gz" -C "${scratch}/native"
 OPENBAO_TLS_TEST_BINARY="${scratch}/native/bao" go test \
@@ -110,8 +105,9 @@ case "${claim_class}" in
   hcloud) adoption_target=legacy ;;
   longhorn-v2)
     adoption_target=longhorn-v2
-    yq -e '.spec.upgrade.strategy.name == "RetryOnFailure" and
-      .spec.upgrade.strategy.retryInterval == "30s" and .spec.upgrade.remediation == null' "${release}" >/dev/null ||
+    # RetryOnFailure selects forward retries even with the declared remediation defaults.
+    yq -o=json '.' "${release}" | jq -e '.spec.upgrade.strategy == {name: "RetryOnFailure", retryInterval: "30s"}
+      and .spec.upgrade.remediation == {retries: 3, remediateLastFailure: true}' >/dev/null ||
       fail 'OpenBao must retry the forward template transition without automatic rollback'
     ;;
   *) fail 'the OpenBao template transition has an unknown claim class' ;;

@@ -20,8 +20,8 @@ spec:
   # name; mail.${domain} is the Bulwark webmail's (#6662).
   #
   # People sign in with GitHub before they reach the mail server's own sign-in,
-  # account and administration pages. Everything goes to oauth2-proxy unless the
-  # first two rules list it, so any other path is behind the sign-on.
+  # account and administration pages. Everything goes to the mail OAuth2 Proxy
+  # unless the first two rules list it.
   hostnames:
     - stalwart.${domain}
   rules:
@@ -134,9 +134,9 @@ spec:
               - Access-Control-Allow-Credentials
               - Access-Control-Expose-Headers
     # Everything else: the sign-in, account and administration pages, their
-    # files and the API behind them, and /oauth2, which oauth2-proxy answers.
+    # files and the API behind them, and /oauth2, which the mail proxy answers.
     - backendRefs:
-        - name: oauth2-proxy
+        - name: oauth2-proxy-mail
           namespace: oauth2-proxy
           port: 80
       filters:

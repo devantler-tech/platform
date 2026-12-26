@@ -35,7 +35,9 @@ gh workflow run inspect-aws-account-contacts.yaml --repo devantler-tech/platform
 ```
 
 The workflow uses a short-lived read-only identity for the portfolio AWS
-account. It emits one verdict and keeps the raw contact records in memory.
+account. The role checks the repository ID, protected branch and workflow
+name. Keep that name unique and update the trust policy if you rename it.
+The check emits one verdict and keeps the raw contact records in memory.
 `MATCH` means the billing contact uses the business domain and the security
 alternate contact uses a domain outside the business DNS tree.
 `REVIEW_REQUIRED` means a readable contact differs from that policy.

@@ -2,12 +2,20 @@
 # Compile the repository's actual graph; never inherit a kubeconfig or test cluster.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
 fixture="${root}/scripts/tests/webapp-compiler"
 admission_input=''
 admission_output=''
-if [[ $# != 0 ]]; then
+tests=(-race .)
+if [[ "$*" == --compiled-webapp-only ]]; then
+  # For a caller that only needs the resolved Deployments. The compiler job runs every test, with
+  # the race detector, on the same commit.
+  : "${PLATFORM_COMPILED_WEBAPP_DIR:?--compiled-webapp-only needs an output directory}"
+  tests=(-run '^TestCommittedWebApp$' .)
+elif [[ $# != 0 ]]; then
   if [[ $# != 3 || "$1" != --render-admission-children || "$2" != /* || "$3" != /* || ! -f "$2" || -L "$2" || -e "$3" || -L "$3" ]]; then
-    echo 'Usage: test-webapp-compiler.sh [--render-admission-children /absolute/webapp.json /absolute/new-children.json]' >&2
+    echo 'Usage: test-webapp-compiler.sh [--compiled-webapp-only | --render-admission-children /absolute/webapp.json /absolute/new-children.json]' >&2
     exit 2
   fi
   admission_input="$2"
@@ -45,15 +53,7 @@ gateway="$(go -C "${fixture}" mod download -json sigs.k8s.io/gateway-api | jq -e
 # Real dependency schemas, pinned to the reviewed Flux 2.9.6 fixture and current
 # External Secrets chart. A fixture pin is not an observation of production.
 fetch_schema() {
-  local url="$1" expected_digest="$2" output="$3" actual_digest
-  curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-    --fail --silent --show-error --connect-timeout 10 --max-time 90 \
-    --max-filesize 10000000 "$url" --output "$output"
-  actual_digest="$(shasum -a 256 "$output" | cut -d ' ' -f 1)"
-  [[ "$actual_digest" == "$expected_digest" ]] || {
-    echo 'FAIL: dependency schema checksum changed' >&2
-    exit 1
-  }
+  pinned_download "$1" "$2" "$3" --max-filesize 10000000
 }
 [[ "$(yq -er '.spec.chart.spec.version' "${root}/k8s/bases/infrastructure/controllers/external-secrets/helm-release.yaml")" == 2.15.0 ]] || {
   echo 'FAIL: review Tenant schema fixtures for the new External Secrets chart' >&2
@@ -76,6 +76,10 @@ case "$(uname -s)/$(uname -m)" in
     asset=envtest-v1.36.2-linux-amd64.tar.gz
     expected=5e99f4eef3d6f9d4dd063730299f708c98da8801f2f14d8fc762cb354f30c332
     ;;
+  Linux/aarch64)
+    asset=envtest-v1.36.2-linux-arm64.tar.gz
+    expected=d5eebb129f149a68f8b7bbd7b4c8e51a19f280b3bda1743c94de27f82da78d2e
+    ;;
   Darwin/arm64)
     asset=envtest-v1.36.2-darwin-arm64.tar.gz
     expected=f344e7c70961b100471eeea4d2555006f282a6a27bece7f42fbede77b29b886e
@@ -85,15 +89,8 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-  --fail --silent --show-error --connect-timeout 10 --max-time 180 \
-  "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
-  --output "${work}/envtest.tar.gz"
-actual="$(shasum -a 256 "${work}/envtest.tar.gz" | cut -d ' ' -f 1)"
-[[ "${actual}" == "${expected}" ]] || {
-  echo 'FAIL: API-server asset checksum changed' >&2
-  exit 1
-}
+pinned_download "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
+  "${expected}" "${work}/envtest.tar.gz"
 tar -xzf "${work}/envtest.tar.gz" -C "${work}"
 
 # The Tenant API the cluster already has is the base revision's graph. KRO
@@ -128,4 +125,4 @@ PLATFORM_TEST_ROOT="${root}" \
   EXTERNAL_SECRET_CRD="${work}/external-secret.json" \
   WEBAPP_ADMISSION_INPUT="${admission_input}" \
   WEBAPP_ADMISSION_OUTPUT="${admission_output}" \
-  go -C "${fixture}" test -mod=readonly -race -count=1 -timeout=4m -v .
+  go -C "${fixture}" test -mod=readonly -count=1 -timeout=4m -v "${tests[@]}"

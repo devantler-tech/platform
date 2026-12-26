@@ -93,8 +93,8 @@ bash scripts/tests/test-webapp-compiler-wiring.sh
 Tenant controls compile the complete graph and submit its generated API schema
 to the real API server. They cover the release range a tenant follows, an
 emergency pin and its removal, refusal of the retired digest and publisher pins,
-source-only creation, later application activation and refusal to disable active
-tenants, including objects stored under the earlier schema. These checks do not prove a live controller has reconciled a tenant.
+creation without a source while the application is off, later application
+activation and refusal to disable active tenants, including objects stored under the earlier schema. These checks do not prove a live controller has reconciled a tenant.
 They also use the pinned controller's label decorator and server-side applier
 against the isolated API server. A competing writer uses the committed Kyverno
 baseline body: the old shared policy is retired only after the independently
@@ -216,7 +216,8 @@ every cluster overlay on selected PRs and every merge group. It runs schema chec
 authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
 CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
 [`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
-release to reproduce the check offline.
+release to reproduce the check offline. When a schema download still fails after KSail's own attempts, the script
+runs that validation again, three times at most. Every other failure stops it at once.
 
 The `validate` job parses registered embedded JSON in ConfigMaps through
 [`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
@@ -231,15 +232,12 @@ concurrently in isolated checkouts; every regression step selects exactly one de
 publication-generator regressions, repository guards and independent guards run in three independent required
 jobs. Both guard jobs retain unconditional steps; required CI and production deployment wait for all three. The
 independent guard job runs the native gateway receiver proof alongside the complete Go regression job, retaining
-its original command, container controls and deadline. Eleven independent manifest regressions run in the
+its original command, container controls and deadline. Thirteen independent manifest regressions run in the
 read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest
-validation. Its `contracts` and `native` groups use two isolated runners with fail-fast disabled; setting
-`max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's independent mutation
-families use two isolated workers, retaining all cases, assertions and deadlines; foreground cases and
-shared-input changes wait for them. Required CI refuses an unsuccessful or unexpectedly skipped selected family.
-Run `bash scripts/tests/test-policy-ci-job.sh` for routing and result-boundary controls and `bash
-scripts/tests/test-fixture-workers.sh` for worker failure and completion controls; see the [partition
-decision](adr/ci-regression-partitions.md). Policy evaluation uses the shared Kyverno CLI version from
+validation. Its `contracts`, `native-storage`, and `native-mail` groups use three isolated runners with fail-fast
+disabled. Setting `max-parallel` to one retains an equivalent serial diagnostic path. Required CI refuses
+an unsuccessful or unexpectedly skipped selected family. Run `bash scripts/tests/test-policy-ci-job.sh` for
+routing and result-boundary controls; see the [partition decision](adr/ci-regression-partitions.md). Policy evaluation uses the shared Kyverno CLI version from
 `.github/scripts/kyverno-version.sh` and needs no cluster or secrets.
 
 The Talos gate validates both roles offline. Production uses the same pinned KSail release as deployment to

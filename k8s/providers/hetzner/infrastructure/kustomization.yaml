@@ -5,6 +5,8 @@ resources:
   - ../../../bases/infrastructure/
   # Production serves Kubernetes OIDC discovery through the platform Gateway.
   - ../../../bases/infrastructure/oidc-issuer/
+  # Receives the usage counts that KSail users choose to send. Coroot reads the totals.
+  - ../../../bases/infrastructure/usage-counts/
   - fleetdm/
   # Production analytics, including its database and one-shot provisioning.
   - umami/
@@ -16,8 +18,8 @@ resources:
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
-  # Production-only controller and routes reconcile alongside the Gateway.
-  - ../../../bases/infrastructure/controllers/khoist/
+  # KHoist itself has its own Flux stage: khoist/ (#6428).
+  - ../../../bases/infrastructure/controllers/khoist/namespace/
   - agents/
   # Re-adopt the retained release without activating a runner. Suspension does
   # not drain an installed scale set; runtime acceptance remains a separate gate.
@@ -192,8 +194,6 @@ components:
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
   - ../../../bases/components/longhorn-v1-workload-headroom
-  # Remove after the temporary migration placement retires (#6432).
-  - ../../../bases/components/longhorn-v2-client-probe-headroom
 patches:
   # Temporary rollout headroom for the storage migration (#6073). This
   # single-writer metrics collector keeps its existing Recreate strategy.
@@ -227,6 +227,40 @@ patches:
                         - key: storage.platform.devantler.tech/migration-pool
                           operator: In
                           values: [v2]
+  # Keep the OpenBao provider off one permanent worker, so that room stays free
+  # there for the next Longhorn update (#8298), and prefer a storage server. It can
+  # still start on another permanent worker when no storage server has room. A node
+  # affinity of its own also switches off the prefer-baseline-nodes policy for it.
+  - target:
+      group: pkg.crossplane.io
+      version: v1beta1
+      kind: DeploymentRuntimeConfig
+      name: provider-vault
+    patch: |-
+      apiVersion: pkg.crossplane.io/v1beta1
+      kind: DeploymentRuntimeConfig
+      metadata:
+        name: provider-vault
+      spec:
+        deploymentTemplate:
+          spec:
+            template:
+              spec:
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: NotIn
+                              values: [prod-worker-3]
+                    preferredDuringSchedulingIgnoredDuringExecution:
+                      - weight: 100
+                        preference:
+                          matchExpressions:
+                            - key: storage.platform.devantler.tech/migration-pool
+                              operator: In
+                              values: [v1]
   - path: ksail-operator/patches/enable-oidc.yaml
   - path: openbao/backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
     target:

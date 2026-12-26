@@ -8,24 +8,27 @@ processing agreement:
 - Copies in backups are deleted at the latest 30 days after that.
 - The deletion is confirmed to the customer by email.
 
-The simplest way to keep the last promise is to delete the database archives **in the same
-sitting** as the platform data. Then the only copies left are Velero's daily backups, which expire
-14 days later, well inside the 30-day backup window (step 5 covers the places where they do not).
+The backup copies expire by themselves. A hosted project's database backups go to its own bucket,
+`<project>-db-backups`, and the bucket deletes every object 29 days after it was written. Velero's
+daily backups expire after 14 days. Nobody deletes a backup by hand (step 6 covers the
+namespace's Kopia repository, which does not expire by itself).
 
-Why a runbook and no automation: removing a tenant is rare, runs once per customer and needs
-judgement at each step. The two things that go wrong silently are a prune opt-out that keeps the
-tenant running, and CloudNativePG backups that stay in R2 after the database is gone (the
-ObjectStore `retentionPolicy: 30d` only trims backups while a Cluster is archiving; nothing trims a
-deleted Cluster's prefix). Both are covered below. [#7926](https://github.com/devantler-tech/platform/issues/7926)
-tracks this procedure.
+It happens in three stages, and each one is guarded:
 
-**Dates.** Write the end date `E` in the ticket. Every step below happens on or before `E + 30
-days`, the database archives included; only Velero's copies expire later. Velero's backups of the namespace at the `default` location keep 14 days
-and expire by themselves. That is **not** true everywhere: Velero deletes nothing in the read-only
-`previous` location, and the namespace's Kopia repository stays until repository maintenance clears
-it. Step 5 checks both and says what to do. Write `D` for the day the platform data is deleted and
-`V` for the day the last Velero copy is gone; `V` must be no later than `D + 30 days` (section 9
-counts the backup period from the platform deletion, not from the end).
+| Stage | When | What it does | What stops a mistake |
+| --- | --- | --- | --- |
+| End (step 1) | the day after the last day | takes the project offline, keeps all data | CI checks the record and that nothing else goes |
+| Remove from Git (step 3) | from `E + 31 days` | removes the declaration; for some projects this deletes the data | CI refuses it before that, or without the record |
+| Delete (step 4) | after stage 2 | deletes exactly the list that was shown | the tool refuses without the record, the days and the code of that list |
+
+Nothing here starts by itself. [#7926](https://github.com/devantler-tech/platform/issues/7926) tracks
+this procedure.
+
+**Dates.** All dates are Danish. `E` is the last day of hosting. The customer can ask for a copy for 30
+days after it, and the 30th day is still theirs, so data may go from `E + 31 days`. It may go sooner only
+when the customer asked for that; then add `deletionRequested` to the record, in a change of its own.
+`D` is the day the platform data is deleted. `V` is the day the last backup copy is gone, and must be no
+later than `D + 30 days`.
 
 **Do not use the shared in-cluster backup credential for any step here.** It can read every shared
 consumer's backups ([Velero and CloudNativePG](../dr/velero-cnpg.md)). Do not copy it out of the
@@ -46,24 +49,37 @@ Record in the ticket (no secrets):
 
 - The tenant name and namespace, and the repository that owns the tenant's package.
 - Whether the tenant is a kro `Tenant` (it has a `tenant.yaml` of `kind: Tenant`) or hand-copied
-  (step 2 differs).
+  (step 3 differs).
 - Every CloudNativePG database: its Cluster name and the `destinationPath` of its ObjectStore. The
-  path is the exact backup location, for example `s3://${r2_bucket}/cnpg/<database>`. The bucket is
-  a Flux substitution: its real name is the `r2_bucket` value in
-  `k8s/bases/bootstrap/config-map.yaml` (the shared bucket). Record the resolved bucket name and the
-  prefix. A tenant with a dedicated bucket writes that bucket's literal name in the path instead.
+  path is the exact backup location, for example `s3://<project>-db-backups/<database>`
+  ([TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database)).
 - Every public hostname the tenant served.
 - Whether the tenant declared its own `external-dns` and its own OpenBao policy and role.
 
-Take the backup location **from the manifest, never from memory or a guess**: the R2 step deletes
-whatever you name.
+Go through [everything that belongs to a project](#everything-that-belongs-to-a-project) as well, and
+write down which parts this project has.
 
-## 1. Export for the customer (optional, on request)
+## 1. End the hosting
+
+On the day after `E`, run `scripts/end-hosted-project.sh <tenant> <E>`. It writes two things, and you merge
+them as one pull request that removes nothing:
+
+- A policy that closes the project to visitors and stops it from reaching the internet and the other
+  services in the cluster, so it also sends no more emails or reminders. The database keeps running and keeps its backups.
+- An entry in [the record of ended projects](../../scripts/offboard-hosted-project/ended.yaml): the last
+  day, and where its databases are backed up. That place cannot be looked up later.
+
+Do not change the project's own repository until step 3: its package can remove data too, and CI here
+does not see that.
+
+A preview (`<tenant>-dev`) with its own data needs an entry of its own. Write it by hand.
+
+## 2. Export for the customer (optional, on request)
 
 Only on the customer's request, and only within 30 days of `E`.
 
 **Finish the export first.** It must be complete, and handed over or stored privately, **before the
-removal pull request in step 2 is opened or queued.** For a kro `Tenant`, a merge-queue candidate
+removal pull request in step 3 is opened or queued.** For a kro `Tenant`, a merge-queue candidate
 that removes `tenant.yaml` makes kro delete the generated namespace, with its claims and database,
 as soon as the candidate deploys, before the pull request merges, and an evicted candidate does not
 bring the data back.
@@ -84,9 +100,12 @@ bring the data back.
 3. Copy uploaded files and other content from the tenant's volumes the same way, or from the
    product's own storage.
 4. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
-   the customer confirms receipt, or at `E + 30 days`, whichever comes first. Record both dates.
+   the customer confirms receipt, or at `E + 31 days`, whichever comes first. Record both dates.
 
-## 2. Stop the tenant and remove it from Git
+## 3. Remove the tenant from Git
+
+CI refuses this pull request before `E + 31 days`, and without the record from step 1 on `main`. For a kro
+`Tenant`, the removal itself deletes the namespace and the database.
 
 Removal follows the GitOps way: one pull request that deletes the tenant's declaration, then a
 deliberate deletion of what production protects from pruning.
@@ -97,7 +116,7 @@ deliberate deletion of what production protects from pruning.
      generated, and everything in it, **when the merge-queue candidate deploys**. The two-stage
      protection against pruning does not apply, because this is a cascade delete and not a prune,
      and an evicted candidate has still deleted the data. Treat the queue as the point of no
-     return and make sure step 1 is done.
+     return and make sure step 2 is done.
 - **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
      releases or databases (item 5), so they keep running after the merge until you delete them.
 
@@ -115,7 +134,11 @@ deliberate deletion of what production protects from pruning.
    `kustomization.yaml`. Some belong to a shared helper (a calendar seed, an SMTP seed): remove
    one only when it names this tenant alone
    ([TENANTS.md, section 3](../TENANTS.md#3-secrets)).
-3. Search for every other reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
+   Remove the project's own names from the job as well: the policy it writes, and the policy in the
+   list of the `external-secrets` role.
+3. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
+   bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other reference
+   and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
 4. Open the pull request as a draft, run the repository checks, and merge it through the normal
@@ -128,158 +151,99 @@ deliberate deletion of what production protects from pruning.
    CloudNativePG Clusters ([storage retention](../adr/storage-retention.md);
    [production lane](../production-lane.md), "Persistence retirement is always two-stage").
    After the pull request has merged and deployed, the tenant's workloads, namespace, database
-   Cluster and claims can still be running. Delete them by hand, in this order, naming the tenant's
-   namespace in every command:
-
-   ```sh
-   kubectl -n <tenant> get cluster.postgresql.cnpg.io,helmrelease,pvc,pods
-   kubectl -n <tenant> delete cluster.postgresql.cnpg.io <database>   # each database, by name
-   kubectl delete namespace <tenant>
-   ```
-
-   Never run a delete without `-n`, and never delete by label across namespaces. If the namespace
-   sticks in `Terminating`, find what it waits on (`kubectl get namespace <tenant> -o yaml`) and
-   resolve that; do not remove finalizers to force it.
-   For a kro tenant, confirm instead that the namespace is gone (`kubectl get namespace <tenant>`)
-   and delete any database Cluster or claim that outlived it, the same way.
+   Cluster and claims can still be running. Step 4 deletes them.
 6. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
    "prune-protected-orphan-check-$(date +%s)"`. This is a **partial check only**: the job skips
    objects with an owner reference or marked adopted, and objects whose Kustomization is not Ready,
-   so it will not see a leftover kro-generated namespace. Rely on the namespace and volume
-   readbacks in step 3 and the final check, not on this job.
+   so it will not see a leftover kro-generated namespace. Rely on the list in
+   step 4 and the final check, not on this job.
 
-## 3. Remove what the namespace did not take with it
+## 4. Remove what the namespace did not take with it
 
-Deleting a namespace does not remove everything. Check each item and delete what is left.
+Run the **Offboard a Hosted Project** workflow from `main`. Its output is encrypted; read it as
+[described here](../../scripts/read-prod-operation-output/README.md).
 
-- **Volumes.** Every deleted claim leaves a PersistentVolume. With reclaim policy `Delete` the
-  storage goes with it; with `Retain` the volume sits `Released` and the storage (a Hetzner volume
-  that is billed, or a Longhorn volume that holds replica space) stays. List them, and for each
-  one that names the tenant's namespace, follow **To discard the data** in
-  [Reclaiming a released volume](../adr/storage-retention.md#reclaiming-a-released-volume).
-  `kubectl get pv -o custom-columns=NAME:.metadata.name,CLAIM:.spec.claimRef.namespace,POLICY:.spec.persistentVolumeReclaimPolicy,PHASE:.status.phase`
-  and look for the tenant's namespace. The readback must show none.
+1. **list**, with the project's name. It changes nothing. It shows the databases, the namespace and
+   what is in it, the role bindings elsewhere that name it, every volume with its storage, and the day the last
+   backup copy is gone. It ends with a code. It refuses a project that Git still names, a preview
+   (`<project>-dev`) that is still there, and a backup that would outlive the agreement.
+2. Read the list. Check that every line belongs to this project, and that step 2 is done.
+3. **delete**, with the project's name and the code. If anything on the list changed since, it refuses
+   and changes nothing. Go back to 1.
+4. **check**, with the project's name and the deletion date that **delete** printed. It fails as long as anything is left.
+
+**If a run stops halfway**, it fails and says so. Nothing needs to be undone: run **list** again, read
+what is left, and delete that with the new code. Running it again after everything is gone changes
+nothing. The project's name and the dates are visible in the public run; the output is not. If the
+namespace sticks in `Terminating`, find what it waits on
+(`kubectl get namespace <tenant> -o yaml`) and resolve that; do not remove finalizers to force it.
+
+The tool does not reach these. Check each one and delete what is left:
+
 - **Secrets in OpenBao.** Delete the tenant's `apps/<tenant>/` path (all versions) with an
   operator that has the right on the `secret/` mount, and confirm the path now lists empty. An
   `ExternalSecret` only projected it; the source stays until deleted.
 - **DNS.** List the tenant's hostnames in the DNS zone. Records `external-dns` created are removed
   when its `HTTPRoute` goes, unless the controller is set not to; delete any that remain, together
   with their ownership TXT records. Confirm each hostname no longer resolves to the platform.
-- **Certificates and other cluster-scoped objects.** Look for cluster-scoped objects the tenant's
-  directory created, such as a `ClusterRoleBinding` or a `ClusterPolicy` exception:
+- **Certificates and other cluster-scoped objects.** Look for other cluster-scoped objects the
+  tenant's directory created, such as a `ClusterRole` or a `ClusterPolicy` exception:
   `kubectl get clusterrolebinding,clusterrole -o name | grep <tenant>`.
+- **Hetzner volumes.** Look in the Hetzner project for a detached volume that no PersistentVolume names.
+  The tool finds such storage in Longhorn only.
 - **Container images and packages.** The tenant's signed artifacts in the registry are the
   tenant repository's data. Delete package versions that hold customer data (a baked-in dataset,
   for example) there; a plain application image holds none.
 
-## 4. Delete the tenant's database backups in R2
+## 5. Check that the database backups expire
 
-CloudNativePG archives to R2 under the prefix in the ObjectStore `destinationPath`. After the
-database is gone, nothing trims the prefix, so delete it now, in the same sitting as step 3. The
-shared bucket holds other consumers' prefixes (other tenants, Umami, Coroot, the customer identity
-database) beside it, so this is the one step where a typo does real damage.
+The project's own bucket deletes each object 29 days after it was written
+(`deploy/r2-bucket-lifecycles.yaml` in devantler-tech/cloudflare). The last one is written on the day
+the database is deleted, so the bucket is empty 30 days later at the latest.
 
-The commands below work with any S3 client that can reach R2. The sketch uses the AWS CLI with a
-profile named `r2-offboarding`; the endpoint is the account's R2 endpoint, which the operator
-already holds. The credential is a short-lived R2 API token created in the Cloudflare account for
-this one deletion, scoped to **Object Read & Write on the one bucket** involved, and revoked when
-the step is done. Not the shared in-cluster credential.
+1. The tool in step 4 checks every place in the record. If no rule deletes one of them after 29 days, it
+   refuses. Then add an expiry rule for exactly that folder in devantler-tech/cloudflare. Never shorten a
+   rule that other projects share.
+2. Nothing may write there any more. The database Cluster and its `ScheduledBackup` are gone (step 4);
+   confirm that `kubectl get cluster.postgresql.cnpg.io -A` no longer shows the Cluster.
+3. The rule must be in effect. **check** in step 4 fails when it is not.
+4. Ask the maintainer to revoke the project's backup key in the Cloudflare dashboard. The expiry rule
+   does not need it.
+5. **Keep the bucket and its rule until the bucket is empty.** Removing the rule first would keep the
+   backups for good. After `V`, remove both manifests from devantler-tech/cloudflare, then ask the
+   maintainer to delete the empty bucket in the dashboard: Crossplane never deletes a bucket.
 
-Set the two values you copied from the manifest in step 0, and nothing else:
+To delete the backups sooner on request, ask the maintainer on the ticket to empty that one bucket in
+the dashboard. Give its full name.
+
+This covers the database archives only. Velero's copies of the namespace, volumes included, are
+handled in step 6.
+
+## 6. Check the Velero copies
+
+Velero backs up the whole namespace daily, volumes of the database
+included (file-system backup and the data mover), so it holds a copy of the database for up to
+14 days. Those backups expire by themselves. The namespace's Kopia repository does not.
+
+The volume data of a namespace lives under
+`kopia/<tenant>/` in the recovery bucket, described by a `BackupRepository`:
 
 ```sh
-BUCKET=<resolved bucket name recorded in step 0, not the ${r2_bucket} placeholder>
-PREFIX=cnpg/<database>/          # keep the trailing slash
-EP=<the account's R2 endpoint>   # not written in this repository's docs
+kubectl -n velero get backuprepositories.velero.io | grep <tenant>
 ```
 
-1. **Refuse a prefix that is not the tenant's.** The prefix must start with `cnpg/`, end with `/`,
-   have a final segment equal to the database's name, and be copied from the removed
-   manifest. Stop if you cannot show that in the ticket. A dedicated bucket (for example the
-   wedding app's) is deleted by emptying that bucket, which is only valid when the bucket belongs
-   to this tenant alone.
-2. **Dry run and record the count.** Nothing is deleted yet:
+After the last backup of the namespace has expired (`V`), Velero's repository maintenance removes
+the data no backup uses. Check that a maintenance run has completed after `V`
+(`status.lastMaintenanceTime` on that repository) and list the objects under
+`kopia/<tenant>/`. If objects remain, ask the maintainer on the ticket to approve deleting that
+prefix and then the `BackupRepository`, as the Velero runbook describes. Record `V` as the day
+that listing is empty.
 
-   ```sh
-   aws --profile r2-offboarding --endpoint-url "$EP" s3 ls "s3://$BUCKET/$PREFIX" --recursive --summarize | tail -3
-   aws --profile r2-offboarding --endpoint-url "$EP" s3 ls "s3://$BUCKET/cnpg/" > siblings-before.txt
-   wc -l < siblings-before.txt
-   ```
-
-   The first command lists only this database (base backups and `wals/`) and prints the object
-   count and size. The second saves the full list of sibling prefixes, with no truncation; record
-   the list and its line count, so you can show afterwards that they are unchanged. If the first command lists a sibling's name
-   or nothing at all, stop: the prefix is wrong.
-3. **Make sure nothing writes to it.** The database Cluster and its `ScheduledBackup` are gone
-   (step 2); confirm `kubectl get cluster.postgresql.cnpg.io -A` no longer shows it. A live Cluster
-   would keep archiving WAL into the prefix.
-4. **Delete it.**
-
-   ```sh
-   aws --profile r2-offboarding --endpoint-url "$EP" s3 rm "s3://$BUCKET/$PREFIX" --recursive
-   ```
-
-5. **Read it back.** The prefix must be empty, and the sibling prefixes unchanged:
-
-   ```sh
-   aws --profile r2-offboarding --endpoint-url "$EP" s3 ls "s3://$BUCKET/$PREFIX" --recursive --summarize | tail -3   # 0 objects
-   aws --profile r2-offboarding --endpoint-url "$EP" s3 ls "s3://$BUCKET/cnpg/" > siblings-after.txt
-   diff siblings-before.txt siblings-after.txt   # only this database's own line may differ
-   ```
-
-   Run the first command again a few minutes later; R2 listings can lag a deletion. If any object
-   remains (the client reports a partial failure), rerun step 4; it is safe to repeat.
-6. Revoke the temporary token and remove the local profile.
-
-A bucket that a tenant owns alone (a dedicated bucket) is handled the same way, with an empty
-`PREFIX`, after you have shown from the manifests that no other consumer names that bucket
-(`grep -rn "<bucket>" k8s`). Delete the bucket itself in the Cloudflare tenant's repository
-(`devantler-tech/cloudflare`), by Git, once it is empty.
-
-This deletes the database archives only. Velero's copies of the namespace, volumes included, are
-handled in step 5.
-
-## 5. Check the Velero copies
-
-Velero backs up the whole namespace daily to the `default` location, volumes of the database
-included (file-system backup and the data mover), so a copy of the database outlives step 4 by up to
-14 days. Those backups expire by themselves. Two other places do not:
-
-1. **The read-only `previous` location.** Velero deletes nothing there; its backups stay listed
-   until the one-time cleanup of [#7762](https://github.com/devantler-tech/platform/issues/7762)
-   removes them ([Velero and CloudNativePG](../dr/velero-cnpg.md)). List the records and their
-   location:
-
-   ```sh
-   kubectl -n velero get backups.velero.io \
-     -o custom-columns=NAME:.metadata.name,LOCATION:.spec.storageLocation,EXPIRES:.status.expiration
-   ```
-
-   For each record at `previous`, check whether it included the tenant's namespace (its
-   `spec.includedNamespaces` is the tenant or `*`). If none does, there is nothing to do. If one
-   does, the tenant's data is still in it. Note in the ticket which cleanup run will remove it. If
-   that run cannot happen before `D + 30 days`, ask the maintainer on the ticket to approve and
-   dispatch the cleanup, or to approve deleting the tenant's data in that location by hand. Do not
-   delete in `previous` yourself: the removal cannot be undone.
-2. **The namespace's Kopia repository.** The volume data of a namespace lives under
-   `kopia/<tenant>/` in the recovery bucket (and in `previous`), described by a `BackupRepository`:
-
-   ```sh
-   kubectl -n velero get backuprepositories.velero.io | grep <tenant>
-   ```
-
-   After the last backup of the namespace has expired (`V`), Velero's repository maintenance removes
-   the data no backup uses. Check that a maintenance run has completed after `V`
-   (`status.lastMaintenanceTime` on that repository) and list the objects under
-   `kopia/<tenant>/`. If objects remain, ask the maintainer on the ticket to approve deleting that
-   prefix and then the `BackupRepository`, as the Velero runbook describes. Record `V` as the day
-   that listing is empty.
-
-Set `V` to the later of `D + 14 days`, the cleanup run of item 1 and the empty listing of item 2.
+Set `V` to the later of `D + 30 days` for the database backups and the empty listing above.
 If it is later than `D + 30 days`, the agreement's backup period is missed: tell the maintainer on
-the ticket and do not send the email in step 7 as written.
+the ticket and do not send the email in step 8 as written.
 
-## 6. Final check
+## 7. Final check
 
 Before sending the confirmation, show each line below in the ticket. Each one is a readback, not
 an assumption.
@@ -287,20 +251,19 @@ an assumption.
 | Check | How | Expect |
 | --- | --- | --- |
 | The tenant is gone from Git | `grep -rn "<tenant>" k8s` | no tenant manifest remains |
-| No namespace | `kubectl get namespace <tenant>` | NotFound |
+| Nothing left in the cluster | **check** in step 4 | succeeds; it covers the namespace, databases, role bindings, volumes and their Longhorn storage |
 | No tenant objects in any namespace | `kubectl get all,pvc,cluster.postgresql.cnpg.io,externalsecret -A \| grep <tenant>` | none |
-| No volumes | the volume listing in step 3 | none for the tenant's namespace; no `Released` volume left; the Hetzner or Longhorn volume is deleted as well |
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
+| Everything else is settled | [the list](#everything-that-belongs-to-a-project) | each line is deleted, handed over or kept with a reason |
 | No DNS | each hostname, on public DNS | no record to the platform |
-| No database backups | step 4, step 5 | zero objects under the prefix; sibling prefixes unchanged |
-| Orphan alert (partial) | the optional Job in step 2.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
-| Velero | step 5 | no record at `previous` holds the namespace, `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
+| Database backups expire | step 5 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
+| Orphan alert (partial) | the optional Job in step 3.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
+| Velero | step 6 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 
-Write the date and time of the last readback of the platform checks in the ticket. That is `D`, the
-**deletion date** of the platform data and the database archives. Every other copy expires or is
-removed by `V`.
+`D` is the date that **delete** printed. Write it in the ticket with the time of the last readback. It is the
+**deletion date** of the platform data. Every backup copy expires or is removed by `V`.
 
-## 7. Confirm to the customer
+## 8. Confirm to the customer
 
 Send this by email from the operator, with the blanks filled and no technical detail beyond it.
 Send it only after the table above holds and `V` is set.
@@ -314,14 +277,60 @@ Send it only after the table above holds and `V` is set.
 >
 > - The project's data (workloads, databases, files and secrets) was deleted from the platform on
 >   `<deletion date>`.
-> - The project's database archives (continuous backups) were deleted on the same date.
-> - Our daily cluster backups also hold a copy of the project, database volumes included. They
->   cannot be changed, and every remaining copy expires or is removed by `<V>`, which is within
->   30 days after the deletion above.
+> - Our backups still hold copies of the project. They are deleted automatically when they expire,
+>   at the latest on `<V>`, which is within 30 days after the deletion above.
 > - `<A copy of your data was sent to you on <date>. / You did not ask for a copy.>`
 >
 > Reply to this email if you want more detail.
 >
 > `<operator name>`
 
-Put a link to the pull request and the date of the email in the ticket, and close it.
+Put a link to the pull request and the date of the email in the ticket. After `V`, remove the entry from the
+record of ended projects, and close the ticket.
+
+## Everything that belongs to a project
+
+The agreement says: "I keep nothing unless EU or Danish law requires me to." So each part is deleted or
+handed over, unless the last column names the reason to keep it. The customer's own account with
+Devantler Tech is not part of the project. The privacy notice covers it.
+
+| Part | What happens | How, and why |
+| --- | --- | --- |
+| Databases, files, secrets in the cluster | deleted at `D` | the tool, step 4 |
+| Secrets in OpenBao | deleted at `D` | by hand, step 4 |
+| Backups of databases and volumes | expire by `D + 30 days` | steps 5 and 6 |
+| The project's GitHub repository, its packages and its issues | handed over at the end of the period | Transfer it to the customer, as the proposal promises the code. It holds the site's text and pictures, which can show people. If the customer does not want it, tell the maintainer, then delete it. GitHub can restore it for 90 days. Archiving keeps the data |
+| Accounts of the project's own users | deleted at `D` | They are in the project's database. If the project uses the shared sign-in service, delete its application and the users that belong to it alone |
+| Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity |
+| Domain and DNS | handed over or deleted | A customer's own domain stays with the customer: tell them which records to remove. Delete the records of a name under our domain |
+| Visitor statistics | deleted at `D` | Remove its website, team and login from the Umami configuration, and check that Umami no longer shows the website. Offer the numbers with the export |
+| Uptime and scheduled-job checks | deleted at `D` | Remove them from devantler-tech/healthchecks. Alert rules go with step 3 |
+| Technical logs, traces and metrics | expire by themselves | logs and traces after 2 days, metrics after 14 days |
+| Keys and accounts at other services (payment, text messages, calendar) | revoked at `D` | They belong to the customer. Revoke our access and tell the customer |
+| Invoices and other accounting records | kept for 5 years from the end of the financial year | The Danish Bookkeeping Act requires it |
+| The customer's portal account, orders and proposals | kept for 3 years after the last access | The privacy notice says so: the limitation period for claims. Remove the access when the hosting ends |
+| The agreement, the ticket and the confirmation of the deletion | kept for as long as a claim is possible | To show that the deletion was done. They hold no data from the project |
+
+## The first run
+
+Before a real customer leaves, run the whole procedure once with a made-up project, in production, in a
+slot of its own. It needs no customer data and costs nothing extra beyond a bucket with a few megabytes.
+
+1. **Prepare.** Register a kro project with an invented name, a small website, a database with invented
+   rows, one uploaded file, and the backups from
+   [TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database). Register a second one
+   the same way. It must survive. Wait for one night's backup of both.
+2. **End** the first one. Check that visitors no longer reach it, that its pods cannot reach the internet or the mail service,
+   that its data is still there and that the next database backup succeeds. This is the first time the
+   policy runs in production.
+3. **Try to go too early.** Open the removal as a draft: CI must refuse it. Run **delete**: it must refuse.
+   Close the draft without queueing it.
+4. **Export** the database and the file, and restore the dump elsewhere.
+5. **Ask for the deletion** as the made-up customer: add `deletionRequested` in a change of its own.
+6. **Remove** the project from Git, then run **list**, read it, and run **delete**. Note how long the
+   storage takes to detach. Run **delete** and **check** again: nothing may change.
+7. **Compare the second project** before and after: the same objects, the same rows, a working backup.
+8. **After 30 days**, check that the backups are gone. Then offboard the second project the same way.
+
+Stop at once if a list names anything of another project. Each stage can be left as it is: the project is
+only offline, and nothing is lost before step 6.

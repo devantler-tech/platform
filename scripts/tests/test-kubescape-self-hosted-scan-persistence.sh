@@ -112,12 +112,12 @@ readonly scanner_cpu_request
 scanner_cpu_limit="$(yq -er '.spec.values.kubescape.resources.limits.cpu' "${helm_release}")" ||
   fail 'the Kubescape scanner CPU limit is missing'
 readonly scanner_cpu_limit
-[[ "${scanner_cpu_limit}" == "2" ]] ||
-  fail 'the Kubescape scanner must retain the reviewed 8:1 CPU burst ratio'
+[[ "${scanner_cpu_limit}" == "4" ]] ||
+  fail 'the Kubescape scanner must retain the reviewed 16:1 CPU burst ratio'
 
 # Vulnerability scans need a separate burst envelope from posture scans. Keep
-# the idle request unchanged: VPA preserves this 20:1 ratio, giving kubevuln
-# one core at the 50m floor instead of squeezing bursts into half a core.
+# the idle request unchanged: VPA preserves this 40:1 ratio, giving kubevuln
+# one core at a 25m request instead of squeezing bursts into half a core.
 kubevuln_cpu_request="$(yq -er '.spec.values.kubevuln.resources.requests.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU request is missing'
 readonly kubevuln_cpu_request
@@ -127,17 +127,17 @@ readonly kubevuln_cpu_request
 kubevuln_cpu_limit="$(yq -er '.spec.values.kubevuln.resources.limits.cpu' "${helm_release}")" ||
   fail 'the kubevuln CPU limit is missing'
 readonly kubevuln_cpu_limit
-[[ "${kubevuln_cpu_limit}" == "1" ]] ||
-  fail 'kubevuln must retain the reviewed 20:1 CPU burst ratio'
+[[ "${kubevuln_cpu_limit}" == "2" ]] ||
+  fail 'kubevuln must retain the reviewed 40:1 CPU burst ratio'
 
 # The chart hashes one shared cluster seed for both default schedules, so its
 # nominally different posture/vulnerability defaults render to the same cron
 # instant. Both scans are high-volume writers to one SQLite-backed storage API;
 # keep their authored windows separated so detailed posture writes do not lose
 # the single-writer lock to vulnerability results. These value paths and their
-# CronJob mapping were verified against immutable chart 1.42.0; fail on a chart
+# CronJob mapping were verified against immutable chart 1.43.0; fail on a chart
 # bump so the new chart must be rendered and this contract deliberately renewed.
-# Chart 1.42.0 keeps both value paths and CronJob names; its schedulers run
+# Charts 1.42.0 and 1.43.0 render the same two CronJobs; their schedulers run
 # kubescape-ops-tool create-operator-command (kubectl until 1.41.0) to create
 # OperatorCommand objects from the same request body (kubescape/helm-charts#964).
 chart_version="$(yq -er '
@@ -145,7 +145,7 @@ chart_version="$(yq -er '
   select(tag == "!!str" and length > 0)
 ' "${helm_release}")" || fail 'the Kubescape chart version must be an exact string'
 readonly chart_version
-[[ "${chart_version}" == "1.42.0" ]] ||
+[[ "${chart_version}" == "1.43.0" ]] ||
   fail 'the Kubescape chart changed; revalidate both rendered scheduler CronJobs before updating this guard'
 
 posture_schedule="$(yq -er '
@@ -172,7 +172,7 @@ readonly vulnerability_schedule
 # render additionally proves that the reviewed chart maps each authored value to
 # the intended CronJob. Pin the archive bytes so a republished tag fails closed.
 readonly chart_repository='https://kubescape.github.io/helm-charts/'
-readonly chart_archive_sha256='be45f83398f28db8f2ff395e5d8ab411328041e9e2165a42e5fb92a4ba369079'
+readonly chart_archive_sha256='2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23'
 chart_dir="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-chart.XXXXXX")" ||
   fail 'could not create a temporary directory for the Kubescape chart'
 readonly chart_dir
@@ -220,7 +220,7 @@ rendered_scanner_cpu_limit="$(yq ea -er '
   .resources.limits.cpu
 ' "${rendered_chart}")" || fail 'the rendered Kubescape scanner CPU limit is missing'
 readonly rendered_scanner_cpu_limit
-[[ "${rendered_scanner_cpu_limit}" == "2" ]] ||
+[[ "${rendered_scanner_cpu_limit}" == "4" ]] ||
   fail 'the rendered Kubescape scanner does not retain the reviewed CPU burst ceiling'
 
 rendered_kubevuln_cpu_request="$(yq ea -er '

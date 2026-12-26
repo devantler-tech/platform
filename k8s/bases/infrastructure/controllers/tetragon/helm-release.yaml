@@ -5,7 +5,6 @@ metadata:
   name: tetragon
   namespace: kube-system
   labels:
-    helm.toolkit.fluxcd.io/crds: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   chart:
@@ -43,11 +42,21 @@ spec:
     # This applies only to the DaemonSet; the operator keeps ordinary priority.
     # Do not lower resource requests to make the scheduling refusal disappear.
     priorityClassName: platform-critical
-    # CRDs (TracingPolicy, ...) are rendered by the chart and applied by Flux
-    # (the helm.toolkit.fluxcd.io/crds label above) at release install, instead
-    # of the chart default of the operator installing them at runtime. This
-    # makes the CRD deterministically present before the `infrastructure` Flux
-    # layer (dependsOn infrastructure-controllers, wait:true) applies the
+    # Coroot's cluster agent collects metrics only from pods that ask for it with
+    # these annotations; without them nothing reads the agent's endpoint. Its
+    # tetragon_events_total counter shows which workload and program the events
+    # come from (#6143), including events exportDenyList drops. The agent uses
+    # host networking, so the collector also needs port 2112 open in
+    # the nodes' own firewall: talos/{control-planes,workers}/
+    # allow-internal-nodepod-ingress.yaml.
+    podAnnotations:
+      coroot.com/scrape-metrics: "true"
+      coroot.com/metrics-port: "2112"
+    # CRDs (TracingPolicy, ...) are ordinary templates of the chart, so Helm
+    # installs and updates them with the release, instead of the chart default of
+    # the operator installing them at runtime. This makes the CRD
+    # deterministically present before the `infrastructure` Flux layer
+    # (dependsOn infrastructure-controllers, wait:true) applies the
     # enforce-protect-system-files TracingPolicy -- avoiding a CRD-not-found
     # race on first reconcile.
     crds:
@@ -135,13 +144,59 @@ spec:
       # deployed for is unchanged. Redaction filters were the alternative; they
       # keep arguments but only for argument spellings someone has enumerated in
       # advance, which leaves the unbounded residual this is meant to remove.
+      #
+      # The other two filters only remove details that another event already
+      # holds; they drop no event (#6143). Every process writes one event when
+      # it starts and one when it exits, and each repeated the pod, container,
+      # namespaces, user IDs and capabilities of both the process and its
+      # parent. Now only the start event of the process itself carries them.
+      # `exec_id` links an exit, or a parent, to that start event. Exit events
+      # keep the pod's name, namespace and workload, so they stay searchable.
+      # This halves the size of a start and exit pair (about 14 KB to 6 KB).
       fieldFilters: |-
         {"fields": "process.arguments,parent.arguments", "action": "EXCLUDE"}
+        {"fields": "parent.pod,parent.cap,parent.ns,parent.process_credentials", "action": "EXCLUDE"}
+        {"event_set": ["PROCESS_EXIT"], "fields": "process.cap,process.ns,process.process_credentials,process.pod.container,process.pod.pod_labels", "action": "EXCLUDE"}
+      # Events the agent does not write to its export file. The first two lines
+      # are the chart's defaults, repeated because this value replaces them.
+      #
+      # The last three lines drop Longhorn's own disk polling (#6143). Its
+      # instance managers list NVMe and block devices many times a second. Those
+      # events were most of what the agent exported, and they filled Coroot's log
+      # store in less than a day, so the two-day history was never there.
+      #
+      # Every condition on a line must match: the instance manager's pod, the
+      # path and arguments of one program, and the path of the program that started
+      # it. The arguments are the ones Longhorn uses to READ state. Longhorn starts
+      # nsenter in the pod's own namespaces, and nsenter then becomes nvme or
+      # lsblk, so their whole nsenter command is checked too: a repeated option
+      # would override an earlier one. Any other argument (connect, a shell through
+      # nsenter) and any other namespace (the host's) is still exported.
+      #
+      # The maintainer accepted leaving these listings out of the security log.
+      #
+      # Filters run before fieldFilters removes the arguments, so arguments can be
+      # matched without being stored. An exported process whose parent was dropped
+      # keeps its parent's path, but that parent has no start event of its own.
+      # tetragon_events_total still counts dropped events, so it no longer shows
+      # what fills the log store.
+      # scripts/tests/tetragon-export-filters checks both directions; compare its
+      # argument lists with Longhorn's source when Longhorn is updated.
+      exportDenyList: |-
+        {"health_check": true}
+        {"namespace": ["", "cilium", "kube-system"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/local/sbin/nvme$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"], "arguments_regex": ["^(--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/lsblk$"], "parent_binary_regex": ["^/usr/bin/nsenter$"], "parent_arguments_regex": ["^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"], "arguments_regex": ["^(-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
+        {"event_set": ["PROCESS_EXEC", "PROCESS_EXIT"], "namespace": ["longhorn-system"], "pod_regex": ["^instance-manager-[0-9a-f]{32}$"], "binary_regex": ["^/usr/bin/nsenter$"], "parent_binary_regex": ["^/usr/local/bin/longhorn-instance-manager$"], "arguments_regex": ["^-V$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net nvme (--version|--show-hostnqn|list -o json|list-subsys -o json( /dev/[A-Za-z0-9/_.-]+)?)$", "^--mount=/proc/1/ns/mnt --ipc=/proc/1/ns/ipc --net=/proc/1/ns/net lsblk (-l -n -o NAME,MAJ:MIN|/dev/[A-Za-z0-9/_.-]+ -n -o NAME,MAJ:MIN --nodeps|--nodeps -l -J -n -o MAJ:MIN /dev/[A-Za-z0-9/_.-]+|-O -J /dev/[A-Za-z0-9/_.-]+)$"]}
       prometheus:
         enabled: true
+        # The default labels include the pod that ran the process, which adds a
+        # new set of series for every pod ever started. Workload and program
+        # answer the question; Coroot adds the agent's own pod as `pod`, which
+        # identifies the node.
+        metricsLabelFilter: namespace,workload,binary
         # The prometheus-operator ServiceMonitor CRD left with
-        # kube-prometheus-stack. The agent metrics endpoint (:2112) stays up;
-        # Coroot's node-agent observes the pod instead of a ServiceMonitor.
+        # kube-prometheus-stack. The podAnnotations above replace it.
         serviceMonitor:
           enabled: false
     tetragonOperator:

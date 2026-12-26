@@ -3,7 +3,7 @@
 # validate-replica-floor, fixing the platform's pod-count band at exactly 3:
 # floor 3 for static HA workloads, ceiling 3 for everything that scales. Past 3
 # right-sized replicas, growth is the VERTICAL axis's job — auto-vpa raises
-# per-pod CPU/memory in place up to maxAllowed (3 CPU / 6Gi) — so extra pods
+# per-pod CPU/memory in place up to maxAllowed (3 CPU / 2Gi) — so extra pods
 # only multiply fixed per-pod overhead on a memory-tight cluster.
 #
 # A PodDisruptionBudget CANNOT express this: a PDB has only minAvailable /

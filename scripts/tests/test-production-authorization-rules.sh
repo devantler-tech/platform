@@ -8,6 +8,8 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/ksail-validate.shlib"
 readonly rules_path="${root_dir}/scripts/tests/production-authorization-rules.yaml"
 
 test_root="$(mktemp -d /tmp/production-authorization-rules.XXXXXX)"
@@ -23,7 +25,7 @@ trap cleanup EXIT
 # firing. Rejections must therefore name the rule that refused the fixture.
 run_validate() {
   local path="$1"
-  ksail workload validate "${path}" --skip-helm-render --rules "${rules_path}" 2>&1
+  ksail_validate workload validate "${path}" --skip-helm-render --rules "${rules_path}"
 }
 
 assert_rejected() {
@@ -38,7 +40,7 @@ assert_rejected() {
     printf '%s\n' "${output}" >&2
     exit 1
   fi
-  if ! printf '%s\n' "${output}" | grep -qF "rule \"${expected_rule}\""; then
+  if ! grep -qF "rule \"${expected_rule}\"" <<<"${output}"; then
     printf 'FAIL: fixture %s was refused, but not by rule %s\n' "${name}" "${expected_rule}" >&2
     printf '%s\n' "${output}" >&2
     exit 1
@@ -427,4 +429,97 @@ assert_rejected 'committed-default-deny-generator-emptied' "$(yq '
 assert_rejected 'committed-oauth2-proxy-default-deny-emptied' "$(yq '
   .spec.ingress = [] | .spec.egress = []' "${oauth2_proxy_default_deny}")" 'require-cilium-policy-rules'
 
-printf 'PASS: effective authorization rules reject privilege paths and rule-less Cilium policies, and accept the data-product controller RBAC and valid Cilium policies\n'
+# Memory limits stay below the size of a server (#8675).
+memory_workload() {
+  local kind="$1" namespace="$2" name="$3" request="$4" limit="$5"
+  cat <<YAML
+apiVersion: apps/v1
+kind: ${kind}
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  selector:
+    matchLabels:
+      app: ${name}
+  template:
+    metadata:
+      labels:
+        app: ${name}
+    spec:
+      containers:
+        - name: app
+          image: example.com/app:1.0.0
+          resources:
+            requests:
+              memory: ${request}
+            limits:
+              memory: ${limit}
+YAML
+}
+assert_accepted 'memory-limit-at-both-bounds' "$(memory_workload Deployment apps app 2Gi 8Gi)"
+assert_accepted 'memory-ratio-across-units' "$(memory_workload StatefulSet apps app 268435456 1024Mi)"
+assert_rejected 'memory-limit-above-bound' "$(memory_workload Deployment apps app 4Gi 8193Mi)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-decimal-unit' "$(memory_workload DaemonSet apps app 4G 9G)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-plain-bytes' "$(memory_workload StatefulSet apps app 4Gi 8589934593)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-limit-unknown-unit' "$(memory_workload Deployment apps app 1Gi 1Ti)" \
+  'keep-memory-limits-below-a-server'
+assert_rejected 'memory-ratio-above-four' "$(memory_workload Deployment apps app 128Mi 513Mi)" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_accepted 'memory-ratio-daemonset' "$(memory_workload DaemonSet apps app 128Mi 1Gi)"
+assert_accepted 'memory-ratio-known-exception' "$(memory_workload Deployment velero velero 128Mi 2Gi)"
+assert_rejected 'memory-ratio-exception-elsewhere' "$(memory_workload Deployment apps velero 128Mi 2Gi)" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_rejected 'memory-limit-known-exception' "$(memory_workload Deployment velero velero 128Mi 12Gi)" \
+  'keep-memory-limits-below-a-server'
+# The cluster adds 128Mi and 512Mi where the manifest has no value.
+assert_rejected 'memory-ratio-default-limit' \
+  "$(memory_workload Deployment apps app 64Mi 512Mi | yq 'del(.spec.template.spec.containers[0].resources.limits)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_rejected 'memory-ratio-default-request' \
+  "$(memory_workload Deployment apps app 1Gi 1Gi | yq 'del(.spec.template.spec.containers[0].resources.requests)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_accepted 'memory-ratio-no-resources' \
+  "$(memory_workload Deployment apps app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources)')"
+assert_accepted 'memory-ratio-no-defaults-namespace' \
+  "$(memory_workload Deployment kubescape app 64Mi 1Gi | yq 'del(.spec.template.spec.containers[0].resources.requests)')"
+# kubescape gets the default limit, but not the default request.
+assert_rejected 'memory-ratio-default-limit-kubescape' \
+  "$(memory_workload Deployment kubescape app 64Mi 512Mi | yq 'del(.spec.template.spec.containers[0].resources.limits)')" \
+  'keep-autoscaled-memory-limits-below-a-server'
+assert_rejected 'memory-limit-cronjob-init-container' 'apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: job
+  namespace: apps
+spec:
+  schedule: "0 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: init
+              image: example.com/init:1.0.0
+              resources:
+                limits:
+                  memory: 12Gi
+          containers:
+            - name: job
+              image: example.com/job:1.0.0' 'keep-memory-limits-below-a-server'
+for kind in deployment statefulset daemonset; do
+  auto_vpa_policy="${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-${kind}.yaml"
+  assert_accepted "auto-vpa-${kind}-committed" "$(cat "${auto_vpa_policy}")"
+  [[ "${kind}" == daemonset ]] && continue
+  for cap in 6Gi +6Gi 2.5G 2049Mi 6144Mi 1Pi 3e9 6442450944; do
+    assert_rejected "auto-vpa-${kind}-cap-${cap}" "$(sed "s/\"2Gi\"/\"${cap}\"/" "${auto_vpa_policy}")" \
+      'keep-autoscaler-memory-cap'
+  done
+  assert_accepted "auto-vpa-${kind}-cap-2048Mi" "$(sed 's/"2Gi"/"2048Mi"/' "${auto_vpa_policy}")"
+done
+
+printf 'PASS: effective authorization rules reject privilege paths and rule-less Cilium policies, accept the data-product controller RBAC and valid Cilium policies, and keep memory limits below the size of a server\n'

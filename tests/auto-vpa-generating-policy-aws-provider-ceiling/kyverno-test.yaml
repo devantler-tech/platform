@@ -1,0 +1,50 @@
+---
+# The memory ceiling for Crossplane and its three AWS providers, which run on the
+# control planes (#7922). A same-named Deployment elsewhere keeps the common one.
+# Its own directory: test-auto-vpa-generating-policy-exclusion.sh copies the
+# auto-vpa-generating-policy-deployment fixture and needs one resource there.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: auto-vpa-generating-policy-aws-provider-ceiling
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-deployment.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/provider-aws-iam-4bf9ba921648
+    generatedResource: generated-vpa-aws-iam.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/upbound-provider-aws-sesv2-7ace4b7eec15
+    generatedResource: generated-vpa-aws-sesv2.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/upbound-provider-family-aws-d924959f3b9f
+    generatedResource: generated-vpa-family-aws.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - apps-ns/provider-aws-iam-tool
+    generatedResource: generated-vpa-other-namespace.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/crossplane
+    generatedResource: generated-vpa-crossplane.yaml
+    kind: Deployment
+    result: pass

@@ -184,6 +184,27 @@ landed "${tmp}/k8s/providers/docker/infrastructure/controllers/kustomization.yam
 expect "inline kustomization patch on excludeNamespaces fails" 1 "an inline patch sets excludeNamespaces" \
   "${REAL_HR}" "${REAL_TSV}" "${tmp}/k8s"
 
+# A valuesFrom append with a regex selector can still affect the Kubescape release.
+fresh_tree
+readonly HZ_KUSTOMIZATION="${tmp}/k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml"
+cat >"${tmp}/inline-values-from.yaml" <<'YAML'
+- target:
+    group: helm.toolkit.fluxcd.io
+    kind: HelmRelease
+    name: kube.*
+  patch: |-
+    - op: add
+      path: /spec/valuesFrom
+      value:
+        - kind: ConfigMap
+          name: scan-scope
+YAML
+INLINE_VALUES_PATCH="${tmp}/inline-values-from.yaml" \
+  yq -i '.patches += load(strenv(INLINE_VALUES_PATCH))' "${HZ_KUSTOMIZATION}"
+landed "${HZ_KUSTOMIZATION}" 'name: kube.*'
+expect "inline valuesFrom with a broad target fails" 1 "an inline valuesFrom patch could select the kubescape HelmRelease" \
+  "${REAL_HR}" "${REAL_TSV}" "${tmp}/k8s"
+
 # Kustomize replacements: no override spelling names the field, so only the rendered release
 # shows it. The source ConfigMap is added as a resource the replacement reads from.
 fresh_tree

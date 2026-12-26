@@ -26,9 +26,10 @@ configMapGenerator:
           }
           servers {
             trusted_proxies static private_ranges
-            # The gateway sends one address, not a proxy chain. Chain traversal would
-            # skip legitimate private clients as though they were another proxy.
-            client_ip_headers X-Forwarded-For
+            # The gateway writes the one address in this header on every route, and
+            # the GitHub sign-on passes it through. X-Forwarded-For cannot carry it
+            # there: each proxy adds its own address or drops the header.
+            client_ip_headers X-Mail-Client-Address
             protocols h1
           }
         }
@@ -39,11 +40,12 @@ configMapGenerator:
           respond @untrusted 403
           # The placeholder joins duplicate fields. Equality to the parsed canonical
           # client rejects a missing/malformed address, a chain and duplicate values.
-          @invalid not expression {header.X-Forwarded-For} == {client_ip}
+          @invalid not expression {header.X-Mail-Client-Address} == {client_ip}
           respond @invalid 400
           reverse_proxy http://127.0.0.1:18081 {
             header_up -Forwarded
             header_up -X-Forwarded-For
+            header_up -X-Mail-Client-Address
             header_up -X-Real-IP
             transport http {
               proxy_protocol v2
@@ -67,6 +69,7 @@ configMapGenerator:
             reverse_proxy @drift http://127.0.0.1:8080 {
               header_up -Forwarded
               header_up -X-Forwarded-For
+              header_up -X-Mail-Client-Address
               header_up -X-Real-IP
               transport http {
                 dial_timeout 1s

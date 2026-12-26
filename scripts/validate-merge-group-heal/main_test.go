@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,7 +19,12 @@ jobs:
     runs-on: ubuntu-latest
 
   deploy-prod:
+    name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
     outputs:
       stopped_before_production: ${{ steps.production-outcome.outputs.stopped_before_production }}
     steps:
@@ -52,11 +58,13 @@ jobs:
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
+` + cancellationReceiptFixture + `
   heal-prod-on-failure:
-    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]
+` + healDependencies + `
     concurrency:
       group: prod-deploy
       cancel-in-progress: false
+      queue: max
     if: >-
       always() &&
       github.event_name == 'merge_group' &&
@@ -64,11 +72,23 @@ jobs:
       needs.changes.outputs.production != 'false' &&
       needs.deploy-prod.outputs.stopped_before_production != 'true' &&
       (needs.deploy-prod.result == 'failure' ||
-       needs.deploy-prod.result == 'cancelled' ||
+       (needs.deploy-prod.result == 'cancelled' &&
+        (github.run_attempt != 1 ||
+         needs.classify-cancelled-deploy.result != 'success' ||
+         needs.classify-cancelled-deploy.outputs.never_started != 'true')) ||
        (needs.deploy-prod.result == 'success' &&
         needs.merge-group-queue-membership.outputs.evicted == 'true'))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
     steps:
+      - id: newer-deploy
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
       - uses: actions/checkout@example
         with:
           ref: main
@@ -78,6 +98,25 @@ jobs:
 ` + orphanCheckStep + `
   required-checks:
     runs-on: ubuntu-latest
+`
+
+const healDependencies = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, classify-cancelled-deploy]"
+
+const cancellationReceiptFixture = `  classify-cancelled-deploy:
+    needs: [changes, deploy-prod]
+    if: ` + expectedCancellationCondition + `
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      never_started: ${{ steps.receipt.outputs.never_started }}
+    steps:
+      - id: receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: read-fixture
 `
 
 // recoveryBaselineStep records the checked-out commit before the recovery deploy.
@@ -108,13 +147,12 @@ const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
 // TestValidateWorkflowContractAcceptsFailClosedHealJob keeps the complete recovery path valid.
 func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]"
 	for _, needs := range []string{
-		"    needs:\n      [\n        changes,\n        deploy-prod,\n        validate-publication-contract,\n        merge-group-queue-membership,\n      ]",
-		"    needs:\n      - changes\n      - deploy-prod\n      - validate-publication-contract\n      - merge-group-queue-membership",
-		"    needs: [merge-group-queue-membership, validate-publication-contract, deploy-prod, changes]",
+		"    needs:\n      [\n        changes,\n        deploy-prod,\n        validate-publication-contract,\n        merge-group-queue-membership,\n        classify-cancelled-deploy,\n      ]",
+		"    needs:\n      - changes\n      - deploy-prod\n      - validate-publication-contract\n      - merge-group-queue-membership\n      - classify-cancelled-deploy",
+		"    needs: [classify-cancelled-deploy, merge-group-queue-membership, validate-publication-contract, deploy-prod, changes]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("dependency fixture changed nothing")
 		}
@@ -127,7 +165,7 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 		"    needs: [changes, deploy-prod, validate-publication-contract, unrelated-job]",
 		"    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership, extra-job]",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if err := validateWorkflowContract(candidate); err == nil || !strings.Contains(err.Error(), "missing deploy dependencies") {
 			t.Fatalf("invalid dependencies %q: error = %v, want missing deploy dependencies", needs, err)
 		}
@@ -136,13 +174,12 @@ func TestHealDependenciesUseYAMLSemantics(t *testing.T) {
 
 func TestHealDependenciesReportInvalidYAML(t *testing.T) {
 	t.Parallel()
-	const before = "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]"
 	for _, needs := range []string{
 		"    needs: {changes: deploy-prod}",
-		before + "\n    needs: []",
+		healDependencies + "\n    needs: []",
 		"\tneeds: []",
 	} {
-		candidate := strings.Replace(validWorkflow, before, needs, 1)
+		candidate := strings.Replace(validWorkflow, healDependencies, needs, 1)
 		if candidate == validWorkflow {
 			t.Fatal("malformed dependency fixture changed nothing")
 		}
@@ -302,21 +339,9 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "missing deploy dependencies",
-			old:         "    needs: [changes, deploy-prod, validate-publication-contract, merge-group-queue-membership]",
+			old:         healDependencies,
 			replacement: "    needs: [changes]",
 			wantError:   "missing deploy dependencies",
-		},
-		{
-			name:        "missing production lock",
-			old:         "      group: prod-deploy",
-			replacement: "      group: other-deploy",
-			wantError:   "missing shared production lock",
-		},
-		{
-			name:        "preempting production lock",
-			old:         "      cancel-in-progress: false",
-			replacement: "      cancel-in-progress: true",
-			wantError:   "missing non-preempting production lock",
 		},
 		{
 			name:        "missing main checkout",
@@ -418,8 +443,8 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "condition drops cancellation",
-			old:         "needs.deploy-prod.result == 'cancelled'",
-			replacement: "needs.deploy-prod.result == 'failure'",
+			old:         "(needs.deploy-prod.result == 'cancelled' &&",
+			replacement: "(needs.deploy-prod.result == 'failure' &&",
 			wantError:   "must cover exactly failed, cancelled, and evicted-after-success deploys",
 		},
 		{
@@ -498,8 +523,8 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		},
 		{
 			name:        "heal job suppresses failure",
-			old:         "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@example\n",
-			replacement: "    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - uses: actions/checkout@example\n",
+			old:         "    permissions:\n      actions: read\n      pull-requests: read\n    steps:\n",
+			replacement: "    permissions:\n      actions: read\n      pull-requests: read\n    continue-on-error: true\n    steps:\n",
 			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 	}
@@ -518,6 +543,56 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 				t.Fatalf("validateWorkflowContract() error = %v, want containing %q", err, tt.wantError)
 			}
 		})
+	}
+}
+
+// TestProductionLocks breaks each part of the lock on the deploy and the heal in turn, in the
+// fixture and in the real workflow. Without any one of them two deploys could overlap or a
+// waiting one could be dropped.
+func TestProductionLocks(t *testing.T) {
+	actual, err := os.ReadFile("../../.github/workflows/ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, workflow := range map[string]string{"fixture": validWorkflow, "ci.yaml": string(actual)} {
+		for key, label := range map[string]string{"deploy-prod": "deploy", "heal-prod-on-failure": "heal"} {
+			for _, tc := range []struct{ old, replacement, wantError string }{
+				{"      group: prod-deploy\n", "      group: other-deploy\n", "missing shared production lock"},
+				{"      cancel-in-progress: false\n", "      cancel-in-progress: true\n", "missing non-preempting production lock"},
+				{"      cancel-in-progress: false\n", "", "missing non-preempting production lock"},
+				{"      queue: max\n", "", "missing queued production lock"},
+			} {
+				t.Run(source+" "+label+" "+strings.TrimSpace(tc.old)+" to "+strconv.Quote(strings.TrimSpace(tc.replacement)), func(t *testing.T) {
+					before, job, found := strings.Cut(workflow, "\n  "+key+":\n")
+					broken := strings.Replace(job, tc.old, tc.replacement, 1)
+					if !found || broken == job {
+						t.Fatalf("%q did not change the %s job", tc.old, label)
+					}
+					err := validateWorkflowContract(before + "\n  " + key + ":\n" + broken)
+					if err == nil || err.Error() != label+" job is "+tc.wantError {
+						t.Fatalf("validateWorkflowContract() error = %v, want %s job is %s", err, label, tc.wantError)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestSharedProductionLockAnchor accepts a deploy that takes its lock from an anchor in another job.
+func TestSharedProductionLockAnchor(t *testing.T) {
+	const lock = "    concurrency:\n      group: prod-deploy\n      cancel-in-progress: false\n      queue: max\n"
+	anchor := strings.Replace(lock, "concurrency:", "concurrency: &prod_lock", 1)
+	shared := strings.Replace(validWorkflow, "  changes:\n    runs-on: ubuntu-latest\n", "  changes:\n    runs-on: ubuntu-latest\n"+anchor, 1)
+	before, deploy, _ := strings.Cut(shared, "\n  deploy-prod:\n")
+	shared = before + "\n  deploy-prod:\n" + strings.Replace(deploy, lock, "    concurrency: *prod_lock\n", 1)
+	if strings.Count(shared, "prod_lock") != 2 {
+		t.Fatal("fixture does not share the lock")
+	}
+	if err := validateWorkflowContract(shared); err != nil {
+		t.Fatalf("shared lock refused: %v", err)
+	}
+	if err := validateWorkflowContract(strings.Replace(shared, "group: prod-deploy", "group: other-deploy", 1)); err == nil || err.Error() != "deploy job is missing shared production lock" {
+		t.Fatalf("wrong shared lock reported: %v", err)
 	}
 }
 
@@ -646,8 +721,10 @@ const productionOutcomeStep = `      - name: record whether production was left 
         env:
           PREFLIGHT_OUTCOME: ${{ steps.queue-preflight.outcome }}
           PRODUCTION_OUTCOME: ${{ steps.production-deploy.outcome }}
+          SERVERS_STOPPED: ${{ steps.production-deploy.outputs.stopped_before_production }}
         run: |
-          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ]]; then
+          if [[ "${GITHUB_RUN_ATTEMPT}" == '1' && ( ( "${PREFLIGHT_OUTCOME}" == 'failure' && "${PRODUCTION_OUTCOME}" == 'skipped' ) ||
+            ( "${PREFLIGHT_OUTCOME}" == 'success' && "${PRODUCTION_OUTCOME}" == 'failure' && "${SERVERS_STOPPED}" == 'true' ) ) ]]; then
             printf 'stopped_before_production=true\n' >>"${GITHUB_OUTPUT}"
           fi
 `

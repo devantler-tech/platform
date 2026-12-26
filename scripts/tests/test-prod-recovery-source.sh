@@ -9,7 +9,8 @@ FIXTURE_GIT="$(command -v git)"
 export FIXTURE_GIT
 git -C "$work_dir/checkout" init -q
 printf 'validated\n' >"$work_dir/checkout/source.txt"
-git -C "$work_dir/checkout" add source.txt
+printf 'development only\n' >"$work_dir/checkout/unrelated.txt"
+git -C "$work_dir/checkout" add source.txt unrelated.txt
 git -C "$work_dir/checkout" -c user.name=Fixture -c user.email=fixture@example.invalid \
   -c commit.gpgsign=false commit -qm baseline
 baseline="$(git -C "$work_dir/checkout" rev-parse HEAD)"
@@ -85,6 +86,27 @@ if [[ "$entry_status" != 1 ]] || ! grep -q 'PROD_RECOVERY_SOURCE=STALE' "$work_d
   exit 1
 fi
 printf 'PASS: stale recovery stops before deployment tooling and production changes\n'
+
+yq -r '.runs.steps[] | select(.id == "verify_recovery_before_handoff") | .run' \
+  "$root_dir/.github/actions/deploy-prod/action.yml" >"$work_dir/handoff.sh"
+check_handoff_source() {
+  local want="$1" verdict="$2" status=0
+  bash "$work_dir/handoff.sh" >"$work_dir/log" 2>&1 || status=$?
+  if [[ "$status" != "$want" ]] || ! grep -Fq "PROD_RECOVERY_SOURCE=$verdict" "$work_dir/log"; then
+    echo "FAIL: handoff freshness expected $verdict ($want), got exit $status" >&2
+    cat "$work_dir/log" >&2
+    exit 1
+  fi
+  printf 'PASS: handoff freshness returns %s\n' "$verdict"
+}
+printf '%s\n' "$baseline" >"$work_dir/main-sha"
+bash "$work_dir/entry.sh" >/dev/null
+git -C "$work_dir/checkout" sparse-checkout set --no-cone /source.txt
+[[ ! -e "$work_dir/checkout/unrelated.txt" ]]
+check_handoff_source 0 PASS
+printf '%s\n' "$newer" >"$work_dir/main-sha"
+check_handoff_source 1 STALE
+FIXTURE_API_EXIT=42 check_handoff_source 2 UNKNOWN
 
 printf '%s\n' "$baseline" >"$work_dir/main-sha"
 check_promotion() {

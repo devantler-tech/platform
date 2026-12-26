@@ -1,0 +1,44 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). In the
+# observability namespace, a new Coroot pod gets ndots:3 and a new pod of
+# Coroot's database gets ndots:1, next to any other DNS settings of its own. A
+# pod that sets its own resolver options keeps exactly those, and every other
+# pod is left alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: set-observability-dns-ndots
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/set-observability-dns-ndots.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: set-observability-dns-ndots
+    resources:
+      - observability/coroot
+      - observability/coroot-with-search-domain
+      - observability/coroot-with-empty-options
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: set-observability-dns-ndots
+    resources:
+      - observability/coroot-db
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: set-observability-dns-ndots
+    resources:
+      - observability/coroot-with-own-options
+      - observability/part-of-coroot-only
+      - observability/unlabelled
+      - other/coroot-elsewhere
+    kind: Pod
+    result: skip
+  - policy: set-observability-dns-ndots
+    resources:
+      - observability/coroot-db-with-own-options
+      - observability/other-database
+      - other/coroot-db-elsewhere
+    kind: Pod
+    result: skip

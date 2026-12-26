@@ -23,10 +23,15 @@ var layers = []string{
 	"k8s/providers/hetzner/bootstrap",
 	"k8s/providers/hetzner/infrastructure/controllers",
 	"k8s/providers/hetzner/infrastructure",
+	"k8s/providers/hetzner/infrastructure/services",
+	"k8s/providers/hetzner/infrastructure/operations",
 	"k8s/providers/hetzner/infrastructure/tenants",
-	"k8s/providers/hetzner/infrastructure/stalwart",
+	"k8s/providers/hetzner/infrastructure/stalwart", "k8s/providers/hetzner/infrastructure/khoist",
 	"k8s/providers/hetzner/apps",
 }
+
+// healthPath is the last document of a rendered layer, so a test can append to its list.
+const healthPath = "k8s/clusters/prod/resources.yaml"
 
 type validatorFixture struct {
 	workspace string
@@ -69,16 +74,7 @@ func TestMissingLayerFailsClosedInsteadOfBeingSkipped(t *testing.T) {
 func TestNamedEventSourceDoesNotCoverItsWholeNamespace(t *testing.T) {
 	fixture := newValidatorFixture(t)
 	fixture.writeAlert(t, false)
-
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	if !strings.Contains(output, "does not watch every namespace") {
-		t.Fatalf("validator output = %q, want uncovered-namespace diagnostic", output)
-	}
+	fixture.requireFailure(t, "does not watch every namespace")
 }
 
 func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
@@ -112,17 +108,7 @@ func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
 			resources = bytes.Replace(resources, []byte(namespaced), []byte(withoutNamespace), 1)
 			writeFile(t, resourcePath, string(resources), 0o600)
 
-			result := fixture.runValidator(t, nil)
-			output := result.stdout + result.stderr
-
-			if result.exitCode == 0 {
-				t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-			}
-			for _, want := range []string{"missing metadata.namespace", tt.kind, tt.name} {
-				if !strings.Contains(output, want) {
-					t.Fatalf("validator output = %q, want %q", output, want)
-				}
-			}
+			fixture.requireFailure(t, "missing metadata.namespace", tt.kind, tt.name)
 		})
 	}
 }
@@ -131,47 +117,7 @@ func TestWatchedResourceWithoutNamespaceFailsClosed(t *testing.T) {
 // refuses a release, so its Kustomization stays Ready (#5287). The source's own
 // namespace must therefore be watched, and adding one elsewhere must fail.
 func TestOCIRepositoryInUnwatchedNamespaceFails(t *testing.T) {
-	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: OCIRepository
-metadata:
-  name: tenant
-  namespace: tenant-a
-spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
-
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	for _, want := range []string{
-		"does not watch every namespace holding an OCIRepository",
-		"- kind: OCIRepository\n      name: \"*\"\n      namespace: tenant-a",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("validator output = %q, want %q", output, want)
-		}
-	}
-
-	// Watching that namespace is exactly what the diagnostic asks for, and it passes.
-	alertPath := filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
-	alert, err := os.ReadFile(alertPath)
-	if err != nil {
-		t.Fatalf("read alert fixture: %v", err)
-	}
-	alert = append(alert, []byte("    - kind: OCIRepository\n      name: \"*\"\n      namespace: tenant-a\n")...)
-	writeFile(t, alertPath, string(alert), 0o600)
-	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
-		t.Fatalf("validator exit code = %d after watching tenant-a, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
-	}
+	verifySourceNamespaceCoverage(t, "OCIRepository", "tenant-a", "an OCIRepository")
 }
 
 // KRO generates a Tenant's OCIRepository in the namespace selected by the
@@ -212,22 +158,151 @@ func TestKroTenantDeclaresItsOCIRepositoryNamespace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newValidatorFixture(t)
-			resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-			resources, err := os.ReadFile(resourcePath)
-			if err != nil {
-				t.Fatalf("read resource fixture: %v", err)
-			}
-			resources = append(resources, []byte("---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\n"+tt.tenant)...)
-			writeFile(t, resourcePath, string(resources), 0o600)
+			appendFixture(t, fixture.alertPath(), "    - kind: Kustomization\n      name: \"*\"\n      namespace: tenant-c\n")
+			fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\n"+tt.tenant)
+			fixture.requireFailure(t, tt.want)
+		})
+	}
+}
 
+// The same graph generates the Tenant's Kustomization, whose health check is what
+// reports an app that does not come up. A preview, and a Tenant that does not
+// reconcile its application, have none.
+func TestKroTenantDeclaresItsKustomizationNamespace(t *testing.T) {
+	const missing = "- kind: Kustomization\n      name: \"*\"\n      namespace: "
+	tests := []struct {
+		name         string
+		resourceName string
+		source       string
+		generated    bool
+	}{
+		{name: "default", resourceName: "tenant-c", generated: true},
+		{name: "enabled", resourceName: "tenant-c", source: "  source:\n    reconcileApplication: true\n", generated: true},
+		{name: "different instance name", resourceName: "tenant-c-alias", generated: true},
+		{name: "disabled", resourceName: "tenant-c", source: "  source:\n    reconcileApplication: false\n"},
+		{name: "preview", resourceName: "tenant-c-dev"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tt.resourceName+"\n  namespace: flux-system\nspec:\n  name: tenant-c\n"+tt.source)
+			for _, namespace := range []string{"tenant-c", "tenant-c-dev"} {
+				appendFixture(t, fixture.alertPath(), "    - kind: OCIRepository\n      name: \"*\"\n      namespace: "+namespace+"\n")
+			}
+			if tt.generated {
+				fixture.requireFailure(t, missing+"tenant-c\n")
+				appendFixture(t, fixture.alertPath(), "    - kind: Kustomization\n      name: \"*\"\n      namespace: tenant-c\n")
+			}
+			if result := fixture.runValidator(t, nil); result.exitCode != 0 {
+				t.Fatalf("validator exit code = %d, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
+			}
+		})
+	}
+}
+
+// Several Tenants must each keep their own name and settings.
+func TestKroTenantsAreReadSeparately(t *testing.T) {
+	fixture := newValidatorFixture(t)
+	for _, tenant := range []struct{ instance, name, source string }{
+		{instance: "tenant-c", name: "tenant-c"},
+		{instance: "tenant-d-dev", name: "tenant-d", source: "  source:\n    reconcileApplication: false\n"},
+		{instance: "tenant-e", name: "tenant-e", source: "  source:\n    reconcileApplication: false\n"},
+	} {
+		fixture.appendAppResource(t, "---\napiVersion: kro.run/v1alpha1\nkind: Tenant\nmetadata:\n  name: "+tenant.instance+"\n  namespace: flux-system\nspec:\n  name: "+tenant.name+"\n"+tenant.source)
+	}
+	for _, source := range []string{
+		"Kustomization/tenant-c", "OCIRepository/tenant-c", "OCIRepository/tenant-d-dev", "OCIRepository/tenant-e",
+	} {
+		kind, namespace, _ := strings.Cut(source, "/")
+		eventSource := fmt.Sprintf("- kind: %s\n      name: \"*\"\n      namespace: %s\n", kind, namespace)
+		fixture.requireFailure(t, eventSource)
+		appendFixture(t, fixture.alertPath(), "    "+eventSource)
+	}
+	result := fixture.runValidator(t, nil)
+	if output := result.stdout + result.stderr; result.exitCode != 0 || strings.Contains(output, "dead entries") {
+		t.Fatalf("validator exit code = %d, want 0 and no dead entries; output = %q", result.exitCode, output)
+	}
+}
+
+// Flux checks Providers and databases from a fixed list of names (#6269), so one
+// that is rendered but not listed must fail, naming exactly the missing one.
+func TestRenderedProviderOrDatabaseMustBeHealthChecked(t *testing.T) {
+	const cluster = "---\napiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: %s\n  namespace: %s\n"
+	tests := []struct {
+		name, resource, listed, missing string
+	}{
+		{
+			name:     "provider",
+			resource: "---\napiVersion: pkg.crossplane.io/v1\nkind: Provider\nmetadata:\n  name: provider-new\n",
+			listed:   "    - apiVersion: pkg.crossplane.io/v1\n      kind: Provider\n      name: provider-new\n",
+			missing:  "- Provider -/provider-new\n",
+		},
+		{
+			name:     "database",
+			resource: fmt.Sprintf(cluster, "new-db", "tenant-c"),
+			listed:   "    - apiVersion: postgresql.cnpg.io/v1\n      kind: Cluster\n      name: new-db\n      namespace: tenant-c\n",
+			missing:  "- Cluster tenant-c/new-db\n",
+		},
+		{
+			name:     "same database name in another namespace",
+			resource: fmt.Sprintf(cluster, "db-0", "tenant-c"),
+			listed:   "    - apiVersion: postgresql.cnpg.io/v1\n      kind: Cluster\n      name: db-0\n      namespace: tenant-c\n",
+			missing:  "- Cluster tenant-c/db-0\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			fixture.appendAppResource(t, tt.resource)
 			result := fixture.runValidator(t, nil)
 			output := result.stdout + result.stderr
-			if result.exitCode == 0 {
-				t.Fatalf("validator unexpectedly succeeded; output = %q", output)
+			if result.exitCode == 0 || !strings.HasSuffix(output, "yaml:\n    "+tt.missing) {
+				t.Fatalf("validator exit code = %d, output = %q, want a failure naming only %q", result.exitCode, output, tt.missing)
 			}
-			if !strings.Contains(output, tt.want) {
-				t.Fatalf("validator output = %q, want %q", output, tt.want)
+
+			appendFixture(t, filepath.Join(fixture.workspace, healthPath), tt.listed)
+			if result := fixture.runValidator(t, nil); result.exitCode != 0 {
+				t.Fatalf("validator exit code = %d after listing it, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
 			}
+		})
+	}
+}
+
+// A build that renders no Provider or no database proves nothing.
+func TestNoRenderedProviderOrDatabaseFailsClosed(t *testing.T) {
+	for _, group := range []string{"pkg.crossplane.io", "postgresql.cnpg.io"} {
+		t.Run(group, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			path := filepath.Join(fixture.workspace, layers[0], "resources.yaml")
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read fixture layer: %v", err)
+			}
+			writeFile(t, path, strings.ReplaceAll(string(contents), "\napiVersion: "+group+"/v1", "\napiVersion: example.com/v1"), 0o600)
+			fixture.requireFailure(t, "Rendered no "+group)
+		})
+	}
+}
+
+// Only the one list Flux acts on counts, and only entries of the right kind.
+func TestOtherHealthChecksDoNotCount(t *testing.T) {
+	for _, change := range []struct{ name, old, new, missing string }{
+		{"list under another name", "  name: infrastructure-operations\n", "  name: another\n", "- Provider -/provider-0\n"},
+		{"provider listed as another kind", "      kind: Provider\n", "      kind: Function\n", "- Provider -/provider-0\n"},
+		{"database listed in another API group", "    - apiVersion: postgresql.cnpg.io/v1\n", "    - apiVersion: example.com/v1\n", "- Cluster flux-system/db-0\n"},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			fixture := newValidatorFixture(t)
+			path := filepath.Join(fixture.workspace, healthPath)
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read fixture list: %v", err)
+			}
+			if strings.Count(string(contents), change.old) != 1 {
+				t.Fatalf("fixture does not contain %q exactly once", change.old)
+			}
+			writeFile(t, path, strings.Replace(string(contents), change.old, change.new, 1), 0o600)
+			fixture.requireFailure(t, change.missing)
 		})
 	}
 }
@@ -236,20 +311,14 @@ func TestKroTenantDeclaresItsOCIRepositoryNamespace(t *testing.T) {
 // source and must neither need nor satisfy coverage.
 func TestOCIRepositoryOfAnotherAPIGroupIsIgnored(t *testing.T) {
 	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
+	fixture.appendAppResource(t, `---
 apiVersion: example.com/v1
 kind: OCIRepository
 metadata:
   name: lookalike
   namespace: tenant-b
 spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
+`)
 
 	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
 		t.Fatalf("validator exit code = %d, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
@@ -324,6 +393,34 @@ func newValidatorFixture(t *testing.T) validatorFixture {
 	for index, layer := range layers {
 		fixture.writeLayer(t, layer, index)
 	}
+	appendFixture(t, filepath.Join(workspace, layers[0], "resources.yaml"), `---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-0
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: db-0
+  namespace: flux-system
+`)
+	appendFixture(t, filepath.Join(workspace, healthPath), `---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infrastructure-operations
+  namespace: flux-system
+spec:
+  healthChecks:
+    - apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: provider-0
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: db-0
+      namespace: flux-system
+`)
 	fixture.writeAlert(t, true)
 	return fixture
 }
@@ -370,15 +467,7 @@ func (fixture validatorFixture) writeAlert(t *testing.T, wildcard bool) {
 	if wildcard {
 		name = "*"
 	}
-	alertPath := filepath.Join(
-		fixture.workspace,
-		"k8s",
-		"providers",
-		"hetzner",
-		"infrastructure",
-		"flux-notifications",
-		"alert.yaml",
-	)
+	alertPath := fixture.alertPath()
 	if err := os.MkdirAll(filepath.Dir(alertPath), 0o700); err != nil {
 		t.Fatalf("create fixture alert directory: %v", err)
 	}
@@ -399,6 +488,29 @@ spec:
       name: %q
       namespace: flux-system
 `, name, name, name), 0o600)
+}
+
+func (fixture validatorFixture) alertPath() string {
+	return filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
+}
+
+func (fixture validatorFixture) appendAppResource(t *testing.T, resource string) {
+	t.Helper()
+	appendFixture(t, filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml"), resource)
+}
+
+func (fixture validatorFixture) requireFailure(t *testing.T, diagnostics ...string) {
+	t.Helper()
+	result := fixture.runValidator(t, nil)
+	output := result.stdout + result.stderr
+	if result.exitCode == 0 {
+		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
+	}
+	for _, diagnostic := range diagnostics {
+		if !strings.Contains(output, diagnostic) {
+			t.Fatalf("validator output = %q, want %q", output, diagnostic)
+		}
+	}
 }
 
 func (fixture validatorFixture) runValidator(t *testing.T, environmentOverrides map[string]string) commandResult {
@@ -455,47 +567,38 @@ func writeFile(t *testing.T, path string, contents string, permissions os.FileMo
 	}
 }
 
+func appendFixture(t *testing.T, path, addition string) {
+	t.Helper()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", path, err)
+	}
+	writeFile(t, path, string(contents)+addition, 0o600)
+}
+
 // A tenant GitRepository no longer fails `apps` (ADR 0019), so its own error events are the
 // only signal; its namespace must be watched like an OCIRepository's.
 func TestGitRepositoryInUnwatchedNamespaceFails(t *testing.T) {
+	verifySourceNamespaceCoverage(t, "GitRepository", "tenant-git", "a GitRepository")
+}
+
+func verifySourceNamespaceCoverage(t *testing.T, kind, namespace, sourceDescription string) {
+	t.Helper()
 	fixture := newValidatorFixture(t)
-	resourcePath := filepath.Join(fixture.workspace, layers[len(layers)-1], "resources.yaml")
-	resources, err := os.ReadFile(resourcePath)
-	if err != nil {
-		t.Fatalf("read resource fixture: %v", err)
-	}
-	resources = append(resources, []byte(`---
+	fixture.appendAppResource(t, fmt.Sprintf(`---
 apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
+kind: %s
 metadata:
   name: tenant
-  namespace: tenant-git
+  namespace: %s
 spec: {}
-`)...)
-	writeFile(t, resourcePath, string(resources), 0o600)
+`, kind, namespace))
 
-	result := fixture.runValidator(t, nil)
-	output := result.stdout + result.stderr
-	if result.exitCode == 0 {
-		t.Fatalf("validator unexpectedly succeeded; output = %q", output)
-	}
-	for _, want := range []string{
-		"does not watch every namespace holding a GitRepository",
-		"- kind: GitRepository\n      name: \"*\"\n      namespace: tenant-git",
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("validator output = %q, want %q", output, want)
-		}
-	}
+	eventSource := fmt.Sprintf("- kind: %s\n      name: \"*\"\n      namespace: %s", kind, namespace)
+	fixture.requireFailure(t, "does not watch every namespace holding "+sourceDescription, eventSource)
 
-	alertPath := filepath.Join(fixture.workspace, "k8s", "providers", "hetzner", "infrastructure", "flux-notifications", "alert.yaml")
-	alert, err := os.ReadFile(alertPath)
-	if err != nil {
-		t.Fatalf("read alert fixture: %v", err)
-	}
-	alert = append(alert, []byte("    - kind: GitRepository\n      name: \"*\"\n      namespace: tenant-git\n")...)
-	writeFile(t, alertPath, string(alert), 0o600)
+	appendFixture(t, fixture.alertPath(), "    "+eventSource+"\n")
 	if result := fixture.runValidator(t, nil); result.exitCode != 0 {
-		t.Fatalf("validator exit code = %d after watching tenant-git, want 0; output = %q", result.exitCode, result.stdout+result.stderr)
+		t.Fatalf("validator exit code = %d after watching %s, want 0; output = %q", result.exitCode, namespace, result.stdout+result.stderr)
 	}
 }

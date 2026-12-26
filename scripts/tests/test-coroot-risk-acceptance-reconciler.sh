@@ -39,7 +39,7 @@ acceptances_file="${work_root}/risks.json"
 yq e -r '.data."risks.json"' "${acceptances_manifest}" >"${acceptances_file}"
 
 jq -e '
-  type == "array" and length == 44 and
+  type == "array" and length == 46 and
   all(.[] | select(has("application"));
     (.application | type == "string") and
     (.application | split(":") | length == 3) and
@@ -47,7 +47,7 @@ jq -e '
     (.type | IN("single-instance-app", "unreplicated-database")) and
     (.reason | startswith("platform#3812: "))
   ) and
-  ([.[] | select(has("application_pattern"))] | length == 12) and
+  ([.[] | select(has("application_pattern"))] | length == 14) and
   any(.[]; .application_pattern? == "^longhorn-system:InstanceManager:instance-manager-[0-9a-f]{32}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("platform#4117: "))) and
@@ -72,6 +72,12 @@ jq -e '
   any(.[]; .application_pattern? == "^crossplane-system:Deployment:devantler-tech-provider-cloudflare-[0-9a-f]{12}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("cloudflare#128: "))) and
+  any(.[]; .application_pattern? == "^crossplane-system:Deployment:devantler-tech-provider-kagent-[0-9a-f]{12}\\z" and
+    .category == "Availability" and .type == "single-instance-app" and
+    (.reason | startswith("platform#8470: "))) and
+  any(.[]; .application_pattern? == "^crossplane-system:Deployment:devantler-tech-provider-stalwart-[0-9a-f]{12}\\z" and
+    .category == "Availability" and .type == "single-instance-app" and
+    (.reason | startswith("monorepo#5328: "))) and
   any(.[]; .application_pattern? == "^crossplane-system:Deployment:loafoe-provider-zitadel-[0-9a-f]{12}\\z" and
     .category == "Availability" and .type == "single-instance-app" and
     (.reason | startswith("platform#7306: "))) and

@@ -49,6 +49,7 @@ const (
 	stalwartOverlayPath       = "k8s/providers/hetzner/infrastructure/stalwart"
 	controllerOverlayPath     = "k8s/providers/hetzner/infrastructure/controllers"
 	operationsOverlayPath     = "k8s/providers/hetzner/infrastructure/operations"
+	khoistOverlayPath         = "k8s/providers/hetzner/infrastructure/khoist"
 	bootstrapOverlayPath      = "k8s/clusters/prod/bootstrap"
 	rootProductionOverlayPath = "k8s/clusters/prod"
 	rendererCommandTimeout    = 2 * time.Minute
@@ -84,11 +85,10 @@ var authorizationOverlayPaths = []string{
 	stalwartOverlayPath,
 	controllerOverlayPath,
 	operationsOverlayPath,
+	khoistOverlayPath,
 	bootstrapOverlayPath,
 	rootProductionOverlayPath,
 }
-
-var exactSHA256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 const authorizationIsolationAnnotation = "security.devantler.tech/authorization-scope"
 
@@ -129,6 +129,12 @@ const (
 	// unifiReleaseSubject is unifi's own release workflow on a strict release tag,
 	// in the same grammar as every tenant's own-release alternative (#6265).
 	unifiReleaseSubject = publishSubjectHost + "unifi" + ownReleaseTail + "$"
+
+	// The KHoist chart follows devantler-tech/khoist's own signed releases too
+	// (#6428). Its chart workflow signs only on a stable release tag.
+	khoistChartURL            = "oci://ghcr.io/devantler-tech/charts/khoist"
+	khoistChartSubject        = publishSubjectHost + `khoist/\.github/workflows/publish-chart\.yaml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`
+	khoistChartServiceAccount = "data-product-controller-deploy"
 )
 
 // validateUnifiReleaseSource keeps the UniFi source on exactly one trust rule.
@@ -168,27 +174,33 @@ func validateUnifiReleaseSourceSpec(document map[string]any) error {
 	if !ok || spec["url"] != unifiReleaseArtifactURL {
 		return errors.New("unifi OCIRepository must use the devantler-tech/unifi release artifact")
 	}
+	return validateSignedReleaseSelection(spec, "unifi", unifiReleaseSubject)
+}
+
+// validateSignedReleaseSelection requires a source to pull a public artifact, to
+// select only stable releases, and to accept exactly one signing identity.
+func validateSignedReleaseSelection(spec map[string]any, name, subject string) error {
 	if _, exists := spec["secretRef"]; exists {
-		return errors.New("unifi OCIRepository must pull the public release artifact without a credential")
+		return fmt.Errorf("%s OCIRepository must pull the public release artifact without a credential", name)
 	}
 	ref, ok := spec["ref"].(map[string]any)
 	if !ok || len(ref) != 2 || ref["semverFilter"] != stableReleaseSemverFilter {
-		return errors.New("unifi OCIRepository must select a semver release through the stable-release filter alone")
+		return fmt.Errorf("%s OCIRepository must select a semver release through the stable-release filter alone", name)
 	}
 	if semver, ok := ref["semver"].(string); !ok || strings.TrimSpace(semver) == "" {
-		return errors.New("unifi OCIRepository must select a semver release through the stable-release filter alone")
+		return fmt.Errorf("%s OCIRepository must select a semver release through the stable-release filter alone", name)
 	}
 	verify, ok := spec["verify"].(map[string]any)
 	if !ok || len(verify) != 2 || verify["provider"] != "cosign" {
-		return errors.New("unifi OCIRepository must verify a cosign signature and nothing else")
+		return fmt.Errorf("%s OCIRepository must verify a cosign signature and nothing else", name)
 	}
 	identities, ok := verify["matchOIDCIdentity"].([]any)
 	if !ok || len(identities) != 1 {
-		return errors.New("unifi OCIRepository must accept exactly one signing identity")
+		return fmt.Errorf("%s OCIRepository must accept exactly one signing identity", name)
 	}
 	matcher, ok := identities[0].(map[string]any)
-	if !ok || len(matcher) != 2 || matcher["issuer"] != githubActionsOIDCIssuer || matcher["subject"] != unifiReleaseSubject {
-		return errors.New("unifi OCIRepository must accept only devantler-tech/unifi's own release workflow on a release tag")
+	if !ok || len(matcher) != 2 || matcher["issuer"] != githubActionsOIDCIssuer || matcher["subject"] != subject {
+		return fmt.Errorf("%s OCIRepository must accept only its own repository's release workflow on a release tag", name)
 	}
 	return nil
 }
@@ -296,7 +308,7 @@ var expectedRenderedHashes = map[resourceIdentity]string{
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", name: "kro-tenant-rgd"}:                          "a15e9abd1023e11564a3b329c64b216a299a2e70c24b92d8c3af237c985b565c",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-cluster-reader"}:              "7d896404f02d6418c289065d73f9ad79345217d76c8d89eadca2c06e6066b487",
 	{apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRoleBinding", name: "oidc-view"}:                        "4d07ba3a995cfc139351b4227739efeba9348777f7fe47ac69b87d08e70bd45f",
-	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "605ae7ab2e5291fe4a52d1627bfa62f0cf113f47b4164b9657702ba5f603f77a",
+	{apiVersion: "kro.run/v1alpha1", kind: "ResourceGraphDefinition", name: "tenant.kro.run"}:                          "5a25ade5ba41956cda77c475d1bdd6f8eeada98af6f5193d40903462a810bfbc",
 }
 
 // fingerprint returns the SHA-256 identity used for byte-exact source checks.
@@ -698,14 +710,20 @@ var reviewedIsolatedChartIdentities = map[string]struct{}{
 
 // validateAuthorizationIsolation fails closed on every precondition behind an
 // isolated-chart declaration. It is intentionally limited to a namespace-local
-// HelmRelease and its immutable public OCIRepository. A separate path-scoped
-// KSail gate Helm-renders that exact artifact, constrains every child namespace,
-// and applies the production CEL authorization rules to its effective RBAC.
+// HelmRelease that installs as its reviewed deploy account, and to its public
+// OCIRepository, which follows only stable releases signed by the chart's own
+// workflow. The account's Role and ClusterRole, pinned in the approved ledger,
+// bound what any later release can change. A path-scoped KSail gate also renders
+// the newest release and applies the production authorization rules to it.
 func validateAuthorizationIsolation(document map[string]any, identity resourceIdentity) error {
-	if !authorizationIsolationRequested(document) {
+	_, reviewed := reviewedIsolatedChartIdentities[identity.namespace+"/"+identity.name]
+	// A reviewed release is held to the contract even when it drops the
+	// annotation: without its deploy account, Flux would install as cluster-admin.
+	carrier := identity.kind == "HelmRelease" || identity.kind == "OCIRepository"
+	if !authorizationIsolationRequested(document) && (!reviewed || !carrier) {
 		return nil
 	}
-	if _, reviewed := reviewedIsolatedChartIdentities[identity.namespace+"/"+identity.name]; !reviewed {
+	if !reviewed {
 		return fmt.Errorf("isolated-chart authorization scope is not reviewed for identity %q", identity.namespace+"/"+identity.name)
 	}
 
@@ -728,8 +746,8 @@ func validateAuthorizationIsolation(document map[string]any, identity resourceId
 		if storageNamespace := optionalString(spec, "storageNamespace"); storageNamespace != "" && storageNamespace != identity.namespace {
 			return errors.New("isolated-chart HelmRelease must store release metadata only in its own namespace")
 		}
-		if serviceAccountName := optionalString(spec, "serviceAccountName"); serviceAccountName != "" {
-			return errors.New("isolated-chart HelmRelease must not select a reconciliation service account")
+		if optionalString(spec, "serviceAccountName") != khoistChartServiceAccount {
+			return errors.New("isolated-chart HelmRelease must install as its reviewed deploy service account")
 		}
 		if _, hasKubeConfig := spec["kubeConfig"]; hasKubeConfig {
 			return errors.New("isolated-chart HelmRelease must not target another cluster")
@@ -748,20 +766,15 @@ func validateAuthorizationIsolation(document map[string]any, identity resourceId
 		return nil
 
 	case strings.HasPrefix(identity.apiVersion, "source.toolkit.fluxcd.io/") && identity.kind == "OCIRepository":
-		url := fmt.Sprint(spec["url"])
-		if !strings.HasPrefix(url, "oci://ghcr.io/devantler-tech/charts/") {
-			return errors.New("isolated-chart OCIRepository must use the reviewed public chart registry")
-		}
-		ref, ok := spec["ref"].(map[string]any)
-		if !ok || requireExactKeys(ref, "digest") != nil || !exactSHA256Digest.MatchString(fmt.Sprint(ref["digest"])) {
-			return errors.New("isolated-chart OCIRepository must use exactly one immutable sha256 digest")
+		if spec["url"] != khoistChartURL {
+			return errors.New("isolated-chart OCIRepository must use the reviewed public chart")
 		}
 		for _, key := range []string{"secretRef", "certSecretRef", "proxySecretRef", "serviceAccountName"} {
 			if _, exists := spec[key]; exists {
 				return fmt.Errorf("isolated-chart OCIRepository must not configure %s", key)
 			}
 		}
-		return nil
+		return validateSignedReleaseSelection(spec, "isolated-chart", khoistChartSubject)
 	}
 
 	return fmt.Errorf("isolated-chart authorization scope is unsupported for %s/%s", identity.apiVersion, identity.kind)

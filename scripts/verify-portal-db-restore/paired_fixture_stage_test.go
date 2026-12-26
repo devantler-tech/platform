@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,10 +18,17 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 		"", "mismatched users", "replaced roster", "missing memberships", "foreign provider certificate",
 		"missing broker credential", "replaced broker credential", "foreign broker callback",
 		"missing guard authorities", "replaced guard authorities", "wrong guard control",
-		"wrong guard address", "changed guard service",
+		"wrong guard address", "changed guard service", "runtime role cannot connect", "binding changed after first import",
 	} {
 		t.Run(fault, func(t *testing.T) {
-			k, fixture, dir, writes := pairedImportFixture(t, "")
+			importFault, importRefusal := "", map[string]refusal{
+				"runtime role cannot connect":        {"fixture-import-runtime-connect"},
+				"binding changed after first import": {"fixture-archive-import"},
+			}[fault]
+			if importRefusal.phase != "" {
+				importFault = fault
+			}
+			k, fixture, dir, writes := pairedImportFixture(t, importFault)
 			expected := fixture.Binding
 			authority := pairedRestoreAuthority{NamespaceUID: expected.NamespaceUID, Policy: expected.Policy, Portal: expected.Portal, Identity: expected.Identity}
 			users := pairedPortalFixtureUsers
@@ -120,9 +129,8 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 				t.Fatal("invalid fictional user test roster")
 			}
 			guard.Reader.Organization = sourceUsers.Organization
-			guard.Writer.ControlID = sourceUsers.Users[1].ID
 			if fault == "wrong guard control" {
-				guard.Writer.ControlID = sourceUsers.Users[0].ID
+				guard.Writer.ControlID = sourceUsers.Users[1].ID
 			}
 			guardPath := filepath.Join(dir, "guard-authorities.json")
 			storePairedFixtureJSON(t, guardPath, guard)
@@ -155,6 +163,12 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 					!pairedReplaySHA256.MatchString(result.IdentityMaterialSHA256) || result.Guard.Address != "10.96.40.17") {
 				t.Fatalf("unexpected import readback: %+v, %v", result, err)
 			}
+			if importFault != "" {
+				if !errors.Is(err, importRefusal) || reserves != 2 {
+					t.Fatalf("the import refusal lost its phase: %v", err)
+				}
+				return
+			}
 			if fault != "" && fault != "missing memberships" {
 				expectedReserve := 0
 				if fault == "wrong guard address" || fault == "changed guard service" {
@@ -165,8 +179,8 @@ func TestPairedFixtureStageImportsBothArchivesAndReadsTheActualPortalRole(t *tes
 				}
 				return
 			}
-			if reserves != 2 || len(*writes) != 2 {
-				t.Fatal("the verification did not reserve the held route and restore both archives")
+			if reserves != 2 || !slices.Equal(*writes, []string{"portal", "portal connect", "zitadel"}) {
+				t.Fatal("the verification did not reserve the held route, restore both archives and admit the portal login")
 			}
 		})
 	}

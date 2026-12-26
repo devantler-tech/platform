@@ -1,0 +1,48 @@
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: platform-workload-identity-iam-canary
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    description: Read-only test of the Platform IAM reconciler's workload identity.
+    maxSessionDuration: 3600
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.platform.devantler.tech:aud": "sts.amazonaws.com",
+              "oidc.platform.devantler.tech:sub": "system:serviceaccount:crossplane-system:provider-aws-iam"
+            }
+          }
+        }]
+      }
+    inlinePolicy:
+      - name: read-platform-issuer
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": "iam:GetOpenIDConnectProvider",
+              "Resource": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+            }]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

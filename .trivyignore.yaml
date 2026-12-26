@@ -238,7 +238,7 @@ misconfigurations:
       there. The role cannot write any resource.
 
   # ---------------------------------------------------------------------------
-  # RBAC BREADTH on four first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
+  # RBAC BREADTH on three first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
   # KSV-0113 read a role's `rules` in isolation and cannot see how the role is BOUND,
   # so a namespace-confined grant is reported exactly like a cluster-wide one.
   # Every premise below is asserted by
@@ -266,20 +266,9 @@ misconfigurations:
       tenant's own namespace.
   - id: KSV-0048
     paths:
-      - k8s/bases/infrastructure/controllers/kyverno/role.yaml
-    statement: >-
-      This is a namespaced Role in the umami namespace, not a ClusterRole, and its single rule is
-      pinned by resourceNames to exactly one object — the generated Deployment umami-umami-primary
-      — with verbs get, update and patch. It grants no create and no delete, so it cannot bring up
-      or remove any workload, and it cannot reach any Deployment other than that one. Bound to the
-      kyverno/kyverno-background-controller ServiceAccount. The pinning, the verb set and the
-      binding subject are additionally asserted against the rendered output by
-      scripts/tests/test-kyverno-umami-mutation-rbac.sh.
-  - id: KSV-0048
-    paths:
       - k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml
     statement: >-
-      Unlike the three entries above this grant IS cluster-wide, and deliberately so: the KRO
+      Unlike the two entries above this grant IS cluster-wide, and deliberately so: the KRO
       controller runs with rbac.mode aggregation and holds NO standing access of its own,
       aggregating only ClusterRoles labelled rbac.kro.run/aggregate-to-controller. The role carries
       two grants. The first is the instance kind itself — get/list/watch/update/patch on kro.run
@@ -326,6 +315,26 @@ misconfigurations:
       (Crossplane's ZITADEL token, platform#7306). So the identity cannot
       list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
       delete one.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: &khoist_deploy >-
+      This is a namespaced Role in the data-product-controller namespace, bound only to the
+      data-product-controller-deploy ServiceAccount that Helm uses to install KHoist (platform#6428).
+      Helm stores its release records as Secrets, and it must list and create the chart's Services
+      and Deployments, which RBAC cannot limit by name. So this identity can read and change every
+      Secret, Service, Deployment, ServiceAccount, Role and RoleBinding in that one namespace, and
+      so run a Pod as any account there, the documentation source's included. It replaces
+      helm-controller's own cluster-wide access for this release. No Pod runs as this account
+      itself, and it holds no wildcard and no exec.
+  - id: KSV-0056
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
+  - id: KSV-0113
+    paths:
+      - k8s/bases/infrastructure/controllers/khoist/role.yaml
+    statement: *khoist_deploy
   - id: KSV-0113
     paths:
       - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml
@@ -623,7 +632,7 @@ misconfigurations:
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 
-  # The three Longhorn retrofit roles have the same shape as the umami Kyverno role above: a
+  # The three Longhorn retrofit roles have the same shape: each is a
   # namespaced Role in longhorn-system, bound to the Kyverno background controller, whose one rule is
   # pinned by resourceNames to the workloads its mutate-existing policy names, with verbs get, patch
   # and update. No create, no delete, and no other Deployment or DaemonSet in the namespace.

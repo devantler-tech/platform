@@ -29,7 +29,6 @@ readonly first_party_pairs=(
   'KSV-0046:k8s/bases/infrastructure/cluster-roles/cluster-reader.yaml'
   'KSV-0048:k8s/bases/infrastructure/cluster-roles/tenant-base-edit.yaml'
   'KSV-0049:k8s/bases/infrastructure/cluster-roles/tenant-base-edit.yaml'
-  'KSV-0048:k8s/bases/infrastructure/controllers/kyverno/role.yaml'
   'KSV-0048:k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml'
   'KSV-0113:k8s/bases/infrastructure/openbao/config/role.yaml'
   'KSV-0113:k8s/bases/infrastructure/substrate/role.yaml'
@@ -41,6 +40,9 @@ readonly first_party_pairs=(
   'KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml'
   'KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml'
   'KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml'
+  'KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml'
+  'KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml'
+  'KSV-0113:k8s/bases/infrastructure/controllers/khoist/role.yaml'
 )
 
 # Reviewed NON-RBAC dispositions for these same check ids, as exact CHECK:PATH pairs. Kept

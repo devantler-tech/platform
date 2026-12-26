@@ -9,6 +9,8 @@ name: Publish kagent harnesses and plugins
   pull_request:
     branches: [main]
     paths:
+      # An accepted vulnerability is scanned here; merging it publishes nothing.
+      - .trivyignore.yaml
       - .github/workflows/publish-kagent-claude-harness.yaml
       - scripts/kagent-harness/**
   push:
@@ -54,6 +56,17 @@ jobs:
         run: >-
           docker buildx build --platform linux/amd64 --load --target "${BUILD_TARGET}"
           --tag "kagent-${BUILD_TARGET}:pr" "${CONTEXT}"
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.74.0
+
+      # The same scan the publisher runs before it signs, so a blocking
+      # vulnerability shows up on the pull request. This check is not required to
+      # merge; an image it refuses is still never signed.
+      - name: Scan the image
+        run: scripts/kagent-harness/scan-image.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
 
       - name: Verify the shared plugin package
         if: matrix.target == 'agent-plugin'
@@ -148,6 +161,10 @@ jobs:
             check "image has no OpenAI API key" test -z "${OPENAI_API_KEY:-}"
             check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
 
+      - name: Run the pre-flight scripts in the harness
+        if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
+        run: scripts/kagent-harness/smoke-preflight.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
+
       - name: Smoke-test the native kagent harness
         if: matrix.target == 'native'
         run: |
@@ -219,6 +236,9 @@ jobs:
     needs: plan-publication
     runs-on: ubuntu-latest
     strategy:
+      # One refused image must not cancel the others: a later push publishes only the
+      # images whose own files changed.
+      fail-fast: false
       matrix: ${{ fromJSON(needs.plan-publication.outputs.matrix) }}
     env:
       IMAGE: ghcr.io/devantler-tech/platform-kagent-${{ matrix.artifact }}
@@ -266,6 +286,22 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
 
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.74.0
+
+      # An image this refuses stays unsigned, and the main tag keeps pointing at
+      # the last signed image.
+      - name: Scan the pushed digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test -n "${DIGEST}"
+          scripts/kagent-harness/scan-image.sh "${IMAGE}@${DIGEST}" "${BUILD_TARGET}"
+
       - name: Set up Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -281,3 +317,15 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "${IMAGE}@${DIGEST}"
           printf 'Published signed image: %s@%s\n' "${IMAGE}" "${DIGEST}"
+
+      # Nothing runs this tag: every manifest pins a digest. Renovate reads it to
+      # propose the newest signed image (.github/renovate.json, #6254), so it moves
+      # only after the signature is verified.
+      - name: Point the main tag at the signed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "${IMAGE}:main" "${IMAGE}@${DIGEST}"
+          tagged=$(docker buildx imagetools inspect "${IMAGE}:main" --format '{{.Manifest.Digest}}')
+          test "${tagged}" = "${DIGEST}"

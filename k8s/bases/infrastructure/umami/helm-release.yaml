@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: umami
-      version: 2.3.0
+      version: 2.4.11
       sourceRef:
         kind: HelmRepository
         name: umami
@@ -27,36 +27,50 @@ spec:
     # neither controller is fought. See k8s/bases/infrastructure/umami/canary.yaml.
     - kustomize:
         patches:
+          # The comments stay outside the patch text. Inside it, Helm sees an
+          # edited comment as a change and starts an upgrade (#8521).
+          #
+          # OpenBao rotates the umami DB logins out of band (the weekly
+          # blue/green umami-db-rotation CronJob, #4107), and the active
+          # colour is projected into the umami-db-active Secret. The app reads
+          # it into DATABASE_URL at startup, so a running pod keeps its colour
+          # until restarted. Stakater Reloader restarts a workload when a
+          # Secret it is annotated for changes. The live workload is the
+          # Flagger primary (umami-umami-primary); Flagger does NOT carry this
+          # annotation onto the primary (it freezes/filters primary metadata
+          # at creation — fluxcd/flagger#1032), so the
+          # propagate-reloader-to-flagger-primary policy sets the same value
+          # there. Change both together. The annotation here also keeps the
+          # canary source itself reloadable. Until the canary promotes, the
+          # annotation sits on a primary whose old spec still reads
+          # umami-db-rotated, so any reload it triggers restarts that primary
+          # with valid credentials.
+          #
+          # The DB login alternates between `umami_blue` and `umami_green`
+          # (#4107), so the username must come from the umami-db-active
+          # Secret, not a fixed value. The chart builds
+          #   DATABASE_URL=postgresql://<database.external.username>:$(DATABASE_PASSWORD)@…
+          # and Kubernetes only expands $(VAR) references to variables
+          # declared EARLIER in the list, so DATABASE_USERNAME is inserted
+          # first (the chart's extraEnv lands after DATABASE_URL and would
+          # never expand). database.external.username below is the
+          # matching $(DATABASE_USERNAME) reference.
+          #
+          # Flagger copies the source Deployment strategy to the serving
+          # primary. Retire one old pod before scheduling its replacement
+          # while keeping at least one primary serving.
+          #
+          # Helm must not apply a replica count: it set one back to 1 on every
+          # upgrade and left an idle pod beside the primary (#8521).
           - target:
               kind: Deployment
               name: umami-umami
             patch: |
-              # OpenBao rotates the umami DB logins out of band (the weekly
-              # blue/green umami-db-rotation CronJob, #4107), and the active
-              # colour is projected into the umami-db-active Secret. The app reads
-              # it into DATABASE_URL at startup, so a running pod keeps its colour
-              # until restarted. Stakater Reloader restarts a workload when a
-              # Secret it is annotated for changes. The live workload is the
-              # Flagger primary (umami-umami-primary); Flagger does NOT carry this
-              # annotation onto the primary (it freezes/filters primary metadata
-              # at creation — fluxcd/flagger#1032), so the
-              # propagate-reloader-to-flagger-primary ClusterPolicy copies it
-              # across. The annotation here also keeps the canary source itself
-              # reloadable. Until the canary promotes, the copied annotation sits
-              # on a primary whose old spec still reads umami-db-rotated, so any
-              # reload it triggers restarts that primary with valid credentials.
+              - op: remove
+                path: /spec/replicas
               - op: add
                 path: /metadata/annotations/secret.reloader.stakater.com~1reload
                 value: umami-db-active
-              # The DB login alternates between `umami_blue` and `umami_green`
-              # (#4107), so the username must come from the umami-db-active
-              # Secret, not a fixed value. The chart builds
-              #   DATABASE_URL=postgresql://<database.external.username>:$(DATABASE_PASSWORD)@…
-              # and Kubernetes only expands $(VAR) references to variables
-              # declared EARLIER in the list, so DATABASE_USERNAME is inserted
-              # first (the chart's extraEnv lands after DATABASE_URL and would
-              # never expand). database.external.username below is the
-              # matching $(DATABASE_USERNAME) reference.
               - op: add
                 path: /spec/template/spec/containers/0/env/0
                 value:
@@ -65,9 +79,6 @@ spec:
                     secretKeyRef:
                       name: umami-db-active
                       key: username
-              # Flagger copies the source Deployment strategy to the serving
-              # primary. Retire one old pod before scheduling its replacement
-              # while keeping at least one primary serving.
               - op: add
                 path: /spec/strategy
                 value:
@@ -255,4 +266,5 @@ spec:
         cpu: 50m
         memory: 256Mi
       limits:
+        cpu: "1"
         memory: 512Mi

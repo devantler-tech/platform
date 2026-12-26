@@ -37,6 +37,11 @@ spec:
           - op: add
             path: /spec/template/spec/containers/0/args/-
             value: --requeue-dependency=5s
+          # Apply a new revision at once instead of after the running health
+          # check, so a fix never waits behind the revision it repairs (#6794).
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=CancelHealthCheckOnNewRevision=true
       # The signed image and matching generated CRD move together.
       - target:
           kind: Deployment

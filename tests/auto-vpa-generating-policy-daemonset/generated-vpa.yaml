@@ -23,6 +23,6 @@ spec:
           - cpu
         controlledValues: RequestsAndLimits
         minAllowed:
-          cpu: 50m
+          cpu: 25m
         maxAllowed:
           cpu: "1"

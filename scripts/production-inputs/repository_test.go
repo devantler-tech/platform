@@ -30,13 +30,13 @@ const (
 	classifierStep = `answer=production=true
 checked_out="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
 if [ -n "$QUEUE_HEAD_SHA" ] && [ "$checked_out" = "$QUEUE_HEAD_SHA" ] &&
-  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then
+  git diff --quiet --end-of-options "$QUEUE_BASE_SHA" "$QUEUE_HEAD_SHA" -- scripts/production-inputs internal/productioninputs go.mod go.sum 2>/dev/null; then
   reported="$(GOWORK=off go run ./scripts/production-inputs changed --base "$QUEUE_BASE_SHA" --head "$QUEUE_HEAD_SHA" || true)"
   if [ "$reported" = production=false ]; then
     answer=production=false
   fi
 else
-  echo '- Production inputs: production=true (the classifier, its Go module files or this workflow changed, or the queue commits could not be confirmed).' >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+  echo '- Production inputs: production=true (the classifier or its Go module files changed, or the queue commits could not be confirmed).' >>"${GITHUB_STEP_SUMMARY:-/dev/null}" || true
 fi
 echo "$answer"
 echo "$answer" >>"$GITHUB_OUTPUT"`
@@ -280,6 +280,8 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		queueSetting = "          # scripts/production-inputs/inputs.txt cannot influence this deploy.\n          production-inputs-only: \"true\"\n"
 		healSetting  = "          production-inputs-only: \"true\"\n          recovery-source-sha:"
 		rebuildStep  = "        run: " + restrictRun + "\n"
+		deployJob    = "\n  deploy-prod:\n"
+		deployGate   = "    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'"
 	)
 	replace := func(text, old, replacement string) string {
 		t.Helper()
@@ -288,6 +290,11 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 		}
 		return strings.Replace(text, old, replacement, 1)
 	}
+	beforeDeploy, fromDeploy, foundDeploy := strings.Cut(ci, deployJob)
+	if !foundDeploy {
+		t.Fatal("the ablation needs the deploy-prod job")
+	}
+	skippedDeploy := beforeDeploy + deployJob + replace(fromDeploy, deployGate+"\n", deployGate+" && needs.changes.outputs.production != 'false'\n")
 	for name, mutated := range map[string][4]string{
 		"the queue deploy stops restricting":          {replace(ci, queueSetting, ""), manual, rebuild, deploy},
 		"the queue deploy turns it off":               {replace(ci, queueSetting, strings.Replace(queueSetting, "true", "false", 1)), manual, rebuild, deploy},
@@ -331,7 +338,7 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"          recovery-source-sha: ${{ github.sha }}\n          ghcr-token",
 			"          production-inputs-only: \"true\"\n          recovery-source-sha: ${{ github.sha }}\n          ghcr-token"), deploy},
 		"the classifier starts from false": {replace(ci, "          answer=production=true\n", "          answer=production=false\n"), manual, rebuild, deploy},
-		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs internal/productioninputs go.mod go.sum .github/workflows/ci.yaml 2>/dev/null; then\n",
+		"the classifier may judge its own change": {replace(ci, " -- scripts/production-inputs internal/productioninputs go.mod go.sum 2>/dev/null; then\n",
 			" -- go.mod go.sum 2>/dev/null; then\n"), manual, rebuild, deploy},
 		"the checked-out commit is not confirmed": {replace(ci, "          if [ -n \"$QUEUE_HEAD_SHA\" ] && [ \"$checked_out\" = \"$QUEUE_HEAD_SHA\" ] &&\n",
 			"          if [ -n \"$QUEUE_HEAD_SHA\" ] &&\n"), manual, rebuild, deploy},
@@ -343,11 +350,10 @@ func TestWorkflowsRunEveryDeployFromProductionInputs(t *testing.T) {
 			"        id: production-inputs\n        continue-on-error: true\n"), manual, rebuild, deploy},
 		"the classifier runs for pull requests only": {replace(ci, "        id: production-inputs\n        if: github.event_name == 'merge_group'\n",
 			"        id: production-inputs\n        if: github.event_name == 'pull_request'\n"), manual, rebuild, deploy},
-		"the answer is not exported":        {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
-		"the deploy ignores the answer":     {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        # Shared with cd.yaml"), manual, rebuild, deploy},
-		"a missing answer skips the deploy": {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        if: needs.changes.outputs.production == 'true'\n        # Shared with cd.yaml"), manual, rebuild, deploy},
-		"the whole deploy job is skipped": {strings.Replace(ci, "    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true'\n    runs-on: ubuntu-latest\n    environment: prod\n",
-			"    if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false'\n    runs-on: ubuntu-latest\n    environment: prod\n", 1), manual, rebuild, deploy},
+		"the answer is not exported":                    {replace(ci, "      production: ${{ steps.production-inputs.outputs.production }}\n", ""), manual, rebuild, deploy},
+		"the deploy ignores the answer":                 {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"a missing answer skips the deploy":             {replace(ci, "        if: needs.changes.outputs.production != 'false'\n        # Shared with cd.yaml", "        if: needs.changes.outputs.production == 'true'\n        # Shared with cd.yaml"), manual, rebuild, deploy},
+		"the whole deploy job is skipped":               {skippedDeploy, manual, rebuild, deploy},
 		"a workspace file may redirect the classifier":  {replace(ci, "GOWORK=off go run ./scripts/production-inputs changed", "go run ./scripts/production-inputs changed"), manual, rebuild, deploy},
 		"a change to the list's reader is not selected": {replace(ci, "              - 'internal/productioninputs/**'\n", ""), manual, rebuild, deploy},
 	} {
@@ -450,8 +456,24 @@ func contains(values []string, wanted string) bool {
 	return false
 }
 
-func TestTheListCoversEverythingTheDeployCanReach(t *testing.T) {
+func TestProductionInputTrace(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
+	// Both checks examine the same tree. Discover its Go dependencies once.
+	traced, missing, err := uncovered(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("list covers reachable inputs", func(t *testing.T) {
+		checkReachableInputList(t, root, traced, missing)
+	})
+	t.Run("history reads are reviewed", func(t *testing.T) {
+		checkReviewedGitHistoryReads(t, root, traced)
+	})
+}
+
+func checkReachableInputList(t *testing.T, root string, traced, missing []string) {
+	t.Helper()
 	list, err := productioninputs.Parse(readFile(t, root, listPath))
 	if err != nil {
 		t.Fatal(err)
@@ -464,10 +486,6 @@ func TestTheListCoversEverythingTheDeployCanReach(t *testing.T) {
 		t.Errorf("the list names paths the repository does not track: %v", stale)
 	}
 
-	traced, missing, err := uncovered(root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if len(missing) > 0 {
 		t.Errorf("the deploy can reach files the list does not hold:\n  %s", strings.Join(missing, "\n  "))
 	}
@@ -595,11 +613,18 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 // restricted, so every script and program the deploy can reach is listed here
 // with the history-reading git subcommands it runs and what each one reads.
 // The entry must match exactly: a new subcommand needs a new review.
-func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
+func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
+	t.Helper()
 	reviewed := map[string]string{
+		// diff reads the lines the deployed commit adds to one listed file, the list of
+		// changes that may deploy while a permanent server is unavailable.
+		"scripts/check-production-servers.sh": "diff",
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
+		// diff --quiet checks explicit archive and protected proof inputs at
+		// authenticated first-parent revisions without returning file contents.
+		"scripts/migrate-longhorn-v2/historical_root_archive_proof.go": "diff",
 		// diff compares commit path names and the listed working-tree producer
 		// inputs. show reads only the controllers root Kustomization and the
 		// explicitly listed authorization ledger at the validated current-main
@@ -623,11 +648,6 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 		// modules. All five are listed, and each working-tree copy is read and must
 		// equal the committed one.
 		"scripts/wedding-backup-io.mjs": "ls-tree show",
-	}
-	root := repositoryRoot(t)
-	traced, err := trace(root)
-	if err != nil {
-		t.Fatal(err)
 	}
 	found := map[string]string{}
 	for _, file := range traced {
@@ -653,6 +673,7 @@ func TestReadsFromGitHistoryAreReviewed(t *testing.T) {
 // The deploy's own tools must parse, resolve what they source and compile in
 // a working tree that holds only the list.
 func TestTheRestrictedTreeIsSelfContained(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("clones the repository and compiles the deploy programs")
 	}

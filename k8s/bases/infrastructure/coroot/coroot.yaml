@@ -238,7 +238,7 @@ spec:
     # default (512Mi limit) applies, and this agent's observed live range is
     # 369–695Mi/node — a 512Mi limit would OOM-crashloop the hotter nodes.
     # request ≈ typical per-node usage (~450Mi live median); the limit covers
-    # the observed peak with headroom. CPU request is just the VPA floor —
+    # the observed peak with headroom. CPU request is just a starting point —
     # VPA still right-sizes CPU above it.
     resources:
       requests:
@@ -270,4 +270,4 @@ spec:
       # operator-managed components; the database has a separate DNS policy.
       platform.devantler.tech/dns-policy-rollout: 2026-09-30-ndots-3
     image:
-      name: ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-27c6c840e2006076c0ff5ed7dabe15daa1c38477@sha256:46b6abe52dbf5445277ef3e3bbcb469a89a88e2c610411c5d9a4270a8a8a88c3
+      name: ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-bc57f964de5bd71407b6c745d5ace48b933ea57d@sha256:745cda73373721fddadf128bf681e2a2bcab0015d6ade96c90a8e7112f1a4024

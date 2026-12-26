@@ -79,7 +79,7 @@ while IFS= read -r job; do
   if [ -n "$guard" ] && pull_request_only "$guard"; then
     continue
   fi
-  if ! printf '%s\n' "$deploy_needs" | grep -qxF -- "$job"; then
+  if ! grep -qxF -- "$job" <<<"$deploy_needs"; then
     missing+=("$job")
   fi
 done <<<"$required"

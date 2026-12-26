@@ -286,6 +286,10 @@ flux_render_release_inputs='def release_inputs($all):
 flux_render_chart_source='
   def creds: (.spec.secretRef != null) or (.spec.certSecretRef != null) or ((.spec.provider // "generic") != "generic");
   def fail($why): {error: $why};
+  # The stable-release filter with a range that names no pre-release: `helm pull` skips
+  # pre-releases and non-semver tags by itself, so it picks the release that Flux picks.
+  def stable_only: .semverFilter == "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    and ((.semver // "") | test("^[0-9.<>=~^ ,|]+$"));
   .release.spec as $s | .source as $src
   | if $src == null then fail("its chart source \(.sourceRef.kind // "?")/\(.sourceRef.namespace // "?")/\(.sourceRef.name // "?") is not rendered in this cluster")
     elif ($src | tostring | test("[$][{]")) then fail("its chart source \($src.kind)/\($src.metadata.name) still carries a ${...} substitution")
@@ -299,7 +303,7 @@ flux_render_chart_source='
       ($src.spec.url // "") as $url
       | if ($url | startswith("oci://") | not) then fail("OCIRepository \($src.metadata.name) has no oci:// URL")
         elif $src.spec.ref.digest != null then {ref: "\($url)@\($src.spec.ref.digest)", repo: "", version: ""}
-        elif $src.spec.ref.semverFilter != null then fail("OCIRepository \($src.metadata.name) filters semver tags, which helm pull cannot")
+        elif $src.spec.ref.semverFilter != null and ($src.spec.ref | stable_only | not) then fail("OCIRepository \($src.metadata.name) filters semver tags, which helm pull cannot")
         elif $src.spec.ref.semver != null then {ref: $url, repo: "", version: $src.spec.ref.semver}
         elif $src.spec.ref.tag != null then {ref: $url, repo: "", version: $src.spec.ref.tag}
         else fail("OCIRepository \($src.metadata.name) names no digest, semver or tag") end
@@ -351,12 +355,53 @@ flux_render_pull_chart() { # <reason-file> <puller> <ref> <repo-url or ""> <vers
   find "$dir" -maxdepth 1 -name '*.tgz'
 }
 
+# Chart archives a person has read, as "<sha256>  <chart>-<version>". Each names the release revision
+# only in templates that chart values can switch off. Every new version is refused until someone has
+# checked that it reads the revision only as a plain .Release.Revision, that chart values alone decide
+# whether a read is reached (no lookup, cluster capability or Secret), and that it prints no whole
+# .Release object. Tests may name another list.
+# kubescape-operator: nodeAgent.sandboxPolicy.fenceRetirement, off by default.
+flux_render_reviewed_charts="${FLUX_RENDER_REVIEWED_CHARTS:-2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23  kubescape-operator-1.43.0}"
+readonly flux_render_reviewed_charts
+
+# Checks that a chart is a reviewed archive and that this release's values reach none of its revision
+# reads: in a copy they abort the render, and the copy must still render as an install and as an
+# upgrade. Returns 1 otherwise. Needs flux_render_values to have run.
+flux_render_revision_unused() { # <record> <chart.tgz> <work> <chart description>
+  local record="$1" tgz="$2" work="$3" chart_desc="$4" probe="$3/revision-probe" digest file name release namespace mode args
+  digest="$(flux_render_sha256 <"$tgz")" && [ -n "$digest" ] || return 1
+  grep -q "^$digest  " <<<"$flux_render_reviewed_charts" || return 1
+  mkdir "$probe" && cp -R "$work/chart" "$probe/chart" || return 1
+  grep -R -l -F '.Release.Revision' "$probe/chart" >"$probe/files" || return 1
+  while IFS= read -r file; do
+    sed 's/\.Release\.Revision/(fail "reads the release revision")/g' "$file" >"$probe/edited" && cp "$probe/edited" "$file" || return 1
+  done <"$probe/files"
+  grep -R -E -q "$flux_render_revision_read" "$probe/chart" "$work/dependencies" "$work/template-inputs"
+  [ "$?" = 1 ] || return 1
+  # Packed again, because Helm drops .helmignore matches from a directory but not from an archive.
+  name="$(ls -A "$probe/chart")" || return 1
+  COPYFILE_DISABLE=1 tar -czf "$probe/chart.tgz" -C "$probe/chart" -- "$name" || return 1
+  release="$(flux_render_release_name "$record" "$chart_desc")" || return 1
+  namespace="$(jq -r '.release.spec.targetNamespace // .release.metadata.namespace' "$record")" || return 1
+  flux_render_ensure_renderer
+  for mode in install upgrade; do
+    args=(--namespace "$namespace" "${flux_render_value_args[@]}")
+    [ "$mode" = install ] || args+=(--is-upgrade)
+    [ -z "$kube_version" ] || args+=(--kube-version "$kube_version")
+    "$controller_helm" template "$release" "$probe/chart.tgz" "${args[@]}" >/dev/null 2>"$probe/$mode.err" || return 1
+  done
+}
+
+# Any read of a property named Revision, including through a raw-string key.
+readonly flux_render_revision_read="\\.[[:space:]]*Revision|[\"'\`]Revision[\"'\`]"
+
 # Refuses a chart whose render depends on the release revision. An offline `helm template
 # --is-upgrade` still renders revision 1, not the deployed one, so such a chart cannot be rendered
 # the way the cluster runs it. The chart, its packaged dependencies (nested ones too, without
 # running chart code or fetching anything) and the release's template values (inline, and the
 # selected ConfigMap values, which `tpl` can evaluate) are inspected. Returns 1 with the reason in
 # <reason-file> when the chart is refused or cannot be inspected: a failed inspection is never clean.
+# The one exception is a reviewed chart archive whose reads these values never reach.
 flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description> <reason-file>
   local record="$1" tgz="$2" work="$3" chart_desc="$4" reason_file="$5" dependency pending inspected=0
   refuse() {
@@ -387,10 +432,13 @@ flux_render_refuse_revision() { # <record> <chart.tgz> <work> <chart description
   if ! jq -r '[.release.spec.values // {}, [.valuesRefs[].value]] | .. | strings' "$record" >"$work/template-inputs"; then
     refuse "cannot inspect its template values" && return 1
   fi
-  # Revision anywhere, including raw-string property keys.
-  grep -R -E -q "\.[[:space:]]*Revision|[\"'\`]Revision[\"'\`]" "$work/chart" "$work/dependencies" "$work/template-inputs"
+  grep -R -E -q "$flux_render_revision_read" "$work/chart" "$work/dependencies" "$work/template-inputs"
   case $? in
-    0) refuse "revision-dependent chart $chart_desc needs release history this guard cannot render" && return 1 ;;
+    0)
+      if ! flux_render_revision_unused "$record" "$tgz" "$work" "$chart_desc"; then
+        refuse "revision-dependent chart $chart_desc needs release history this guard cannot render" && return 1
+      fi
+      ;;
     1) ;;
     *) refuse "cannot inspect revision inputs in $chart_desc" && return 1 ;;
   esac
@@ -430,6 +478,13 @@ flux_render_values() { # <record> <work> <reason-file> <label>
   done < <(jq -c '.valuesRefs[]' "$record")
 }
 
+# Prints the SHA-256 of standard input, in hex.
+flux_render_sha256() {
+  local sum
+  if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum)"; else sum="$(shasum -a 256)"; fi || return 1
+  printf '%s\n' "${sum%% *}"
+}
+
 # Prints the Helm release name helm-controller installs a release record under: spec.releaseName,
 # or <targetNamespace>-<name>, shortened past 53 characters as helm-controller does.
 flux_render_release_name() { # <record> <label>
@@ -438,13 +493,8 @@ flux_render_release_name() { # <record> <label>
       "\(.release.spec.targetNamespace)-\(.release.metadata.name)" else .release.metadata.name end)' "$record")" ||
     die "$label: cannot read its release name"
   if [ "$(jq '.release.spec.releaseName == null' "$record")" = true ] && [ "${#release}" -gt 53 ]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      hash="$(printf '%s' "$release" | sha256sum)" || die "$label: cannot hash its release name"
-    elif command -v shasum >/dev/null 2>&1; then
-      hash="$(printf '%s' "$release" | shasum -a 256)" || die "$label: cannot hash its release name"
-    else
-      die "$label: sha256sum or shasum is required to shorten its release name"
-    fi
+    hash="$(printf '%s' "$release" | flux_render_sha256)" ||
+      die "$label: cannot hash its release name (needs sha256sum or shasum)"
     release="${release:0:40}-${hash:0:12}"
   fi
   printf '%s\n' "$release"

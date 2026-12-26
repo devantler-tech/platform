@@ -33,6 +33,64 @@
       }
     },
     {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "Role",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "ksail"
+        },
+        "name": "platform-workload-identity-iam-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "assumeRolePolicy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Principal\": {\n      \"Federated\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n    },\n    \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n    \"Condition\": {\n      \"StringEquals\": {\n        \"oidc.platform.devantler.tech:aud\": \"sts.amazonaws.com\",\n        \"oidc.platform.devantler.tech:sub\": \"system:serviceaccount:crossplane-system:provider-aws-iam\"\n      }\n    }\n  }]\n}\n",
+          "description": "Read-only test of the Platform IAM reconciler's workload identity.",
+          "inlinePolicy": [
+            {
+              "name": "read-platform-issuer",
+              "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Action\": \"iam:GetOpenIDConnectProvider\",\n    \"Resource\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n  }]\n}\n"
+            }
+          ],
+          "maxSessionDuration": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "Role",
+      "metadata": {
+        "labels": {
+          "app.kubernetes.io/managed-by": "ksail"
+        },
+        "name": "platform-workload-identity-ses-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "assumeRolePolicy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Principal\": {\n      \"Federated\": \"arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech\"\n    },\n    \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n    \"Condition\": {\n      \"StringEquals\": {\n        \"oidc.platform.devantler.tech:aud\": \"sts.amazonaws.com\",\n        \"oidc.platform.devantler.tech:sub\": \"system:serviceaccount:crossplane-system:provider-aws-sesv2\"\n      }\n    }\n  }]\n}\n",
+          "description": "Read-only test of the Platform SES reconciler's workload identity.",
+          "inlinePolicy": [
+            {
+              "name": "read-company-mail-identity",
+              "policy": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n    \"Effect\": \"Allow\",\n    \"Action\": [\"ses:GetEmailIdentity\", \"ses:ListTagsForResource\"],\n    \"Resource\": \"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech\"\n  }]\n}\n"
+            }
+          ],
+          "maxSessionDuration": 3600
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
       "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {
@@ -523,6 +581,151 @@
       }
     },
     {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConditions": [
+          {
+            "expression": "request.userInfo.username == 'system:serviceaccount:aws:aws'",
+            "name": "aws-tenant"
+          }
+        ],
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": ["iam.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": ["openidconnectproviders"],
+              "scope": "Namespaced"
+            }
+          ]
+        },
+        "validations": [
+          {
+            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "message": "Only Platform may manage its AWS workload identity issuer and readback."
+          }
+        ],
+        "variables": [
+          {
+            "expression": "'oidc.platform.devantler.tech'",
+            "name": "issuerHost"
+          },
+          {
+            "expression": "variables.issuerHost.replace('.', '[.]') + '[.]?([:/?#]|$)'",
+            "name": "issuerPattern"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "restrict-ses-workload-identity-readback"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConditions": [
+          {
+            "expression": "request.userInfo.username == 'system:serviceaccount:aws:aws'",
+            "name": "aws-tenant"
+          }
+        ],
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": ["sesv2.aws.m.upbound.io"],
+              "apiVersions": ["*"],
+              "operations": ["CREATE", "UPDATE", "DELETE"],
+              "resources": [
+                "emailidentities",
+                "emailidentitymailfromattributes"
+              ],
+              "scope": "Namespaced"
+            }
+          ]
+        },
+        "validations": [
+          {
+            "expression": "![object, oldObject].exists(resource, resource != null && (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
+            "message": "Only Platform may manage the SES workload identity readback."
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "restrict-aws-workload-identity-issuer"
+      },
+      "spec": {
+        "policyName": "restrict-aws-workload-identity-issuer",
+        "validationActions": ["Deny"]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "restrict-ses-workload-identity-readback"
+      },
+      "spec": {
+        "policyName": "restrict-ses-workload-identity-readback",
+        "validationActions": ["Deny"]
+      }
+    },
+    {
+      "apiVersion": "aws.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "name": "iam-workload-identity-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "credentials": {
+          "source": "WebIdentity",
+          "webIdentity": {
+            "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-iam-canary",
+            "tokenConfig": {
+              "fs": {
+                "path": "/var/run/secrets/sts.amazonaws.com/token"
+              },
+              "source": "Filesystem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "aws.m.upbound.io/v1beta1",
+      "kind": "ProviderConfig",
+      "metadata": {
+        "name": "ses-workload-identity-canary",
+        "namespace": "aws"
+      },
+      "spec": {
+        "credentials": {
+          "source": "WebIdentity",
+          "webIdentity": {
+            "roleARN": "arn:aws:iam::939001610192:role/platform-workload-identity-ses-canary",
+            "tokenConfig": {
+              "fs": {
+                "path": "/var/run/secrets/sts.amazonaws.com/token"
+              },
+              "source": "Filesystem"
+            }
+          }
+        }
+      }
+    },
+    {
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {
@@ -701,6 +904,506 @@
       }
     },
     {
+      "apiVersion": "cilium.io/v2",
+      "kind": "CiliumNetworkPolicy",
+      "metadata": {
+        "name": "allow-oauth2-proxy-mail",
+        "namespace": "oauth2-proxy"
+      },
+      "spec": {
+        "egress": [
+          {
+            "toEndpoints": [
+              {
+                "matchLabels": {
+                  "app": "auth-proxy",
+                  "k8s:io.kubernetes.pod.namespace": "oauth2-proxy"
+                }
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "8081",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "toEndpoints": [
+              {
+                "matchLabels": {
+                  "k8s:app.kubernetes.io/name": "dex",
+                  "k8s:io.kubernetes.pod.namespace": "dex"
+                }
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "5556",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "toEndpoints": [
+              {
+                "matchLabels": {
+                  "k8s-app": "kube-dns",
+                  "k8s:io.kubernetes.pod.namespace": "kube-system"
+                }
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "53",
+                    "protocol": "UDP"
+                  },
+                  {
+                    "port": "53",
+                    "protocol": "TCP"
+                  }
+                ],
+                "rules": {
+                  "dns": [
+                    {
+                      "matchName": "auth-proxy-mail.oauth2-proxy.svc.cluster.local"
+                    },
+                    {
+                      "matchName": "dex.dex.svc.cluster.local"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "endpointSelector": {
+          "matchLabels": {
+            "app": "oauth2-proxy-mail",
+            "app.kubernetes.io/instance": "oauth2-proxy-mail"
+          }
+        },
+        "ingress": [
+          {
+            "fromEntities": ["ingress"],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "4180",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+        "name": "dex-mail-browser-client",
+        "namespace": "dex"
+      },
+      "spec": {
+        "data": [
+          {
+            "remoteRef": {
+              "key": "infrastructure/oidc/mail-browser-client",
+              "property": "client-secret"
+            },
+            "secretKey": "client-secret"
+          }
+        ],
+        "refreshInterval": "1h",
+        "secretStoreRef": {
+          "kind": "ClusterSecretStore",
+          "name": "openbao"
+        },
+        "target": {
+          "creationPolicy": "Owner",
+          "name": "dex-mail-browser-client",
+          "template": {
+            "data": {
+              "values.yaml": "podAnnotations:\n  platform.devantler.tech/mail-browser-credentials: ready\n"
+            },
+            "engineVersion": "v2",
+            "mergePolicy": "Merge",
+            "metadata": {
+              "labels": {
+                "reconcile.fluxcd.io/watch": "Enabled"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+        "name": "oauth2-proxy-mail",
+        "namespace": "oauth2-proxy"
+      },
+      "spec": {
+        "data": [
+          {
+            "remoteRef": {
+              "key": "infrastructure/oidc/mail-browser-client",
+              "property": "client-secret"
+            },
+            "secretKey": "client-secret"
+          },
+          {
+            "remoteRef": {
+              "key": "infrastructure/oidc/mail-browser-cookie",
+              "property": "cookie-secret"
+            },
+            "secretKey": "cookie-secret"
+          }
+        ],
+        "refreshInterval": "1h",
+        "secretStoreRef": {
+          "kind": "ClusterSecretStore",
+          "name": "openbao"
+        },
+        "target": {
+          "creationPolicy": "Owner",
+          "name": "oauth2-proxy-mail-credentials",
+          "template": {
+            "data": {
+              "client-id": "company-mail-browser"
+            },
+            "engineVersion": "v2",
+            "mergePolicy": "Merge"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+        "name": "generated-mail-browser",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "dataFrom": [
+          {
+            "rewrite": [
+              {
+                "regexp": {
+                  "source": "^password$",
+                  "target": "client-secret"
+                }
+              }
+            ],
+            "sourceRef": {
+              "generatorRef": {
+                "apiVersion": "generators.external-secrets.io/v1alpha1",
+                "kind": "Password",
+                "name": "mail-browser-client"
+              }
+            }
+          },
+          {
+            "rewrite": [
+              {
+                "regexp": {
+                  "source": "^password$",
+                  "target": "cookie-secret"
+                }
+              }
+            ],
+            "sourceRef": {
+              "generatorRef": {
+                "apiVersion": "generators.external-secrets.io/v1alpha1",
+                "kind": "Password",
+                "name": "mail-browser-cookie"
+              }
+            }
+          }
+        ],
+        "refreshPolicy": "CreatedOnce",
+        "target": {
+          "creationPolicy": "Owner",
+          "name": "generated-mail-browser",
+          "template": {
+            "data": {
+              "client-secret": "{{ index . \"client-secret\" }}",
+              "cookie-secret": "{{ index . \"cookie-secret\" | b64enc | replace \"+\" \"-\" | replace \"/\" \"_\" }}"
+            },
+            "engineVersion": "v2"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1alpha1",
+      "kind": "PushSecret",
+      "metadata": {
+        "name": "push-mail-browser",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "data": [
+          {
+            "match": {
+              "remoteRef": {
+                "property": "client-secret",
+                "remoteKey": "infrastructure/oidc/mail-browser-client"
+              },
+              "secretKey": "client-secret"
+            }
+          },
+          {
+            "match": {
+              "remoteRef": {
+                "property": "cookie-secret",
+                "remoteKey": "infrastructure/oidc/mail-browser-cookie"
+              },
+              "secretKey": "cookie-secret"
+            }
+          }
+        ],
+        "refreshInterval": "1h",
+        "secretStoreRefs": [
+          {
+            "kind": "ClusterSecretStore",
+            "name": "openbao"
+          }
+        ],
+        "selector": {
+          "secret": {
+            "name": "generated-mail-browser"
+          }
+        },
+        "updatePolicy": "IfNotExists"
+      }
+    },
+    {
+      "apiVersion": "generators.external-secrets.io/v1alpha1",
+      "kind": "Password",
+      "metadata": {
+        "name": "mail-browser-client",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "allowRepeat": true,
+        "digits": 12,
+        "length": 48,
+        "noUpper": false,
+        "symbols": 0
+      }
+    },
+    {
+      "apiVersion": "generators.external-secrets.io/v1alpha1",
+      "kind": "Password",
+      "metadata": {
+        "name": "mail-browser-cookie",
+        "namespace": "openbao"
+      },
+      "spec": {
+        "allowRepeat": true,
+        "digits": 8,
+        "length": 32,
+        "noUpper": false,
+        "symbols": 0
+      }
+    },
+    {
+      "apiVersion": "helm.toolkit.fluxcd.io/v2",
+      "kind": "HelmRelease",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/prune": "disabled"
+        },
+        "labels": {
+          "helm.toolkit.fluxcd.io/helm-test": "enabled"
+        },
+        "name": "oauth2-proxy-mail",
+        "namespace": "oauth2-proxy"
+      },
+      "spec": {
+        "chart": {
+          "spec": {
+            "chart": "oauth2-proxy",
+            "sourceRef": {
+              "kind": "HelmRepository",
+              "name": "oauth2-proxy"
+            },
+            "version": "10.7.4"
+          }
+        },
+        "driftDetection": {
+          "ignore": [
+            {
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
+              "target": {
+                "kind": "Deployment"
+              }
+            },
+            {
+              "paths": ["/spec/replicas", "/spec/template", "/metadata/labels"],
+              "target": {
+                "kind": "StatefulSet"
+              }
+            },
+            {
+              "paths": ["/spec/template", "/metadata/labels"],
+              "target": {
+                "kind": "DaemonSet"
+              }
+            },
+            {
+              "paths": ["/webhooks"],
+              "target": {
+                "kind": "ValidatingWebhookConfiguration"
+              }
+            },
+            {
+              "paths": ["/webhooks"],
+              "target": {
+                "kind": "MutatingWebhookConfiguration"
+              }
+            },
+            {
+              "paths": ["/spec/caBundle"],
+              "target": {
+                "kind": "APIService"
+              }
+            },
+            {
+              "paths": ["/spec/conversion/webhook/clientConfig/caBundle"],
+              "target": {
+                "kind": "CustomResourceDefinition"
+              }
+            }
+          ],
+          "mode": "enabled"
+        },
+        "install": {
+          "remediation": {
+            "retries": -1
+          }
+        },
+        "interval": "10m",
+        "releaseName": "oauth2-proxy-mail",
+        "timeout": "10m",
+        "upgrade": {
+          "remediation": {
+            "remediateLastFailure": true,
+            "retries": -1
+          }
+        },
+        "values": {
+          "config": {
+            "configFile": "provider = \"oidc\"\noidc_issuer_url = \"https://dex.${domain}\"\nskip_oidc_discovery = true\nlogin_url = \"https://dex.${domain}/auth\"\nredeem_url = \"http://dex.dex.svc.cluster.local.:5556/token\"\noidc_jwks_url = \"http://dex.dex.svc.cluster.local.:5556/keys\"\nscope = \"openid email profile groups\"\napproval_prompt = \"auto\"\nallowed_groups = [\"company-mail-browser\"]\nemail_domains = [\"*\"]\ncode_challenge_method = \"S256\"\ninsecure_oidc_skip_nonce = false\ncookie_name = \"__Host-company-mail\"\ncookie_secure = true\ncookie_httponly = true\ncookie_samesite = \"lax\"\ncookie_csrf_per_request = true\ncookie_expire = \"12h\"\nwhitelist_domains = [\"mail.${domain}\", \"stalwart.${domain}\"]\n# The gateway preserves Host. Secure cookies make callback URLs HTTPS.\nreverse_proxy = false\nskip_provider_button = true\npass_basic_auth = false\npass_user_headers = false\nupstreams = [\"http://auth-proxy-mail.oauth2-proxy.svc.cluster.local.:80\"]",
+            "existingSecret": "oauth2-proxy-mail-credentials"
+          },
+          "deploymentAnnotations": {
+            "secret.reloader.stakater.com/reload": "oauth2-proxy-mail-credentials"
+          },
+          "gatewayApi": {
+            "enabled": false
+          },
+          "image": {
+            "tag": "v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048"
+          },
+          "ingress": {
+            "enabled": false
+          },
+          "nameOverride": "oauth2-proxy-mail",
+          "podDisruptionBudget": {
+            "enabled": true,
+            "maxUnavailable": 1,
+            "minAvailable": null
+          },
+          "podSecurityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "replicaCount": "${oauth2_proxy_replicas:=2}",
+          "serviceAccount": {
+            "automountServiceAccountToken": false
+          },
+          "strategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "topologySpreadConstraints": [
+            {
+              "labelSelector": {
+                "matchLabels": {
+                  "app.kubernetes.io/instance": "oauth2-proxy-mail"
+                }
+              },
+              "maxSkew": 1,
+              "topologyKey": "kubernetes.io/hostname",
+              "whenUnsatisfiable": "ScheduleAnyway"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "name": "platform-workload-identity",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": ["sts.amazonaws.com"],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": ["Observe", "Create", "Update", "LateInitialize"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "iam.aws.m.upbound.io/v1beta1",
+      "kind": "OpenIDConnectProvider",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+        },
+        "name": "platform-workload-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "clientIdList": ["sts.amazonaws.com"],
+          "url": "https://oidc.platform.devantler.tech"
+        },
+        "managementPolicies": ["Observe"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "iam-workload-identity-canary"
+        }
+      }
+    },
+    {
       "apiVersion": "kubernetes.vault.m.upbound.io/v1alpha1",
       "kind": "AuthBackendRole",
       "metadata": {
@@ -751,6 +1454,48 @@
         "providerConfigRef": {
           "kind": "ProviderConfig",
           "name": "default"
+        }
+      }
+    },
+    {
+      "apiVersion": "sesv2.aws.m.upbound.io/v1beta1",
+      "kind": "EmailIdentity",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "devantler.tech"
+        },
+        "name": "platform-ses-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "region": "eu-central-1"
+        },
+        "managementPolicies": ["Observe"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "ses-workload-identity-canary"
+        }
+      }
+    },
+    {
+      "apiVersion": "sesv2.aws.m.upbound.io/v1beta1",
+      "kind": "EmailIdentityMailFromAttributes",
+      "metadata": {
+        "annotations": {
+          "crossplane.io/external-name": "devantler.tech"
+        },
+        "name": "platform-ses-identity-readback",
+        "namespace": "aws"
+      },
+      "spec": {
+        "forProvider": {
+          "region": "eu-central-1"
+        },
+        "managementPolicies": ["Observe"],
+        "providerConfigRef": {
+          "kind": "ProviderConfig",
+          "name": "ses-workload-identity-canary"
         }
       }
     },
@@ -841,7 +1586,7 @@
       "kind": "Secret",
       "metadata": {
         "annotations": {
-          "kustomize.toolkit.fluxcd.io/ssa": "IfNotPresent"
+          "kustomize.toolkit.fluxcd.io/ssa": "Merge"
         },
         "name": "brokered-github-token",
         "namespace": "agentic-engineer"
@@ -993,12 +1738,12 @@
         "healthCheckExprs": [
           {
             "apiVersion": "pkg.crossplane.io/v1",
-            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Healthy' \u0026\u0026 c.status == 'True')",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Healthy' && c.status == 'True')",
             "kind": "Provider"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
-            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Ready' \u0026\u0026 c.status == 'True') \u0026\u0026 has(status.readyInstances) \u0026\u0026 status.readyInstances \u003e= spec.instances \u0026\u0026 (!((has(spec.plugins) \u0026\u0026 spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) \u0026\u0026 has(p.isWALArchiver) \u0026\u0026 p.isWALArchiver)) ||\n   (has(spec.backup) \u0026\u0026 has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' \u0026\u0026 c.status == 'True'))",
+            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(status.readyInstances) && status.readyInstances >= spec.instances && (!((has(spec.plugins) && spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) && has(p.isWALArchiver) && p.isWALArchiver)) ||\n   (has(spec.backup) && has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' && c.status == 'True'))",
             "kind": "Cluster"
           }
         ],
@@ -1035,6 +1780,16 @@
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
             "name": "devantler-tech-provider-healthchecks"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-kagent"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
+            "name": "devantler-tech-provider-stalwart"
           },
           {
             "apiVersion": "pkg.crossplane.io/v1",
@@ -1079,8 +1834,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "business-site-portal-db",
+            "namespace": "business-site"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "coroot-db",
             "namespace": "observability"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "customer-identity-db",
+            "namespace": "customer-identity"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
@@ -1091,8 +1858,20 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "portal-preview-db",
+            "namespace": "business-site-dev"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "substrate-db",
             "namespace": "ate-system"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "testkube-db",
+            "namespace": "testkube"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
