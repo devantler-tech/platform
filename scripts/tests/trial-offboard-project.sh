@@ -38,7 +38,12 @@ finish() {
   local rc=$?
   if ((rc != 0)) && [[ -s $KUBECONFIG ]]; then
     printf '\n--- state at the failure ---\n'
-    kubectl get nodes,tenants.kro.run,resourcegraphdefinitions.kro.run -A -o wide || true
+    kubectl get nodes,resourcegraphdefinitions.kro.run -A -o wide || true
+    # The Tenant kind exists only once kro has accepted the template. When it has not,
+    # the template's conditions and kro's log say why.
+    kubectl get tenants.kro.run -A -o wide || true
+    kubectl get resourcegraphdefinition/tenant.kro.run -o yaml | yq '.status.conditions' || true
+    kubectl -n kro-system logs deployment/kro --tail=60 || true
     kubectl get pods,pvc -A -o wide | grep -vE ' (Running|Completed|Bound) ' | head -40 || true
     kubectl get pv,volumes.longhorn.io -A || true
     kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,buckets.source.toolkit.fluxcd.io -o wide || true
@@ -174,9 +179,10 @@ YAML
   kubectl create namespace cloudflare
 
   kubectl kustomize "$root/k8s/bases/infrastructure/cluster-roles" | yq 'select(.metadata.name == "tenant*" or .metadata.labels["rbac.authorization.k8s.io/aggregate-to-*"] != null)' | kubectl apply -f - >/dev/null
+  # kro refuses the Tenant template without production's DeletionPolicy setting.
+  yq -e '.spec.values | .deployment.replicaCount = 1' "$controllers/kro/helm-release.yaml" >"$work/kro.yaml"
   helm install kro "$(yq -e .spec.url "$controllers/kro/oci-repository.yaml")" --version "$(yq -e .spec.ref.tag "$controllers/kro/oci-repository.yaml")" \
-    --namespace kro-system --create-namespace --wait --timeout 5m \
-    --set rbac.mode=aggregation --set fullnameOverride=kro --set deployment.replicaCount=1 >/dev/null
+    --namespace kro-system --create-namespace --wait --timeout 5m --values "$work/kro.yaml" >/dev/null
   kubectl apply -f "$root/k8s/bases/infrastructure/resource-graph-definitions/tenant/cluster-role.yaml" >/dev/null
   kubectl apply -f "$root/k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml" >/dev/null
   kubectl wait resourcegraphdefinition/tenant.kro.run --for=jsonpath='{.status.state}'=Active --timeout=5m
