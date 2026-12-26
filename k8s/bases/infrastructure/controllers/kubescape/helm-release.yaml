@@ -177,10 +177,11 @@ spec:
         # builds against a patched inspektor-gadget fork whose container
         # collection owns each container's namespace descriptors exactly once
         # (#6327) and releases an ended container's volumes before they can be
-        # detached (#6912). Re-evaluate this pin with each chart bump rather than
-        # letting the operand move independently of its CRDs.
+        # detached (#6912). It also gives an image back when its container ended
+        # before the scan began (#5553). Re-evaluate this pin with each chart bump
+        # rather than letting the operand move independently of its CRDs.
         repository: ghcr.io/devantler-tech/platform-kubescape-node-agent
-        tag: "v0.3.219-alerts.1-nsfd.2-c7f1aacf1df4e20fd568426b2503915a08bfa342@sha256:3c48c3568adc0e14600757aa2e199281d09b6874000716f4445c0d94bf5ff329"
+        tag: "v0.3.219-alerts.2-nsfd.2-59652e7f1368e58fa842e7d0db7bc306a0340c90@sha256:4b9fb2948e07931ddd424088bc6d6681b3b2b071f0662241750948ea5855ce20"
       config:
         hostSensor:
           enabled: true
