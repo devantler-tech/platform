@@ -22,7 +22,7 @@ spec:
   # transfer. Refresh only this server template through the operator's normal
   # one-at-a-time StatefulSet rollout.
   podAnnotations:
-    platform.devantler.tech/vpa-recommendation-rollout: 2026-12-26-coroot-volume-priority
+    platform.devantler.tech/vpa-recommendation-rollout: 2026-12-25-coroot-fixed-memory-limit
   # External Postgres datastore = the precondition for replicas > 1. Points at
   # the CloudNativePG cluster in cluster.yaml; CNPG owns the `coroot`
   # role's password and publishes it (with host/port/dbname) in the
@@ -159,7 +159,7 @@ spec:
     # at a time, is what applies a lower recommendation. This merges beside the
     # base annotation.
     podAnnotations:
-      platform.devantler.tech/vpa-recommendation-rollout: 2026-12-26-clickhouse-volume-priority
+      platform.devantler.tech/vpa-recommendation-rollout: 2026-12-25-clickhouse-fixed-memory-limit
     # ClickHouse ships config.xml with max_server_memory_usage=0 (auto), so it
     # derives its memory ceiling from the cgroup limit. Left at the auto-vpa
     # floor (≈128Mi req / 512Mi limit) that ceiling lands at ~224 MiB, and
