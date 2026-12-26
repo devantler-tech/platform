@@ -112,9 +112,11 @@ apply() {
   kubectl apply --server-side --force-conflicts --field-manager=kustomize-controller -f - >/dev/null
 }
 
-# database <name> <archive to write to>
+# database <name> <archive to write to>: with own_login=false, CloudNativePG makes
+# the login of the owner.
+own_login=true
 database() {
-  jq -n --arg name "$1" --arg archive "$2" \
+  jq -n --arg name "$1" --arg archive "$2" --argjson own_login "$own_login" \
     --arg image "$(yq -e .spec.imageName "$root/k8s/bases/apps/tenants/business-site/cluster-portal-db.yaml")" '
     {apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster", metadata: {name: $name, namespace: "made-up"},
       spec: {instances: 2, imageName: $image, storage: {size: "1Gi"},
@@ -122,7 +124,8 @@ database() {
           postInitApplicationSQL: ["REVOKE CREATE ON SCHEMA public FROM PUBLIC"]}},
         managed: {roles: [{name: "clerk", ensure: "present", login: true, passwordSecret: {name: "orders-owner"}}]},
         plugins: [{name: "barman-cloud.cloudnative-pg.io", isWALArchiver: true,
-          parameters: {barmanObjectName: "orders", serverName: $archive}}]}}'
+          parameters: {barmanObjectName: "orders", serverName: $archive}}]}} |
+    if $own_login then . else del(.spec.managed, .spec.bootstrap.initdb.secret) end'
 }
 
 sql() {
@@ -170,6 +173,7 @@ for round in 1 2; do
   archive_files first >"$work/first-before"
   [[ $(wc -l <"$work/first-before") -ge 4 ]] || rv_fail 'the first archive is almost empty'
   use_archives "trial-$round" "$archives"
+  [[ $round == 1 ]] || own_login=false
   kubectl create namespace made-up
   sleep 5
   # In the second round the archive also cannot be reached for the first minutes.
@@ -188,6 +192,13 @@ for round in 1 2; do
   recover_database "trial-$round" made-up/orders first
   [[ "$(sql "$fingerprint")" == "$before" ]] || rv_fail 'the rows differ'
   diff "$work/first-before" <(archive_files first) || rv_fail 'the first archive changed'
+  login=orders-owner
+  [[ $own_login == true ]] || login=orders-app
+  password="$(kubectl -n made-up get secret "$login" -o 'jsonpath={.data.password}' | base64 -d)"
+  primary="$(kubectl -n made-up get cluster.postgresql.cnpg.io orders -o 'jsonpath={.status.currentPrimary}')"
+  [[ "$(kubectl -n made-up exec "$primary" -c postgres -- env "PGPASSWORD=$password" \
+    psql -X -h 127.0.0.1 -U clerk -d orders -qtA -c 'SELECT count(*) FROM sold')" == 7000 ]] ||
+    rv_fail 'the owner cannot log in to the restored database'
 
   step "Round $round: a database without an archive does not start empty"
   database lost "lost-$round" | apply

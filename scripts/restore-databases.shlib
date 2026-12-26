@@ -31,11 +31,13 @@ rd_policy() {
           mutations: [{patchType: "JSONPatch", jsonPatch: {expression: ("[" + ([
             "JSONPatch{op: \"remove\", path: \"/spec/bootstrap/initdb\"}",
             "JSONPatch{op: \"add\", path: \"/spec/bootstrap/recovery\", value: {\"source\": dyn(\"archive\"), " +
-              "\"database\": dyn(variables.initdb.database), \"owner\": dyn(variables.initdb.owner), " +
-              "\"secret\": dyn({\"name\": variables.initdb.secret.name})}}",
+              "\"database\": dyn(variables.initdb.database), \"owner\": dyn(variables.initdb.owner)}}",
             "JSONPatch{op: \"add\", path: \"/spec/externalClusters\", value: [{\"name\": dyn(\"archive\"), " +
               "\"plugin\": dyn({\"name\": dyn(\"\($plugin)\"), \"parameters\": dyn({\"barmanObjectName\": " +
-              "dyn(variables.store), \"serverName\": dyn(variables.archive)})})}]}"] | join(", ")) + "]")}}]}},
+              "dyn(variables.store), \"serverName\": dyn(variables.archive)})})}]}"] | join(", ")) + "] + " +
+            # Without a secret of its own, CloudNativePG makes the login of the owner.
+            "(has(variables.initdb.secret) ? [JSONPatch{op: \"add\", path: \"/spec/bootstrap/recovery/secret\", " +
+            "value: dyn({\"name\": variables.initdb.secret.name})}] : [])")}}]}},
       {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicyBinding",
         metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}}]}'
 }
@@ -94,7 +96,7 @@ release_databases() {
           {op: "test", path: "/spec/bootstrap/recovery/source", value: "archive"},
           {op: "remove", path: "/spec/bootstrap/recovery"},
           {op: "remove", path: "/spec/externalClusters"},
-          {op: "add", path: "/spec/bootstrap/initdb", value: {database, owner, secret}}]')" || patch=''
+          {op: "add", path: "/spec/bootstrap/initdb", value: ({database, owner, secret} | with_entries(select(.value != null)))}]')" || patch=''
       [[ -z "$patch" ]] || rv_kube -n "${database%%/*}" patch "clusters.postgresql.cnpg.io/${database#*/}" \
         --type=json --patch "$patch" >/dev/null || true
       sleep 2
