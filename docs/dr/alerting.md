@@ -190,7 +190,10 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   `cnpg-degraded` issue, when its replicas or configured continuous WAL archiver have been
   degraded past a 15-minute grace. The archive branch also treats a missing
   `ContinuousArchiving` condition as `Unknown` after the Cluster creation grace;
-  this catches a sidecar that never reports state. It is deliberately
+  this catches a sidecar that never reports state. The check also
+  reports any database instance that has used 60% of its disk. If Prometheus cannot
+  answer, the check fails and opens the same issue although the databases may be
+  healthy; the Job log tells the two apart. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
   remove this coverage. The archive branch was added after wedding-db remained
   3/3 Ready while Barman rejected WAL from a replacement system ID for roughly

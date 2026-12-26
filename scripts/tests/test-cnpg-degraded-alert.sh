@@ -86,6 +86,14 @@ pass "the detector reports through its Job result, with no webhook Secret or del
 work_root="$(mktemp -d /tmp/tmp.XXXXXXXXXX)"
 trap 'rm -rf "${work_root}"' EXIT
 
+# A Prometheus answer giving every database in these scenarios the same disk use.
+disk_answer() {
+  jq -n --arg used "$1" '{status: "success", data: {resultType: "vector", result: [
+    ("/k8s/umami/umami-db-1/postgres", "/k8s/umami/umami-db-2/postgres", "/k8s/umami/umami-db-3/postgres",
+     "/k8s/wedding-app/wedding-db-1/postgres", "/k8s/wedding-app/wedding-db-2/postgres", "/k8s/wedding-app/wedding-db-3/plugin-barman-cloud")
+    | {metric: {container_id: .}, value: [0, $used]}]}}'
+}
+
 # Build one scenario sandbox: a fake serviceaccount dir and a stubbed curl that
 # serves a canned kube API response and records any other request.
 #
@@ -101,6 +109,8 @@ setup_scenario() {
   printf 'fake-token' >"${dir}/sa/token"
   printf '%s' "${api_body}" >"${dir}/api-body.json"
   printf '%s' "${api_code}" >"${dir}/api-code"
+  disk_answer 0.2 >"${dir}/disk-body.json"
+  printf 200 >"${dir}/disk-code"
 
   cat >"${dir}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -115,6 +125,12 @@ for arg in "$@"; do
   [ "${prev}" = "-o" ] && out_file="${arg}"
   prev="${arg}"
 done
+
+if [ -n "${out_file}" ] && [[ "$*" == *"/api/v1/query"* ]]; then
+  cat "${dir}/disk-body.json" >"${out_file}"
+  cat "${dir}/disk-code"
+  exit 0
+fi
 
 if [ -n "${out_file}" ]; then
   cat "${dir}/api-body.json" >"${out_file}"
@@ -144,6 +160,7 @@ run_scenario() {
   {
     printf '%s\n' 'set -eu'
     printf 'GRACE_SECONDS=%s\n' "${grace}"
+    printf 'DISK_USED_PERCENT=60\n'
     printf 'export SCENARIO_DIR=%q\n' "${dir}"
     # Redirect the two in-cluster absolute paths at the top, so the body below
     # is byte-identical to what the container runs.
@@ -391,6 +408,49 @@ dir="$(setup_scenario archive_within_grace 200 "$(
 )")"
 expect_quiet "${dir}" "scenario 'archive_within_grace'"
 pass "a WAL archiver still inside the grace period does not page"
+
+# Scenario 9 — disk space. A full disk stops a database that is otherwise healthy.
+dir="$(setup_scenario disk_full 200 "${healthy_body}")"
+disk_answer 0.61 >"${dir}/disk-body.json"
+expect_firing "${dir}" "scenario 'disk_full'"
+grep -Fq 'umami-db-2 has used 61% of its disk' "${dir}/stdout.log" ||
+  fail "scenario 'disk_full': the Job log does not name the instance and its disk use"
+dir="$(setup_scenario disk_below 200 "${healthy_body}")"
+disk_answer 0.59 >"${dir}/disk-body.json"
+expect_quiet "${dir}" "scenario 'disk_below'"
+pass "a database disk alerts at the limit and stays quiet below it"
+
+backed_up_body="$(jq '(.items[0].status.conditions[] | select(.type == "ContinuousArchiving")).status = "True"' <<<"${archive_failed_body}")"
+dir="$(setup_scenario disk_backup_container 200 "${backed_up_body}")"
+disk_answer 0.2 | jq '.data.result[5].value[1] = "0.61"' >"${dir}/disk-body.json"
+expect_firing "${dir}" "scenario 'disk_backup_container'"
+dir="$(setup_scenario disk_not_backed_up 200 "${healthy_body}")"
+printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json"
+expect_quiet "${dir}" "scenario 'disk_not_backed_up'"
+grep -Fq 'umami-db (0 of 3 instances)' "${dir}/stdout.log" ||
+  fail "scenario 'disk_not_backed_up': the Job log does not name the gap"
+pass "any container of an instance counts, and only backed-up databases need figures"
+
+# Missing or broken disk figures are a fault, never "enough space". They must
+# not hide a degraded cluster either.
+for broken in error no_figures one_missing bad_answer; do
+  dir="$(setup_scenario "disk_${broken}" 200 "${backed_up_body}")"
+  case "${broken}" in
+    error) printf 503 >"${dir}/disk-code" ;;
+    no_figures) printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json" ;;
+    one_missing) disk_answer 0.2 | jq 'del(.data.result[5])' >"${dir}/disk-body.json" ;;
+    bad_answer) printf '{"status":"error"}' >"${dir}/disk-body.json" ;;
+  esac
+  if run_scenario "${dir}"; then
+    fail "scenario 'disk_${broken}': a failed disk read was reported as success"
+  fi
+  grep -q 'disk space' "${dir}/stderr.log" ||
+    fail "scenario 'disk_${broken}': the failed disk read was not reported"
+done
+dir="$(setup_scenario disk_error_degraded 200 "${degraded_body}")"
+printf 503 >"${dir}/disk-code"
+expect_firing "${dir}" "scenario 'disk_error_degraded'"
+pass "a failed disk read fails the Job and hides no other finding"
 
 # ---------------------------------------------------------------------------
 # Wiring. A contract nothing runs protects nothing.
