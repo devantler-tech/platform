@@ -6,6 +6,7 @@
 // waits for its image and holds no storage. observe reads only. recreate handles
 // one pod at a time: it reads the pod again, deletes exactly the state it read,
 // and waits until the new pod is ready. It stops at the first one that is not.
+// A pod that Kubernetes itself no longer wants, as during a rollout, needs nothing.
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -150,7 +152,7 @@ func check(t target, pod corev1.Pod) error {
 	if waitReason(pod) == "" {
 		return errors.New("it does not wait for its image")
 	}
-	for _, c := range pod.Status.ContainerStatuses {
+	for _, c := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		if c.RestartCount > 0 || c.State.Running != nil || c.State.Terminated != nil || c.LastTerminationState.Terminated != nil {
 			return errors.New("one of its containers has started")
 		}
@@ -259,7 +261,7 @@ func (o operation) waiting(ctx context.Context, t target) ([]corev1.Pod, error) 
 	if err != nil {
 		return nil, err
 	}
-	pods = slices.DeleteFunc(pods, func(p corev1.Pod) bool { return waitReason(p) == "" })
+	pods = slices.DeleteFunc(pods, func(p corev1.Pod) bool { return waitReason(p) == "" || p.DeletionTimestamp != nil })
 	if len(pods) > t.limit {
 		return nil, fmt.Errorf("%d pods wait, expected at most %d", len(pods), t.limit)
 	}
@@ -311,10 +313,11 @@ func (o operation) recreate(ctx context.Context) error {
 			return fmt.Errorf("%s: %w", t.name, err)
 		}
 		for _, pod := range pods {
-			if err := o.replace(ctx, t, pod); err != nil {
+			result, err := o.replace(ctx, t, pod)
+			if err != nil {
 				return fmt.Errorf("%s: %w", t.name, err)
 			}
-			if _, err := fmt.Fprintf(o.out, "RECREATED %s: the new pod is ready\n", t.name); err != nil {
+			if _, err := fmt.Fprintf(o.out, "%s %s: pod %s\n", result, t.name, pod.Name); err != nil {
 				return err
 			}
 		}
@@ -327,51 +330,93 @@ func (o operation) recreate(ctx context.Context) error {
 	return nil
 }
 
+// What became of a waiting pod.
+const (
+	recreated = "RECREATED"
+	gone      = "ALREADY GONE"
+	unwanted  = "NO LONGER WANTED"
+)
+
 // replace deletes one pod and waits until its ReplicaSet has a new, ready one.
-func (o operation) replace(ctx context.Context, t target, seen corev1.Pod) error {
+// It returns what became of the pod.
+func (o operation) replace(ctx context.Context, t target, seen corev1.Pod) (string, error) {
 	if inQuietWindow(o.now()) {
-		return errors.New("reached the nightly window, 01:30-05:45 UTC")
+		return "", errors.New("reached the nightly window, 01:30-05:45 UTC")
 	}
 	room, err := o.room(ctx, seen)
 	if err != nil {
-		return err
-	}
-	if !room {
-		return errors.New("no autoscaled node has room")
+		return "", err
 	}
 	before, err := o.targetPods(ctx, t)
 	if err != nil {
-		return err
+		return "", err
 	}
-	i := slices.IndexFunc(before, func(p corev1.Pod) bool { return p.UID == seen.UID })
+	i := slices.IndexFunc(before, func(p corev1.Pod) bool { return p.UID == seen.UID && p.DeletionTimestamp == nil })
 	if i < 0 {
-		return errors.New("the pod is gone")
+		return gone, nil
 	}
 	pod := before[i]
 	if err := check(t, pod); err != nil {
-		return fmt.Errorf("pod %s: %w", pod.Name, err)
+		return "", fmt.Errorf("pod %s: %w", pod.Name, err)
+	}
+	if !room {
+		return "", errors.New("no autoscaled node has room")
 	}
 	if err := o.remove(ctx, pod); err != nil {
-		return err
+		return "", err
+	}
+	if _, err := fmt.Fprintf(o.out, "DELETED %s: pod %s, waiting for the new one\n", t.name, pod.Name); err != nil {
+		return "", err
 	}
 	known := map[types.UID]bool{}
 	for _, p := range before {
 		known[p.UID] = true
 	}
-	owner := metav1.GetControllerOf(&pod).UID
+	owner := metav1.GetControllerOf(&pod)
 	for deadline := o.now().Add(readyTimeout); o.now().Before(deadline); o.sleep(pollInterval) {
 		after, err := o.targetPods(ctx, t)
 		if err != nil {
-			return fmt.Errorf("read the new pod: %w", err)
+			return "", fmt.Errorf("read the new pod: %w", err)
 		}
-		if slices.ContainsFunc(after, func(p corev1.Pod) bool {
+		// The ReplicaSet's pods, without the deleted one.
+		after = slices.DeleteFunc(after, func(p corev1.Pod) bool {
 			c := metav1.GetControllerOf(&p)
-			return !known[p.UID] && c != nil && c.UID == owner && p.DeletionTimestamp == nil && ready(p)
-		}) {
-			return nil
+			return c == nil || c.UID != owner.UID || p.UID == pod.UID || p.DeletionTimestamp != nil
+		})
+		if slices.ContainsFunc(after, func(p corev1.Pod) bool { return !known[p.UID] && ready(p) }) {
+			return recreated, nil
+		}
+		wanted, err := o.wanted(ctx, t, *owner)
+		if err != nil {
+			return "", err
+		}
+		if !slices.ContainsFunc(after, func(p corev1.Pod) bool { return !known[p.UID] }) && len(after) >= wanted {
+			return unwanted, nil
 		}
 	}
-	return fmt.Errorf("deleted pod %s, but no new pod was ready within %s", pod.Name, readyTimeout)
+	return "", fmt.Errorf("deleted pod %s, but no new pod was ready within %s", pod.Name, readyTimeout)
+}
+
+// wanted returns how many pods the ReplicaSet should have: none when it is gone.
+func (o operation) wanted(ctx context.Context, t target, owner metav1.OwnerReference) (int, error) {
+	raw, err := o.call(ctx, nil, "get", "replicaset", owner.Name, "-n", t.namespace, "--ignore-not-found", "-o", "json")
+	if err != nil {
+		return 0, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return 0, nil
+	}
+	var set appsv1.ReplicaSet
+	if err := json.Unmarshal(raw, &set); err != nil {
+		return 0, fmt.Errorf("parse ReplicaSet: %w", err)
+	}
+	if set.Kind != "ReplicaSet" || set.Spec.Replicas == nil {
+		return 0, errors.New("parse ReplicaSet: it does not say how many pods it wants")
+	}
+	if set.UID != owner.UID {
+		return 0, nil
+	}
+	return int(*set.Spec.Replicas), nil
 }
 
 // remove deletes the pod only in the exact state that was checked. The API server

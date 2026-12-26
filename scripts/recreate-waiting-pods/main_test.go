@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +30,8 @@ type cluster struct {
 	stuck string
 	// beforeRead runs before each read of one namespace's pods.
 	beforeRead func(c *cluster)
+	// scaledDown makes every ReplicaSet want no pods, and makes no successors.
+	scaledDown bool
 }
 
 func (c *cluster) call(_ context.Context, body []byte, args ...string) ([]byte, error) {
@@ -46,6 +49,8 @@ func (c *cluster) call(_ context.Context, body []byte, args ...string) ([]byte, 
 			c.t.Fatalf("unexpected node selector in %v", args)
 		}
 		return json.Marshal(corev1.NodeList{Items: c.nodes})
+	case args[1] == "replicaset":
+		return c.replicaSet(args[2])
 	}
 	list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "List"}}
 	if slices.Contains(args, "--all-namespaces") {
@@ -67,6 +72,23 @@ func (c *cluster) call(_ context.Context, body []byte, args ...string) ([]byte, 
 	return json.Marshal(list)
 }
 
+func (c *cluster) replicaSet(name string) ([]byte, error) {
+	set := appsv1.ReplicaSet{TypeMeta: metav1.TypeMeta{Kind: "ReplicaSet"}, Spec: appsv1.ReplicaSetSpec{Replicas: new(int32)}}
+	for _, p := range c.pods {
+		if p.OwnerReferences[0].Name == name {
+			set.UID = p.OwnerReferences[0].UID
+			*set.Spec.Replicas++
+		}
+	}
+	if c.scaledDown {
+		*set.Spec.Replicas = 0
+	}
+	if set.UID == "" {
+		return nil, nil
+	}
+	return json.Marshal(set)
+}
+
 func (c *cluster) remove(path string, body []byte) error {
 	var options metav1.DeleteOptions
 	if err := json.Unmarshal(body, &options); err != nil {
@@ -83,6 +105,10 @@ func (c *cluster) remove(path string, body []byte) error {
 		return errors.New("conflict")
 	}
 	c.deleted = append(c.deleted, old.Name)
+	if c.scaledDown {
+		c.pods = slices.Delete(c.pods, i, i+1)
+		return nil
+	}
 	successor := *old.DeepCopy()
 	successor.Name, successor.UID = old.Name+"-new", old.UID+"-new"
 	if old.Namespace != c.stuck {
@@ -221,13 +247,11 @@ func TestReadyPodsAreLeftAlone(t *testing.T) {
 
 func TestPodsThatMustBeLeftAlone(t *testing.T) {
 	const name = "loafoe-provider-zitadel-0"
-	deleted := metav1.Now()
 	for want, change := range map[string]func(*corev1.Pod){
 		"it is ready": func(p *corev1.Pod) {
 			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 		},
 		"one of its containers has started": func(p *corev1.Pod) { p.Status.ContainerStatuses[0].RestartCount = 1 },
-		"it is being deleted already":       func(p *corev1.Pod) { p.DeletionTimestamp = &deleted },
 		"it has storage": func(p *corev1.Pod) {
 			p.Spec.Volumes[0].VolumeSource = corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}
 		},
@@ -248,6 +272,78 @@ func TestPodsThatMustBeLeftAlone(t *testing.T) {
 				t.Fatalf("observe must refuse too, got %v:\n%s", err, out.String())
 			}
 		})
+	}
+}
+
+func TestAStartedInitContainerIsRefused(t *testing.T) {
+	pod := waitingPod(targets[0], "")
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{RestartCount: 1}}
+	if err := check(targets[0], pod); err == nil || !strings.Contains(err.Error(), "has started") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A rollout of KHoist can remove one of its waiting pods while the run is busy.
+func TestAPodThatIsGoneDoesNotStopTheRun(t *testing.T) {
+	const name = "publisher-review-1"
+	terminating := metav1.Now()
+	for how, change := range map[string]func(*cluster){
+		"removed": func(c *cluster) {
+			c.pods = slices.DeleteFunc(c.pods, func(p corev1.Pod) bool { return p.Name == name })
+		},
+		"being removed": func(c *cluster) { c.find(name).DeletionTimestamp = &terminating },
+	} {
+		t.Run(how, func(t *testing.T) {
+			c := everyPodWaits(t)
+			done := false
+			c.beforeRead = func(c *cluster) {
+				if !done && slices.Contains(c.deleted, "publisher-review-0") {
+					done = true
+					change(c)
+				}
+			}
+			var out bytes.Buffer
+			if err := c.operation(&out).recreate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "ALREADY GONE publisher-review: pod "+name) {
+				t.Fatalf("not reported:\n%s", out.String())
+			}
+			if slices.Contains(c.deleted, name) || c.deleted[len(c.deleted)-1] != "kyverno-reports-controller-0" {
+				t.Fatalf("deleted %v", c.deleted)
+			}
+		})
+	}
+}
+
+func TestAPodThatIsBeingRemovedIsNotCounted(t *testing.T) {
+	c := everyPodWaits(t)
+	extra, now := waitingPod(targets[0], "-extra"), metav1.Now()
+	extra.DeletionTimestamp = &now
+	c.pods = append(c.pods, extra)
+	var out bytes.Buffer
+	if err := c.operation(&out).recreate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(c.deleted, extra.Name) {
+		t.Fatalf("deleted %v", c.deleted)
+	}
+}
+
+// The ReplicaSet is scaled down after the delete, so no new pod comes.
+func TestAPodThatIsNoLongerWantedDoesNotStopTheRun(t *testing.T) {
+	c := everyPodWaits(t)
+	c.scaledDown = true
+	start := c.clock
+	var out bytes.Buffer
+	if err := c.operation(&out).recreate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.deleted) != 8 || strings.Count(out.String(), "NO LONGER WANTED") != 8 {
+		t.Fatalf("deleted %v:\n%s", c.deleted, out.String())
+	}
+	if c.clock.Sub(start) >= readyTimeout {
+		t.Fatalf("waited %s for pods that do not come", c.clock.Sub(start))
 	}
 }
 
@@ -301,6 +397,9 @@ func TestStopsAtTheFirstPodThatIsNotReady(t *testing.T) {
 	}
 	if len(c.deleted) != 5 || c.deleted[4] != "flagger-0" {
 		t.Fatalf("deleted %v, want nothing after flagger-0", c.deleted)
+	}
+	if !strings.HasSuffix(out.String(), "DELETED flagger: pod flagger-0, waiting for the new one\n") {
+		t.Fatalf("the output must show how far the run got:\n%s", out.String())
 	}
 }
 
