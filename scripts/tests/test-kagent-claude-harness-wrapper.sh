@@ -1169,6 +1169,7 @@ if [ "$1" = --resolve-binding ]; then
   exit 0
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
+[ -z "${STUB_ENV:-}" ] || env >"${STUB_ENV}"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1201,6 +1202,29 @@ codex_call() {
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
   fail 'a plan binding did not run app-server with its sign-in store'
+# An Agent without a role gets its sign-in and nothing of a role: no store, plugin or checkout, and
+# not the placeholder of a GitHub token. A role's run keeps them, so the check can fail.
+without_role_leaks() {
+  grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_[A-Z_]*)=|lane-store' "$1"
+}
+rm "${codex_plugin}"
+mv "${codex_checkout}" "${codex_checkout}.kept"
+export GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfig
+bindings="[{\"agent\":\"agents/engineer\",\"role\":\"agentic-engineer\",\"origin\":\"${role_store}\"}]"
+[[ "$(LANE_MEMORY_STORE_BINDINGS="${bindings}" LANE_MEMORY_DIR=/memory LANE_AGENT_ROLE=agentic-engineer STUB_ENV="${work}/codex-env" \
+  STUB_BINDING="- - ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|--without-role|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'an Agent without a role did not run app-server with its sign-in alone'
+if without_role_leaks "${work}/codex-env"; then fail 'an Agent without a role was given something of a role'; fi
+[[ ! -e "${codex_plugin}" && ! -L "${codex_plugin}" && ! -e "${codex_checkout}" ]] ||
+  fail 'an Agent without a role got the plugin or the portfolio checkout'
+mv "${codex_checkout}.kept" "${codex_checkout}"
+LANE_MEMORY_STORE_BINDINGS="${bindings}" STUB_ENV="${work}/codex-role-env" STUB_BINDING="agentic-engineer ${role_store}" \
+  codex_call app-server --stdio >/dev/null
+for kept in GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfig "LANE_CODEX_CHECKOUT=${codex_checkout}"; do
+  grep -Fxq "${kept}" "${work}/codex-role-env" || fail "a run with a role lost ${kept%%=*}"
+done
+without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: the check for a role'\''s things finds none in its run'
+unset GH_TOKEN KUBECONFIG
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
 mkdir "${work}/unsupported-ps"
