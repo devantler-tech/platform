@@ -1,0 +1,13 @@
+---
+# The cluster denies all traffic by default at runtime too (cluster-policies/best-practices/
+# add-default-deny.yaml). This copy lets the static scan see it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: fleet-config
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

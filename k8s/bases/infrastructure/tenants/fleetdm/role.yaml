@@ -1,0 +1,19 @@
+---
+# Exactly what the release contains: one CronJob and one ConfigMap. A CronJob may mount any Secret of
+# this namespace, so whoever can sign a release of devantler-tech/fleetdm can use the job's Fleet key.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fleet-config
+  namespace: fleet-config
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups:
+      - batch
+    resources:
+      - cronjobs
+    verbs: [get, list, watch, create, update, patch, delete]

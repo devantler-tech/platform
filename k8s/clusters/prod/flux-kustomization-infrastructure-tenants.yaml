@@ -33,11 +33,15 @@ spec:
     # a custom resource current before its controller writes a status.
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
-      current: &resourceReady >-
-        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      # Except the key of Fleet's configuration job: after a rebuild someone must
+      # create it in Fleet by hand, and only that job waits for it.
+      current: >-
+        (has(metadata.name) && metadata.name == 'fleet-config-credentials') ||
+        (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
     - apiVersion: external-secrets.io/v1
       kind: SecretStore
-      current: *resourceReady
+      current: &resourceReady >-
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
     - apiVersion: external-secrets.io/v1alpha1
       kind: PushSecret
       # Except the model proxy's Anthropic IDs: after a rebuild their source waits

@@ -8,6 +8,9 @@ fieldSpecs:
   - kind: AccessKey
     path: metadata/annotations
     create: true
+  - kind: CiliumNetworkPolicy
+    path: metadata/annotations
+    create: true
   - kind: DNSEndpoint
     path: metadata/annotations
     create: true
