@@ -10,6 +10,13 @@
 # So this fails when a tracked file names the current version on a line Renovate
 # does not move and the checklist does not name the file, and when the checklist
 # names a file that does not exist.
+#
+# It also holds the server image at what production runs today (devantler-tech/ksail#9151).
+# When the Talos version, the extensions or the kernel arguments change, KSail would delete
+# storage servers without waiting for their copies. The fix makes KSail stop there instead, so
+# on its own it is not enough. The hold stays until production runs a KSail with that fix and
+# every start condition on #8273 is met. The pull request that then updates Talos also removes
+# the hold, its cases and its line in the Renovate checklist.
 
 set -euo pipefail
 
@@ -117,7 +124,105 @@ check_root() {
   [ "$findings" -eq 0 ] || return 1
 }
 
+# What production runs today. Do not edit these to get a Talos change through: see check_image_hold.
+readonly held_version='v1.13.12'
+readonly held_extensions='siderolabs/iscsi-tools
+siderolabs/qemu-guest-agent
+siderolabs/util-linux-tools'
+readonly held_kernel_args='apparmor=1
+lsm=yama,apparmor,selinux,loadpin,safesetid,integrity,bpf,lockdown,landlock'
+readonly kernel_args_file='talos/cluster/enable-apparmor.yaml'
+
+# check_image_hold <dir>: prints one line per finding; exits 0 held, 1 changed, 2 unreadable.
+# These settings decide the image of every server. Extension order does not reach the image,
+# but the order of kernel arguments does.
+check_image_hold() {
+  local dir="$1" config="$1/ksail.prod.yaml" findings=0
+  local version schematic patches extensions kernel_args files file rc
+
+  version="$(yq -e '.spec.cluster.talos.version' "$config" 2>/dev/null)" || {
+    echo 'cannot read the Talos version from ksail.prod.yaml'
+    return 2
+  }
+  schematic="$(yq '.spec.cluster.talos.schematicId // ""' "$config" 2>/dev/null)" || {
+    echo 'cannot read the Talos schematic from ksail.prod.yaml'
+    return 2
+  }
+  patches="$(yq -e '.spec.cluster.distributionConfig' "$config" 2>/dev/null)" || {
+    echo 'cannot read the Talos patch folder from ksail.prod.yaml'
+    return 2
+  }
+  extensions="$(yq -e '.spec.cluster.talos.extensions | sort | .[]' "$config" 2>/dev/null)" || {
+    echo 'cannot read the Talos extensions from ksail.prod.yaml'
+    return 2
+  }
+  kernel_args="$(yq -e '.machine.install.extraKernelArgs[]' "$dir/$kernel_args_file" 2>/dev/null)" || {
+    echo "cannot read the kernel arguments from $kernel_args_file"
+    return 2
+  }
+
+  if [ "$version" != "$held_version" ]; then
+    echo "the Talos version is $version, but production runs $held_version"
+    findings=$((findings + 1))
+  fi
+  if [ -n "$schematic" ]; then
+    echo 'ksail.prod.yaml sets a schematicId, which replaces the extensions'
+    findings=$((findings + 1))
+  fi
+  if [ "$patches" != talos ]; then
+    echo "KSail reads the Talos patches from $patches, not from talos"
+    findings=$((findings + 1))
+  fi
+  if [ "$extensions" != "$held_extensions" ]; then
+    printf 'the Talos extensions differ from production:\n%s\n' "$extensions"
+    findings=$((findings + 1))
+  fi
+  if [ "$kernel_args" != "$held_kernel_args" ]; then
+    printf 'the kernel arguments in %s differ from production:\n%s\n' "$kernel_args_file" "$kernel_args"
+    findings=$((findings + 1))
+  fi
+
+  # Any other patch can add to the install section or delete it, so none may name it.
+  rc=0
+  files="$(cd "$dir/talos" && grep -rlE \
+    '^[^#]*(install["'"'"']?[[:space:]]*:|/install|extraKernelArgs|UnattendedInstallConfig)' \
+    cluster control-planes workers)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo 'cannot read the Talos patches under talos/'
+    return 2
+  fi
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ "talos/$file" != "$kernel_args_file" ] || continue
+    echo "talos/$file changes the install section, which can change the server image"
+    findings=$((findings + 1))
+  done <<<"$files"
+
+  # KSail also reads any setting from the environment or a flag, over the files above.
+  rc=0
+  files="$(cd "$dir" && grep -rlE 'KSAIL_SPEC_CLUSTER_(TALOS_|DISTRIBUTIONCONFIG)|--distribution-(version|config)' \
+    --exclude-dir=tests .github scripts)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo 'cannot search .github and scripts for KSail settings'
+    return 2
+  fi
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    echo "$file sets a Talos setting through the environment or a flag, which replaces ksail.prod.yaml"
+    findings=$((findings + 1))
+  done <<<"$files"
+
+  [ "$findings" -eq 0 ] || return 1
+}
+
 # The repository as committed.
+rc=0
+out="$(check_image_hold "$root_dir")" || rc=$?
+[ "$rc" -eq 0 ] || fail "$(printf '%s\n' \
+  'this changes the Talos image, and KSail would delete storage servers without waiting for their copies.' \
+  'Blocked by https://github.com/devantler-tech/ksail/issues/9151. Do not change the held values to get past this.' \
+  "$out")"
+
 rc=0
 out="$(check_root "$root_dir")" || rc=$?
 [ "$rc" -eq 0 ] || fail "$(printf 'the Talos version pins and the checklist disagree:\n%s' "$out")"
@@ -207,4 +312,96 @@ jq '.packageRules = []' "$scratch/no-rule/.github/renovate.json" >"$scratch/no-r
 git -C "$scratch/no-rule" add -A
 expect no-rule 2 'exactly one siderolabs/talos rule'
 
+# The image hold, on copies of the files KSail reads. Each case changes one thing.
+hold_case() {
+  local dir="$scratch/hold-$1"
+  mkdir -p "$dir/.github" "$dir/scripts"
+  cp "$root_dir/ksail.prod.yaml" "$dir/"
+  cp -R "$root_dir/talos" "$dir/talos"
+  printf '%s\n' "$dir"
+}
+
+expect_hold() {
+  local dir="$1" want="$2" reason="$3" got=0 out
+  out="$(check_image_hold "$dir" 2>/dev/null)" || got=$?
+  [ "$got" -eq "$want" ] || fail "${dir##*/}: expected exit $want, got $got: $out"
+  [ -z "$reason" ] || grep -Fq -- "$reason" <<<"$out" || fail "${dir##*/}: expected '$reason', got: $out"
+}
+
+# Changes to the image are refused.
+dir="$(hold_case patch-release)"
+yq -i '.spec.cluster.talos.version = "v1.13.14"' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 1 'the Talos version is v1.13.14'
+
+dir="$(hold_case extension-added)"
+yq -i '.spec.cluster.talos.extensions += ["siderolabs/gvisor"]' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 1 'the Talos extensions differ from production'
+
+dir="$(hold_case extension-removed)"
+yq -i 'del(.spec.cluster.talos.extensions[0])' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 1 'the Talos extensions differ from production'
+
+dir="$(hold_case schematic)"
+yq -i '.spec.cluster.talos.schematicId = "abc"' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 1 'sets a schematicId'
+
+dir="$(hold_case other-folder)"
+yq -i '.spec.cluster.distributionConfig = "talos-new"' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 1 'KSail reads the Talos patches from talos-new'
+
+dir="$(hold_case kernel-argument)"
+yq -i '.machine.install.extraKernelArgs[1] |= sub("loadpin,", "")' "$dir/$kernel_args_file"
+expect_hold "$dir" 1 "the kernel arguments in $kernel_args_file differ"
+
+dir="$(hold_case kernel-argument-elsewhere)"
+printf 'machine:\n  install:\n    extraKernelArgs:\n      - quiet\n' >"$dir/talos/workers/quiet.yaml"
+expect_hold "$dir" 1 'talos/workers/quiet.yaml changes the install section'
+
+dir="$(hold_case environment)"
+printf 'KSAIL_SPEC_CLUSTER_TALOS_VERSION: v1.13.14\n' >"$dir/.github/deploy.yaml"
+expect_hold "$dir" 1 '.github/deploy.yaml sets a Talos setting through the environment'
+
+dir="$(hold_case flag)"
+printf 'ksail cluster update --distribution-version v1.13.14\n' >"$dir/scripts/update.sh"
+expect_hold "$dir" 1 'scripts/update.sh sets a Talos setting'
+
+# Changes that leave the image alone pass.
+dir="$(hold_case unchanged)"
+expect_hold "$dir" 0 ''
+
+dir="$(hold_case safe-changes)"
+yq -i '.spec.cluster.talos.extensions |= reverse | .spec.cluster.kubernetesVersion = "v1.36.5"' "$dir/ksail.prod.yaml"
+printf '# install: extraKernelArgs\nmachine:\n  sysctls:\n    vm.swappiness: "10"\n' >"$dir/talos/workers/swap.yaml"
+expect_hold "$dir" 0 ''
+
+# A file that is missing, empty or broken never passes.
+dir="$(hold_case no-config)"
+rm -- "$dir/ksail.prod.yaml"
+expect_hold "$dir" 2 'cannot read the Talos version'
+
+dir="$(hold_case broken-config)"
+printf 'spec: [\n' >"$dir/ksail.prod.yaml"
+expect_hold "$dir" 2 'cannot read the Talos version'
+
+dir="$(hold_case no-extensions)"
+yq -i 'del(.spec.cluster.talos.extensions)' "$dir/ksail.prod.yaml"
+expect_hold "$dir" 2 'cannot read the Talos extensions'
+
+dir="$(hold_case no-kernel-arguments)"
+rm -- "$dir/$kernel_args_file"
+expect_hold "$dir" 2 "cannot read the kernel arguments from $kernel_args_file"
+
+dir="$(hold_case empty-kernel-arguments)"
+: >"$dir/$kernel_args_file"
+expect_hold "$dir" 2 "cannot read the kernel arguments from $kernel_args_file"
+
+dir="$(hold_case no-patches)"
+rm -r -- "$dir/talos/workers"
+expect_hold "$dir" 2 'cannot read the Talos patches'
+
+dir="$(hold_case no-workflows)"
+rm -r -- "$dir/.github"
+expect_hold "$dir" 2 'cannot search .github and scripts'
+
+printf 'PASS: the Talos version, extensions and kernel arguments match production\n'
 printf 'PASS: every file naming the Talos version is moved by Renovate or on the Talos checklist\n'

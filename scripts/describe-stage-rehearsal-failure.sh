@@ -18,7 +18,7 @@ case "$2" in
   *) limit='KSail stopped with an error of its own, within the 30-minute limit.' ;;
 esac
 
-# Rows are "table|text in KSail's log|sentence". The texts come from KSail v7.225.12, the readiness
+# Rows are "table|text in KSail's log|sentence". The texts come from KSail v7.225.25, the readiness
 # checks of the Talos version it uses, and Hetzner's error codes.
 #   step   a progress line; the last one is the step KSail had reached, and it clears earlier failures
 #   code   a Hetzner error code, which says more than the KSail error around it
