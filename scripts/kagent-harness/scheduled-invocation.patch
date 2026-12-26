@@ -13,12 +13,12 @@ index ae4e94e..c76817b 100644
 +}
 +
 diff --git a/go/api/gen/kagent/runtime/v1/task_store.pb.go b/go/api/gen/kagent/runtime/v1/task_store.pb.go
-index 0709bf2..42a57d6 100644
+index d690780..f19c2c7 100644
 --- a/go/api/gen/kagent/runtime/v1/task_store.pb.go
 +++ b/go/api/gen/kagent/runtime/v1/task_store.pb.go
 @@ -13,0 +14 @@ import (
 +	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
-@@ -500,0 +502,158 @@ func (x *TaskStoreServiceListTasksResponse) GetResult() *v1.ListTasksResponse {
+@@ -539,0 +541,158 @@ func (x *TaskStoreServiceListTasksResponse) GetResult() *v1.ListTasksResponse {
 +type TaskStoreServiceGetScheduledInvocationRequest struct {
 +	state         protoimpl.MessageState `protogen:"open.v1"`
 +	ExecutionId   string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
@@ -177,28 +177,46 @@ index 0709bf2..42a57d6 100644
 +	return nil
 +}
 +
-@@ -512 +671 @@ func (x *TaskStoreServiceSettleTaskRequest) Reset() {
+@@ -551 +710 @@ func (x *TaskStoreServiceSettleTaskRequest) Reset() {
 -	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
 +	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
-@@ -524 +683 @@ func (x *TaskStoreServiceSettleTaskRequest) ProtoReflect() protoreflect.Message
+@@ -563 +722 @@ func (x *TaskStoreServiceSettleTaskRequest) ProtoReflect() protoreflect.Message
 -	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[9]
 +	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
-@@ -537 +696 @@ func (*TaskStoreServiceSettleTaskRequest) Descriptor() ([]byte, []int) {
+@@ -576 +735 @@ func (*TaskStoreServiceSettleTaskRequest) Descriptor() ([]byte, []int) {
 -	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{9}
 +	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{12}
-@@ -569 +728 @@ func (x *TaskStoreServiceSettleTaskResponse) Reset() {
+@@ -608 +767 @@ func (x *TaskStoreServiceSettleTaskResponse) Reset() {
 -	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
 +	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[13]
-@@ -581 +740 @@ func (x *TaskStoreServiceSettleTaskResponse) ProtoReflect() protoreflect.Message
+@@ -620 +779 @@ func (x *TaskStoreServiceSettleTaskResponse) ProtoReflect() protoreflect.Message
 -	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[10]
 +	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[13]
-@@ -594 +753 @@ func (*TaskStoreServiceSettleTaskResponse) Descriptor() ([]byte, []int) {
+@@ -633 +792 @@ func (*TaskStoreServiceSettleTaskResponse) Descriptor() ([]byte, []int) {
 -	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{10}
 +	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{13}
-@@ -601 +760 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+@@ -645 +804 @@ func (x *TaskStoreServiceReportIdleRequest) Reset() {
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[14]
+@@ -657 +816 @@ func (x *TaskStoreServiceReportIdleRequest) ProtoReflect() protoreflect.Message
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[11]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[14]
+@@ -670 +829 @@ func (*TaskStoreServiceReportIdleRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{11}
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{14}
+@@ -688 +847 @@ func (x *TaskStoreServiceReportIdleResponse) Reset() {
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[15]
+@@ -700 +859 @@ func (x *TaskStoreServiceReportIdleResponse) ProtoReflect() protoreflect.Message
+-	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[12]
++	mi := &file_kagent_runtime_v1_task_store_proto_msgTypes[15]
+@@ -713 +872 @@ func (*TaskStoreServiceReportIdleResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{12}
++	return file_kagent_runtime_v1_task_store_proto_rawDescGZIP(), []int{15}
+@@ -720 +879 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 -	"\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1bbuf/validate/validate.proto\"K\n" +
 +	"\"kagent/runtime/v1/task_store.proto\x12\x11kagent.runtime.v1\x1a\ta2a.proto\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"K\n" +
-@@ -639 +798,12 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+@@ -763 +922,12 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 -	"\x06result\x18\x01 \x01(\v2\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\x91\x01\n" +
 +	"\x06result\x18\x01 \x01(\v2\x1c.lf.a2a.v1.ListTasksResponseR\x06result\"\\\n" +
 +	"-TaskStoreServiceGetScheduledInvocationRequest\x12+\n" +
@@ -212,17 +230,17 @@ index 0709bf2..42a57d6 100644
 +	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12A\n" +
 +	"\x0escheduled_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rscheduledTime\x126\n" +
 +	"\bdeadline\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\"\x91\x01\n" +
-@@ -645 +815 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
--	"\"TaskStoreServiceSettleTaskResponse2\xed\x04\n" +
-+	"\"TaskStoreServiceSettleTaskResponse2\x8d\x06\n" +
-@@ -652 +822,2 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+@@ -773 +943 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
+-	"\"TaskStoreServiceReportIdleResponse2\xe8\x05\n" +
++	"\"TaskStoreServiceReportIdleResponse2\x88\a\n" +
+@@ -780 +950,2 @@ const file_kagent_runtime_v1_task_store_proto_rawDesc = "" +
 -	"\tListTasks\x123.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a4.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12y\n" +
 +	"\tListTasks\x123.kagent.runtime.v1.TaskStoreServiceListTasksRequest\x1a4.kagent.runtime.v1.TaskStoreServiceListTasksResponse\x12\x9d\x01\n" +
 +	"\x16GetScheduledInvocation\x12@.kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationRequest\x1aA.kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse\x12y\n" +
-@@ -668 +839 @@ func file_kagent_runtime_v1_task_store_proto_rawDescGZIP() []byte {
--var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
-+var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
-@@ -670,15 +841,19 @@ var file_kagent_runtime_v1_task_store_proto_goTypes = []any{
+@@ -798 +969 @@ func file_kagent_runtime_v1_task_store_proto_rawDescGZIP() []byte {
+-var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
++var file_kagent_runtime_v1_task_store_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+@@ -800,17 +971,21 @@ var file_kagent_runtime_v1_task_store_proto_goTypes = []any{
 -	(*StoredTask)(nil),                         // 0: kagent.runtime.v1.StoredTask
 -	(*TaskStoreServiceCreateTaskRequest)(nil),  // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
 -	(*TaskStoreServiceCreateTaskResponse)(nil), // 2: kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
@@ -234,10 +252,12 @@ index 0709bf2..42a57d6 100644
 -	(*TaskStoreServiceListTasksResponse)(nil),  // 8: kagent.runtime.v1.TaskStoreServiceListTasksResponse
 -	(*TaskStoreServiceSettleTaskRequest)(nil),  // 9: kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
 -	(*TaskStoreServiceSettleTaskResponse)(nil), // 10: kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
--	(*v1.Task)(nil),              // 11: lf.a2a.v1.Task
--	(*v1.StreamResponse)(nil),    // 12: lf.a2a.v1.StreamResponse
--	(*v1.ListTasksRequest)(nil),  // 13: lf.a2a.v1.ListTasksRequest
--	(*v1.ListTasksResponse)(nil), // 14: lf.a2a.v1.ListTasksResponse
+-	(*TaskStoreServiceReportIdleRequest)(nil),  // 11: kagent.runtime.v1.TaskStoreServiceReportIdleRequest
+-	(*TaskStoreServiceReportIdleResponse)(nil), // 12: kagent.runtime.v1.TaskStoreServiceReportIdleResponse
+-	(*v1.Task)(nil),              // 13: lf.a2a.v1.Task
+-	(*v1.StreamResponse)(nil),    // 14: lf.a2a.v1.StreamResponse
+-	(*v1.ListTasksRequest)(nil),  // 15: lf.a2a.v1.ListTasksRequest
+-	(*v1.ListTasksResponse)(nil), // 16: lf.a2a.v1.ListTasksResponse
 +	(*StoredTask)(nil),                                     // 0: kagent.runtime.v1.StoredTask
 +	(*TaskStoreServiceCreateTaskRequest)(nil),              // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
 +	(*TaskStoreServiceCreateTaskResponse)(nil),             // 2: kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
@@ -252,84 +272,92 @@ index 0709bf2..42a57d6 100644
 +	(*ScheduledInvocation)(nil),                            // 11: kagent.runtime.v1.ScheduledInvocation
 +	(*TaskStoreServiceSettleTaskRequest)(nil),              // 12: kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
 +	(*TaskStoreServiceSettleTaskResponse)(nil),             // 13: kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
-+	(*v1.Task)(nil),               // 14: lf.a2a.v1.Task
-+	(*v1.StreamResponse)(nil),     // 15: lf.a2a.v1.StreamResponse
-+	(*v1.ListTasksRequest)(nil),   // 16: lf.a2a.v1.ListTasksRequest
-+	(*v1.ListTasksResponse)(nil),  // 17: lf.a2a.v1.ListTasksResponse
-+	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
-@@ -687,2 +862,2 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
--	11, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
--	11, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
-+	14, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
-+	14, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
-@@ -690,19 +865,24 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
--	11, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
--	12, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
--	13, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
--	14, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
++	(*TaskStoreServiceReportIdleRequest)(nil),              // 14: kagent.runtime.v1.TaskStoreServiceReportIdleRequest
++	(*TaskStoreServiceReportIdleResponse)(nil),             // 15: kagent.runtime.v1.TaskStoreServiceReportIdleResponse
++	(*v1.Task)(nil),               // 16: lf.a2a.v1.Task
++	(*v1.StreamResponse)(nil),     // 17: lf.a2a.v1.StreamResponse
++	(*v1.ListTasksRequest)(nil),   // 18: lf.a2a.v1.ListTasksRequest
++	(*v1.ListTasksResponse)(nil),  // 19: lf.a2a.v1.ListTasksResponse
++	(*timestamppb.Timestamp)(nil), // 20: google.protobuf.Timestamp
+@@ -819,2 +994,2 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
+-	13, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
+-	13, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
++	16, // 0: kagent.runtime.v1.StoredTask.task:type_name -> lf.a2a.v1.Task
++	16, // 1: kagent.runtime.v1.TaskStoreServiceCreateTaskRequest.task:type_name -> lf.a2a.v1.Task
+@@ -822,21 +997,26 @@ var file_kagent_runtime_v1_task_store_proto_depIdxs = []int32{
+-	13, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
+-	14, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
+-	15, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
+-	16, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
 -	1,  // 7: kagent.runtime.v1.TaskStoreService.CreateTask:input_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
 -	3,  // 8: kagent.runtime.v1.TaskStoreService.GetTask:input_type -> kagent.runtime.v1.TaskStoreServiceGetTaskRequest
 -	5,  // 9: kagent.runtime.v1.TaskStoreService.UpdateTask:input_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
 -	7,  // 10: kagent.runtime.v1.TaskStoreService.ListTasks:input_type -> kagent.runtime.v1.TaskStoreServiceListTasksRequest
 -	9,  // 11: kagent.runtime.v1.TaskStoreService.SettleTask:input_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
--	2,  // 12: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
--	4,  // 13: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
--	6,  // 14: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
--	8,  // 15: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
--	10, // 16: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
--	12, // [12:17] is the sub-list for method output_type
--	7,  // [7:12] is the sub-list for method input_type
+-	11, // 12: kagent.runtime.v1.TaskStoreService.ReportIdle:input_type -> kagent.runtime.v1.TaskStoreServiceReportIdleRequest
+-	2,  // 13: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
+-	4,  // 14: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
+-	6,  // 15: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
+-	8,  // 16: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
+-	10, // 17: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
+-	12, // 18: kagent.runtime.v1.TaskStoreService.ReportIdle:output_type -> kagent.runtime.v1.TaskStoreServiceReportIdleResponse
+-	13, // [13:19] is the sub-list for method output_type
+-	7,  // [7:13] is the sub-list for method input_type
 -	7,  // [7:7] is the sub-list for extension type_name
 -	7,  // [7:7] is the sub-list for extension extendee
 -	0,  // [0:7] is the sub-list for field type_name
-+	14, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
-+	15, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
-+	16, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
-+	17, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
++	16, // 3: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.task:type_name -> lf.a2a.v1.Task
++	17, // 4: kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest.event:type_name -> lf.a2a.v1.StreamResponse
++	18, // 5: kagent.runtime.v1.TaskStoreServiceListTasksRequest.request:type_name -> lf.a2a.v1.ListTasksRequest
++	19, // 6: kagent.runtime.v1.TaskStoreServiceListTasksResponse.result:type_name -> lf.a2a.v1.ListTasksResponse
 +	11, // 7: kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse.invocation:type_name -> kagent.runtime.v1.ScheduledInvocation
-+	18, // 8: kagent.runtime.v1.ScheduledInvocation.scheduled_time:type_name -> google.protobuf.Timestamp
-+	18, // 9: kagent.runtime.v1.ScheduledInvocation.deadline:type_name -> google.protobuf.Timestamp
++	20, // 8: kagent.runtime.v1.ScheduledInvocation.scheduled_time:type_name -> google.protobuf.Timestamp
++	20, // 9: kagent.runtime.v1.ScheduledInvocation.deadline:type_name -> google.protobuf.Timestamp
 +	1,  // 10: kagent.runtime.v1.TaskStoreService.CreateTask:input_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskRequest
 +	3,  // 11: kagent.runtime.v1.TaskStoreService.GetTask:input_type -> kagent.runtime.v1.TaskStoreServiceGetTaskRequest
 +	5,  // 12: kagent.runtime.v1.TaskStoreService.UpdateTask:input_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskRequest
 +	7,  // 13: kagent.runtime.v1.TaskStoreService.ListTasks:input_type -> kagent.runtime.v1.TaskStoreServiceListTasksRequest
 +	9,  // 14: kagent.runtime.v1.TaskStoreService.GetScheduledInvocation:input_type -> kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationRequest
 +	12, // 15: kagent.runtime.v1.TaskStoreService.SettleTask:input_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskRequest
-+	2,  // 16: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
-+	4,  // 17: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
-+	6,  // 18: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
-+	8,  // 19: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
-+	10, // 20: kagent.runtime.v1.TaskStoreService.GetScheduledInvocation:output_type -> kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse
-+	13, // 21: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
-+	16, // [16:22] is the sub-list for method output_type
-+	10, // [10:16] is the sub-list for method input_type
++	14, // 16: kagent.runtime.v1.TaskStoreService.ReportIdle:input_type -> kagent.runtime.v1.TaskStoreServiceReportIdleRequest
++	2,  // 17: kagent.runtime.v1.TaskStoreService.CreateTask:output_type -> kagent.runtime.v1.TaskStoreServiceCreateTaskResponse
++	4,  // 18: kagent.runtime.v1.TaskStoreService.GetTask:output_type -> kagent.runtime.v1.TaskStoreServiceGetTaskResponse
++	6,  // 19: kagent.runtime.v1.TaskStoreService.UpdateTask:output_type -> kagent.runtime.v1.TaskStoreServiceUpdateTaskResponse
++	8,  // 20: kagent.runtime.v1.TaskStoreService.ListTasks:output_type -> kagent.runtime.v1.TaskStoreServiceListTasksResponse
++	10, // 21: kagent.runtime.v1.TaskStoreService.GetScheduledInvocation:output_type -> kagent.runtime.v1.TaskStoreServiceGetScheduledInvocationResponse
++	13, // 22: kagent.runtime.v1.TaskStoreService.SettleTask:output_type -> kagent.runtime.v1.TaskStoreServiceSettleTaskResponse
++	15, // 23: kagent.runtime.v1.TaskStoreService.ReportIdle:output_type -> kagent.runtime.v1.TaskStoreServiceReportIdleResponse
++	17, // [17:24] is the sub-list for method output_type
++	10, // [10:17] is the sub-list for method input_type
 +	10, // [10:10] is the sub-list for extension type_name
 +	10, // [10:10] is the sub-list for extension extendee
 +	0,  // [0:10] is the sub-list for field type_name
-@@ -724 +904 @@ func file_kagent_runtime_v1_task_store_proto_init() {
--			NumMessages:   11,
-+			NumMessages:   14,
+@@ -858 +1038 @@ func file_kagent_runtime_v1_task_store_proto_init() {
+-			NumMessages:   13,
++			NumMessages:   16,
 diff --git a/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go b/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
-index 8f1c086..94508a7 100644
+index 01c67fd..5a29652 100644
 --- a/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
 +++ b/go/api/gen/kagent/runtime/v1/task_store_grpc.pb.go
-@@ -22,5 +22,6 @@ const (
+@@ -22,6 +22,7 @@ const (
 -	TaskStoreService_CreateTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/CreateTask"
 -	TaskStoreService_GetTask_FullMethodName    = "/kagent.runtime.v1.TaskStoreService/GetTask"
 -	TaskStoreService_UpdateTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/UpdateTask"
 -	TaskStoreService_ListTasks_FullMethodName  = "/kagent.runtime.v1.TaskStoreService/ListTasks"
 -	TaskStoreService_SettleTask_FullMethodName = "/kagent.runtime.v1.TaskStoreService/SettleTask"
+-	TaskStoreService_ReportIdle_FullMethodName = "/kagent.runtime.v1.TaskStoreService/ReportIdle"
 +	TaskStoreService_CreateTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/CreateTask"
 +	TaskStoreService_GetTask_FullMethodName                = "/kagent.runtime.v1.TaskStoreService/GetTask"
 +	TaskStoreService_UpdateTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/UpdateTask"
 +	TaskStoreService_ListTasks_FullMethodName              = "/kagent.runtime.v1.TaskStoreService/ListTasks"
 +	TaskStoreService_GetScheduledInvocation_FullMethodName = "/kagent.runtime.v1.TaskStoreService/GetScheduledInvocation"
 +	TaskStoreService_SettleTask_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/SettleTask"
-@@ -42,0 +44,3 @@ type TaskStoreServiceClient interface {
++	TaskStoreService_ReportIdle_FullMethodName             = "/kagent.runtime.v1.TaskStoreService/ReportIdle"
+@@ -43,0 +45,3 @@ type TaskStoreServiceClient interface {
 +	// GetScheduledInvocation confirms an active cron execution associated with
 +	// the authenticated Actor's Session.
 +	GetScheduledInvocation(ctx context.Context, in *TaskStoreServiceGetScheduledInvocationRequest, opts ...grpc.CallOption) (*TaskStoreServiceGetScheduledInvocationResponse, error)
-@@ -96,0 +101,10 @@ func (c *taskStoreServiceClient) ListTasks(ctx context.Context, in *TaskStoreSer
+@@ -102,0 +107,10 @@ func (c *taskStoreServiceClient) ListTasks(ctx context.Context, in *TaskStoreSer
 +func (c *taskStoreServiceClient) GetScheduledInvocation(ctx context.Context, in *TaskStoreServiceGetScheduledInvocationRequest, opts ...grpc.CallOption) (*TaskStoreServiceGetScheduledInvocationResponse, error) {
 +	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 +	out := new(TaskStoreServiceGetScheduledInvocationResponse)
@@ -340,15 +368,15 @@ index 8f1c086..94508a7 100644
 +	return out, nil
 +}
 +
-@@ -120,0 +135,3 @@ type TaskStoreServiceServer interface {
+@@ -136,0 +151,3 @@ type TaskStoreServiceServer interface {
 +	// GetScheduledInvocation confirms an active cron execution associated with
 +	// the authenticated Actor's Session.
 +	GetScheduledInvocation(context.Context, *TaskStoreServiceGetScheduledInvocationRequest) (*TaskStoreServiceGetScheduledInvocationResponse, error)
-@@ -146,0 +164,3 @@ func (UnimplementedTaskStoreServiceServer) ListTasks(context.Context, *TaskStore
+@@ -167,0 +185,3 @@ func (UnimplementedTaskStoreServiceServer) ListTasks(context.Context, *TaskStore
 +func (UnimplementedTaskStoreServiceServer) GetScheduledInvocation(context.Context, *TaskStoreServiceGetScheduledInvocationRequest) (*TaskStoreServiceGetScheduledInvocationResponse, error) {
 +	return nil, status.Error(codes.Unimplemented, "method GetScheduledInvocation not implemented")
 +}
-@@ -242,0 +263,18 @@ func _TaskStoreService_ListTasks_Handler(srv interface{}, ctx context.Context, d
+@@ -266,0 +287,18 @@ func _TaskStoreService_ListTasks_Handler(srv interface{}, ctx context.Context, d
 +func _TaskStoreService_GetScheduledInvocation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 +	in := new(TaskStoreServiceGetScheduledInvocationRequest)
 +	if err := dec(in); err != nil {
@@ -367,7 +395,7 @@ index 8f1c086..94508a7 100644
 +	return interceptor(ctx, in, info, handler)
 +}
 +
-@@ -283,0 +322,4 @@ var TaskStoreService_ServiceDesc = grpc.ServiceDesc{
+@@ -325,0 +364,4 @@ var TaskStoreService_ServiceDesc = grpc.ServiceDesc{
 +		{
 +			MethodName: "GetScheduledInvocation",
 +			Handler:    _TaskStoreService_GetScheduledInvocation_Handler,
@@ -403,14 +431,15 @@ index 0000000..e49a7c4
 +	return value
 +}
 diff --git a/go/core/internal/grpcserver/policy.go b/go/core/internal/grpcserver/policy.go
-index 3141f01..0f92eeb 100644
+index 8e30857..abb7ce4 100644
 --- a/go/core/internal/grpcserver/policy.go
 +++ b/go/core/internal/grpcserver/policy.go
-@@ -141,8 +141,9 @@ func runtimeMethodPolicies() MethodPolicies {
+@@ -142,9 +142,10 @@ func runtimeMethodPolicies() MethodPolicies {
 -		runtimev1.TaskStoreService_CreateTask_FullMethodName:   auth.AccessRuntime,
 -		runtimev1.TaskStoreService_GetTask_FullMethodName:      auth.AccessRuntime,
 -		runtimev1.TaskStoreService_UpdateTask_FullMethodName:   auth.AccessRuntime,
 -		runtimev1.TaskStoreService_SettleTask_FullMethodName:   auth.AccessRuntime,
+-		runtimev1.TaskStoreService_ReportIdle_FullMethodName:   auth.AccessRuntime,
 -		runtimev1.TaskStoreService_ListTasks_FullMethodName:    auth.AccessRuntime,
 -		runtimev1.MemoryService_AddSession_FullMethodName:      auth.AccessRuntime,
 -		runtimev1.MemoryService_AddSessionBatch_FullMethodName: auth.AccessRuntime,
@@ -419,13 +448,14 @@ index 3141f01..0f92eeb 100644
 +		runtimev1.TaskStoreService_GetTask_FullMethodName:                auth.AccessRuntime,
 +		runtimev1.TaskStoreService_UpdateTask_FullMethodName:             auth.AccessRuntime,
 +		runtimev1.TaskStoreService_SettleTask_FullMethodName:             auth.AccessRuntime,
++		runtimev1.TaskStoreService_ReportIdle_FullMethodName:             auth.AccessRuntime,
 +		runtimev1.TaskStoreService_ListTasks_FullMethodName:              auth.AccessRuntime,
 +		runtimev1.TaskStoreService_GetScheduledInvocation_FullMethodName: auth.AccessRuntime,
 +		runtimev1.MemoryService_AddSession_FullMethodName:                auth.AccessRuntime,
 +		runtimev1.MemoryService_AddSessionBatch_FullMethodName:           auth.AccessRuntime,
 +		runtimev1.MemoryService_Search_FullMethodName:                    auth.AccessRuntime,
 diff --git a/go/core/internal/grpcserver/task_store.go b/go/core/internal/grpcserver/task_store.go
-index 1096430..5fd18c5 100644
+index eea60e0..a00b359 100644
 --- a/go/core/internal/grpcserver/task_store.go
 +++ b/go/core/internal/grpcserver/task_store.go
 @@ -26,0 +27,4 @@ func (s *taskStoreServer) GetTask(ctx context.Context, req *runtimev1.TaskStoreS
@@ -434,14 +464,14 @@ index 1096430..5fd18c5 100644
 +}
 +
 diff --git a/go/core/internal/grpcserver/task_store_test.go b/go/core/internal/grpcserver/task_store_test.go
-index 24082a0..4c5f0c0 100644
+index 9bf93bb..b79d9be 100644
 --- a/go/core/internal/grpcserver/task_store_test.go
 +++ b/go/core/internal/grpcserver/task_store_test.go
 @@ -4,0 +5 @@ import (
 +	"crypto/sha256"
-@@ -41,0 +43 @@ import (
+@@ -42,0 +44 @@ import (
 +	"github.com/kagent-dev/kagent/go/api/scheduledrun"
-@@ -182,0 +185,67 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
+@@ -183,0 +186,67 @@ func TestRuntimeTaskStoreThroughGRPC(t *testing.T) {
 +
 +	t.Run("Given native and manual executions, when their Actors request provenance, assert that only the exact active cron execution is confirmed", func(t *testing.T) {
 +		ctx := t.Context()
@@ -520,14 +550,14 @@ index d08b385..c5229a7 100644
 -const MessageIDPrefix = "scheduled-run/"
 +const MessageIDPrefix = scheduledrun.MessageIDPrefix
 diff --git a/go/core/internal/service/taskstore/service.go b/go/core/internal/service/taskstore/service.go
-index 852b26d..c25e244 100644
+index 3c35cc5..8afc019 100644
 --- a/go/core/internal/service/taskstore/service.go
 +++ b/go/core/internal/service/taskstore/service.go
 @@ -14,0 +15 @@ import (
 +	"github.com/google/uuid"
-@@ -27,0 +29 @@ type Store interface {
+@@ -29,0 +31 @@ type Store interface {
 +	GetScheduledRunExecution(context.Context, uuid.UUID, string) (*apiv1.ScheduledRunExecution, error)
-@@ -83,0 +86,39 @@ func (s *Service) GetTask(ctx context.Context, input *runtimev1.TaskStoreService
+@@ -93,0 +96,39 @@ func (s *Service) GetTask(ctx context.Context, input *runtimev1.TaskStoreService
 +// GetScheduledInvocation verifies that an active, clock-triggered execution is
 +// bound to the calling Actor's own Session. The response omits the prompt and
 +// account information.
@@ -568,7 +598,7 @@ index 852b26d..c25e244 100644
 +}
 +
 diff --git a/go/harness/claude/cmd/main.go b/go/harness/claude/cmd/main.go
-index 630c99d..b48c945 100644
+index e8abf29..ee4f068 100644
 --- a/go/harness/claude/cmd/main.go
 +++ b/go/harness/claude/cmd/main.go
 @@ -18,0 +19 @@ import (
@@ -599,18 +629,18 @@ index 6113544..a85f461 100644
 @@ -37,0 +41 @@ func New(ctx context.Context, cfg Config) (a2asrv.AgentExecutor, io.Closer, erro
 +		Controller:   cfg.Controller,
 diff --git a/go/harness/claude/internal/adapter/adapter.go b/go/harness/claude/internal/adapter/adapter.go
-index c130b54..0c50ac3 100644
+index 51d08ac..d7d25e4 100644
 --- a/go/harness/claude/internal/adapter/adapter.go
 +++ b/go/harness/claude/internal/adapter/adapter.go
 @@ -13,0 +14 @@ import (
 +	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
-@@ -32,0 +34 @@ type Input struct {
+@@ -33,0 +35 @@ type Input struct {
 +	Controller   *controllerclient.Client
-@@ -151 +153 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
+@@ -161 +163 @@ func New(ctx context.Context, input Input) (*driver.ProcessDriver, error) {
 -		PluginDirs: pluginDirs, Environment: environment,
 +		PluginDirs: pluginDirs, Environment: environment, Controller: input.Controller,
 diff --git a/go/harness/claude/internal/driver/process.go b/go/harness/claude/internal/driver/process.go
-index cce04fa..45701fa 100644
+index de56825..7ec7a51 100644
 --- a/go/harness/claude/internal/driver/process.go
 +++ b/go/harness/claude/internal/driver/process.go
 @@ -19,0 +20 @@ import (
@@ -619,12 +649,12 @@ index cce04fa..45701fa 100644
 +	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 @@ -41,0 +44 @@ type ProcessConfig struct {
 +	Controller             *controllerclient.Client
-@@ -189 +192,3 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
+@@ -193 +196,3 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
 -	cmd.Env = environment
 +	// The last value wins in os/exec. Overwrite inherited values even when
 +	// this turn has no controller proof.
 +	cmd.Env = append(environment, "KAGENT_SCHEDULED_INVOCATION="+d.scheduledInvocation(ctx, turn.ScheduledExecutionID))
-@@ -312,0 +318,17 @@ func traceEnvironment(ctx context.Context, environment []string) []string {
+@@ -316,0 +322,17 @@ func traceEnvironment(ctx context.Context, environment []string) []string {
 +func (d *ProcessDriver) scheduledInvocation(ctx context.Context, executionID string) string {
 +	if executionID == "" || d.config.Controller == nil {
 +		return ""
@@ -643,7 +673,7 @@ index cce04fa..45701fa 100644
 +}
 +
 diff --git a/go/harness/claude/internal/driver/process_test.go b/go/harness/claude/internal/driver/process_test.go
-index 57d160b..eebe518 100644
+index 8552e75..26a7cb1 100644
 --- a/go/harness/claude/internal/driver/process_test.go
 +++ b/go/harness/claude/internal/driver/process_test.go
 @@ -4,0 +5 @@ import (
@@ -659,7 +689,7 @@ index 57d160b..eebe518 100644
 @@ -13,0 +21,2 @@ import (
 +	"github.com/kagent-dev/kagent/go/adk/pkg/controllerclient"
 +	runtimev1 "github.com/kagent-dev/kagent/go/api/gen/kagent/runtime/v1"
-@@ -174,0 +184,71 @@ func TestProcessDriverArgumentsAndStream(t *testing.T) {
+@@ -176,0 +186,71 @@ func TestProcessDriverArgumentsAndStream(t *testing.T) {
 +func TestProcessDriverSchedulerInvocationEnvironment(t *testing.T) {
 +	const scheduled = "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
 +	verified := &runtimev1.ScheduledInvocation{ExecutionId: scheduled, ScheduledRunId: "019a4620-b570-4f70-8ca9-c4f3e51a0ce2"}
@@ -732,19 +762,19 @@ index 57d160b..eebe518 100644
 +}
 +
 diff --git a/go/harness/runtime/a2a/executor.go b/go/harness/runtime/a2a/executor.go
-index 759ffe4..d894cc5 100644
+index 3bddd2c..2adb071 100644
 --- a/go/harness/runtime/a2a/executor.go
 +++ b/go/harness/runtime/a2a/executor.go
 @@ -21,0 +22 @@ import (
 +	"github.com/kagent-dev/kagent/go/api/scheduledrun"
-@@ -869 +870,4 @@ func validateRequest(reqCtx *a2asrv.ExecutorContext) (runtime.Turn, error) {
+@@ -876 +877,4 @@ func validateRequest(reqCtx *a2asrv.ExecutorContext) (runtime.Turn, error) {
 -	return runtime.Turn{Prompt: text}, nil
 +	return runtime.Turn{
 +		Prompt:               text,
 +		ScheduledExecutionID: scheduledrun.ExecutionIDFromMessage(string(reqCtx.Message.ID)),
 +	}, nil
 diff --git a/go/harness/runtime/a2a/executor_test.go b/go/harness/runtime/a2a/executor_test.go
-index b55fab3..142f5b1 100644
+index 2cd1766..d9b57e5 100644
 --- a/go/harness/runtime/a2a/executor_test.go
 +++ b/go/harness/runtime/a2a/executor_test.go
 @@ -31,0 +32,21 @@ const (
@@ -770,7 +800,7 @@ index b55fab3..142f5b1 100644
 +}
 +
 diff --git a/go/harness/runtime/runtime.go b/go/harness/runtime/runtime.go
-index acb954c..9b307f8 100644
+index 8c2815d..39f4e14 100644
 --- a/go/harness/runtime/runtime.go
 +++ b/go/harness/runtime/runtime.go
 @@ -25,6 +25,9 @@ type Turn struct {
@@ -790,7 +820,7 @@ index acb954c..9b307f8 100644
 +	ContinuationID       string
 +	InputResponse        InputResponse
 diff --git a/proto/kagent/runtime/v1/task_store.proto b/proto/kagent/runtime/v1/task_store.proto
-index 74a1cc2..dbcdc69 100644
+index a2cd3bc..47761b5 100644
 --- a/proto/kagent/runtime/v1/task_store.proto
 +++ b/proto/kagent/runtime/v1/task_store.proto
 @@ -6,0 +7 @@ import "buf/validate/validate.proto";
@@ -799,7 +829,7 @@ index 74a1cc2..dbcdc69 100644
 +  // GetScheduledInvocation confirms an active cron execution associated with
 +  // the authenticated Actor's Session.
 +  rpc GetScheduledInvocation(TaskStoreServiceGetScheduledInvocationRequest) returns (TaskStoreServiceGetScheduledInvocationResponse);
-@@ -87,0 +92,17 @@ message TaskStoreServiceListTasksResponse {
+@@ -120,0 +125,17 @@ message TaskStoreServiceListTasksResponse {
 +message TaskStoreServiceGetScheduledInvocationRequest {
 +  string execution_id = 1 [(buf.validate.field).string.uuid = true];
 +}

@@ -1,5 +1,5 @@
 The native Codex harness at /usr/local/bin/kagent-codex was rebuilt from kagent
-source at https://github.com/kagent-dev/kagent/tree/558e3d761d8ed2b0d23bfef1867a9d1915210121.
+source at https://github.com/kagent-dev/kagent/tree/1728858c3b60e94f5c637b3cd3227310f859ba94.
 The upstream Apache License 2.0 is included alongside this notice.
 
 Devantler Tech changed the Codex driver to consume buffered protocol frames
