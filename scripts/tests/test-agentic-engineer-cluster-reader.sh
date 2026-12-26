@@ -3,7 +3,7 @@
 #
 # A run's sandbox has no Kubernetes credential and no route to the API. Its live-health check reads
 # the cluster through the lane's cluster-reader proxy instead: `kubectl proxy`, running as a service
-# account that may only get and list what that check reads and get the role stores' recorded runs,
+# account that may only get and list the approved kinds and get the role stores' recorded runs,
 # reachable only from Substrate's egress gateway, and named by the one kubeconfig the harness image
 # carries. This renders the lane and the
 # Substrate base and checks every link, then runs the proxy's own image with its own arguments and
@@ -58,20 +58,30 @@ for name in account cluster_role role deployment service network policy agent ga
   [[ -n "${!name}" ]] || fail "the ${name//_/ } is not rendered"
 done
 
-# Exactly what the live-health check reads, with get and list only: no Secrets, ConfigMaps, logs,
+# Exactly the kinds the role gives a reason for, with get and list only: no Secrets, ConfigMaps, logs,
 # wildcards or writes.
 want_cluster='[
-  {"apiGroups":[""],"resources":["pods"],"verbs":["get","list"]},
+  {"apiGroups":[""],"resources":["events","nodes","persistentvolumeclaims","persistentvolumes","pods"],"verbs":["get","list"]},
+  {"apiGroups":["apps"],"resources":["daemonsets","deployments","statefulsets"],"verbs":["get","list"]},
+  {"apiGroups":["batch"],"resources":["cronjobs","jobs"],"verbs":["get","list"]},
+  {"apiGroups":["cloudflare.m.crossplane.io"],"resources":["r2bucketlifecycles","r2buckets"],"verbs":["get","list"]},
   {"apiGroups":["gateway.networking.k8s.io"],"resources":["httproutes"],"verbs":["get","list"]},
   {"apiGroups":["helm.toolkit.fluxcd.io"],"resources":["helmreleases"],"verbs":["get","list"]},
+  {"apiGroups":["kagent.m.crossplane.io"],"resources":["schedules"],"verbs":["get","list"]},
   {"apiGroups":["kustomize.toolkit.fluxcd.io"],"resources":["kustomizations"],"verbs":["get","list"]},
-  {"apiGroups":["source.toolkit.fluxcd.io"],"resources":["gitrepositories","helmrepositories","ocirepositories"],"verbs":["get","list"]}
+  {"apiGroups":["longhorn.io"],"resources":["backups","engines","nodes","replicas","volumes"],"verbs":["get","list"]},
+  {"apiGroups":["metrics.k8s.io"],"resources":["nodes","pods"],"verbs":["get","list"]},
+  {"apiGroups":["pkg.crossplane.io"],"resources":["providerrevisions","providers"],"verbs":["get","list"]},
+  {"apiGroups":["postgresql.cnpg.io"],"resources":["backups","clusters"],"verbs":["get","list"]},
+  {"apiGroups":["source.toolkit.fluxcd.io"],"resources":["gitrepositories","helmrepositories","ocirepositories"],"verbs":["get","list"]},
+  {"apiGroups":["umami.m.crossplane.io"],"resources":["teams","websites"],"verbs":["get","list"]},
+  {"apiGroups":["wgpolicyk8s.io"],"resources":["clusterpolicyreports","policyreports"],"verbs":["get","list"]}
 ]'
 # rules <json>: a role's rules, each list sorted and the rules sorted, for comparison.
 rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.resources | sort), verbs: (.verbs | sort)}
   | select(keys | length > 0)] | sort_by(.apiGroups, .resources)' <<<"$1"; }
 [[ "$(rules "${cluster_role}")" == "$(jq -cS 'sort_by(.apiGroups, .resources)' <<<"${want_cluster}")" ]] ||
-  fail "the cluster role grants more or other than the live-health reads: $(rules "${cluster_role}")"
+  fail "the cluster role grants more or other than the approved reads: $(rules "${cluster_role}")"
 [[ "$(q "${role}" '.metadata.namespace')" == flux-system ]] || fail 'the Flux controllers role is not in flux-system'
 [[ "$(rules "${role}")" == '[{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","list"]}]' ]] ||
   fail "the flux-system role grants more than reading Deployments: $(rules "${role}")"
@@ -213,6 +223,10 @@ done
 for method in GET HEAD; do
   got="$(status "${method}" /api/v1/pods)"
   [[ "${got}" != 403 && "${got}" != 000 ]] || fail "the proxy refuses a ${method} read (${got})"
+done
+for path in /apis/metrics.k8s.io/v1beta1/nodes /apis/longhorn.io/v1beta2/volumes /apis/apps/v1/deployments; do
+  got="$(status GET "${path}")"
+  [[ "${got}" != 403 && "${got}" != 000 ]] || fail "the proxy refuses the granted read ${path} (${got})"
 done
 [[ "$(status GET /api/v1/pods "elsewhere.example:${port}")" == 403 ]] || fail 'the proxy accepts another Host'
 [[ "$(status GET /api/v1/namespaces/default/pods/x/exec)" == 403 ]] || fail 'the proxy lets exec through'
