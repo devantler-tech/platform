@@ -18,6 +18,8 @@ set -euo pipefail
 export LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/pinned-download.shlib
+source "$root/scripts/tests/lib/pinned-download.shlib"
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
   exit 1
@@ -65,8 +67,7 @@ start_cluster() {
   command -v iscsiadm >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq open-iscsi; }
   sudo systemctl enable --now iscsid
 
-  curl -fsSL --retry 5 --retry-all-errors -o "$work/k3s" "https://github.com/k3s-io/k3s/releases/download/${version/+/%2B}/k3s"
-  printf '%s  %s\n' "$sum" "$work/k3s" | sha256sum --check --quiet
+  pinned_download "https://github.com/k3s-io/k3s/releases/download/${version/+/%2B}/k3s" "$sum" "$work/k3s"
   sudo install -m 755 "$work/k3s" /usr/local/bin/k3s
   sudo systemd-run --unit made-up-cluster --property Delegate=yes --property KillMode=process --property LimitNOFILE=1048576 \
     /usr/local/bin/k3s server --write-kubeconfig-mode 0600 --flannel-backend=none --disable-network-policy \
