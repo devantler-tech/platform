@@ -53,3 +53,7 @@ patches:
         path: /spec/egressPolicyRefs/-
         value:
           name: github-upstream
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: packages

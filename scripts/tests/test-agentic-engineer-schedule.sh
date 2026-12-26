@@ -142,6 +142,21 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
       "authentication": {"header":"Authorization","prefix":"Bearer ","secretKeyRef":{"name":"github-upstream-pat","key":"token"}}
     }]]
   ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
+# Every Agent can download what our builds and tests need, without a credential, and the chart part of
+# that list is exactly the HTTPS repositories our manifests name.
+chart_origins="$(grep -rlE '^kind: HelmRepository$' "${root}/k8s" | while IFS= read -r file; do
+  yq -N 'select(.kind == "HelmRepository") | .spec.url' "${file}"
+done | sed -nE 's#^(https://[^/]+).*#\1#p' | sort -u | jq -Rnc '[inputs]')"
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es --argjson charts "${chart_origins}" '
+    ($charts | length > 0) and
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "packages")) and
+    ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "packages") | .spec.destinations[]] |
+      all(.[]; keys == ["origin"]) and
+      (map(.origin) | sort) == ($charts + ["https://ghcr.io", "https://pkg-containers.githubusercontent.com",
+        "https://proxy.golang.org", "https://registry.npmjs.org", "https://storage.googleapis.com",
+        "https://sum.golang.org"] | sort))
+  ' >/dev/null || fail 'the packages policy is missing from an Agent, holds a credential, or differs from the reviewed hosts and the HelmRepository URLs'
 yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
   yq -N -o=json '.' | jq -e '
     ([.static_resources.listeners[] | select(.name == "github-upstream") |
