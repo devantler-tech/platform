@@ -413,16 +413,27 @@ if ! in_order "${rebuild_reseed}" \
     '  exit 1' 'fi')" ]]; then
   fail 'the rebuild must write the current recovery bucket credential into the restored OpenBao from a private directory, or stop'
 fi
-# The early Stalwart restore waits for Velero's ExternalSecrets to resync from
-# the restored vault before it waits for the backup location.
-rebuild_stalwart="$(cat "${root_dir}/scripts/dr-restore-stalwart.sh")" ||
-  fail 'the rebuild Stalwart restore script could not be read'
+# The early restores wait for Velero's ExternalSecrets to resync from the restored
+# vault before they wait for the backup location. Both do that in one shared step,
+# and take it before they ask Velero for a copy.
+rebuild_select="$(sed -n '/^dr_select_backup() {$/,/^}$/s/^  //p' "${root_dir}/scripts/dr-rebuild-context.shlib")" ||
+  fail 'the shared step that selects the backup could not be read'
 # shellcheck disable=SC2016 # the lines are matched literally
-if ! in_order "${rebuild_stalwart}" \
-  'bash "$root/scripts/resync-velero-external-secrets.sh" "velero-restore-$dr_run"' \
-  'location=backupstoragelocations.velero.io/default' \
-  "dr_kube -n \"\$velero\" wait \"\$location\" --for=jsonpath='{.status.phase}'=Available --timeout=15m"; then
-  fail 'the Stalwart restore must resync Velero credentials from OpenBao before it waits for the backup location'
+if ! in_order "${rebuild_select}" \
+  'local location=backupstoragelocations.velero.io/default baseline deadline name' \
+  'bash "$root/scripts/resync-velero-external-secrets.sh" "velero-restore-$dr_run-$$"' \
+  "dr_kube -n velero wait \"\$location\" --for=jsonpath='{.status.phase}'=Available --timeout=15m"; then
+  fail 'the early restores must resync Velero credentials from OpenBao before they wait for the backup location'
+fi
+# selects_first <script> <the line that selects the backup> <the text that starts a copy>
+selects_first() {
+  awk -v select_line="$2" -v copy="$3" '$0 == select_line {found = 1} index($0, copy) && !/^ *#/ {if (!found) exit 1; copied = 1}
+    END {exit !(found && copied)}' "${root_dir}/scripts/$1"
+}
+# shellcheck disable=SC2016 # the lines are matched literally
+if ! selects_first dr-restore-stalwart.sh 'dr_select_backup "$backup_file"' DataDownload ||
+  ! selects_first dr-restore-volumes.sh 'dr_select_backup "$work/backup.json"' 'copy_volume "'; then
+  fail 'every early restore must select its backup in the shared step before it copies files'
 fi
 
 rebuild_selector="${root_dir}/scripts/select-velero-rebuild-backups.jq"

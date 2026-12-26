@@ -163,3 +163,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: coroot-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${coroot_db_archive:=coroot-db}

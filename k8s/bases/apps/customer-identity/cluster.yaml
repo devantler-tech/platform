@@ -92,3 +92,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: customer-identity-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${customer_identity_db_archive:=customer-identity-db}
