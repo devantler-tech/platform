@@ -384,6 +384,10 @@ resources:
   - <tenant>/
 ```
 
+Decide whether the tenant stores files, and write that down as
+[section 10](#10-backups-of-a-hosted-projects-database) describes. CI refuses a new directory without
+that decision.
+
 Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
@@ -522,6 +526,19 @@ reach another's backups. Before the database goes live:
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
+
+8. **Add it to the restore lists.** In `scripts/restored-databases.yaml`, add the database, the name of
+   its archive and a variable for that name. Its manifest must take the name from the variable: patch
+   the database as `wedding-app` does
+   (`k8s/providers/hetzner/apps/tenants/wedding-app/patches/`), or declare it in the project's
+   directory. Add its volumes to `scripts/restored-volumes-left-out.yaml`, since the database comes back
+   from its archive.
+
+**Files.** Every project directory needs a decision about files, with or without a database. If the
+project stores files, add its claims to `scripts/restored-volumes.yaml` before it stores the first one.
+If it stores none, add it to `scripts/check-restored-projects/projects-without-files.yaml` with the
+reason. The test in that folder refuses a project without a decision, and a backup store whose database
+is not on the restore list.
 
 `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's
 key, a bucket with another name and a longer window in a project's directory.
