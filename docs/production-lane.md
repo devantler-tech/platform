@@ -48,6 +48,18 @@ GitHub's force-cancel endpoint bypasses conditions such as `always()` and can st
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
 
+**Leaving the queue does not stop a deploy that has passed its last queue check.** A run whose pull
+request leaves the queue earlier ends by itself: at the next read of its turn wait, or at the check
+`deploy-prod` makes under the lock before it deploys. After that check it finishes its deploy and
+keeps the lock, so the next change waits for it. The wait for Flux is usually the longest step, and
+`connection.timeout` in `ksail.prod.yaml` limits each attempt. When a deploy looks stuck, read which
+step of `deploy-prod` is running before you call it a stale turn. After a deploy that failed or was cancelled,
+the heal queues for the same lock, behind any deploy already waiting. After one that succeeded, it first
+waits until the merge queue is empty. It refuses if `main` moves after it checked `main` out. If
+production still runs an artifact that `main` does not contain, the hourly
+`restore-stranded-prod.yaml` starts `CD` on `main` once the queue is empty. Production is restored
+when that `CD` run has finished, not when it was started.
+
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
 job can prove the same by finding the exact deployment in GitHub's complete job list for that run
