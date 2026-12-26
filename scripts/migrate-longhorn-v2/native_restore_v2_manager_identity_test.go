@@ -17,7 +17,7 @@ func nativeRestoreV2ManagerIdentityFixture() (nativeRestoreTarget, object, objec
 func nativeRestoreManagerObjects(target nativeRestoreTarget, name, managerUID, podUID, containerHex string) (object, object) {
 	labels := func() object {
 		return object{"longhorn.io/managed-by": "longhorn-manager", "longhorn.io/component": "instance-manager", "longhorn.io/node": target.Name,
-			"longhorn.io/instance-manager-type": "aio", "longhorn.io/data-engine": "v2", "longhorn.io/instance-manager-image": "imi-2bdbe6d9"}
+			"longhorn.io/instance-manager-type": "aio", "longhorn.io/data-engine": "v2", "longhorn.io/instance-manager-image": "imi-66256bc8"}
 	}
 	im := object{"apiVersion": "longhorn.io/v1beta2", "kind": "InstanceManager", "metadata": object{"name": name, "namespace": "longhorn-system", "uid": managerUID, "resourceVersion": "7", "labels": labels(),
 		"ownerReferences": []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "Node", "name": target.Name, "uid": target.Preparation.LonghornUID, "blockOwnerDeletion": true}}},
@@ -26,7 +26,7 @@ func nativeRestoreManagerObjects(target nativeRestoreTarget, name, managerUID, p
 		"ownerReferences": []any{object{"apiVersion": "longhorn.io/v1beta2", "kind": "InstanceManager", "name": name, "uid": managerUID, "controller": true, "blockOwnerDeletion": true}}},
 		"spec": object{"nodeName": target.Name, "serviceAccountName": "longhorn-service-account", "restartPolicy": "Never", "containers": []any{object{"name": "instance-manager", "image": v2ManagerImage, "securityContext": object{"privileged": true}}}},
 		"status": object{"phase": "Running", "conditions": []any{object{"type": "Ready", "status": "True"}}, "containerStatuses": []any{object{"name": "instance-manager", "ready": true, "started": true, "restartCount": float64(0),
-			"imageID": "docker.io/longhornio/longhorn-instance-manager@sha256:fc9e1c15e81988b04c146866ce7010b6df3a70f88302809bf53e19b27d1658a3", "containerID": "containerd://" + strings.Repeat(containerHex, 64), "state": object{"running": object{"startedAt": "2026-11-16T12:00:00Z"}}}}}}
+			"imageID": "docker.io/longhornio/longhorn-instance-manager@sha256:3525ad5b64c8de32d8d2f72a0660884140c4ea21adc0a6913f910cb7ae0475ce", "containerID": "containerd://" + strings.Repeat(containerHex, 64), "state": object{"running": object{"startedAt": "2026-11-16T12:00:00Z"}}}}}}
 	return im, pod
 }
 
@@ -43,11 +43,26 @@ func TestNativeRestoreV2ManagerIdentityBindsOwnedNativeProcess(t *testing.T) {
 	}
 }
 
+func TestNativeRestoreV2ManagerIdentityFollowsAnInPlaceEngineUpgrade(t *testing.T) {
+	target, lh, manager, pod := nativeRestoreV2ManagerIdentityFixture()
+	before, err := qualifyNativeRestoreV2ManagerIdentity(target, lh, manager, pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := value(pod, "status", "containerStatuses").([]any)[0].(object)
+	status["restartCount"] = float64(1)
+	status["containerID"] = "containerd://" + strings.Repeat("b", 64)
+	after, err := qualifyNativeRestoreV2ManagerIdentity(target, lh, manager, pod)
+	if err != nil || after == before {
+		t.Fatal("the restarted engine was refused or not told apart:", after, err)
+	}
+}
+
 func TestNativeRestoreV2ManagerIdentityAcceptsDockerHubShorthand(t *testing.T) {
 	target, lh, manager, pod := nativeRestoreV2ManagerIdentityFixture()
-	valueObject(manager, "spec")["image"] = "longhornio/longhorn-instance-manager:v1.13.0"
-	valueObject(manager, "metadata", "labels")["longhorn.io/instance-manager-image"] = "imi-351d003b"
-	valueObject(pod, "metadata", "labels")["longhorn.io/instance-manager-image"] = "imi-351d003b"
+	valueObject(manager, "spec")["image"] = "longhornio/longhorn-instance-manager:v1.13.1"
+	valueObject(manager, "metadata", "labels")["longhorn.io/instance-manager-image"] = "imi-f3a80534"
+	valueObject(pod, "metadata", "labels")["longhorn.io/instance-manager-image"] = "imi-f3a80534"
 	if _, err := qualifyNativeRestoreV2ManagerIdentity(target, lh, manager, pod); err != nil {
 		t.Fatal("the Docker Hub shorthand names the same reviewed instance manager:", err)
 	}
@@ -124,7 +139,7 @@ func TestNativeRestoreV2ManagerIdentityRejectsUnownedOrAmbiguousProcesses(t *tes
 			case "not started":
 				status["started"] = false
 			case "restart":
-				status["restartCount"] = float64(1)
+				status["restartCount"] = float64(0.5)
 			case "missing restart":
 				delete(status, "restartCount")
 			case "container id":

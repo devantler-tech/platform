@@ -50,6 +50,18 @@ spec:
       dataEngineInterruptModeEnabled: '{"v2":"false"}'
       dataEngineHugepageEnabled: '{"v2":"true"}'
       dataEngineMemorySize: '{"v2":"2048"}'
+      # The value production runs. 1.13.1 raises the default to 6144 for new
+      # clusters only, and the migration tools check this one.
+      dataEngineIobufLargePoolSize: '{"v2":"1024"}'
+      # Move running V2 volumes onto the engine of the installed release, one node
+      # at a time, without detaching them. Every node must finish before the
+      # nightly backup (02:17 UTC): it deletes V2 snapshots, which an engine
+      # restart can turn into damage, and it attaches single-replica volumes,
+      # which use up a node's upgrade retries and leave it on the old engine.
+      # The upgrade keeps each pod and its arguments, so do not change a data
+      # engine setting together with a Longhorn version. Removing this line does
+      # not stop an upgrade; set it to '{"v2":"false"}' instead.
+      allowInstanceManagerAutomaticUpgrade: '{"v2":"true"}'
       # Match the number of workers so every volume is replicated across
       # all available nodes.
       defaultReplicaCount: ${longhorn_replica_count:=3}
@@ -139,12 +151,11 @@ spec:
       # it. Healthy attached volumes upgrade live without detaching; detached
       # volumes upgrade offline. A per-node limit of 1 keeps the rollout slow
       # enough that a problem shows up on one volume before it reaches others.
-      # Scope: Longhorn upgrades only V1 Data Engine volumes this way; V2 volumes
-      # and standby disaster-recovery volumes are skipped and must be upgraded
-      # by hand. A live upgrade also needs the block-device frontend: an
-      # iSCSI-fronted volume must be detached and upgraded offline. Every prod
-      # volume is V1, uses the block-device frontend and none is a standby
-      # (checked 2026-09-21), so this covers them all today.
+      # Scope: Longhorn upgrades only V1 Data Engine volumes this way. V2 volumes
+      # follow allowInstanceManagerAutomaticUpgrade above, and standby disaster
+      # recovery volumes must be upgraded by hand. A live upgrade also needs the
+      # block-device frontend: an iSCSI-fronted volume must be detached and
+      # upgraded offline. Prod has neither a standby nor an iSCSI frontend.
       concurrentAutomaticEngineUpgradePerNodeLimit: "1"
 
     persistence:
