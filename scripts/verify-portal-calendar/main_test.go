@@ -399,6 +399,7 @@ func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
 		"calendar listing empty or invalid",
 		"entry status unexpected",
 		"entry address unexpected",
+		"entry host unexpected",
 		"entry version unexpected",
 		"event set mismatch",
 		"event recurrence not expanded",
