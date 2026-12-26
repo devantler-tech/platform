@@ -49,8 +49,22 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["horizontalpodautoscalers"]
+      # The same objects with the version named: Kyverno 1.19 cannot look up a kind
+      # for "*", so without this rule they get background reports only while another
+      # policy names the version (#4929).
+      - apiGroups: ["autoscaling"]
+        apiVersions: ["v2"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["horizontalpodautoscalers"]
       - apiGroups: ["keda.sh"]
         apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["scaledobjects"]
+      # The same objects with the version named: Kyverno 1.19 cannot look up a kind
+      # for "*", so without this rule they get background reports only while another
+      # policy names the version (#4929).
+      - apiGroups: ["keda.sh"]
+        apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["scaledobjects"]
   matchConditions:
