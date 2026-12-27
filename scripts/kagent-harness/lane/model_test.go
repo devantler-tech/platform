@@ -41,6 +41,7 @@ func TestModelSettings(t *testing.T) {
 
 func TestATurnsTranscriptNamesTheModelsThatServedIt(t *testing.T) {
 	takeServed()
+	t.Setenv(effortVariable, "medium")
 	j, h, harness := newTurn(t, func(_ context.Context, _ *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
 		Served("claude-fable-5-2")
 		Served("claude-fable-5-2")
@@ -59,7 +60,7 @@ func TestATurnsTranscriptNamesTheModelsThatServedIt(t *testing.T) {
 	if !ok || note.Status.State != a2a.TaskStateWorking || note.Status.Message == nil {
 		t.Fatalf("the first event is not a working note: %#v", events[0])
 	}
-	want := "[lane] this turn was served by claude-fable-5-2, claude-opus-5-5, claude-opus-5-6"
+	want := "[lane] this turn was served by claude-fable-5-2, claude-opus-5-5, claude-opus-5-6\n[lane] this turn ran at medium effort"
 	if got := note.Status.Message.Parts[0].Text(); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -68,6 +69,14 @@ func TestATurnsTranscriptNamesTheModelsThatServedIt(t *testing.T) {
 	}
 	if left := takeServed(); len(left) != 0 {
 		t.Fatalf("models outlived their turn: %q", left)
+	}
+}
+
+func TestALaneThatNamesNoEffortSaysSo(t *testing.T) {
+	t.Setenv(effortVariable, "")
+	want := "[lane] this turn was served by claude-opus-5-6\n[lane] this turn ran at unknown effort"
+	if got := servedNote([]string{"claude-opus-5-6"}); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
