@@ -67,9 +67,9 @@ func TestReplacementBudgetCountsTheV2CopiesEachSurvivorHolds(t *testing.T) {
 		t.Fatal("a staging preparation lost the migration budget")
 	}
 
-	// 404 GiB reserved crosses the 402 GiB over-provisioned limit.
+	// 416 GiB reserved crosses the 415.4 GiB over-provisioned limit.
 	grown := s
-	grown.volumes = append(slices.Clone(s.volumes), volume("v2", 4, 0))
+	grown.volumes = append(slices.Clone(s.volumes), volume("v2", 16, 0))
 	if err := verifyReplacementBudget(grown); err == nil {
 		t.Fatal("replacement budget spent reserved logical headroom")
 	}
