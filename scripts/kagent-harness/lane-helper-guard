@@ -1,0 +1,122 @@
+#!/bin/sh
+# The limits of the helpers (subagents) of a Claude Code run, as a hook before
+# every tool call. The image's managed settings load it, which neither the run nor
+# the project can change. Every doubt and every error refuses the call: Claude Code
+# lets a call through when a hook merely fails, so this always ends with 0 or 2.
+#
+# LANE_HELPERS is how many helpers may write code at once. Without it, none may, and
+# the run's other subagents work as before. With it:
+# - the run starts only `lane-helper` and the two surveyors, whose own hook keeps
+#   them reading, and starts nothing more three hours after its own start;
+# - a lane-helper has no shell, no network and no GitHub tool, so it cannot push,
+#   merge, claim or start another program. It reads, and changes files in one folder:
+#   LANE_HELPER_ROOT/<name>, the work folder the Engineer made for it. No other
+#   helper may use that folder, and nobody's helper may touch its `.git`;
+# - it changes files only until the time in LANE_HELPER_ROOT/<name>.until (seconds),
+#   which the Engineer sets to the end of its claim on the task.
+set -u
+trap 'exit 2' EXIT
+allow() {
+  trap - EXIT
+  exit 0
+}
+refuse() {
+  printf 'lane-helper-guard: %s\n' "$1" >&2
+  exit 2
+}
+input="$(cat)" || refuse 'the call could not be read'
+field() { printf '%s' "${input}" | jq -er "$1 // \"\" | if type == \"string\" then . else error(\"not text\") end" 2>/dev/null; }
+tool="$(field .tool_name)" && [ -n "${tool}" ] || refuse 'the call names no tool'
+agent="$(field .agent_id)" || refuse 'the call has no readable agent'
+kind="$(field .agent_type)" || refuse 'the call has no readable agent type'
+helpers="${LANE_HELPERS:-0}"
+# The project defines lane-helper, so its name stands alone. A plugin's agent is called
+# plugin:name; one that calls itself lane-helper is not ours, whatever the lane allows.
+borrowed() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    lane-helper) [ "$1" != lane-helper ] ;;
+    *lane-helper*) true ;;
+    *) false ;;
+  esac
+}
+now="$(date +%s)" || refuse 'the time could not be read'
+
+if [ -z "${agent}" ]; then
+  case "${tool}" in
+    Agent | Task | SendMessage | Workflow) ;;
+    *) allow ;;
+  esac
+  wanted="$(field .tool_input.subagent_type)" || refuse 'the helper has no readable type'
+  ! borrowed "${wanted}" || refuse "${wanted} is not this project's lane-helper"
+  if [ "${helpers}" = 0 ]; then
+    [ "${wanted}" != lane-helper ] || refuse 'this lane has no helpers that write code'
+    allow
+  fi
+  case "${LANE_RUN_STARTED:-}" in '' | *[!0-9]*) refuse 'the start of the run is not known' ;; esac
+  [ $((now - LANE_RUN_STARTED)) -lt 10800 ] || refuse 'the run is over three hours old: finish and save, start nothing new'
+  case "${tool}:${wanted}" in
+    SendMessage:* | Agent:lane-helper | Task:lane-helper | Agent:portfolio-surveyor | Task:portfolio-surveyor | \
+      Agent:platform-security-surveyor | Task:platform-security-surveyor) allow ;;
+    *) refuse 'only lane-helper, portfolio-surveyor and platform-security-surveyor may be started' ;;
+  esac
+fi
+
+! borrowed "${kind}" || refuse "${kind} is not this project's lane-helper"
+if [ "${kind}" != lane-helper ]; then
+  [ "${helpers}" != 0 ] || allow
+  case "${kind}" in portfolio-surveyor | platform-security-surveyor) allow ;; esac
+  refuse 'this kind of helper is not allowed in the lane'
+fi
+[ "${helpers}" != 0 ] || refuse 'this lane has no helpers that write code'
+case "${tool}" in
+  Read | Grep | Glob) allow ;;
+  Edit | Write) ;;
+  *) refuse "a helper may not use ${tool}" ;;
+esac
+case "${agent}" in *[!A-Za-z0-9_-]*) refuse 'the helper has an unknown kind of name' ;; esac
+file="$(field .tool_input.file_path)" || refuse 'the call names no readable file'
+case "${file}" in
+  /*) ;;
+  *) refuse 'a file has to be named by its whole path' ;;
+esac
+case "${file}/" in
+  *'
+'* | */../* | */./* | *//?*) refuse 'the path is not a plain one' ;;
+esac
+# git runs what lies there, and so would the Engineer. Case does not matter on some disks.
+case "$(printf '%s/' "${file}" | tr '[:upper:]' '[:lower:]')" in */.git/*) refuse 'a helper may not change .git' ;; esac
+root="$(cd -P "${LANE_HELPER_ROOT:-/nonexistent}" 2>/dev/null && pwd -P)" || refuse 'there is no folder for helpers'
+[ ! -L "${file}" ] || refuse 'the file is a link'
+[ ! -e "${file}" ] || [ "$(find "${file}" -prune -type f -links 1 2>/dev/null)" = "${file}" ] || refuse 'the file is not a plain one'
+parent="${file%/*}"
+rest=""
+while [ ! -e "${parent}" ] && [ ! -L "${parent}" ]; do
+  [ -n "${parent}" ] || refuse 'the path does not exist'
+  rest="/${parent##*/}${rest}"
+  parent="${parent%/*}"
+done
+real="$(cd -P "${parent}" 2>/dev/null && pwd -P)" || refuse 'the folder cannot be read'
+case "${real}${rest}/" in
+  "${root}"/?*/*) ;;
+  *) refuse 'a helper may only change files in its own work folder' ;;
+esac
+name="${real#"${root}/"}"
+name="${name%%/*}"
+case "${name}" in '' | .* | *[!A-Za-z0-9_-]*) refuse 'this is not a work folder of a helper' ;; esac
+[ "${real}" != "${root}" ] && [ -e "${root}/${name}/.git" ] || refuse 'the work folder is not a checkout'
+case "$(printf '%s/' "${real}" | tr '[:upper:]' '[:lower:]')" in */.git/*) refuse 'a helper may not change .git' ;; esac
+until="$(cat "${root}/${name}.until" 2>/dev/null)" || refuse 'the Engineer set no end for this task'
+case "${until}" in '' | *[!0-9]* | ????????????*) refuse 'the end of this task cannot be read' ;; esac
+[ "${now}" -lt "${until}" ] || refuse 'the claim on this task has ended: stop and report what is done'
+# The first change binds the helper and the folder to each other.
+mkdir -p "${root}/.bound" || refuse 'the folder cannot be bound'
+bind() {
+  (set -C && printf '%s\n' "$2" >"${root}/.bound/$1") 2>/dev/null || :
+  [ "$(cat "${root}/.bound/$1" 2>/dev/null)" = "$2" ]
+}
+# Look before binding, so a refused change reserves nothing.
+bound="$(cat "${root}/.bound/helper-${agent}" 2>/dev/null)" || bound="${name}"
+[ "${bound}" = "${name}" ] || refuse 'a helper has one work folder only'
+bind "folder-${name}" "${agent}" || refuse 'this work folder belongs to another helper'
+bind "helper-${agent}" "${name}" || refuse 'a helper has one work folder only'
+allow
