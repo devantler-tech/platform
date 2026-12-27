@@ -1040,7 +1040,8 @@ eventually "an Agent without its own reasoning level lost the harness's" said ha
 LANE_MODEL_EFFORTS=wrong call wrong-effort "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" != 0 && ! -e "${work}/wrong-effort/env" && ! -e "${work}/wrong-effort/curl" ]] ||
   fail 'a run started although its reasoning level could not be read'
-printf '%s\n' "${init}" | env -u CLAUDE_CODE_EFFORT_LEVEL sh "${context}/lane-redact" --stream | grep -Fq 'this turn ran at unknown effort' ||
+no_effort="$(printf '%s\n' "${init}" | env -u CLAUDE_CODE_EFFORT_LEVEL sh "${context}/lane-redact" --stream)"
+[[ "${no_effort}" == *'this turn ran at unknown effort'* ]] ||
   fail 'a run without a reasoning level does not say so'
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
