@@ -4375,8 +4375,10 @@ jobs:
       - name: Set up KSail for offline validation
         env:
           # This job needs Flux coverage checks introduced in KSail 7.218.0.
+          # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
+          # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.12"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -4389,6 +4391,13 @@ jobs:
           restore-keys: |
             kubeconform-schema-cache-v1-rendered-workloads-
             kubeconform-schema-cache-v1-
+
+      - name: Forget which schemas were missing
+        # KSail skips the schema check of such a type for a day. One wrong answer in an earlier run
+        # must not carry over, so every run asks again.
+        run: |
+          mkdir -p ~/.cache/ksail/kubeconform
+          find ~/.cache/ksail/kubeconform -name '*.missing' -delete
 
       - name: Validate rendered manifests and policies
         timeout-minutes: 10

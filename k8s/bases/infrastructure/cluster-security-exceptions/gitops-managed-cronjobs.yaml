@@ -13,6 +13,8 @@
 #   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
 #                                                   publisher keeps succeeding (platform)
 #   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
+#   * healthchecks/customer-services-heartbeat    — pings Healthchecks while the website, portal and
+#                                                   sign-in services answer (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
 #   * kubescape/kubescape-scheduler               — Kubescape posture-scan scheduler (Kubescape chart)
 #   * kubescape/kubevuln-scheduler                — Kubescape image-vuln-scan scheduler (Kubescape chart)
@@ -77,7 +79,7 @@ spec:
     All CronJobs on this cluster are GitOps-managed platform components delivered
     by Flux after PR review (the review is the approval): Cilium Hubble cert
     rotation, the Kubescape scan schedulers / stale host-data cleanup, Longhorn
-    stale-node cleanup, the cluster heartbeat ping, the observability alerting
+    stale-node cleanup, the cluster and customer services heartbeat pings, the observability alerting
     jobs (CNPG degraded
     cluster, stranded volume attach, stranded autoscaler node, reconcile-CronJob
     failure, Crossplane sync, unhealthy Crossplane provider, posture-scan
