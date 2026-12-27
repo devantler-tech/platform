@@ -161,6 +161,13 @@ func (k *kagentStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// seen returns which agents were asked, in order of their names, and how many sessions were canceled.
+func (k *kagentStandIn) seen() ([]string, int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Sorted(slices.Values(k.agents)), k.canceled
+}
+
 type attempt struct {
 	dir string
 	cmd *exec.Cmd
@@ -234,15 +241,16 @@ func TestTheComparisonRunsOnceWhenItsAgentsAreClosed(t *testing.T) {
 	if a.engine() != once || strings.Count(a.out.String(), "PROVEN CLOSED") != 2 {
 		t.Fatalf("the engine got:\n%s\n%s", a.engine(), a.out.String())
 	}
-	slices.Sort(k.agents)
-	if want := []string{"agentic-engineer/kturbine-claude-closed-low", "agentic-engineer/kturbine-claude-closed-medium"}; !slices.Equal(k.agents, want) {
-		t.Errorf("asked %v", k.agents)
+	agents, _ := k.seen()
+	if want := []string{"agentic-engineer/kturbine-claude-closed-low", "agentic-engineer/kturbine-claude-closed-medium"}; !slices.Equal(agents, want) {
+		t.Errorf("asked %v", agents)
 	}
 	// Flux may make the same Job again. Then nothing runs.
 	if err := a.start("1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.cmd.Wait(); err != nil || a.engine() != once || len(k.agents) != 2 {
+	err := a.cmd.Wait()
+	if agents, _ = k.seen(); err != nil || a.engine() != once || len(agents) != 2 {
 		t.Fatal("the same start ran twice", err, a.out.String())
 	}
 	// A higher number goes on, and the Job says how the engine ended.
@@ -279,7 +287,9 @@ func TestTheComparisonDoesNotStartWithoutTheProof(t *testing.T) {
 			t.Parallel()
 			k := closed()
 			a := prepare(t, k)
+			k.mu.Lock() // its server is up already
 			change(k, a)
+			k.mu.Unlock()
 			if err := a.start("1"); err != nil {
 				t.Fatal(err)
 			}
@@ -304,10 +314,7 @@ func TestAStoppedProofEndsItsSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			for range 200 {
-				k.mu.Lock()
-				started := len(k.agents) == 1
-				k.mu.Unlock()
-				if started {
+				if agents, _ := k.seen(); len(agents) == 1 {
 					break
 				}
 				time.Sleep(50 * time.Millisecond)
@@ -316,8 +323,9 @@ func TestAStoppedProofEndsItsSession(t *testing.T) {
 			if err := stop(a); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.cmd.Wait(); err == nil || k.canceled != 1 || a.engine() != "" {
-				t.Fatal("the session was not ended", err, k.canceled, a.out.String())
+			err := a.cmd.Wait()
+			if _, canceled := k.seen(); err == nil || canceled != 1 || a.engine() != "" {
+				t.Fatal("the session was not ended", err, canceled, a.out.String())
 			}
 		})
 	}
