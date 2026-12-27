@@ -3,7 +3,7 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl github-cli jq libstdc++ openssl perl procps-ng socat yq-go
+apk add --no-cache bubblewrap coreutils curl github-cli jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
 # npm runs no package's install scripts unless a command asks for them, for example with
 # npm rebuild --ignore-scripts=false <package>.
 ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
@@ -17,6 +17,7 @@ curl --version
 node --version
 npm --version
 perl -v
+shasum -a 256 /etc/alpine-release
 case "$(timeout --version) $(date --version)" in
   *'GNU coreutils'*' '*'GNU coreutils'*) ;;
   *)

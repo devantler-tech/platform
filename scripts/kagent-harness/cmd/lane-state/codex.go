@@ -74,9 +74,13 @@ type codexInvocation struct {
 	mu       sync.Mutex
 	threadID string
 	startID  string
-	// models and turnID are only used by the goroutine that reads the stream.
-	models codexModels
-	turnID string
+	// effort is the level this Agent is given, or "" for the harness's own.
+	effort string
+	// models, efforts, tokens and turnID are only used by the goroutine that reads the stream.
+	models  codexModels
+	efforts codexEfforts
+	tokens  codexTokens
+	turnID  string
 }
 
 func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
@@ -88,7 +92,7 @@ func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
 			return errors.New("invalid app-server request")
 		}
 		if i.checkout != "" && (frame.Method == "thread/start" || frame.Method == "thread/resume") {
-			routed, err := codexCheckoutRequest(request, frame.Params, i.checkout)
+			routed, err := codexRequestWith(request, frame.Params, "cwd", i.checkout)
 			if err != nil {
 				return err
 			}
@@ -106,6 +110,13 @@ func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
 			}
 			i.threadID, i.startID = start.ThreadID, string(frame.ID)
 			i.mu.Unlock()
+			if i.effort != "" {
+				routed, err := codexRequestWith(request, frame.Params, "effort", i.effort)
+				if err != nil {
+					return err
+				}
+				request = routed
+			}
 		}
 		if _, err := out.Write(append(request, '\n')); err != nil {
 			return err
@@ -114,17 +125,19 @@ func (i *codexInvocation) send(in io.Reader, out io.Writer) error {
 	return frames.Err()
 }
 
-// Kagent passes its workspace root explicitly. Use the same checkout for both
-// the app-server process and the native thread so Codex loads its AGENTS.md.
-func codexCheckoutRequest(request, paramsJSON []byte, checkout string) ([]byte, error) {
+// codexRequestWith sets one parameter of a request. Kagent passes its workspace
+// root explicitly: the checkout replaces it for both the app-server process and
+// the native thread, so Codex loads its AGENTS.md. Kagent names no reasoning
+// level: a turn gets the one its Agent is given.
+func codexRequestWith(request, paramsJSON []byte, name, value string) ([]byte, error) {
 	var params map[string]json.RawMessage
 	if err := json.Unmarshal(paramsJSON, &params); err != nil || params == nil {
-		return nil, errors.New("invalid app-server thread parameters")
+		return nil, errors.New("invalid app-server request parameters")
 	}
-	params["cwd"], _ = json.Marshal(checkout)
+	params[name], _ = json.Marshal(value)
 	var frame map[string]json.RawMessage
 	if err := json.Unmarshal(request, &frame); err != nil {
-		return nil, errors.New("invalid app-server thread request")
+		return nil, errors.New("invalid app-server request")
 	}
 	frame["params"], _ = json.Marshal(params)
 	return json.Marshal(frame)
@@ -139,6 +152,10 @@ func (i *codexInvocation) identity() (string, string) {
 func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workspace string, record *runRecord) ([]byte, bool, error) {
 	record.Harness = harnessCodex
 	checkout := os.Getenv("LANE_CODEX_CHECKOUT")
+	effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
+	if err != nil {
+		return nil, false, err
+	}
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second
@@ -160,7 +177,10 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		return nil, false, err
 	}
-	invocation := &codexInvocation{checkout: checkout}
+	invocation := &codexInvocation{checkout: checkout, effort: effort}
+	if effort != "" {
+		invocation.efforts.add(effort)
+	}
 	if stdin == nil {
 		_ = input.Close()
 	} else {
@@ -194,13 +214,18 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if success {
 		// The note goes out with the completion it belongs to, right before it.
 		sessions := filepath.Join(configHome("CODEX_HOME", ".codex"), "sessions")
+		invocation.efforts.readRoot(sessions, record.Session, invocation.turnID)
 		for _, child := range record.Children {
-			invocation.models.readChild(sessions, child)
+			invocation.readChild(sessions, child)
 		}
 		if record.droppedChildren != 0 {
-			invocation.models.readChild(sessions, "")
+			invocation.readChild(sessions, "")
 		}
-		terminal = append(invocation.models.note(record.Session, invocation.turnID), terminal...)
+		tokens := ""
+		if record.droppedChildren == 0 {
+			tokens = invocation.tokens.line(record.Session, invocation.turnID, record.Children)
+		}
+		terminal = append(invocation.note(record.Session, tokens), terminal...)
 	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }
@@ -218,83 +243,103 @@ func (m *codexModels) add(model string) {
 	}
 }
 
-func (m *codexModels) read(frame codexFrame) {
+func (i *codexInvocation) read(frame codexFrame) {
 	switch {
 	case frame.Method == "" && len(frame.Result) != 0:
 		var opened struct {
-			Model  string
-			Thread struct{ ID string }
+			Model           string
+			ReasoningEffort string
+			Thread          struct{ ID string }
 		}
 		if json.Unmarshal(frame.Result, &opened) == nil && opened.Thread.ID != "" {
-			m.add(opened.Model)
+			i.models.add(opened.Model)
+			// The thread's own level, unless this turn was given another.
+			if i.effort == "" && opened.ReasoningEffort != "" {
+				i.efforts.add(opened.ReasoningEffort)
+			}
 		}
+	case frame.Method == "thread/tokenUsage/updated":
+		i.tokens.read(frame.Params)
 	case frame.Method == "model/rerouted":
 		var rerouted struct{ ToModel string }
 		if json.Unmarshal(frame.Params, &rerouted) == nil {
-			m.add(rerouted.ToModel)
+			i.models.add(rerouted.ToModel)
 		}
 	}
 }
 
-// readChild adds the models in a subagent's rollout. Its frames name none. Codex
-// writes a turn_context line for every turn of a thread. A subagent
+// readChild adds the models and levels in a subagent's rollout. Its frames name
+// none. Codex writes a turn_context line for every turn of a thread. A subagent
 // whose model cannot be read is listed as such, so the note never hides one.
-func (m *codexModels) readChild(sessions, thread string) {
+func (i *codexInvocation) readChild(sessions, thread string) {
 	unknown := "a model of a subagent that was not found"
 	if uuidShape.MatchString(thread) {
 		if path, _ := codexRollout(sessions, thread); path != "" {
-			if names := rolloutModels(path); len(names) != 0 {
-				for _, name := range names {
-					m.add(name)
+			if turns := rolloutTurns(path); len(turns) != 0 {
+				for _, turn := range turns {
+					i.models.add(turn.Model)
+					i.efforts.add(turn.Effort)
 				}
 				return
 			}
 		}
 	}
-	if !slices.Contains(*m, unknown) {
-		*m = append(*m, unknown)
+	if !slices.Contains(i.models, unknown) {
+		i.models = append(i.models, unknown)
 	}
+	i.efforts.add(unknownEffort)
 }
 
-// rolloutModels returns nothing for a rollout it cannot read to its end.
-func rolloutModels(path string) []string {
+type rolloutTurn struct {
+	TurnID string `json:"turn_id"`
+	Model  string
+	Effort string
+}
+
+// rolloutTurns returns nothing for a rollout it cannot read to its end.
+func rolloutTurns(path string) []rolloutTurn {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = file.Close() }()
-	var names []string
+	var turns []rolloutTurn
 	for lines := json.NewDecoder(file); ; {
 		var line struct {
 			Type    string
 			Payload json.RawMessage
 		}
 		if err := lines.Decode(&line); errors.Is(err, io.EOF) {
-			return names
+			return turns
 		} else if err != nil {
 			return nil
 		}
 		if line.Type != "turn_context" {
 			continue
 		}
-		var turn struct{ Model string }
+		var turn rolloutTurn
 		if json.Unmarshal(line.Payload, &turn) != nil || !codexModelName.MatchString(turn.Model) {
 			return nil
 		}
-		names = append(names, turn.Model)
+		turns = append(turns, turn)
 	}
 }
 
-// note is a message frame with the line the native harness ends its turns with
-// too (lane/model.go), or nothing when Codex named no model. Kagent keeps the
-// text of a run and not the model behind it.
-func (m codexModels) note(threadID, turnID string) []byte {
-	if len(m) == 0 || !codexModelName.MatchString(m[0]) {
-		return nil
+// note is a message frame with the lines the native harness ends its turns with
+// too (lane/model.go): the models, unless Codex named none, the reasoning
+// levels, and the tokens when they are known. Kagent keeps the text of a run and
+// none of what is behind it.
+func (i *codexInvocation) note(threadID, tokens string) []byte {
+	lines := i.efforts.line()
+	if m := i.models; len(m) != 0 && codexModelName.MatchString(m[0]) {
+		lines = "[lane] this turn was served by " + strings.Join(m, ", ") + "\n" + lines
+	}
+	if tokens != "" {
+		lines += "\n" + tokens
 	}
 	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
-		"threadId": threadID, "turnId": turnID, "itemId": "lane-model",
-		"delta": "\n[lane] this turn was served by " + strings.Join(m, ", ") + "\n",
+		"threadId": threadID, "turnId": i.turnID, "itemId": "lane-model",
+		"delta": "\n" + lines + "\n",
 	}})
 	return append(frame, '\n')
 }
@@ -315,7 +360,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
 			return nil, false, errors.New("invalid app-server frame")
 		}
-		invocation.models.read(frame)
+		invocation.read(frame)
 		if frame.Method == "account/rateLimits/updated" {
 			record.limits.readCodex(frame.Params)
 		}
