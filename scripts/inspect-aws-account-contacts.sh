@@ -53,9 +53,9 @@ classify_contact() {
   local kind=$1 answer
   if ! answer=$(aws account get-alternate-contact --alternate-contact-type "$kind" "${aws_options[@]}" 2>"$errors"); then
     case $(<"$errors") in
-    *'(ResourceNotFoundException)'*) unverified NOT_SET ;;
-    *'(AccessDeniedException)'*) unverified DENIED ;;
-    *) unverified FAILED ;;
+      *'(ResourceNotFoundException)'*) unverified NOT_SET ;;
+      *'(AccessDeniedException)'*) unverified DENIED ;;
+      *) unverified FAILED ;;
     esac
   fi
   contact=$(
