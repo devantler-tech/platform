@@ -196,6 +196,15 @@ if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
   fi
 fi
 
+# One harness can give single Agents a reasoning level of their own. The variable
+# wins over a level any setting or definition names (cmd/lane-state/effort.go).
+if [ "${lane_prompt}" = 1 ] && [ -n "${LANE_MODEL_EFFORTS:-}" ]; then
+  lane_effort="$(/usr/local/bin/lane-state --resolve-effort)"
+  if [ -n "${lane_effort}" ]; then
+    export CLAUDE_CODE_EFFORT_LEVEL="${lane_effort}"
+  fi
+fi
+
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   if [ "${lane_prompt}" = 1 ]; then
     lane_prepare_prompt_run
@@ -325,6 +334,7 @@ while [ "${lane_left}" -gt 0 ]; do
         exit 1
       fi
       lane_resumed=1
+      lane_session="${lane_value}"
       set -- "$@" "${lane_arg}" "${lane_value}"
       ;;
     --setting-sources) ;;
@@ -472,7 +482,24 @@ mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
 # when Claude Code starts, and removes it when the run's output ends. A run
 # without the note is still a run: the transcript then names the model alone.
 lane_note="$(mktemp "${TMPDIR:-/tmp}/lane-note.XXXXXX")" || lane_note=""
-(trap '' INT TERM; lane-redact --stream "${lane_note}" <"${lane_pipes}/out" &)
+# What Claude Code has counted for the session so far, which it goes on from when it
+# resumes one: its last cost-state line, as kagent reads it too. A count that cannot
+# be read leaves the transcript without the turn's tokens, never the run without a start.
+lane_tokens="0 0 0 0"
+if [ "${lane_resumed}" = 1 ]; then
+  lane_tokens=unknown
+  lane_sessions=0
+  for lane_file in "${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}"/projects/*/"${lane_session}.jsonl"; do
+    [ -f "${lane_file}" ] || continue
+    lane_sessions=$((lane_sessions + 1))
+    lane_tokens="$(grep -F '"cost-state"' "${lane_file}" | jq -rs '
+      (map(select(type == "object" and .type == "cost-state" and .modelUsage != null)) | last | .modelUsage // {}) |
+      [("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens") as $kind | [.[][$kind]] |
+        if all(type == "number") then add // 0 else error("no figure") end] | join(" ")' 2>/dev/null)" || lane_tokens=unknown
+  done
+  [ "${lane_sessions}" = 1 ] || lane_tokens=unknown
+fi
+(trap '' INT TERM; lane-redact --stream "${lane_note}" "${lane_tokens}" <"${lane_pipes}/out" &)
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
 rm -r "${lane_pipes}"
@@ -531,8 +558,11 @@ if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION
   unset LANE_PACE_LEAD
 fi
 unset LANE_PACE_LIMITS
+# The model this run ends up on, which its helpers take too.
+lane_run_model="${lane_model}"
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
+    lane_run_model="${lane_fallback}"
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
     printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}', so the run moved to ${lane_fallback}" >"${lane_note:-/dev/null}" || :
     lane_left=$#
@@ -554,6 +584,23 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
 fi
+# Helpers that write code, for a scheduled run of the Engineer only (lane-helper-guard).
+# Every helper runs on the model the run itself uses, or on the fallback when that is
+# a Fable model, whatever a call or a definition asks for. With neither, there are none.
+lane_helper_model="${lane_run_model}"
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) lane_helper_model="${lane_fallback}" ;; esac
+case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) LANE_HELPERS=0 ;; esac
+if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then LANE_HELPERS=0; fi
+case "${LANE_HELPERS:-0}" in
+  [1-3])
+    LANE_HELPER_ROOT="${LANE_HELPER_ROOT:-/data/workspace/helpers}"
+    mkdir -p "${LANE_HELPER_ROOT}"
+    LANE_RUN_STARTED="$(date +%s)"
+    export LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED CLAUDE_CODE_SUBAGENT_MODEL="${lane_helper_model}" \
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LANE_HELPERS}" CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
+    ;;
+  *) unset LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED ;;
+esac
 if [ -n "${LANE_PACE_LEAD:-}" ]; then
   # Without a fallback nothing was asked yet.
   if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi
