@@ -18,5 +18,6 @@ resources:
   - service-cluster-reader.yaml
   - egress-policy-cluster-reader.yaml
   - egress-policy-github.yaml
+  - egress-policy-packages.yaml
   - cilium-network-policy-agents.yaml
   - cilium-network-policy-cluster-reader.yaml
