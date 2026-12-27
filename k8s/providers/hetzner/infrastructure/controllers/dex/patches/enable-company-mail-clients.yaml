@@ -115,6 +115,7 @@
       - https://mail.${domain}/ro/auth/callback
       - https://mail.${domain}/ru/auth/callback
       - https://mail.${domain}/sk/auth/callback
+      - https://mail.${domain}/sl/auth/callback
       - https://mail.${domain}/sv/auth/callback
       - https://mail.${domain}/th/auth/callback
       - https://mail.${domain}/tr/auth/callback
