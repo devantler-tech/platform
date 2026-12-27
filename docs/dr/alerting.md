@@ -91,6 +91,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
+| Alertmanager `LonghornDiskSpaceCritical` | `longhorn-disk-space-critical` | Storage disk space is critically low |
 | Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
@@ -453,9 +454,11 @@ When Healthchecks opens an issue for `customer-services`:
    `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
    `database` means the portal's database did not answer in time. `order-mail`
    means an order email is waiting: look at the operator's order page and the
-   mail server. `ok` covers our order emails only, not every email we send. No
-   such line usually means that the request never reached the portal: look at its
-   Pods and its route.
+   mail server. `customer-mail` means the same for a paid invoice, an offer or an
+   invitation: the operator's request list and the workspace page say which one.
+   `ok` covers these emails only, not every email we send. No such line usually
+   means that the request never reached the portal: look at its Pods and its
+   route.
 5. The sign-in page or the accounts service: both run in `customer-identity`.
    Look at their Pods and at the database they use.
 

@@ -106,3 +106,45 @@ func TestResolveRoleStoreWithSignIn(t *testing.T) {
 		})
 	}
 }
+
+// A second Engineer on one provider works beside the first, so it needs a store of its own.
+func TestResolveRoleStoreOfANumberedEngineer(t *testing.T) {
+	const (
+		first    = "http://agentic-engineer-lane-store:8080"
+		second   = "http://agentic-engineer-claude-2-lane-store:8080"
+		third    = "http://agentic-engineer-claude-3-lane-store:8080"
+		improver = "http://agent-improver-lane-store:8080"
+		identity = "gen_ai.main_agent.id=agents/"
+		config   = `[
+			{"agent":"agents/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"` + first + `"},
+			{"agent":"agents/agentic-engineer-claude-subscription-2","role":"agentic-engineer","origin":"` + second + `"},
+			{"agent":"agents/agentic-engineer-claude-subscription-3","role":"agentic-engineer","origin":"` + third + `"},
+			{"agent":"agents/agent-improver-claude-subscription","role":"agent-improver","origin":"` + improver + `"}
+		]`
+	)
+	for agent, want := range map[string]string{
+		"agentic-engineer-claude-subscription":   "agentic-engineer " + first,
+		"agentic-engineer-claude-subscription-2": "agentic-engineer " + second,
+		"agentic-engineer-claude-subscription-3": "agentic-engineer " + third,
+		"agent-improver-claude-subscription":     "agent-improver " + improver,
+	} {
+		got, err := resolveRoleStore(identity+agent, config)
+		if err != nil || resolvedBinding(got) != want {
+			t.Errorf("%s: got %q (%v), want %q", agent, resolvedBinding(got), err, want)
+		}
+	}
+	for name, bindings := range map[string]string{
+		"it shares the first one's store":            strings.Replace(config, second, first, 1),
+		"it shares the third one's store":            strings.Replace(config, second, third, 1),
+		"it shares the Improver's store":             strings.Replace(config, second, improver, 1),
+		"an Engineer without a number has two":       strings.ReplaceAll(config, "subscription-2", "other"),
+		"a number that is not one digit, 2 to 9":     strings.ReplaceAll(config, "subscription-2", "subscription-12"),
+		"the first number, which is the one without": strings.ReplaceAll(config, "subscription-2", "subscription-1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := resolveRoleStore(identity+"agentic-engineer-claude-subscription", bindings); err == nil {
+				t.Fatalf("got %+v, want the bindings rejected", got)
+			}
+		})
+	}
+}

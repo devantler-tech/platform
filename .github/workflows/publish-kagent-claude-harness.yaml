@@ -43,7 +43,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -152,6 +152,7 @@ jobs:
             done
             check "Codex uses the portfolio wrapper" test "$(command -v codex)" = /usr/local/sbin/codex
             check "reasoning effort is xhigh" grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            check "commands keep the PATH that holds apply_patch" grep -Fxq "allow_login_shell = false" /etc/codex/config.toml
             check "system config is read-only" test ! -w /etc/codex/config.toml
             check "requirements point to runtime state" test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
             check "image has no runtime requirements" test ! -e /etc/codex/requirements.toml
@@ -217,7 +218,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -259,7 +260,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 

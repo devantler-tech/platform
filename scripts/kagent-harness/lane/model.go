@@ -95,11 +95,18 @@ func takeServed() []string {
 	return models
 }
 
-// servedNote is the line a turn's transcript carries on the models that served
-// it, or nothing when no Anthropic reply was seen.
+// servedNote is what a turn's transcript carries on the models that served it and
+// on the effort its calls asked for, or nothing when no Anthropic reply was seen.
+// A reply does not name its effort. A lane that names none is "unknown": the
+// provider's default applies.
 func servedNote(models []string) string {
 	if len(models) == 0 {
 		return ""
 	}
-	return "[lane] this turn was served by " + strings.Join(models, ", ")
+	effort := os.Getenv(effortVariable)
+	if !slices.Contains(efforts, effort) {
+		effort = "unknown"
+	}
+	return "[lane] this turn was served by " + strings.Join(models, ", ") +
+		"\n[lane] this turn ran at " + effort + " effort"
 }

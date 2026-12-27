@@ -5,9 +5,6 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
-    # TEMPORARY (platform#8298): no version updates during the Longhorn upgrade, because they
-    # merge and deploy by themselves. Remove this line once #8736 is live and checked.
-    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
       # devantler-tech actions/workflows are our own code — bump now, no cooldown.
