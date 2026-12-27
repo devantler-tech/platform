@@ -90,7 +90,7 @@ rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.reso
   fail "the flux-system role grants more than reading Deployments and logs: $(rules "${role}")"
 # Logs of our own programs: one role that reads logs and nothing else, bound in exactly these
 # namespaces. Adding one here means its logs hold no personal data and no credentials.
-want_logs='arc-systems cnpg-system data-product-controller flagger-system keda kro-system ksail-operator kyverno longhorn-system reloader velero vertical-pod-autoscaler'
+want_logs='arc-systems cnpg-system flagger-system keda kro-system ksail-operator kyverno longhorn-system reloader velero vertical-pod-autoscaler'
 log_role="$(doc agents.yaml ClusterRole agentic-engineer-log-reader)"
 [[ -n "${log_role}" ]] || fail 'the log reader role is not rendered'
 [[ "$(rules "${log_role}")" == '[{"apiGroups":[""],"resources":["pods/log"],"verbs":["get"]}]' ]] ||

@@ -6,7 +6,6 @@ resources:
   - cluster-role.yaml
   - role-binding-arc-systems.yaml
   - role-binding-cnpg-system.yaml
-  - role-binding-data-product-controller.yaml
   - role-binding-flagger-system.yaml
   - role-binding-keda.yaml
   - role-binding-kro-system.yaml
