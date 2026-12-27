@@ -85,6 +85,7 @@ func TestTheReserveIsASettingOfTheLane(t *testing.T) {
 		t.Setenv(paceLeadVariable, "6h")
 		t.Setenv(paceReserveVariable, reserve)
 		t.Setenv(paceLimitsVariable, claudeLimits(0.5))
+		healthChecks(t, "exit 0", "exit 0")
 		var record runRecord
 		ahead := checkPace(t.Context(), false, nil, &record)
 		got := "50% used, so it works"
@@ -153,6 +154,7 @@ func TestAClaudeRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 	claudeHome(t)
 	t.Setenv(paceLeadVariable, "6h")
 	t.Setenv(paceLimitsVariable, claudeLimits(0.9))
+	healthChecks(t, "exit 0", "exit 0")
 	store := newTestStore(t)
 	store.log = &eventLog{}
 	started := filepath.Join(t.TempDir(), "started")
@@ -186,6 +188,59 @@ func TestAClaudeRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 			t.Errorf("the report lacks %q:\n%s", want, report)
 		}
 	}
+}
+
+// healthChecks is a checkout whose two checks do as told.
+func healthChecks(t *testing.T, platform, heads string) {
+	t.Helper()
+	checkout := t.TempDir()
+	scripts := filepath.Join(checkout, ".claude", "scripts")
+	if err := os.MkdirAll(scripts, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"platform-live-health.sh":  platform,
+		"main-head-rung0-probe.sh": `[ "$*" = "--org devantler-tech" ] || exit 64; ` + heads,
+	} {
+		if err := os.WriteFile(filepath.Join(scripts, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("LANE_CODEX_CHECKOUT", checkout)
+}
+
+func TestARunAheadOfItsPaceWorksUnlessNothingIsBroken(t *testing.T) {
+	previous := healthTime
+	healthTime = 2 * time.Second
+	t.Cleanup(func() { healthTime = previous })
+	for name, tc := range map[string]struct{ platform, heads, want string }{
+		"nothing broken":     {"exit 0", "exit 0", ""},
+		"platform broken":    {"exit 1", "exit 0", "something is broken on the platform, so"},
+		"head broken":        {"exit 0", "exit 1", "something is broken on the main branches, so"},
+		"platform not known": {"exit 2", "exit 0", "the check of the platform could not tell, so"},
+		"both":               {"exit 1", "exit 2", "something is broken on the platform and the check of the main branches could not tell, so"},
+		"never answers":      {"exit 0", "sleep 30; exit 0", "the check of the main branches could not tell, so"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(paceLeadVariable, "6h")
+			t.Setenv(paceLimitsVariable, claudeLimits(0.9))
+			healthChecks(t, tc.platform, tc.heads)
+			record, begun := &runRecord{}, time.Now()
+			ahead := checkPace(t.Context(), false, nil, record)
+			facts := strings.Join(record.Facts, "\n")
+			if ahead != (tc.want == "") || !strings.Contains(facts, tc.want) || (tc.want == "" && len(record.Facts) != 1) {
+				t.Fatalf("ahead %t: %q", ahead, facts)
+			}
+			if time.Since(begun) > 6*time.Second {
+				t.Fatal("a check held up the run")
+			}
+		})
+	}
+	t.Run("no checks", func(t *testing.T) {
+		if trouble := findTrouble(t.Context(), t.TempDir()); !strings.Contains(trouble, "could not tell") {
+			t.Fatalf("missing checks count as proof: %q", trouble)
+		}
+	})
 }
 
 func TestAClaudeRunWorksUnlessItIsAhead(t *testing.T) {
@@ -238,6 +293,7 @@ func TestACodexRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 	recording(t)
 	f := newSignInFixture(t, storedSignIn)
 	t.Setenv(paceLeadVariable, "6h")
+	healthChecks(t, "exit 0", "exit 0")
 	asked := filepath.Join(t.TempDir(), "asked")
 	var output, stderr bytes.Buffer
 	// The question's app-server refreshes the sign-in, which must be saved.
