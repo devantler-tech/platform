@@ -27,6 +27,15 @@ func main() {
 		fmt.Println(resolvedBinding(binding))
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--resolve-effort" {
+		effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state:", err)
+			os.Exit(1)
+		}
+		fmt.Println(effort)
+		return
+	}
 	if len(os.Args) < 3 {
 		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)

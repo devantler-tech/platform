@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/lane-helper-guard",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

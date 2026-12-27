@@ -1,0 +1,166 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "additionalProperties": false,
+          "properties": {
+            "authType": {
+              "enum": [
+                "ServiceAccount",
+                "Token"
+              ],
+              "type": "string"
+            },
+            "serviceAccount": {
+              "additionalProperties": false,
+              "properties": {
+                "keySecretRef": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "keySecretRef"
+              ],
+              "type": "object"
+            },
+            "source": {
+              "default": "Secret",
+              "enum": [
+                "None",
+                "Secret"
+              ],
+              "type": "string"
+            },
+            "token": {
+              "additionalProperties": false,
+              "properties": {
+                "tokenSecretRef": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tokenSecretRef"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "authType",
+            "source"
+          ],
+          "type": "object"
+        },
+        "insecure": {
+          "default": false,
+          "type": "boolean"
+        },
+        "insecureSkipTLSVerify": {
+          "default": false,
+          "type": "boolean"
+        },
+        "organizationID": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credentials",
+        "url"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lastTransitionTime": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastTransitionTime",
+              "reason",
+              "status",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "users": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}
