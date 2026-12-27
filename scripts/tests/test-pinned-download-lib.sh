@@ -110,7 +110,7 @@ while read -r digest listed_address; do
   listed=$((listed + 1))
   [[ "${digest}" =~ ^[0-9a-f]{64}$ && "${listed_address}" == https://* ]] || fail "unreadable line in ${list}: ${digest}"
   users="$(grep -rlF -e "${digest}" "${root_dir}/scripts")"
-  [ "${users}" != "${list}" ] ||
+  [ "$(wc -l <<<"${users}")" -gt 1 ] ||
     fail "no test uses ${listed_address} any more; update ${list}"
 done <"${list}"
 [ "${listed}" -gt 0 ] || fail "${list} lists nothing"
