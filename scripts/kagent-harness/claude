@@ -596,7 +596,7 @@ lane_limited() {
 # Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
 # Improver keeps its few set times, and a person's message is always answered.
 if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then
-  unset LANE_PACE_LEAD
+  unset LANE_PACE_LEAD LANE_SEND_BACK
 fi
 unset LANE_PACE_LIMITS
 # The model this run ends up on, which its helpers take too.
@@ -646,6 +646,19 @@ if [ -n "${LANE_PACE_LEAD:-}" ]; then
   # Without a fallback nothing was asked yet.
   if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi
   export LANE_PACE_LIMITS="${lane_probe_limits:-}"
+fi
+# The stop hook asks lane-state whether the run goes on (cmd/lane-state/sendback.go).
+if [ -n "${LANE_SEND_BACK:-}" ] && [ -n "${lane_state_origin}" ]; then
+  lane_merged="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
+  if { [ -n "${lane_settings}" ] && cat "${lane_settings}" || echo '{}'; } |
+    jq -e '.hooks.Stop += [{hooks: [{type: "command", command: "/usr/local/bin/lane-state --stop-hook", timeout: 120}]}]' \
+      >"${lane_merged}" 2>/dev/null; then
+    [ -z "${lane_settings}" ] || rm -f "${lane_settings}"
+    lane_settings="${lane_merged}"
+  else
+    echo 'claude: the stop hook could not be added; the run ends when its turn does' >&2
+    unset LANE_SEND_BACK
+  fi
 fi
 lane_sources=""
 if [ "${lane_plain}" = 0 ]; then
