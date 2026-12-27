@@ -185,12 +185,27 @@ func (b *sendBack) mustEnd(now time.Time) string {
 			return "one of its plan's limits is nearly used up"
 		}
 	}
-	if lead, reserve, err := paceSetting(); err == nil {
-		if ahead, _ := paceOf(&b.record.limits, now, lead, reserve); ahead {
+	if setting, err := paceSetting(); err == nil {
+		if ahead, _, _ := paceOf(&b.record.limits, now, setting); ahead {
 			return "its plan is ahead of its pace for the week"
 		}
 	}
 	return ""
+}
+
+// urgent matches an item with the priority Urgent in the portfolio's ready list.
+var urgent = regexp.MustCompile(`(?m)^(business|growth|other) Urgent `)
+
+// urgentReady says whether the ready list names urgent work that can start. A list that
+// cannot be read names none.
+func urgentReady(ctx context.Context, checkout string) bool {
+	ctx, cancel := context.WithTimeout(ctx, readyTime)
+	defer cancel()
+	command := exec.CommandContext(ctx, ".claude/scripts/board-flow-fields.sh", "--ready", "--limit", "0")
+	command.Dir = checkout
+	endWithChildren(command)
+	list, err := command.Output()
+	return err == nil && urgent.Match(list)
 }
 
 // countReady asks the portfolio's own list, from its checkout, how much can start.

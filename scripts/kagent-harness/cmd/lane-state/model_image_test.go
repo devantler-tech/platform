@@ -57,10 +57,10 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 	t.Cleanup(model.Close)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("LANE_CODEX_CHECKOUT", t.TempDir())
-	record := &runRecord{started: time.Now()}
+	record := &runRecord{started: time.Now(), fast: true}
 	var stream strings.Builder
-	// As the `codex` wrapper and kagent's driver start it.
-	args := []string{program, "-c", `service_tier="priority"`, "app-server", "--strict-config", "--stdio"}
+	// As kagent's driver starts it, in a run that is far enough behind its pace.
+	args := []string{program, "app-server", "--strict-config", "--stdio"}
 	success, err := imageCodexTurn(t, args, model.URL, name, &stream, record)
 	t.Cleanup(func() {
 		if t.Failed() {
