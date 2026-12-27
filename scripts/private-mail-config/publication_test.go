@@ -51,8 +51,15 @@ func publicationFixture(t *testing.T) assetPublicationFixture {
   "sha256": "73dd270926cf548ff40a41a8f7a523667df1f2cd665ed680de45711a1c2d04b2",
   "license_sha256": "a7c6bf8df7d8fb707af606599f275e0eb192cd28492c95593b0608ca966c8df1"
 }`, 0644)
+	write(filepath.Join(assetDir, "webui-v1.3-pins.json"), `{
+  "version": "2.3.0",
+  "url": "https://github.com/stalwartlabs/webui/releases/download/v2.3.0/webui.zip",
+  "sha256": "e3c3510785a4fad4ec2e1d79b501af6240d4bf1aa1b423534415d035dc050f02",
+  "license_sha256": "a7c6bf8df7d8fb707af606599f275e0eb192cd28492c95593b0608ca966c8df1"
+}`, 0644)
 	write(filepath.Join(f.root, "asset-source"), "verified admin asset fixture\n", 0644)
 	write(filepath.Join(f.root, "asset-v1-source"), "verified 1.0 admin asset fixture\n", 0644)
+	write(filepath.Join(f.root, "asset-v1.3-source"), "verified 1.3 admin asset fixture\n", 0644)
 	write(filepath.Join(f.root, "license-source"), "fixture license\n", 0644)
 	write(filepath.Join(f.bin, "go"), `#!/usr/bin/env bash
 set -euo pipefail
@@ -86,7 +93,9 @@ case "$url" in
     if [ "${FAKE_DOWNLOAD_BAD:-}" = zip ]; then printf 'altered' >"$output"; else cp "$ASSET_FIXTURE_ROOT/asset-source" "$output"; fi ;;
   https://github.com/stalwartlabs/webui/releases/download/v2.1.2/webui.zip)
     cp "$ASSET_FIXTURE_ROOT/asset-v1-source" "$output" ;;
-  https://raw.githubusercontent.com/stalwartlabs/webui/v1.0.11/LICENSES/AGPL-3.0-only.txt|https://raw.githubusercontent.com/stalwartlabs/webui/v2.1.2/LICENSES/AGPL-3.0-only.txt)
+  https://github.com/stalwartlabs/webui/releases/download/v2.3.0/webui.zip)
+    cp "$ASSET_FIXTURE_ROOT/asset-v1.3-source" "$output" ;;
+  https://raw.githubusercontent.com/stalwartlabs/webui/v1.0.11/LICENSES/AGPL-3.0-only.txt|https://raw.githubusercontent.com/stalwartlabs/webui/v2.1.2/LICENSES/AGPL-3.0-only.txt|https://raw.githubusercontent.com/stalwartlabs/webui/v2.3.0/LICENSES/AGPL-3.0-only.txt)
     if [ "${FAKE_DOWNLOAD_BAD:-}" = license ]; then printf 'altered' >"$output"; else cp "$ASSET_FIXTURE_ROOT/license-source" "$output"; fi ;;
   *) exit 65 ;;
 esac
@@ -137,13 +146,15 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 				t.Fatal("publication producer is missing")
 			}
 			profiles := workflow.Jobs[job].Strategy.Matrix.Include
-			if len(profiles) != 2 {
-				t.Fatalf("publication must cover the deployed and candidate versions, got %d profiles", len(profiles))
+			if len(profiles) != 3 {
+				t.Fatalf("publication must cover the way back, the deployed and the next version, got %d profiles", len(profiles))
 			}
 			for i, runtime := range []struct{ version, cli, rulesPath, rulesDigest, asset, image string }{
 				{"0.16.27", "1.0.13", spamRulesPath, spamRulesSHA256, "verified admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap"},
 				{"1.2.1", "2.0.1", spamRulesV1Path, spamRulesV1SHA256, "verified 1.0 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
+				{"1.3.2", "2.0.2", spamRulesV1Path, spamRulesV1SHA256, "verified 1.3 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
 			} {
+				v1 := runtime.version != "0.16.27"
 				t.Run(runtime.version, func(t *testing.T) {
 					profile := profiles[i]
 					required, err := schemaFor(profile.Runtime)
@@ -169,15 +180,15 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 						t.Fatal("staged recipe does not select the spam rules that the plan names")
 					}
 					stripsServerCapability := strings.Contains(string(buildRecipe), "\nUSER 0\nRUN setcap -r /usr/local/bin/stalwart")
-					if stripsServerCapability != (runtime.version == "1.2.1") {
+					if stripsServerCapability != v1 {
 						t.Fatal("only the candidate recipe must remove Stalwart's privileged-port file capability as root")
 					}
 					migrator := strings.Contains(string(buildRecipe), "\nCOPY --from=ghcr.io/stalwartlabs/stalwart-migrate:"+profile.Migrate+" --chmod=0755 /usr/local/bin/stalwart-migrate /usr/local/bin/stalwart-migrate\n")
 					pinned := strings.HasPrefix("stalwart-migrate "+profile.Migrate, migrationToolVersion+"@sha256:")
-					if strings.Contains(string(buildRecipe), "stalwart-migrate") != (runtime.version == "1.2.1") || migrator != pinned || pinned != (runtime.version == "1.2.1") {
+					if strings.Contains(string(buildRecipe), "stalwart-migrate") != v1 || migrator != pinned || pinned != v1 {
 						t.Fatal("only the candidate recipe must carry the migration tool that the migration requires")
 					}
-					if runtime.version == "1.2.1" {
+					if v1 {
 						if _, err := publicationFixture(t).run(script, "STALWART_RUNTIME="+profile.Runtime, "STALWART_SERVER_PIN="+profile.Server, "STALWART_CLI_PIN="+profile.CLI, "SPAM_RULES_PIN="+profile.SpamRules, "STALWART_MIGRATE_PIN="); err == nil {
 							t.Fatal("the candidate was staged without its migration tool")
 						}
