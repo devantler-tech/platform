@@ -67,7 +67,13 @@ func TestTheImagesProgramIsSentBack(t *testing.T) {
 	if claude {
 		turn = imageClaude
 	}
-	success, err := turn(t, program, model.URL, record)
+	var stream strings.Builder
+	success, err := turn(t, program, model.URL, &stream, record)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the program said:\n%s", stream.String())
+		}
+	})
 	if err != nil || !success {
 		t.Fatalf("the turn did not complete: success=%t, %v", success, err)
 	}
@@ -78,7 +84,7 @@ func TestTheImagesProgramIsSentBack(t *testing.T) {
 	}
 }
 
-func imageClaude(t *testing.T, program, model string, record *runRecord) (bool, error) {
+func imageClaude(t *testing.T, program, model string, stream io.Writer, record *runRecord) (bool, error) {
 	t.Setenv("ANTHROPIC_BASE_URL", model)
 	t.Setenv("ANTHROPIC_API_KEY", "none")
 	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
@@ -89,11 +95,11 @@ func imageClaude(t *testing.T, program, model string, record *runRecord) (bool, 
 	args := []string{program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--model", "claude-opus-5-6", "--strict-mcp-config", "--setting-sources", "project", "--settings", settings}
 	prompt := strings.NewReader(`{"type":"user","message":{"role":"user","content":"hello"}}` + "\n")
-	_, success, err := runClaude(t.Context(), args, prompt, io.Discard, os.Stderr, t.TempDir(), record)
+	_, success, err := runClaude(t.Context(), args, prompt, stream, os.Stderr, t.TempDir(), record)
 	return success, err
 }
 
-func imageCodex(t *testing.T, program, model string, record *runRecord) (bool, error) {
+func imageCodex(t *testing.T, program, model string, stream io.Writer, record *runRecord) (bool, error) {
 	folder := filepath.Join(os.Getenv("HOME"), ".codex")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
@@ -131,7 +137,7 @@ func imageCodex(t *testing.T, program, model string, record *runRecord) (bool, e
 			}
 		}
 	}()
-	_, success, err := runCodex(t.Context(), []string{program, "app-server"}, requests, stdout, os.Stderr, t.TempDir(), record)
+	_, success, err := runCodex(t.Context(), []string{program, "app-server"}, requests, io.MultiWriter(stdout, stream), os.Stderr, t.TempDir(), record)
 	_ = stdout.Close()
 	return success, err
 }

@@ -119,8 +119,11 @@ func openSendBack(ctx context.Context, record *runRecord) (*sendBack, func()) {
 func (b *sendBack) serve(ctx context.Context, connection net.Conn) {
 	defer func() { _ = connection.Close() }()
 	_ = connection.SetDeadline(time.Now().Add(readyTime + 10*time.Second))
+	// Linux takes the answer back when a connection is closed with a part of the
+	// question unread, so all of it is read first.
+	input, err := io.ReadAll(io.LimitReader(connection, maxStopInput+1))
 	var question stopQuestion
-	if json.NewDecoder(io.LimitReader(connection, maxStopInput)).Decode(&question) != nil {
+	if err != nil || json.Unmarshal(input, &question) != nil {
 		return
 	}
 	if reason := b.decide(ctx, question, time.Now()); reason != "" {
@@ -276,13 +279,16 @@ func askStop(question io.Reader, answer io.Writer) error {
 	if len(input) > maxStopInput {
 		return errors.New("the question is too long")
 	}
-	connection, err := net.DialTimeout("unix", socket, 5*time.Second)
+	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = connection.Close() }()
 	_ = connection.SetDeadline(time.Now().Add(readyTime + 15*time.Second))
-	if _, err := connection.Write(append(input, '\n')); err != nil {
+	if _, err := connection.Write(input); err != nil {
+		return err
+	}
+	if err := connection.CloseWrite(); err != nil {
 		return err
 	}
 	// Read all of it first, so a broken answer is none.

@@ -143,7 +143,9 @@ func TestTheHookAsksTheRunItBelongsTo(t *testing.T) {
 		}
 		return answer.String()
 	}
-	if got := ask(`{"session_id":"s","stop_hook_active":false,"background_tasks":[]}`); !strings.HasPrefix(got, `{"decision":"block","reason":"Don't end the run yet.`) {
+	// A long question arrives in pieces, and what follows the object is read too.
+	long := `{"session_id":"s","stop_hook_active":false,"background_tasks":[],"last_assistant_message":"` + strings.Repeat("x", 300<<10) + `"}` + strings.Repeat("\n", 5000)
+	if got := ask(long); !strings.HasPrefix(got, `{"decision":"block","reason":"Don't end the run yet.`) {
 		t.Fatalf("got %q", got)
 	}
 	for _, question := range []string{`{"session_id":"s"}`, `not JSON`} {
