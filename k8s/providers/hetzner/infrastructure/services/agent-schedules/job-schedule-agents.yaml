@@ -74,8 +74,9 @@ spec:
             # name|Agent|schedule|paused. The two subscriptions' Engineers are
             # offered a start every 30 minutes, to use each plan's week before it
             # resets (maintainer direction, 2026-12-26 and 2026-12-27;
-            # devantler-tech/monorepo#5687). A run cannot read its weekly limit
-            # yet; the plan refuses it once the limit is spent. Claude's Engineer
+            # devantler-tech/monorepo#5687). A run reads its weekly limit
+            # first and ends at once while the week is used too fast (LANE_PACE_LEAD).
+            # A limit it cannot read lets it work. Claude's Engineer
             # does not start from 19:00 to 21:59 and OpenAI's not from 20:00 to
             # 21:59. That keeps the evening quiet for planned storage work. Take
             # the gap out once that work is done.
