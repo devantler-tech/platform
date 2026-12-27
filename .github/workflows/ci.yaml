@@ -768,6 +768,7 @@ jobs:
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
+              - 'scripts/tests/test-customer-retention-login.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -3170,6 +3171,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-umami-usage-report.sh
           bash scripts/tests/test-umami-usage-report.sh
+
+      - name: 🔐 Validate the login of the check of closed customer sign-ins
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the manifest's real grant script against a disposable PostgreSQL with
+        # fictional tables: the login reads exactly the columns that check needs and
+        # can write nothing (#8761).
+        background: true
+        run: |
+          shellcheck scripts/tests/test-customer-retention-login.sh
+          bash scripts/tests/test-customer-retention-login.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'

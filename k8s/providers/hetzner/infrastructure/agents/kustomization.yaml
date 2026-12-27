@@ -64,3 +64,7 @@ patches:
         path: /spec/egressPolicyRefs/-
         value:
           name: packages
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: public-sites

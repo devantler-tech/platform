@@ -124,16 +124,17 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
-catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
-# Every Agent has a schedule, except KTurbine's: only the engine starts those.
-catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" |
-  grep -vxE 'kturbine-claude-(closed-)?(low|medium)' | sort)"
+# KTurbine's agents are not Engineers: only its engine starts them, and what they may reach is a short list of
+# their own (scripts/tests/kturbine-place). So no rule below looks at them.
+catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
+  yq 'select(.kind != "Agent" or (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not))')"
+catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
 [[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
   fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
   jq -es '
-    all(.[] | select(.kind == "Agent" and (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not));
+    all(.[] | select(.kind == "Agent");
       ([.spec.egressPolicyRefs[].name | select(IN("github", "github-upstream"))] | sort) == ["github", "github-upstream"]) and
     ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "github") |
       .spec.destinations[] | select(.origin == "https://api.github.com" or .origin == "https://github.com") |
@@ -145,22 +146,27 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
     }]]
   ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
 # Every Agent can download what our builds and tests need, without a credential, and the chart part of
-# that list is exactly the HTTPS repositories our manifests name. KTurbine's have a list of their own
-# (egress-policy-public-code.yaml beside them), and the closed ones may reach no package at all.
+# that list is exactly the HTTPS repositories our manifests name.
 chart_origins="$(grep -rlE '^kind: HelmRepository$' "${root}/k8s" | while IFS= read -r file; do
   yq -N 'select(.kind == "HelmRepository") | .spec.url' "${file}"
 done | sed -nE 's#^(https://[^/]+).*#\1#p' | sort -u | jq -Rnc '[inputs]')"
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
   jq -es --argjson charts "${chart_origins}" '
     ($charts | length > 0) and
-    all(.[] | select(.kind == "Agent" and (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not));
-      any(.spec.egressPolicyRefs[]; .name == "packages")) and
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "packages")) and
     ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "packages") | .spec.destinations[]] |
       all(.[]; keys == ["origin"]) and
       (map(.origin) | sort) == ($charts + ["https://ghcr.io", "https://pkg-containers.githubusercontent.com",
         "https://proxy.golang.org", "https://registry.npmjs.org", "https://storage.googleapis.com",
         "https://sum.golang.org"] | sort))
   ' >/dev/null || fail 'the packages policy is missing from an Agent, holds a credential, or differs from the reviewed hosts and the HelmRepository URLs'
+# Every Agent can look at our public websites after a release, and at nothing where somebody signs in.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es '
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "public-sites")) and
+    [.[] | select(.kind == "EgressPolicy" and .metadata.name == "public-sites") | .spec.destinations] ==
+      [[{"origin":"https://devantler.tech"}, {"origin":"https://ksail.devantler.tech"}]]
+  ' >/dev/null || fail 'the public-sites policy is missing from an Agent, holds a credential, or names another host'
 yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
   yq -N -o=json '.' | jq -e '
     ([.static_resources.listeners[] | select(.name == "github-upstream") |
