@@ -61,7 +61,7 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 	var stream strings.Builder
 	// As kagent's driver starts it, in a run that is far enough behind its pace.
 	args := []string{program, "app-server", "--strict-config", "--stdio"}
-	success, err := imageCodexTurn(t, args, model.URL, name, &stream, record)
+	success, err := imageCodexTurn(t, args, model.URL, name, "", &stream, record)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("Codex said:\n%s", stream.String())

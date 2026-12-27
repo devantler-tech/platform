@@ -162,6 +162,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return nil, err
 		}
+		record.Facts = append(record.Facts, signIn.fact)
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {

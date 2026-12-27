@@ -100,18 +100,25 @@ func imageClaude(t *testing.T, program, model string, stream io.Writer, record *
 }
 
 func imageCodex(t *testing.T, program, model string, stream io.Writer, record *runRecord) (bool, error) {
-	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", stream, record)
+	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", "", stream, record)
 }
 
 // imageCodexTurn runs one turn of name with the image's Codex, whose provider is the server at model.
-func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.Writer, record *runRecord) (bool, error) {
+func imageCodexTurn(t *testing.T, args []string, model, name, signIn string, stream io.Writer, record *runRecord) (bool, error) {
 	folder := filepath.Join(os.Getenv("HOME"), ".codex")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_HOME", folder)
 	t.Setenv("MODEL_KEY", "none")
-	requirements := strings.Replace(signInRequirements, "requires_openai_auth = true", fmt.Sprintf("env_key = \"MODEL_KEY\"\nbase_url = %q", model+"/v1"), 1)
+	provider := fmt.Sprintf("env_key = \"MODEL_KEY\"\nbase_url = %q", model+"/v1")
+	if signIn != "" {
+		if err := writeNew(filepath.Join(folder, "auth.json"), []byte(signIn)); err != nil {
+			t.Fatal(err)
+		}
+		provider = fmt.Sprintf("requires_openai_auth = true\nbase_url = %q", model+"/v1")
+	}
+	requirements := strings.Replace(signInRequirements, "requires_openai_auth = true", provider, 1)
 	// The image's link in /etc/codex names this file. The other tests use another.
 	if err := writeNew("/tmp/codex-requirements.toml", []byte(requirements)); err != nil {
 		t.Fatal(err)
