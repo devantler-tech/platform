@@ -1,0 +1,47 @@
+period: the 14 days before 2027-01-02 (UTC). week=before starts 2026-12-19, week=last starts 2026-12-26
+note: page_requests counts loaded pages. A visit is a page opened from another website or directly. Neither counts people, and Cloudflare may estimate both.
+note: UNKNOWN is not zero. A from= line covers only the days in referrers_read.
+note: known bots are UNKNOWN, so they may be counted
+note: Cloudflare also sent rows for other websites. They are left out.
+devantler.tech day=2026-12-19 page_requests=93 visits=21
+devantler.tech day=2026-12-20 page_requests=UNKNOWN visits=UNKNOWN reason=no-answer
+devantler.tech day=2026-12-21 page_requests=UNKNOWN visits=UNKNOWN reason=failed
+devantler.tech day=2026-12-22 page_requests=UNKNOWN visits=UNKNOWN reason=cut-off
+devantler.tech day=2026-12-23 page_requests=UNKNOWN visits=UNKNOWN reason=duplicate
+devantler.tech day=2026-12-24 page_requests=29 visits=12
+devantler.tech day=2026-12-25 page_requests=UNKNOWN visits=UNKNOWN reason=not-recognized
+devantler.tech day=2026-12-26 page_requests=41 visits=16
+devantler.tech day=2026-12-27 page_requests=46 visits=19
+devantler.tech day=2026-12-28 page_requests=50 visits=21
+devantler.tech day=2026-12-29 page_requests=59 visits=24
+devantler.tech day=2026-12-30 page_requests=53 visits=22
+devantler.tech day=2026-12-31 page_requests=37 visits=18
+devantler.tech day=2027-01-01 page_requests=39 visits=15
+ksail.devantler.tech day=2026-12-19 page_requests=23 visits=10
+ksail.devantler.tech day=2026-12-20 page_requests=UNKNOWN visits=UNKNOWN reason=no-answer
+ksail.devantler.tech day=2026-12-21 page_requests=UNKNOWN visits=UNKNOWN reason=failed
+ksail.devantler.tech day=2026-12-22 page_requests=UNKNOWN visits=UNKNOWN reason=cut-off
+ksail.devantler.tech day=2026-12-23 page_requests=18 visits=8
+ksail.devantler.tech day=2026-12-24 page_requests=3 visits=0
+ksail.devantler.tech day=2026-12-25 page_requests=UNKNOWN visits=UNKNOWN reason=no-rows
+ksail.devantler.tech day=2026-12-26 page_requests=15 visits=6
+ksail.devantler.tech day=2026-12-27 page_requests=15 visits=6
+ksail.devantler.tech day=2026-12-28 page_requests=23 visits=9
+ksail.devantler.tech day=2026-12-29 page_requests=26 visits=9
+ksail.devantler.tech day=2026-12-30 page_requests=20 visits=8
+ksail.devantler.tech day=2026-12-31 page_requests=9 visits=4
+ksail.devantler.tech day=2027-01-01 page_requests=19 visits=8
+devantler.tech week=before page_requests=UNKNOWN visits=UNKNOWN days_read=2/7 referrers_read=2/7
+devantler.tech week=last page_requests=325 visits=135 days_read=7/7 referrers_read=7/7
+ksail.devantler.tech week=before page_requests=UNKNOWN visits=UNKNOWN days_read=3/7 referrers_read=3/7
+ksail.devantler.tech week=last page_requests=127 visits=50 days_read=7/7 referrers_read=6/7
+devantler.tech week=before from=(not given) visits=20
+devantler.tech week=last from=(not given) visits=73
+devantler.tech week=last from=(other) visits=8
+ksail.devantler.tech week=before from=(not given) visits=11
+ksail.devantler.tech week=last from=(not given) visits=30
+devantler.tech week=before from=search.example visits=13
+devantler.tech week=last from=search.example visits=48
+ksail.devantler.tech week=before from=devantler.tech visits=7
+ksail.devantler.tech week=last from=devantler.tech visits=11
+devantler.tech week=last from=news.example visits=6

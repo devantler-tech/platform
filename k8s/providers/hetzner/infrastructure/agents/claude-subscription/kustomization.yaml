@@ -67,6 +67,13 @@ patches:
         value:
           name: LANE_FALLBACK_MODEL
           value: claude-opus-5-5
+      # A scheduled run of the Engineer that stops while the board has work it can start
+      # goes on, this many times at most (cmd/lane-state/sendback.go).
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_SEND_BACK
+          value: "3"
       - op: add
         path: /spec/env/-
         value:

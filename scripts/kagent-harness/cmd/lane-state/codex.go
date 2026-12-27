@@ -162,6 +162,13 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if workspace != "" { // An Agent without a role has no memory.
 		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
 	}
+	var back *sendBack
+	if workspace != "" {
+		var closeBack func()
+		back, closeBack = openSendBack(ctx, record)
+		defer closeBack()
+		command.Env = append(command.Env, back.environment()...)
+	}
 	input, err := command.StdinPipe()
 	if err != nil {
 		return nil, false, err
@@ -199,7 +206,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() }, record)
+	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() }, record, back)
 	// The root thread is known once the turn started; it is no subagent.
 	record.Session, _ = invocation.identity()
 	record.Children = slices.DeleteFunc(record.Children, func(thread string) bool { return thread == record.Session })
@@ -350,7 +357,7 @@ func codexFrames(in io.Reader) *bufio.Scanner {
 	return frames
 }
 
-func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func(), record *runRecord) ([]byte, bool, error) {
+func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func(), record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
@@ -362,7 +369,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 		}
 		invocation.read(frame)
 		if frame.Method == "account/rateLimits/updated" {
-			record.limits.readCodex(frame.Params)
+			back.guard(func() { record.limits.readCodex(frame.Params) })
 		}
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
@@ -371,6 +378,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 				return nil, false, errors.New("invalid app-server turn response")
 			}
 			acknowledgedTurn = result.Turn.ID
+			back.guard(func() { record.Session = rootThread })
 			if completed.ID != "" {
 				if completed.ID != acknowledgedTurn {
 					return nil, false, errors.New("app-server completed a different turn")
@@ -385,6 +393,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 				Item     struct {
 					Type          string
 					Text          string
+					Command       string
 					AgentThreadID string
 					// ReceiverThreadIDs are the subagents a call of the older tools is about.
 					ReceiverThreadIDs []string
@@ -392,6 +401,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 			}
 			if err := json.Unmarshal(frame.Params, &params); err != nil {
 				return nil, false, errors.New("invalid app-server notification")
+			}
+			if frame.Method == "item/completed" && params.Item.Type == "commandExecution" {
+				back.sawCommand(params.Item.Command)
 			}
 			// For the record: the threads the run spawned, and the root's last message.
 			for _, child := range append(params.Item.ReceiverThreadIDs, params.Item.AgentThreadID) {
