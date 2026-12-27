@@ -87,12 +87,12 @@ data:
         "text": "/scripts/pr-body-contract.sh"
       },
       "checks": {
-        "memory": "2g",
+        "memory": "3g",
         "cpus": "1.5",
         "cluster": {
           "namespace": "kturbine-checks",
           "port": 8090,
-          "disk": "4g",
+          "disk": "10g",
           "atOnce": 1,
           "dir": "/checks"
         }

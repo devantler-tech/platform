@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: create
-          image: ghcr.io/devantler-tech/kturbine:2.3.0@sha256:0ef83b7519baf98189f8c05662616fc1b30e52eddacd59aefe82ad06d7285a2f
+          image: ghcr.io/devantler-tech/kturbine:2.3.1@sha256:dfb65862a494fdc6667cb73f1c5fd4104a7bcdeb1fe9b07f749600640a2a2a98
           imagePullPolicy: IfNotPresent
           command:
             [
@@ -66,11 +66,11 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
-              ephemeral-storage: 6Gi
+              ephemeral-storage: 10Gi
             limits:
               cpu: "1"
               memory: 512Mi
-              ephemeral-storage: 6Gi
+              ephemeral-storage: 10Gi
           securityContext: &locked
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -97,7 +97,7 @@ spec:
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
         - name: first
-          image: ghcr.io/devantler-tech/kturbine:2.3.0@sha256:0ef83b7519baf98189f8c05662616fc1b30e52eddacd59aefe82ad06d7285a2f
+          image: ghcr.io/devantler-tech/kturbine:2.3.1@sha256:dfb65862a494fdc6667cb73f1c5fd4104a7bcdeb1fe9b07f749600640a2a2a98
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
@@ -106,7 +106,7 @@ spec:
           volumeMounts: *mounts
       containers:
         - name: second
-          image: ghcr.io/devantler-tech/kturbine:2.3.0@sha256:0ef83b7519baf98189f8c05662616fc1b30e52eddacd59aefe82ad06d7285a2f
+          image: ghcr.io/devantler-tech/kturbine:2.3.1@sha256:dfb65862a494fdc6667cb73f1c5fd4104a7bcdeb1fe9b07f749600640a2a2a98
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
@@ -120,7 +120,7 @@ spec:
         # The files of a check, apart from the records: a full one must not stop those.
         - name: checks
           emptyDir:
-            sizeLimit: 4Gi
+            sizeLimit: 8Gi
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi
