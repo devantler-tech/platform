@@ -3,6 +3,9 @@
 #
 # listPrices are the public prices (https://platform.claude.com/docs/en/about-claude/pricing), so that the report
 # can compare the options. `written` is the price for a cache of one hour.
+#
+# repeat compares the levels on merged changes, today's choice first. A closed lane is one whose agent can
+# look nothing up (#8829).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,6 +29,22 @@ data:
           ]
         }
       },
+      "repeat": {
+        "listen": ":8093",
+        "url": "http://kturbine-code.kturbine.svc.cluster.local:8093",
+        "options": {
+          "fix": [
+            {
+              "name": "medium",
+              "steps": [{"lane": "closed-medium", "model": "claude-opus-5-6", "effort": "medium"}]
+            },
+            {
+              "name": "low",
+              "steps": [{"lane": "closed-low", "model": "claude-opus-5-6", "effort": "low"}]
+            }
+          ]
+        }
+      },
       "listPrices": {
         "claude-opus-5-6": {"input": 4, "cached": 0.2, "written": 8, "output": 20}
       },
@@ -41,6 +60,20 @@ data:
           "runsPerDay": 3,
           "runsPerTask": 1,
           "subAgents": "off"
+        },
+        "closed-low": {
+          "agent": "agentic-engineer/kturbine-claude-closed-low",
+          "runsPerDay": 10,
+          "runsPerTask": 3,
+          "subAgents": "off",
+          "closed": true
+        },
+        "closed-medium": {
+          "agent": "agentic-engineer/kturbine-claude-closed-medium",
+          "runsPerDay": 10,
+          "runsPerTask": 3,
+          "subAgents": "off",
+          "closed": true
         }
       },
       "kagent": {"url": "http://kagent-controller.kagent.svc.cluster.local.:8083"},

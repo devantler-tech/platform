@@ -37,3 +37,12 @@ spec:
         - ports:
             - port: "8001"
               protocol: TCP
+    # The code KTurbine hands to its closed agents.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kturbine
+            app.kubernetes.io/name: kturbine
+      toPorts:
+        - ports:
+            - port: "8093"
+              protocol: TCP

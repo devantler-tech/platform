@@ -92,7 +92,9 @@ patches:
               {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/kturbine-claude-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
-              {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
+              {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/kturbine-claude-closed-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
             ]
       # The reasoning level of single Agents. The others keep the harness's own.
       - op: add
@@ -102,7 +104,9 @@ patches:
           value: >-
             {
               "agentic-engineer/kturbine-claude-low":"low",
-              "agentic-engineer/kturbine-claude-medium":"medium"
+              "agentic-engineer/kturbine-claude-medium":"medium",
+              "agentic-engineer/kturbine-claude-closed-low":"low",
+              "agentic-engineer/kturbine-claude-closed-medium":"medium"
             }
 replacements:
   # The wrapper verifies the shared plugin mount selected by the template.
