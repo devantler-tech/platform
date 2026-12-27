@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the encrypted variables Flux fills into the mail server's Settings
-# (monorepo#5328): the two private account names, copied from the mail server's
+# (monorepo#5328): the three private account names, copied from the mail server's
 # own encrypted settings. Only the production SOPS key's holder can run it. It
 # prints no name and never writes one unencrypted to disk. Run it again after a
 # name changes in the source.
@@ -16,13 +16,18 @@ readonly target_file=k8s/clusters/prod/bootstrap/secret-variables-private-mail.e
 if ! encrypted="$(
   sops decrypt --extract '["stringData"]["settings.json"]' "${source_file}" |
     jq -e '
-      def name: if type == "string" and test("^[a-z][a-z0-9._-]{0,31}\\z") then . else error("invalid name") end;
+      # Flux fills a name into YAML without quotes, where some words are not text.
+      def name:
+        if type == "string" and test("^[a-z][a-z0-9._-]{0,31}\\z") and (test("[.][.]|[.]\\z") | not)
+          and (IN("true", "false", "null", "yes", "no", "on", "off", "y", "n") | not)
+        then . else error("invalid name") end;
       {
         apiVersion: "v1",
         kind: "Secret",
         metadata: {name: "variables-private-mail", namespace: "flux-system"},
         type: "Opaque",
         stringData: {
+          private_mail_administrator: (.administrator | name),
           private_mail_agent: (.agent | name),
           private_mail_maintainer: (.maintainer | name)
         }

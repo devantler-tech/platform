@@ -29,6 +29,8 @@ type fakeGitHubHTTP struct {
 	extraRepository, wrongOwner, privateRepo, missingVisibility bool
 	copyMarker, onlyForeign, duplicateBot                       bool
 	commitThenTimeout                                           bool
+	listLags                                                    bool
+	newIssue                                                    string // what is wrong with an issue once it is created
 	unsafeRequest                                               bool
 }
 
@@ -82,13 +84,19 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		body["state"] = "open"
 		body["user"] = botUser()
 		f.issues = append(f.issues, body)
+		switch f.newIssue {
+		case "changed text":
+			body["body"] = "changed"
+		case "another author":
+			body["user"] = map[string]any{"id": 9, "login": "untrusted-contributor", "type": "User"}
+		}
 		if f.commitThenTimeout {
 			return nil, errors.New("private-canary timeout after commit")
 		}
 		return jsonResponse(req, 201, body), nil
 	case path == "/repos/"+repositoryOwner+"/"+repositoryName+"/issues" && req.Method == "GET":
 		var result []map[string]any
-		if !f.onlyForeign {
+		if !f.onlyForeign && !f.listLags {
 			result = append(result, f.issues...)
 		}
 		if (f.copyMarker || f.onlyForeign) && len(f.issues) > 0 {
@@ -101,7 +109,7 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	case strings.HasPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"):
 		parts := strings.Split(strings.TrimPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"), "/")
 		number, err := strconv.Atoi(parts[0])
-		if err != nil || number <= 0 || number > len(f.issues) {
+		if err != nil || number <= 0 || number > len(f.issues) || f.onlyForeign || f.newIssue == "missing" {
 			return jsonResponse(req, 404, map[string]string{"message": "missing fixture issue"}), nil
 		}
 		if len(parts) == 1 && req.Method == "GET" {
@@ -290,6 +298,57 @@ func TestScopeAndVisibilityMismatchPreventAllPosts(t *testing.T) {
 		})
 	}
 }
+
+// On 24 December 2026 both runs that opened an issue failed: GitHub's list did
+// not show the new issue yet, and only the next run could confirm it (#7969).
+func TestANewIssueIsConfirmedWhileTheListLags(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true}
+	now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); err != nil {
+		t.Fatal(err)
+	}
+	s, err := readJournal(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 1 || len(s.Receipts) != 1 || s.Receipts[0].Issue != 1 || len(s.Pending) != 0 || f.unsafeRequest {
+		t.Fatal("the new issue was not confirmed in the same run")
+	}
+}
+
+// The number from our own write is only where to look: an issue with another text or author is
+// never a receipt, and one that is still missing stays unconfirmed for the next run.
+func TestANewIssueThatDoesNotMatchIsNoReceipt(t *testing.T) {
+	for problem, want := range map[string]error{
+		"changed text":   errQuarantined,
+		"another author": errQuarantined,
+		"missing":        errAmbiguous,
+	} {
+		t.Run(problem, func(t *testing.T) {
+			f := &fakeGitHubHTTP{listLags: true, newIssue: problem}
+			now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+			if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		})
+	}
+}
+
+// An issue this run opened for another alert says nothing about this one.
+func TestANewIssueBelongsToItsOwnOperation(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true}
+	remote := testRemote(t, f, func() time.Time { return fixtureTime })
+	remote.verified = true
+	remote.created.operation, remote.created.number = "another operation", 1
+	f.issues = append(f.issues, map[string]any{"number": 1, "body": "another alert", "user": botUser()})
+	got, err := remote.find(context.Background(), operation{ID: "this operation"})
+	if err != nil || got != (receipt{}) {
+		t.Fatalf("got %v, %v; want no receipt and no error", got, err)
+	}
+}
+
 func TestCopiedPublicMarkersHaveNoAuthority(t *testing.T) {
 	for _, onlyForeign := range []bool{false, true} {
 		t.Run(strconv.FormatBool(onlyForeign), func(t *testing.T) {

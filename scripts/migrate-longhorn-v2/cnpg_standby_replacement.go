@@ -209,7 +209,7 @@ func readUmamiReplacementStorage(ctx context.Context, journal *umamiStandbyRepla
 		}
 	}
 	activation := temporaryV2Activation{c: c, source: executor.Source, owner: executor.Run, pools: c.inventoryPools}
-	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true)
+	qualified, err := activation.rebindCNPGStandbyArchiveStorage(ctx, database, observation, true, record.Original.StreamingRecovery)
 	if err != nil {
 		return cnpgRecoveredStorage{}, err
 	}

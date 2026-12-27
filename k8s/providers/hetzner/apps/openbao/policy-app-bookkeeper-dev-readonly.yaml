@@ -25,6 +25,9 @@ spec:
           "secret/data/apps/bookkeeper/dev": {
             "capabilities": ["read"]
           },
+          "secret/data/apps/bookkeeper/dev-mailbox": {
+            "capabilities": ["read"]
+          },
           "auth/token/lookup-self": {
             "capabilities": ["read"]
           },

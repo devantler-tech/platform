@@ -112,7 +112,7 @@ func (j *corootClickHouseCutoverJournal) stopOriginal(ctx context.Context, disks
 
 func (j corootClickHouseCutoverJournal) verifyEvictableOriginal(ctx context.Context, disks []cnpgRecoveryDiskBinding) error {
 	r := j.record
-	current, err := readCorootClickHouseSources(ctx, j.client)
+	current, err := readCorootClickHouseSources(ctx, j.client, j.disks...)
 	expected := r.Stage.Before
 	expected.Members[1-r.Stage.Ordinal] = r.servingPeer()
 	if err != nil || current != expected {

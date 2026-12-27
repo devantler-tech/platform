@@ -1,9 +1,0 @@
----
-apiVersion: helm.toolkit.fluxcd.io/v2
-kind: HelmRelease
-metadata:
-  name: oauth2-proxy
-  namespace: oauth2-proxy
-  annotations:
-    # Keep the release installed while Flux moves it to the stage that owns its key.
-    kustomize.toolkit.fluxcd.io/prune: disabled

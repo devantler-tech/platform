@@ -29,7 +29,7 @@ import (
 
 const (
 	configMapPath     = "../../k8s/bases/infrastructure/controllers/oauth2-proxy/config-map.yaml"
-	helmReleasePath   = "../../k8s/bases/infrastructure/controllers/oauth2-proxy/helm-release.yaml"
+	helmReleasePath   = "../../k8s/bases/infrastructure/controllers/oauth2-proxy/release/helm-release.yaml"
 	dexThemePath      = "../../k8s/bases/infrastructure/controllers/dex/config-map.yaml"
 	homepageBrandPath = "../../k8s/bases/apps/homepage/config-map-brand.yaml"
 

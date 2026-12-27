@@ -293,6 +293,13 @@ and memory requests and available pod slots. A refusal marked
 the protected run once worker capacity or access has recovered. Kubernetes
 still checks placement and volume binding when the fixture starts.
 
+When the grant guard or the sign-in broker is refused, the last part of the phase
+names the check that stopped it, such as `identity-service-changed`. A name that
+ends in `-read` means that object could not be read, which says nothing about the
+object itself. A name that ends in `-changed` means it was read, but is no longer
+the object the earlier step recorded. A name with neither ending, such as
+`identity-policy`, can mean either.
+
 An authorized operator or agent can run
 `bash scripts/dispatch-portal-removal-rehearsal.sh --run <request-id> <release-version> <release-source>`.
 Use the same request ID and release on each invocation. On the first call the
@@ -320,6 +327,20 @@ isolated routes before cleanup.
 
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
+
+## Full restore measurement
+
+`measure-full-restore.yaml` answers two questions about a full Velero restore: how much memory
+Velero needs, and whether everything comes back. It is started by hand, and runs on a pull request
+that changes it. It uses two throwaway clusters inside the runner, made-up data only, and no secret.
+
+The first cluster is filled, listed and backed up. The second starts empty and is restored from that
+backup. Objects and files are compared with the list, not with what Velero reports. More restores
+then run over applications that already exist.
+
+It does **not** show how long a restore of real volumes takes, because its volumes are small. It also
+leaves out volume snapshots, admission policies, Jobs, links between objects, databases, and objects
+that an extra API server stores, such as scan results.
 
 ## Velero namespace drill
 

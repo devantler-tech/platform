@@ -49,6 +49,7 @@ func TestMigrationCommandFixture(_ *testing.T) {
 }
 
 func TestMigrationCommandRejectsConflictWithoutNaturalEOF(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []string{"0", "1"} {
 		t.Run("exit-"+exit, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "owned-child.pid")

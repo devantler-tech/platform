@@ -77,14 +77,6 @@ The independent manifest-regression family remains PR-only, like its original
 execution. Required CI accepts success when selected and an intentional skip
 otherwise, rejecting unknown selection and every selected non-success result.
 
-The rollout regression's four snapshot-mutation families use two test-only
-workers. Each case owns its directory and reads an immutable seed. Foreground
-cases drain the workers first; shared policy changes have an explicit barrier.
-Every assigned case must return successfully and leave its exact completion
-receipt. Interruption, failure, missing receipts and duplicate assignments fail
-the suite, and cleanup joins the workers before removing shared scratch. The
-production verifier and all fixture assertions and real deadlines stay intact.
-
 ## Evidence and alternatives
 
 The selected Flux bridge job retains its shell syntax, lint and behavioral
@@ -212,11 +204,6 @@ The KSail startup regression renders both providers and their Flux dependency
 graph. It keeps the OIDC-dependent release alongside the Gateway, its signed
 source and namespace prerequisites earlier, production prune protection and
 authentication intact, and local KSail disabled unless explicitly opted in.
-`scripts/tests/test-fixture-workers.sh` proves actual overlap, complete receipts,
-serial operation and rejection of failures, early errors, duplicate or unknown
-cases, missing, corrupt or unassigned receipts, interruption and invalid worker
-bounds. A failing peer must still be joined with its healthy sibling before
-cleanup returns; serial mode also checks the observed concurrency bound.
 
 Before accepting a scheduling edit, compare its complete command inventory and
 step inputs with the reviewed baseline. A passing partition check establishes

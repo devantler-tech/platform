@@ -8,10 +8,13 @@ metadata:
 spec:
   interval: 10m
   url: oci://ghcr.io/devantler-tech/charts/khoist
+  # Follows KHoist's own signed release tags (ADR 0019, monorepo#5094): the newest
+  # stable `X.Y.Z` chart, with no platform change per release. The chart names its
+  # controller image by digest. An emergency pin is one exact stable version,
+  # `semver: "X.Y.Z"`, in a reviewed pull request.
   ref:
-    # v10.0.0. Pin the content digest so a moved registry tag cannot change the
-    # chart Flux installs.
-    digest: sha256:da18494ef80891c4ec09c002b7c6a02e52bf5cb867453b7464716f7215ca9ba3
+    semver: ">=0.0.0"
+    semverFilter: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

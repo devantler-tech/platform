@@ -84,12 +84,12 @@ func TestPrivateMailCredentialsHaveExactSeedAndReadAuthorization(t *testing.T) {
 		equal(t, mailField[string](t, seed, "spec", "updatePolicy"), "IfNotExists")
 		equal(t, mailField[string](t, seed, "spec", "deletionPolicy"), "None")
 	}
-	// The relay credential follows its AccessKey, so it replaces rather than
-	// seeds, and it writes only the username and SMTP password of that one key.
+	// The initial AccessKey supplies a complete pair. Once OpenBao owns an
+	// active pair, a seed or recovery reconciliation must preserve it.
 	relay := readYAML(t, "k8s/bases/infrastructure/tenants/aws/push-secret-email-smtp.yaml")
 	equal(t, mailField[string](t, relay, "metadata", "namespace"), "aws")
 	equal(t, mailField[string](t, relay, "spec", "selector", "secret", "name"), "email-smtp-credentials")
-	equal(t, mailField[string](t, relay, "spec", "updatePolicy"), "Replace")
+	equal(t, mailField[string](t, relay, "spec", "updatePolicy"), "IfNotExists")
 	equal(t, mailField[string](t, relay, "spec", "deletionPolicy"), "None")
 	relayData := mailField[[]any](t, relay, "spec", "data")
 	equal(t, len(relayData), 1)

@@ -6,6 +6,7 @@ import (
 )
 
 func TestNativeRestoreReclaimProtectsBothKubernetesReferences(t *testing.T) {
+	t.Parallel()
 	record, seed, state := nativeRestoreStateFixture(t, "completed")
 	policies, err := nativeRestoreReclaimFences(record, seed, state)
 	if err != nil {

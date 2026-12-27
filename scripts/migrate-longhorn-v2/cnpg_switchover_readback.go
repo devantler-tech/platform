@@ -26,6 +26,7 @@ func bindCNPGPromotionRecord(database cnpgSource, journal object, previous, targ
 	executor, source := record.executor()
 	if err != nil || !known || string(encoded) != raw || record.Target != target || witness.Previous.Name != previous ||
 		cnpgPromotionSource(witness.Database) != database ||
+		!validCNPGRecordedStreamingRecovery(database, witness.StreamingRecovery) ||
 		witness.Previous == witness.Standbys[target].Pod || witness.Standbys[target].Pod.Name != target || len(witness.Standbys) != profile.Instances-1 ||
 		witness.Generation == 0 || stampErr != nil || !validBenchmarkOwner(executor, source) ||
 		(record.RetryRun == "") != (record.RetrySource == "") ||
@@ -44,11 +45,15 @@ func bindCNPGPromotionRecord(database cnpgSource, journal object, previous, targ
 	return record, nil
 }
 
-func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, source, run, previous, target string, observation cnpgObservation, journal object, disks []cnpgRecoveryDiskBinding) error {
+func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, source, run, previous, target string, observation cnpgObservation, journal object, storage cnpgStorageEnvironment) error {
 	record, err := bindCNPGPromotionRecord(database, journal, previous, target)
 	if err != nil {
 		return err
 	}
+	if !sameCNPGStreamingRecovery(record.Witness.StreamingRecovery, storage.streamingRecovery) {
+		return errCNPGStreamingCutoverProof
+	}
+	disks := storage.Disks
 	prior, priorSource := record.executor()
 	if run == record.Run || run == prior || benchmarkIdentity(observation.Cluster) != record.Witness.Database {
 		return errors.New("the previous Umami switchover run or cluster is unverified")
@@ -66,6 +71,7 @@ func resumeCNPGV2Promotion(ctx context.Context, c client, database cnpgSource, s
 		return errors.New("the prior switchover could have changed the original writer")
 	}
 	witness, err := observeUmamiV2Promotion(ctx, c, observation, previous, target, disks)
+	witness.StreamingRecovery = record.Witness.StreamingRecovery
 	if err != nil || !sameUmamiPromotionWitness(record.Witness, witness) {
 		return errors.New("the original writer or V2 standby proof changed before retry")
 	}
@@ -96,13 +102,24 @@ func writeUmamiPromotionIntent(ctx context.Context, c client, source string, jou
 }
 
 func verifyAndRecordUmamiV2Promotion(ctx context.Context, c client, source, target string, journal object, witness umamiV2Promotion, disks []cnpgRecoveryDiskBinding) error {
-	if err := waitForUmamiV2Primary(ctx, c, source, target, witness, disks); err != nil {
+	current, err := waitForUmamiV2Primary(ctx, c, source, target, witness, disks)
+	if err != nil {
+		return err
+	}
+	return recordCNPGV2Promotion(ctx, c, source, journal, witness, current, disks)
+}
+
+func recordCNPGV2Promotion(ctx context.Context, c client, source string, journal object, witness umamiV2Promotion,
+	current cnpgObservation, disks []cnpgRecoveryDiskBinding,
+) error {
+	database := cnpgPromotionSource(witness.Database)
+	if err := verifyRecordedCNPGStreamingRecovery(ctx, c, current, database, witness.StreamingRecovery, disks); err != nil {
 		return err
 	}
 	if err := sourceCurrent(ctx, c.run, source); err != nil {
 		return err
 	}
-	journalName := cnpgSwitchoverJournalName(cnpgPromotionSource(witness.Database))
+	journalName := cnpgSwitchoverJournalName(database)
 	observed, err := c.get(ctx, "configmap", umamiV2SwitchoverNamespace, journalName, false)
 	if err != nil || benchmarkIdentity(observed) != benchmarkIdentity(journal) ||
 		text(observed, "data", "record") != text(journal, "data", "record") {

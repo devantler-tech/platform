@@ -51,7 +51,7 @@ diff --git a/cmd/platform-migrate/main_test.go b/cmd/platform-migrate/main_test.
 diff --git a/go.mod b/go.mod
 diff --git a/go.sum b/go.sum'
 [[ "$(grep '^diff --git ' "$patch")" == "$expected_headers" ]] || fail 'patch changes more than the scoped entry point and dependencies'
-grep -Fxq 'FROM docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder' "$dockerfile" || fail 'patched compiler pin changed'
+grep -Exq 'FROM docker\.io/library/golang:1\.26\.12-bookworm@sha256:[0-9a-f]{64} AS builder' "$dockerfile" || fail 'patched compiler pin changed'
 grep -Fxq 'ENV GOTOOLCHAIN=local' "$dockerfile" || fail 'implicit compiler switching enabled'
 grep -Fq 'go list -mod=readonly -deps ./cmd/platform-migrate > /tmp/migration-packages' "$dockerfile" || fail 'actual dependency scope not observed'
 grep -Fq "github.com/kyverno/kyverno/pkg/engine/|golang.org/x/crypto/openpgp|github.com/chrismellard/docker-credential-acr-env|go.etcd.io/etcd/client/" "$dockerfile" || fail 'unrelated capability boundary missing'

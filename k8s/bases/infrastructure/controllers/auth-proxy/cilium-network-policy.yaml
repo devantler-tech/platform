@@ -9,14 +9,24 @@ spec:
     matchLabels:
       app: auth-proxy
   ingress:
-    # Authenticated traffic from oauth2-proxy
+    # Keep the dashboards and mail browsers on separate proxy ingress ports.
     - fromEndpoints:
         - matchLabels:
             app: oauth2-proxy
+            k8s:app.kubernetes.io/instance: oauth2-proxy
             k8s:io.kubernetes.pod.namespace: oauth2-proxy
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app: oauth2-proxy-mail
+            k8s:app.kubernetes.io/instance: oauth2-proxy-mail
+            k8s:io.kubernetes.pod.namespace: oauth2-proxy
+      toPorts:
+        - ports:
+            - port: "8081"
               protocol: TCP
   egress:
     # Longhorn UI and API: authenticated read traffic only. The path includes
@@ -174,7 +184,7 @@ spec:
             - port: "8082"
               protocol: TCP
     # Bulwark upstream, the company webmail (Service bulwark :80 -> pod :3000).
-    # Requests here have passed the maintainer-team SSO gate.
+    # Requests here have passed the mail sign-in.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: bulwark
@@ -185,7 +195,7 @@ spec:
             - port: "3000"
               protocol: TCP
     # The mail server's own pages (Service private-mail :8080 -> its client proxy
-    # :8081). Requests here have passed the maintainer-team SSO gate. Prod-only;
+    # :8081). Requests here have passed the mail sign-in. Prod-only;
     # inert on local/CI where the private-mail namespace has no pods.
     - toEndpoints:
         - matchLabels:

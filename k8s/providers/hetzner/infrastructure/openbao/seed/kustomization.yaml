@@ -12,3 +12,5 @@ resources:
   - password-openbao-oidc-admin-v1.yaml
   - external-secret-generated-openbao-oidc-admin-v1.yaml
   - push-secret-openbao-oidc-admin-v1.yaml
+  - push-secret-wedding-toastmaster.yaml
+  - secret-wedding-toastmaster.enc.yaml

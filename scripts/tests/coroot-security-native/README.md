@@ -46,8 +46,8 @@ Sources checked for the exact runtime contract:
 - [Panel response implementation](https://github.com/coroot/coroot/blob/v1.28.1/api/views/dashboards/panel.go)
 - [Prometheus range alignment](https://github.com/coroot/coroot/blob/v1.28.1/prom/http.go)
 - [Browser routes](https://github.com/coroot/coroot/blob/v1.28.1/front/src/main.js)
-- [Playwright 1.56.1 CLI](https://github.com/microsoft/playwright/blob/v1.56.1/packages/playwright-core/src/cli/program.ts)
-- [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.56.1)
+- [Playwright 1.66.0 CLI](https://github.com/microsoft/playwright/blob/v1.66.0/packages/playwright-core/src/cli/program.ts)
+- [Pinned Playwright registry metadata](https://registry.npmjs.org/playwright/1.66.0)
 
 Coroot binds port `18080` on the disposable Kind Docker bridge. The
 TestWorkflow reaches it through a Service in the runner namespace.
@@ -71,7 +71,8 @@ That patch changes the PostgreSQL inspection, its metric construction and model,
 the alert watcher's handling of unknown, missing and no-longer-applicable check
 reports, the ClickHouse space manager's count of a table's remaining partitions and
 its last-resort release of even a table's last partition when the disk is nearly
-full, and their regression tests. It changes none of the entrypoint, flags, bootstrap,
+full, how much project state the MCP log and trace searches load to find
+applications, and their regression tests. It changes none of the entrypoint, flags, bootstrap,
 project selector, dashboard panel API, range-query alignment or browser routes
 audited above. The final image retains the digest-pinned upstream runtime and
 entrypoint. The fixture nevertheless runs the exact proposed image through all

@@ -1,0 +1,27 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: umami-umami-primary
+  namespace: umami
+  annotations:
+    example.test/kept: "yes"
+    secret.reloader.stakater.com/reload: umami-db-active
+spec:
+  selector:
+    matchLabels:
+      unit: umami-umami-primary
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        unit: umami-umami-primary
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

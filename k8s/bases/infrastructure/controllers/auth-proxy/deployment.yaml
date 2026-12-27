@@ -56,6 +56,7 @@ spec:
             - --configFile=/etc/traefik/traefik.yaml
           ports:
             - containerPort: 8080
+            - containerPort: 8081
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532

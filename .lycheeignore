@@ -17,7 +17,7 @@
 # 2. Private ingress hostnames. They resolve on the home network only. Anchored on the host, so a
 #    path that merely ends in the same string is still checked.
 ^https?://[^/]*\.lan(:[0-9]+)?(/|$)
-^https?://[^/]*\.svc\.cluster\.local(:[0-9]+)?(/|$)
+^https?://[^/]*\.svc\.cluster\.local\.?(:[0-9]+)?(/|$)
 ^https?://dex\.dev\.platform\.devantler\.tech(/|$)
 
 # 3. Shell and Actions variables interpolated into a URL PATH. lychee percent-encodes the braces,

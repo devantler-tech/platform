@@ -86,7 +86,6 @@
       "filename": [
         ".cspell.json",
         "scripts/migrate-longhorn-v2/**",
-        "scripts/remove-previous-velero-location.sh",
         "scripts/tests/**",
         "scripts/verify-email-data-recovery/**"
       ],

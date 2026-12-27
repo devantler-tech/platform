@@ -1,0 +1,21 @@
+# Dex starts with its existing clients while the staged credential is absent.
+- op: add
+  path: /spec/values/envVars/-
+  value:
+    name: DEX_ACTUAL_BUDGET_OIDC_V1_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dex-actual-budget-oidc-v1
+        key: client-secret
+        optional: true
+- op: add
+  path: /spec/values/config/staticClients/-
+  value:
+    id: actual-budget-oidc-v1
+    name: Actual Budget
+    secretEnv: DEX_ACTUAL_BUDGET_OIDC_V1_SECRET
+    secretEnvOptional: true
+    allowedConnectors:
+      - github
+    redirectURIs:
+      - https://budget.${domain}/openid/callback

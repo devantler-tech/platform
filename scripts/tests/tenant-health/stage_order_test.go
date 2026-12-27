@@ -96,6 +96,8 @@ func renderedFluxStages(t *testing.T, cluster string) (map[string][]string, [4][
 		case name == "bootstrap-tests", name == "infrastructure-controllers-tests",
 			name == "infrastructure-tests", name == "apps-tests", name == "infrastructure-operations":
 			// These stages depend on serving layers without gating later phases.
+		case name == "khoist":
+			// KHoist releases itself, so nothing may wait for it.
 		case name == "bootstrap" || strings.HasPrefix(name, "bootstrap-"):
 			phases[0] = append(phases[0], stage)
 		case name == "infrastructure-controllers":

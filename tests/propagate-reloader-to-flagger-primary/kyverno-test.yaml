@@ -1,0 +1,26 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). Umami's
+# Flagger primary gets the current Secret's reload annotation and the no-surge
+# strategy, and keeps its other annotations. The canary source and a Deployment
+# with the same name in another namespace are left alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: propagate-reloader-to-flagger-primary
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/propagate-reloader-to-flagger-primary.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: propagate-reloader-to-flagger-primary
+    resources:
+      - umami/umami-umami-primary
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: propagate-reloader-to-flagger-primary
+    resources:
+      - umami/umami-umami
+      - shop/umami-umami-primary
+    kind: Deployment
+    result: skip

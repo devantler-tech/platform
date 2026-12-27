@@ -151,7 +151,7 @@ func (r corootClickHouseCutoverRecord) matchesStagedPeerStorage(peer corootClick
 	return stageResourceMatches(peer.Pod, staged.Pod.Name, corootClickHouseNamespace) &&
 		kubeNamespace.MatchString(peer.Node) && peer.Node != r.Stage.Before.Members[r.Stage.Ordinal].Node &&
 		postgresContainerID.MatchString(peer.Process.Container) && err == nil && !started.IsZero() &&
-		providerRetentionDigest(peer.Volume) == providerRetentionDigest(staged.Volume)
+		sameCorootClickHouseStorage(peer, staged)
 }
 
 func (r corootClickHouseCutoverRecord) attemptWorkflowSource() string {
@@ -257,6 +257,7 @@ type corootClickHouseCutoverJournal struct {
 	client   client
 	identity benchmarkResource
 	record   corootClickHouseCutoverRecord
+	disks    []cnpgRecoveryDiskBinding
 }
 
 func beginCorootClickHouseCutover(ctx context.Context, c client, record corootClickHouseCutoverRecord) (corootClickHouseCutoverJournal, error) {

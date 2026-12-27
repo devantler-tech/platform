@@ -1,0 +1,273 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+        app.kubernetes.io/name: web
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: queue
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: queue
+  serviceName: queue
+  template:
+    metadata:
+      labels:
+        app: queue
+        app.kubernetes.io/name: queue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-web
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: release-web
+  template:
+    metadata:
+      labels:
+        app: release-web
+        app.kubernetes.io/name: web
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-workers
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: agent-workers
+  template:
+    metadata:
+      labels:
+        app: agent-workers
+        app.kubernetes.io/name: agent-workers
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-store
+  namespace: agentic-engineer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: task-store
+  template:
+    metadata:
+      labels:
+        app: task-store
+        app.kubernetes.io/name: task-store
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-affinity
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: empty-affinity
+  template:
+    metadata:
+      labels:
+        app: empty-affinity
+        app.kubernetes.io/name: empty
+    spec:
+      affinity: {}
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: own-affinity
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: own-affinity
+  template:
+    metadata:
+      labels:
+        app: own-affinity
+        app.kubernetes.io/name: own
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/os
+                    operator: In
+                    values:
+                      - linux
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: own-queue-affinity
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: own-queue-affinity
+  serviceName: own-queue-affinity
+  template:
+    metadata:
+      labels:
+        app: own-queue-affinity
+        app.kubernetes.io/name: own
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/os
+                    operator: In
+                    values:
+                      - linux
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-name-label
+  namespace: shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: no-name-label
+  template:
+    metadata:
+      labels:
+        app: no-name-label
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dns
+  namespace: kube-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: dns
+  template:
+    metadata:
+      labels:
+        app: dns
+        app.kubernetes.io/name: dns
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: store
+  namespace: kube-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: store
+  serviceName: store
+  template:
+    metadata:
+      labels:
+        app: store
+        app.kubernetes.io/name: store
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-workers
+  namespace: agentic-engineer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: agent-workers
+  template:
+    metadata:
+      labels:
+        app: agent-workers
+        app.kubernetes.io/name: agent-workers
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

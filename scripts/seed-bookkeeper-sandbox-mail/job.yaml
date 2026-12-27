@@ -1,0 +1,83 @@
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bookkeeper-sandbox-mail-seed
+  namespace: private-mail
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 180
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bookkeeper-sandbox-mail-seed
+    spec:
+      serviceAccountName: bookkeeper-sandbox-mail-seed
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      restartPolicy: Never
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: private-mail
+                  statefulset.kubernetes.io/pod-name: private-mail-0
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        supplementalGroups: [2000]
+        supplementalGroupsPolicy: Strict
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: docker.io/alpine/k8s:1.37.3@sha256:13dc944ef9f90986517337e9145e0f25457a825ff2b5c285e06252542326e5aa
+          imagePullPolicy: Always
+          command: [/bin/bash, -c]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: receipt
+              mountPath: /run/bookkeeper-seed-receipt.json
+              subPath: bookkeeper-sandbox-enrollment/bookkeeper-sandbox-mail.json
+              readOnly: true
+            - name: identity
+              mountPath: /run/bookkeeper-seed-identity
+              readOnly: true
+            - name: temporary
+              mountPath: /tmp
+      volumes:
+        - name: receipt
+          persistentVolumeClaim:
+            claimName: email-data-encrypted-1x
+            readOnly: true
+        - name: identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 600
+                  path: token
+        - name: temporary
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

@@ -47,6 +47,7 @@ for provider in docker hetzner; do
         .spec.template.spec.tolerations ==
           [{key:"node-role.kubernetes.io/control-plane",operator:"Exists",effect:"NoSchedule"}] else true end)) and
     all(.[] | select(.kind == "Deployment" and .metadata.name == "kustomize-controller");
+      (.spec.template.spec.containers[0].args | index("--feature-gates=CancelHealthCheckOnNewRevision=true") != null) and
       (if $provider == "hetzner" then .spec.minReadySeconds == 30 and
         .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
           [{labelSelector:{matchLabels:{app:"kustomize-controller"}},topologyKey:"kubernetes.io/hostname"}] and
@@ -59,11 +60,15 @@ for provider in docker hetzner; do
   [[ "$actual" == 6adcc483cf20bf1e8d75963504772c5b00917def5aece1e8aaefdc877bb25fcb ]] || fail "$provider CRD differs from the audited upstream v1.7.1 spec"
   # 1.7 retires the ObjectLevelWorkloadIdentity switch. Keep its TokenRequest
   # grants absent and reject new object-identity consumers until re-audited.
+  # Audited for KHoist (#6428): in v1.7.1 a HelmRelease's serviceAccountName only sets the
+  # Kubernetes user that Helm impersonates. It requests no token and uses no cloud identity.
   consumer_stages="$work/stages-$cluster"
   flux_render_cluster "$root/k8s" "$root/k8s/clusters/$cluster" "$consumer_stages"
   jq -e '
     ([.[] | select(.kind == "HelmRelease")] | length > 0) and
-    all(.[] | select(.kind == "HelmRelease"); .spec.serviceAccountName == null and .spec.kubeConfig == null) and
+    all(.[] | select(.kind == "HelmRelease"); .spec.kubeConfig == null and (.spec.serviceAccountName == null or
+      (.metadata.namespace == "data-product-controller" and .metadata.name == "data-product-controller" and
+        .spec.serviceAccountName == "data-product-controller-deploy"))) and
     all(.[] | select(.kind == "ServiceAccount");
       (.metadata.annotations // {} | keys | map(select(test("identity|iam|azure|gcp|aws|role-arn|workload"))) | length == 0))
   ' "$consumer_stages/all.json" >/dev/null || fail "$provider gained an unaudited identity consumer"

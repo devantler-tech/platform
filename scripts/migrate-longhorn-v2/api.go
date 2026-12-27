@@ -134,7 +134,8 @@ type client struct {
 	inventoryPreparation *journal
 	// inventoryAssignment resolves temporary selections by a recorded member
 	// replacement instead of by sorted name.
-	inventoryAssignment map[string]string
+	inventoryAssignment  map[string]string
+	cnpgStreamingCutover cnpgSource
 	// Only the scheduling operation may inspect its exact provisional disk as enabled.
 	attachedSchedulingProbe attachedSchedulingProbe
 	nativeSeed              bool

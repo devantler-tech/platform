@@ -39,12 +39,18 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 		return pairedFixtureBrokerStart{}, err
 	}
 	namespace := pairedRestoreNamespace + run
-	heldWithoutBroker := func() bool {
+	heldWithoutBroker := func() error {
 		pods, err := k.fixtureWorkloadPods(run, namespace, pairedBrokerWorkload.component)
-		return err == nil && len(pods) == 0 && k.matchesPairedRestoreBinding(binding)
+		if err != nil || len(pods) != 0 {
+			return refuseObject("broker-pods", err)
+		}
+		return k.checkPairedRestoreBinding(binding)
 	}
-	if !heldWithoutBroker() || !k.matchesFixtureIdentity(input.Identity) {
-		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-provider-binding"}
+	if err := heldWithoutBroker(); err != nil {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-provider-binding"}.because(err)
+	}
+	if err := k.checkFixtureIdentity(input.Identity); err != nil {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-provider-binding"}.because(err)
 	}
 	secrets, err := pairedFixtureBrokerSecrets(binding, material.ca, credential)
 	if err != nil {
@@ -52,16 +58,16 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 	}
 	var secretUIDs [2]string
 	for index, secret := range secrets {
-		if !heldWithoutBroker() {
-			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-secret-hold"}
+		if err := heldWithoutBroker(); err != nil {
+			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-secret-hold"}.because(err)
 		}
 		secretUIDs[index], err = k.installHeldFixtureSecret(binding, pairedBrokerWorkload, secret)
 		if err != nil {
 			return pairedFixtureBrokerStart{}, err
 		}
 	}
-	if !heldWithoutBroker() {
-		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-route-hold"}
+	if err := heldWithoutBroker(); err != nil {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-route-hold"}.because(err)
 	}
 	service, err := k.create(pairedFixtureBrokerService(run, namespace))
 	if err != nil || !matchesFixtureBrokerService(service, binding) {
@@ -74,8 +80,8 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 	policies := pairedFixtureBrokerPolicies(run, namespace)
 	var policyUIDs [2]string
 	for index, policy := range policies {
-		if !heldWithoutBroker() {
-			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-hold"}
+		if err := heldWithoutBroker(); err != nil {
+			return pairedFixtureBrokerStart{}, refusal{"fixture-broker-policy-hold"}.because(err)
 		}
 		policyUIDs[index], err = k.installHeldFixturePolicy(binding, pairedBrokerWorkload, policy)
 		if err != nil {
@@ -93,8 +99,13 @@ func (k client) startPairedFixtureBroker(run string, input pairedFixtureIdentity
 		}
 		return true
 	}
-	if !heldWithoutBroker() || !k.matchesFixtureIdentity(input.Identity) ||
-		!k.matchHeldBrokerService(binding, serviceRef) {
+	if err := heldWithoutBroker(); err != nil {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-before-start"}.because(err)
+	}
+	if err := k.checkFixtureIdentity(input.Identity); err != nil {
+		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-before-start"}.because(err)
+	}
+	if !k.matchHeldBrokerService(binding, serviceRef) {
 		return pairedFixtureBrokerStart{}, refusal{"fixture-broker-before-start"}
 	}
 	for index, secret := range secrets {
@@ -159,8 +170,15 @@ func matchesFixtureBrokerService(service object, binding pairedRestoreBinding) b
 }
 
 func (k client) matchHeldBrokerService(binding pairedRestoreBinding, expected pairedRestoreService) bool {
+	return k.checkHeldBrokerService(binding, expected) == nil
+}
+
+func (k client) checkHeldBrokerService(binding pairedRestoreBinding, expected pairedRestoreService) error {
 	service, err := k.get(pairedRestoreNamespace+binding.Run, "services", pairedFixtureDexServiceName)
-	return err == nil && matchesFixtureBrokerService(service, binding) && expected == pairedServiceRef(service)
+	if err != nil || !matchesFixtureBrokerService(service, binding) || expected != pairedServiceRef(service) {
+		return refuseObject("fixture-broker-service", err)
+	}
+	return nil
 }
 
 func pairedFixtureBrokerPolicies(run, namespace string) [2]object {

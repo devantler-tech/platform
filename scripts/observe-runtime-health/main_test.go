@@ -25,8 +25,6 @@ func fixtureReader(change func(string, string) string) readFunc {
 			body = `{"context":{"status":{"status":"ok"},"alerts":{}},"data":{"total":0,"firing":0,"resolved":0,"alerts":[]}}`
 		case path == rulesPath || path == bindingsPath:
 			body = `{"items":[]}`
-		case path == terraformInventoryPath:
-			body = `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{"resourceVersion":"42"},"items":[]}`
 		default:
 			return nil, errors.New("unexpected target")
 		}
@@ -47,44 +45,6 @@ func TestObservation(t *testing.T) {
 	}
 	if s.FullAcceptanceVerified {
 		t.Fatal("a scoped API observation claimed full platform acceptance")
-	}
-	if s.RetiredTerraformInventory != "empty" {
-		t.Fatalf("Terraform inventory = %q, want empty", s.RetiredTerraformInventory)
-	}
-}
-
-func TestRetiredTerraformInventoryRequiresCompleteList(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		body string
-		want string
-	}{
-		{"present", `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{"resourceVersion":"42","continue":"next"},"items":[{}]}`, "present"},
-		{"empty first page", `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{"resourceVersion":"42","continue":"next"},"items":[]}`, "unverified"},
-		{"missing version", `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{},"items":[]}`, "unverified"},
-		{"wrong resource", `{"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"42"},"items":[]}`, "unverified"},
-		{"missing items", `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{"resourceVersion":"42"}}`, "unverified"},
-		{"null items", `{"apiVersion":"infra.contrib.fluxcd.io/v1alpha2","kind":"TerraformList","metadata":{"resourceVersion":"42"},"items":null}`, "unverified"},
-		{"refused read", "", "unverified"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			reader := func(ctx context.Context, path string) ([]byte, error) {
-				if path != terraformInventoryPath {
-					return fixtureReader(nil)(ctx, path)
-				}
-				if path != "/apis/infra.contrib.fluxcd.io/v1alpha2/terraforms?limit=1" {
-					t.Fatalf("Terraform read targets %q instead of the bounded cluster-wide list", path)
-				}
-				if tc.body == "" {
-					return nil, errors.New("list request refused")
-				}
-				return []byte(tc.body), nil
-			}
-			s, err := observe(context.Background(), reader, time.Now())
-			if err != nil || s.RetiredTerraformInventory != tc.want {
-				t.Fatalf("Terraform inventory = %q, err = %v; want %q", s.RetiredTerraformInventory, err, tc.want)
-			}
-		})
 	}
 }
 

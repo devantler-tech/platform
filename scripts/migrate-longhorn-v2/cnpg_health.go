@@ -59,14 +59,17 @@ func healthyCNPGPods(cluster object, allPods []object) ([]object, error) {
 }
 
 func healthyCNPGPodsWithRetention(cluster object, allPods []object, retainedStandby string) ([]object, error) {
-	return healthyCNPGPodsForObservation(cluster, allPods, retainedStandby, false)
+	return healthyCNPGPodsForObservation(cluster, allPods, retainedStandby, false, false)
 }
 
-func healthyCNPGPodsForObservation(cluster object, allPods []object, retainedStandby string, readOnlyStreamStage bool) ([]object, error) {
+func healthyCNPGPodsForObservation(cluster object, allPods []object, retainedStandby string, readOnlyStreamStage, streamingCutover bool) ([]object, error) {
 	primary := text(cluster, "status", "currentPrimary")
 	name, ns := text(cluster, "metadata", "name"), text(cluster, "metadata", "namespace")
 	expectedInstances := hostDatabases[ns+"/"+name].instances
 	profile, transitioning := cnpgStandbyTransition(cluster)
+	if cnpgStreamingRecoveryDatabaseSource(name) == (cnpgSource{Namespace: ns, Name: name}) && !streamingCutover {
+		transitioning = false
+	}
 	if transitioning {
 		expectedInstances = float64(profile.Instances)
 	}

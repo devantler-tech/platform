@@ -1,0 +1,18 @@
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-mail-browser-backends
+  namespace: oauth2-proxy
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: bulwark
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: private-mail
+  to:
+    - group: ""
+      kind: Service
+      name: oauth2-proxy-mail

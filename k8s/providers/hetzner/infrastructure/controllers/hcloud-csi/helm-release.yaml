@@ -5,13 +5,12 @@ metadata:
   name: hcloud-csi
   namespace: kube-system
   labels:
-    helm.toolkit.fluxcd.io/helm-test: enabled
     helm.toolkit.fluxcd.io/remediation: enabled
 spec:
   chart:
     spec:
       chart: hcloud-csi
-      version: 2.24.2
+      version: 2.25.0
       sourceRef:
         kind: HelmRepository
         name: hcloud
@@ -110,11 +109,15 @@ spec:
         livenessProbe:
           requests:
             cpu: 15m
+            # No memory limit applies, so a burst above the request still fits.
+            # The LimitRange default of 128Mi was over five times the observed peak (#7922).
+            memory: 32Mi
           limits:
             cpu: "2"
         hcloudCSIDriver:
           requests:
             cpu: 15m
+            memory: 32Mi
           limits:
             cpu: "2"
       affinity:

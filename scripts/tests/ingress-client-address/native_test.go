@@ -96,8 +96,9 @@ func fixtureConfiguration(t *testing.T, listenerPort, backendPort int) []byte {
 	if err := decoder.Decode(&patches); err != nil {
 		t.Fatal(err)
 	}
-	if len(patches) != 2 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" ||
-		patches[1].Op != "add" || patches[1].Path != "/spec/rules/1/filters/-" || !reflect.DeepEqual(patches[0].Value, patches[1].Value) {
+	if len(patches) != 3 || patches[0].Op != "add" || patches[0].Path != "/spec/rules/0/filters/-" || patches[0].Value.Type != "RequestHeaderModifier" ||
+		patches[1].Op != "add" || patches[1].Path != "/spec/rules/1/filters/-" || !reflect.DeepEqual(patches[0].Value, patches[1].Value) ||
+		patches[2].Op != "add" || patches[2].Path != "/spec/rules/2/filters/-" || !reflect.DeepEqual(patches[0].Value, patches[2].Value) {
 		t.Fatal("unsupported client identity patch")
 	}
 	policy := patches[0].Value.RequestHeaderModifier
@@ -261,7 +262,7 @@ func testNativeGatewayIdentity(t *testing.T, fenced bool) {
 			return nil, fmt.Errorf("native fixture did not use the selected physical source")
 		}
 		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-		_, err = fmt.Fprintf(conn, "%sGET /admin/ HTTP/1.1\r\nHost: mail.example.test\r\nConnection: close\r\nForwarded: for=203.0.113.20\r\nForwarded: for=203.0.113.21\r\nX-Forwarded-For: 203.0.113.22, 203.0.113.23\r\nX-Forwarded-For: invalid-source\r\nX-Real-IP: 203.0.113.24\r\nX-Envoy-External-Address: 203.0.113.25\r\n\r\n", prefix)
+		_, err = fmt.Fprintf(conn, "%sGET /admin/ HTTP/1.1\r\nHost: mail.example.test\r\nConnection: close\r\nForwarded: for=203.0.113.20\r\nForwarded: for=203.0.113.21\r\nX-Forwarded-For: 203.0.113.22, 203.0.113.23\r\nX-Forwarded-For: invalid-source\r\nX-Real-IP: 203.0.113.24\r\nX-Mail-Client-Address: 203.0.113.26\r\nX-Mail-Client-Address: 203.0.113.27\r\nX-Envoy-External-Address: 203.0.113.25\r\n\r\n", prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -307,8 +308,12 @@ func testNativeGatewayIdentity(t *testing.T, fenced bool) {
 			if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&headers) != nil {
 				t.Fatal("trusted transport did not reach the synthetic backend")
 			}
-			values := headers.Values("X-Forwarded-For")
-			if len(values) != 1 || values[0] != tc.source || headers.Get("Forwarded") != "" || headers.Get("X-Real-IP") != "" {
+			for _, name := range []string{"X-Mail-Client-Address", "X-Forwarded-For"} {
+				if values := headers.Values(name); len(values) != 1 || values[0] != tc.source {
+					t.Fatalf("a client changed its own address in %s", name)
+				}
+			}
+			if headers.Get("Forwarded") != "" || headers.Get("X-Real-IP") != "" {
 				t.Fatal("untrusted forwarding metadata changed the canonical client identity")
 			}
 		})

@@ -70,7 +70,7 @@ grep -Fq 'bash scripts/tests/test-kyverno-1-20-cap.sh' <<<"${guards_job}" ||
 expect_pass_saying 'committed tree' 'Flux Kustomizations read other sources and were not examined'
 
 # 2. The cap is removed while a ClusterPolicy remains.
-no_caps="$(renovate_with no-caps 'del(.packageRules[] | select(has("allowedVersions") and ((.matchPackageNames // []) | (index("kyverno") or index("kyverno/kyverno")))))')"
+no_caps="$(renovate_with no-caps 'del(.packageRules[] | select(has("allowedVersions") and ((.matchPackageNames // []) | (index("kyverno") or index("kyverno/kyverno") or index("reg.kyverno.io/**")))))')"
 expect_fail 'cap removed' 'exactly one allowedVersions rule, found 0' "RENOVATE_CONFIG=${no_caps}"
 
 # 3. The chart cap is widened to the 1.20 chart line.
@@ -80,6 +80,12 @@ expect_fail 'chart cap widened' 'admits the Kyverno 1.20 chart line' "RENOVATE_C
 # 4. The CLI cap is widened to 1.20.
 wide_cli="$(renovate_with wide-cli '(.packageRules[] | select(.matchPackageNames == ["kyverno/kyverno"]) | .allowedVersions) = "<1.21.0"')"
 expect_fail 'CLI cap widened' 'admits Kyverno 1.20' "RENOVATE_CONFIG=${wide_cli}"
+
+# 4b. The cap on the images our own builds start from is widened, or missing.
+wide_image="$(renovate_with wide-image '(.packageRules[] | select(.matchPackageNames == ["reg.kyverno.io/**"]) | .allowedVersions) = "<1.21.0"')"
+expect_fail 'image cap widened' 'the reg.kyverno.io/** cap <1.21.0 admits Kyverno 1.20' "RENOVATE_CONFIG=${wide_image}"
+no_image="$(renovate_with no-image 'del(.packageRules[] | select(.matchPackageNames == ["reg.kyverno.io/**"]))')"
+expect_fail 'image cap removed' 'must hold reg.kyverno.io/** with exactly one allowedVersions rule, found 0' "RENOVATE_CONFIG=${no_image}"
 
 # 5. A cap in an unauditable form.
 regex_cli="$(renovate_with regex-cli '(.packageRules[] | select(.matchPackageNames == ["kyverno/kyverno"]) | .allowedVersions) = "/^1\\./"')"
@@ -120,6 +126,14 @@ expect_fail 'cap shared with another package' 'must name only kyverno in matchPa
 # 8. The CLI pin is bumped to 1.20 by hand while the cap is in place.
 sed 's/^KYVERNO_VERSION=.*/KYVERNO_VERSION="1.20.0"/' "${root_dir}/.github/scripts/kyverno-version.sh" >"${work}/kyverno-version.sh"
 expect_fail 'CLI pinned at 1.20' 'outside its cap' "KYVERNO_CLI_PIN_FILE=${work}/kyverno-version.sh"
+
+# 8b. A base image is bumped to 1.20 by hand, loses its version, or is not found at all.
+mkdir -p "${work}/images/bumped" "${work}/images/unversioned" "${work}/images/none"
+printf 'FROM reg.kyverno.io/kyverno/kyverno:v1.20.0@sha256:0 AS base\n' >"${work}/images/bumped/Dockerfile"
+printf 'FROM reg.kyverno.io/kyverno/kyverno@sha256:0\n' >"${work}/images/unversioned/Dockerfile"
+expect_fail 'base image at 1.20' 'is outside its cap' "IMAGE_ROOT=${work}/images/bumped"
+expect_fail 'base image without a version' 'names no exact version' "IMAGE_ROOT=${work}/images/unversioned"
+expect_fail 'no base image found' 'found no Kyverno base image' "IMAGE_ROOT=${work}/images/none"
 
 # 9. Every chart version Flux would deploy is judged, in the base or set by an overlay.
 # Each case renders an edited copy of the manifest tree; the resource scan reads the real one.

@@ -17,6 +17,9 @@ spec:
       path "secret/data/infrastructure/email/agent-rotation/pending/+" {
         capabilities = ["read"]
       }
+      path "secret/metadata/infrastructure/email/agent-rotation/pending/+" {
+        capabilities = ["read"]
+      }
       path "secret/metadata/infrastructure/email/agent-rotation/current" {
         capabilities = ["read"]
       }

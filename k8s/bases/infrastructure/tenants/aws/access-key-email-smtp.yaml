@@ -2,9 +2,10 @@
 # key ID as `username` and the SES SMTP password derived for its own region
 # (eu-central-1) as `attribute.ses_smtp_password_v4`. The connection Secret
 # stays in this namespace; push-secret-email-smtp.yaml copies those two values
-# to OpenBao, and nobody reads them. The password is only available when the
-# key is created, so the OpenBao copy is the durable one. Rotate by declaring a
-# new key, then remove this one with Delete added to its policies.
+# to OpenBao only when the relay record is missing. OpenBao holds the durable
+# copy because the password is only available at key creation. Switch the
+# active pair through the protected rollover and verify delivery before
+# adding Delete to the old key's policies and removing its declaration.
 apiVersion: iam.aws.m.upbound.io/v1beta1
 kind: AccessKey
 metadata:

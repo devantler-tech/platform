@@ -70,6 +70,12 @@ type finishedMigrationRun struct {
 	Path       string `json:"path"`
 }
 
+// interruptedFirstAttempt reports a first attempt that ended without success.
+// A cancelled or timed-out run leaves the same checkpoints as a failed one.
+func (r finishedMigrationRun) interruptedFirstAttempt() bool {
+	return r.Attempt == 1 && (r.Conclusion == "failure" || r.Conclusion == "cancelled" || r.Conclusion == "timed_out")
+}
+
 func readFinishedMigrationRun(ctx context.Context, c client, run, source string) (finishedMigrationRun, error) {
 	return readFinishedMigrationRunAttempt(ctx, c, run, source, false)
 }

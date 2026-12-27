@@ -302,7 +302,7 @@ func TestUpdatePolicyGuardRejectsMaskedSettings(t *testing.T) {
 		{"preset extended by a matching rule",
 			afterExemption(map[string]any{"matchPackageNames": []any{dep.packageName}, "extends": []any{"schedule:weekly"}}), notSetHere},
 		{"exemption removed",
-			slices.Delete(slices.Clone(config.PackageRules), exemption, exemption+1), "automerge"},
+			slices.Delete(slices.Clone(config.PackageRules), exemption, exemption+1), "minimumReleaseAge"},
 		{"rule for another registry",
 			afterExemption(map[string]any{"matchPackageNames": []any{"quay.io/example/**"}, "automerge": true}), ""},
 		{"negated pattern excludes the chart",

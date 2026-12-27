@@ -99,7 +99,7 @@ func bindCNPGV2Standby(observation cnpgObservation, claim, pv, volume, engine ob
 func verifiedUmamiStandbyRoster(observation cnpgObservation) ([]object, error) {
 	cluster := observation.Cluster
 	if observation.umamiRecoveryPeers == nil {
-		return healthyCNPGPodsWithRetention(cluster, observation.Pods, observation.retainedStandby)
+		return healthyCNPGPodsForObservation(cluster, observation.Pods, observation.retainedStandby, false, observation.streamingCutover)
 	}
 	profile, admitted := cnpgStandbyTransition(cluster)
 	surviving := profile.Instances - 1

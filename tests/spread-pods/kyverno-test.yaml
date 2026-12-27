@@ -1,0 +1,45 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). The pods
+# of a Deployment or StatefulSet that carry app.kubernetes.io/name are spread
+# over the nodes by that label's value, not by the workload's own name. A
+# workload with a spread of its own keeps exactly that one. kube-system, workloads
+# without the label and the agent worker Deployment are left alone; a workload
+# that only shares the pool's name or its namespace is not.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: spread-pods
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/spread-pods-across-topology.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: spread-pods
+    resources:
+      - shop/web
+      - shop/release-web
+      - shop/agent-workers
+      - agentic-engineer/task-store
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: spread-pods
+    resources:
+      - shop/queue
+    kind: StatefulSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: spread-pods
+    resources:
+      - shop/own-spread
+      - shop/no-name-label
+      - kube-system/dns
+      - agentic-engineer/agent-workers
+    kind: Deployment
+    result: skip
+  - policy: spread-pods
+    resources:
+      - shop/own-queue-spread
+      - kube-system/store
+    kind: StatefulSet
+    result: skip

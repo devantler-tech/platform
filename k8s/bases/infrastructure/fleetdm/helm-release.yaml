@@ -20,6 +20,18 @@ spec:
   postRenderers:
     - kustomize:
         patches:
+          # The chart runs one copy of the database and one of the cache. Device check-ins wait
+          # while either restarts, and no customer uses this service.
+          - target:
+              name: fleetdm-mysql|fleetdm-valkey
+              kind: StatefulSet|Deployment
+            patch: |
+              apiVersion: apps/v1
+              kind: any
+              metadata:
+                name: any
+                labels:
+                  platform.devantler.tech/replica-floor: exempt
           - target:
               kind: Deployment
               name: fleet

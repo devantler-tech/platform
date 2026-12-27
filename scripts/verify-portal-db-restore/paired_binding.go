@@ -80,30 +80,30 @@ func (k client) bindPairedRestore(run string, authority pairedRestoreAuthority) 
 	ns := pairedRestoreNamespace + run
 	namespace, err := k.get("", "namespaces", ns)
 	if err != nil || !validPairedRestoreNamespace(run, namespace) || str(namespace, "metadata", "uid") != authority.NamespaceUID {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, refuseObject("namespace", err)
 	}
 	if _, err := k.pairedRestoreCluster(run, ns, "portal-restore", authority.Portal); err != nil {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, err
 	}
 	if _, err := k.pairedRestoreCluster(run, ns, "identity-restore", authority.Identity); err != nil {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, err
 	}
 	portal, err := k.get(ns, "services", "portal-restore-rw")
 	if err != nil || !pairedServiceRoutesTo(portal, run, ns, "portal-restore-rw", pairedPortalPort, pairedPortalPort, pairedPortalSelector()) ||
 		!pairedClusterOwns(portal, "portal-restore", authority.Portal.UID) {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, refuseObject("portal-service", err)
 	}
 	identity, err := k.get(ns, "services", "accounts-restore")
 	if err != nil || !pairedServiceRoutesTo(identity, run, ns, "accounts-restore", pairedProviderServicePort, pairedProviderPort, pairedIdentitySelector(run)) {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, refuseObject("identity-service", err)
 	}
 	portalRef, identityRef := pairedServiceRef(portal), pairedServiceRef(identity)
 	if !distinctPairedResourceUIDs(authority.NamespaceUID, authority.Policy.UID, authority.Portal.UID, authority.Identity.UID, portalRef.UID, identityRef.UID) {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, refusal{"reused-uid"}
 	}
 	spec, err := k.pairedRestorePolicy(run, ns, authority.Policy)
 	if err != nil {
-		return pairedRestoreBinding{}, errRefused
+		return pairedRestoreBinding{}, err
 	}
 	canonical, err := json.Marshal(spec)
 	if err != nil || k.ctx.Err() != nil {
@@ -121,7 +121,7 @@ func (k client) pairedRestorePolicy(run, namespace string, revision pairedRestor
 	spec, _ := value(policy, "spec").(object)
 	if err != nil || !matchesPairedResource(policy, "cilium.io/v2", "CiliumNetworkPolicy", run, namespace, isolationPolicy) ||
 		!revision.matches(policy) || !reflect.DeepEqual(spec, pairedRestoreIsolation()) {
-		return nil, errRefused
+		return nil, refuseObject("isolation-policy", err)
 	}
 	return spec, nil
 }
@@ -151,7 +151,7 @@ func (k client) pairedRestoreCluster(run, namespace, name string, revision paire
 	cluster, err := k.get(namespace, "clusters.postgresql.cnpg.io", name)
 	if err != nil || !matchesPairedResource(cluster, "postgresql.cnpg.io/v1", "Cluster", run, namespace, name) ||
 		!revision.matches(cluster) || !ready(cluster, "Ready") {
-		return nil, errRefused
+		return nil, refuseObject(name, err)
 	}
 	return cluster, nil
 }

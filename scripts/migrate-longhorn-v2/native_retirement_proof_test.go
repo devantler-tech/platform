@@ -7,29 +7,61 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 const retirementProofDirectory = "../testdata/longhorn-admission/retirement"
 
+// retirementProof is the proof program. Several tests run it, so it is built only once.
+var retirementProof struct {
+	once      sync.Once
+	directory string
+	binary    string
+	err       error
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if retirementProof.directory != "" {
+		_ = os.RemoveAll(retirementProof.directory)
+	}
+	os.Exit(code)
+}
+
 func buildNativeRetirementProof(t *testing.T) string {
 	t.Helper()
+	retirementProof.once.Do(func() {
+		retirementProof.err = compileNativeRetirementProof()
+	})
+	if retirementProof.err != nil {
+		t.Fatal(retirementProof.err)
+	}
+	return retirementProof.binary
+}
+
+func compileNativeRetirementProof() error {
+	directory, err := os.MkdirTemp("", "retirement-proof-")
+	if err != nil {
+		return err
+	}
+	retirementProof.directory = directory
+	retirementProof.binary = filepath.Join(directory, "retirement-proof.test")
 	// The cold-cache build includes dependency downloads. Keep it outside the
 	// execution budget, within the root Go job's 20-minute test timeout.
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "retirement-proof.test")
-	command := exec.CommandContext(ctx, "go", "test", "-c", "-mod=readonly", "-o", binary, ".")
+	command := exec.CommandContext(ctx, "go", "test", "-c", "-mod=readonly", "-o", retirementProof.binary, ".")
 	command.Dir = retirementProofDirectory
 	command.WaitDelay = 10 * time.Second
 	if output, err := command.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
-			t.Fatalf("native retirement proof build timed out while fetching or compiling dependencies: %v\n%s", ctx.Err(), output)
+			return fmt.Errorf("native retirement proof build timed out while fetching or compiling dependencies: %w\n%s", ctx.Err(), output)
 		}
-		t.Fatalf("native retirement proof build failed: %v\n%s", err, output)
+		return fmt.Errorf("native retirement proof build failed: %w\n%s", err, output)
 	}
-	return binary
+	return nil
 }
 
 func runNativeRetirementProof(t *testing.T, binary, fixtureEnv, testName string) ([]byte, error) {

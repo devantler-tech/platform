@@ -1,7 +1,9 @@
 package emailcredentials_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"filippo.io/age"
 )
 
 const (
@@ -20,6 +24,64 @@ const (
 	agentMailPendingPath     = "/v1/secret/data/infrastructure/email/agent-rotation/pending/" + agentMailRotation
 	agentMailFixturePassword = "app_fixture_replacement"
 )
+
+func TestAgentMailStageRequestSeparatesRecoveryAndHostRecipients(t *testing.T) {
+	statName := "stat"
+	if runtime.GOOS == "darwin" {
+		statName = "gstat"
+	}
+	stat, err := exec.LookPath(statName)
+	if err != nil {
+		t.Skip("the stage request test requires GNU stat")
+	}
+	recovery, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(stat, filepath.Join(dir, "stat")); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(dir, "receipt-identity")
+	if err := os.WriteFile(identity, []byte(recovery.String()+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("age-keygen"); err != nil {
+		keygen := "#!/bin/bash\n" +
+			"[[ $# == 2 && \"$1\" == -y && \"$(cat \"$2\")\" == \"$FIXTURE_RECOVERY_KEY\" ]] || exit 1\n" +
+			"printf '%s\\n' \"$FIXTURE_RECOVERY_RECIPIENT\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "age-keygen"), []byte(keygen), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostFingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(host.Recipient().String())))
+	approval := fmt.Sprintf(`{"rotation":%q,"account":"a","predecessor":"old1","currentVersion":7,"recipientSha256":%q}`,
+		agentMailRotation, hostFingerprint)
+	approvalPath := filepath.Join(dir, "agent-rotation-approval.json")
+	if err := os.WriteFile(approvalPath, []byte(approval), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", `source "$1"; agent_custody_stage_request "$2"`,
+		"stage-fixture", filepath.Join(repositoryRoot(), "scripts/agent-mail-custody-common.shlib"), dir)
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FIXTURE_RECOVERY_KEY="+recovery.String(), "FIXTURE_RECOVERY_RECIPIENT="+recovery.Recipient().String())
+	raw, err := cmd.Output()
+	var request map[string]any
+	if err != nil || json.Unmarshal(raw, &request) != nil || len(request) != 6 ||
+		request["recoveryRecipient"] != recovery.Recipient().String() || request["rotation"] != agentMailRotation ||
+		request["account"] != "a" || request["predecessor"] != "old1" || request["currentVersion"] != float64(7) ||
+		request["address"] != "agents@devantler.tech" {
+		t.Fatal("the native stage request must contain only the production recovery recipient and scoped identifiers")
+	}
+	after, err := os.ReadFile(approvalPath)
+	if err != nil || string(after) != approval {
+		t.Fatal("staging must preserve the separate host handoff fingerprint")
+	}
+}
 
 func TestAgentMailCustodyPolicy(t *testing.T) {
 	policy, role := readerPolicyAndRole(t, agentMailStageRole, agentMailStageRole)

@@ -285,15 +285,15 @@ EOF
 }
 keeper_selector='{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: clickhouse-keeper}}'
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'a Keeper budget matches the pinned operator output' 0
-assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.10.8)'
+assert_contains 'names the actual owner and StatefulSet' 'selects StatefulSet coroot-clickhouse-keeper (Coroot operator 0.11.0)'
 assert_pulls 'the derived Keeper workload needs no chart pull' 0
 
 new_tree
-coroot_producer 0.10.8 '{}'
+coroot_producer 0.11.0 '{}'
 pdb observability coroot-clickhouse-keeper '{matchLabels: {app.kubernetes.io/managed-by: coroot-operator, app.kubernetes.io/part-of: coroot, app.kubernetes.io/component: keeper}}'
 run_guard "$TREE"
 assert_rc 'a wrong Keeper label does not match the derived workload' 1
@@ -305,7 +305,7 @@ run_guard "$TREE"
 assert_rc 'an unreviewed operator version does not derive Keeper' 1
 
 new_tree
-coroot_producer 0.10.8 '{externalClickhouse: {host: "example.invalid"}}'
+coroot_producer 0.11.0 '{externalClickhouse: {host: "example.invalid"}}'
 pdb observability coroot-clickhouse-keeper "$keeper_selector"
 run_guard "$TREE"
 assert_rc 'external ClickHouse does not create the internal Keeper' 1
@@ -1559,16 +1559,31 @@ EOT
   assert_pulled "pulls the $ref as the version" 'oci://registry.example.invalid/charts/web||1.2.3'
 done
 
+stable_releases='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 new_tree
 pdb demo web "$both"
-oci_release demo web <<'EOT'
+oci_release demo web <<EOT
   ref:
     semver: ">=1.0.0"
-    semverFilter: ".*-rc.*"
+    semverFilter: '$stable_releases'
 EOT
 run_guard "$TREE"
-assert_rc 'an OCIRepository that filters semver tags' 2
-assert_contains 'says helm pull cannot filter' 'OCIRepository web filters semver tags, which helm pull cannot'
+assert_rc 'an OCIRepository that follows stable releases' 0
+assert_pulled 'pulls the range, which already skips pre-releases' 'oci://registry.example.invalid/charts/web||>=1.0.0'
+
+# Any other filter, or a range that admits pre-releases, may select another release than Helm.
+for ref in '>=1.0.0|.*-rc.*' ">=1.0.0-0|$stable_releases"; do
+  new_tree
+  pdb demo web "$both"
+  oci_release demo web <<EOT
+  ref:
+    semver: "${ref%%|*}"
+    semverFilter: '${ref#*|}'
+EOT
+  run_guard "$TREE"
+  assert_rc "an OCIRepository that filters semver tags ($ref)" 2
+  assert_contains 'says helm pull cannot filter' 'OCIRepository web filters semver tags, which helm pull cannot'
+done
 
 new_tree
 pdb demo web "$both"
@@ -1721,6 +1736,14 @@ release demo web history </dev/null
 run_guard "$TREE"
 assert_rc 'a budget only a revision-dependent chart could satisfy' 2
 assert_contains 'says the chart cannot be rendered offline' 'HelmRelease demo/web cannot be rendered (revision-dependent chart history@1.0.0 needs release history this guard cannot render)'
+printf '%s\n' '{{ if .Values.recordRevision }}' "$(cat "$scratch/charts/history/templates/revision.yaml")" '{{ end }}' \
+  >"$scratch/charts/history/templates/revision.yaml.new"
+mv "$scratch/charts/history/templates/revision.yaml.new" "$scratch/charts/history/templates/revision.yaml"
+"$HELM_SHIM_REAL" package "$scratch/charts/history" --destination "$scratch/packed" >/dev/null || exit 1
+HELM_SHIM_ARCHIVE="$scratch/packed/history-1.0.0.tgz" \
+  FLUX_RENDER_REVIEWED_CHARTS="$(sha256sum <"$scratch/packed/history-1.0.0.tgz" | cut -d ' ' -f 1)  history-1.0.0" \
+  run_guard "$TREE"
+assert_rc 'a reviewed chart whose revision read the values never reach is rendered' 0
 
 # A renderer that runs, but is not the audited build.
 cat >"$scratch/bin/other-helm" <<'EOF'

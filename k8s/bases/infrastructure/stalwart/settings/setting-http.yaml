@@ -1,7 +1,9 @@
 # Observed by devantler-tech-provider-stalwart, never written: the startup apply
 # still sets this value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
-# allowedEndpoints is left out: it names a mailbox by the ID the server gave it.
+# allowedEndpoints refuses uploads except to one account's own address. The
+# server chose that account's ID, so the provider looks it up and puts it in
+# place of ACCOUNT_ID.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
 kind: Setting
 metadata:
@@ -12,7 +14,19 @@ metadata:
 spec:
   forProvider:
     object: Http
+    references:
+      - match:
+          name: ${private_mail_maintainer}
+        object: Account
+        placeholder: ACCOUNT_ID
+        property: allowedEndpoints
     value:
+      allowedEndpoints:
+        else: "200"
+        match:
+          "0":
+            if: starts_with(path, '/jmap/upload/') && path != '/jmap/upload/ACCOUNT_ID/'
+            then: "403"
       clientIpSource: peer
       forwardedHops: 1
       usePermissiveCors: false

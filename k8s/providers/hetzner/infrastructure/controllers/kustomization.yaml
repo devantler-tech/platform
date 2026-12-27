@@ -7,6 +7,8 @@ resources:
   - ../../../../bases/infrastructure/controllers/substrate/
   # Full controller aggregate shared by all providers.
   - ../../../../bases/infrastructure/controllers/
+  # Authorize the mail gateway reference before either public route moves.
+  - oauth2-proxy/reference-grant-allow-mail-browser-backends.yaml
   # Retain the protected ARC namespaces and release in Flux inventory while
   # registration is repaired. Flux reconciles the controller with its watch
   # scope limited to arc-runners; the organization pool stays outside aggregates.
@@ -18,7 +20,8 @@ resources:
   # the alerting CronJobs, and read by mail-alert-publisher/ into GitHub issues
   # (#4683). See its helm-release.yaml header. Prod-only (runtimeDetection is off on docker/local).
   - alertmanager/
-  - dex/secret-company-mail-identity.enc.yaml
+  - dex/secrets/secret-company-mail-identity.enc.yaml
+  - dex/secrets/secret-company-mail-admin-team.enc.yaml
   # Kubescape's scan store on Longhorn V2 (#5582).
   - kubescape/persistent-volume-claim-storage-v2.yaml
   # Cilium is supplied by the base controller aggregate. Authentication must
@@ -57,11 +60,6 @@ resources:
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
   - simply-dns-webhook/
   - snapshot-controller/
-  # TEMPORARY two-stage tofu-controller retirement. Helm installs CRDs outside
-  # its tracked release manifest, so uninstall cannot delete this empty CRD.
-  # Inventory the exact v0.16.5 schema for one successful Flux reconciliation;
-  # the follow-up removal then lets Flux prune the now-owned CRD safely.
-  - tofu-controller-crd-retirement/
   # Hetzner-local Velero extras (the volume-policy ConfigMap). The base Velero
   # HelmRelease is included via ../../../../bases/...; this dir only adds the
   # prod-only ConfigMap, and the patch below rewires the HelmRelease.
@@ -69,6 +67,7 @@ resources:
   - openbao/transport/
   - openbao/cilium-network-policy-flux-issuer.yaml
   - openbao/config-map-v2-template-adoption.yaml
+  - openbao/cilium-network-policy-bookkeeper-sandbox-mail-seed.yaml
   - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
@@ -193,7 +192,6 @@ patches:
   - path: kyverno/patches/enable-user-namespaces.yaml
   # Prod-only: the Sigstore cache must not hold an overflow node (#5655).
   - path: kyverno/patches/allow-sigstore-cache-eviction.yaml
-  - path: oauth2-proxy/patches/protect-helm-release-handoff.yaml
   # Prod-only: run Dex on the source-built, signed distribution — see file.
   - path: dex/patches/run-source-built-image.yaml
   - path: dex/patches/company-mail-identity-values.yaml
@@ -220,6 +218,30 @@ patches:
       kind: HelmRelease
       name: dex
       namespace: dex
+  - path: dex/patches/stage-actual-budget-oidc-client.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
+  # Append to the shared Dex values references. The marker rolls Dex when the projection arrives.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: dex
+      namespace: dex
+    patch: |-
+      - op: add
+        path: /spec/valuesFrom/-
+        value:
+          kind: Secret
+          name: dex-actual-budget-oidc-v1
+          valuesKey: publication
+          targetPath: podAnnotations.actual-budget-oidc-v1-published
+          literal: true
+          optional: true
   # Prod-only fail-closed WireGuard encryption (egress strict mode) — see file.
   - path: cilium/patches/enforce-wireguard-strict-mode.yaml
   # Require relay replicas to use separate nodes in prod; local retains soft spread.
@@ -246,6 +268,34 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # The chart fixes the strategy to Recreate, which waits for a pod on a dead server
+  # to disappear before it starts a new one. Take the old pod down first, but do not
+  # wait for it: the plugin's leader lease keeps two pods from working at once.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: plugin-barman-cloud
+    patch: |-
+      - op: add
+        path: /spec/postRenderers/0/kustomize/patches/-
+        value:
+          target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: plugin-barman-cloud
+          patch: |
+            - op: test
+              path: /spec/strategy/type
+              value: Recreate
+            - op: replace
+              path: /spec/strategy
+              value:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxSurge: 0
+                  maxUnavailable: 1
   # Serve the scan store from Longhorn V2 (#5582).
   - path: kubescape/patches/serve-storage-from-longhorn-v2.yaml
     target:
@@ -253,6 +303,70 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # Make room for the Longhorn engine update (#8282). None of these programs holds
+  # data, and each runs two copies with leader election.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: kro
+    patch: |-
+      - op: add
+        path: /spec/values/deployment/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: vertical-pod-autoscaler
+    patch: |-
+      - op: add
+        path: /spec/values/recommender/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: recommender
+                      app.kubernetes.io/name: vpa
+                      app.kubernetes.io/instance: vertical-pod-autoscaler
+      - op: add
+        path: /spec/values/updater/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: updater
+                      app.kubernetes.io/name: vpa
+                      app.kubernetes.io/instance: vertical-pod-autoscaler
     # The publisher has its own egress policy and must not inherit Coroot's.
   - target:
       group: cilium.io

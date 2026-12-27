@@ -103,12 +103,9 @@ func TestEmailStorageRoleHasOneNamespacedReader(t *testing.T) {
 	}
 }
 
-// verifyEmailStoragePolicy exercises the declared ACL on the same isolated pinned
-// OpenBao used by the credential migration test; it never contacts production.
-func verifyEmailStoragePolicy(t *testing.T, baseURL string, client *http.Client) {
+func nativePolicyRequester(t *testing.T, baseURL string, client *http.Client) func(string, string, string, any) (int, map[string]any) {
 	t.Helper()
-	policy, _ := emailStoragePolicy(t)
-	request := func(token, method, path string, payload any) (int, map[string]any) {
+	return func(token, method, path string, payload any) (int, map[string]any) {
 		t.Helper()
 		var body io.Reader
 		if payload != nil {
@@ -126,21 +123,29 @@ func verifyEmailStoragePolicy(t *testing.T, baseURL string, client *http.Client)
 		req.Header.Set("Content-Type", "application/json")
 		response, err := client.Do(req)
 		if err != nil {
-			t.Fatal("isolated storage-policy request failed")
+			t.Fatal("isolated OpenBao policy request failed")
 		}
 		defer func() {
 			if err := response.Body.Close(); err != nil {
-				t.Error("isolated storage-policy response could not close")
+				t.Error("isolated OpenBao policy response could not close")
 			}
 		}()
 		result := map[string]any{}
 		if response.StatusCode != http.StatusNoContent {
 			if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
-				t.Fatal("isolated storage-policy response was invalid")
+				t.Fatal("isolated OpenBao policy response was invalid")
 			}
 		}
 		return response.StatusCode, result
 	}
+}
+
+// verifyEmailStoragePolicy exercises the declared ACL on the same isolated pinned
+// OpenBao used by the credential migration test; it never contacts production.
+func verifyEmailStoragePolicy(t *testing.T, baseURL string, client *http.Client) {
+	t.Helper()
+	policy, _ := emailStoragePolicy(t)
+	request := nativePolicyRequester(t, baseURL, client)
 	status, _ := request(syntheticToken, http.MethodPut, "sys/policies/acl/infra-email-storage-readonly", map[string]any{"policy": policy})
 	if status != http.StatusNoContent {
 		t.Fatal("declared Email storage ACL was rejected by the pinned server")

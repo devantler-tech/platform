@@ -457,6 +457,7 @@ func contains(values []string, wanted string) bool {
 }
 
 func TestProductionInputTrace(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	// Both checks examine the same tree. Discover its Go dependencies once.
 	traced, missing, err := uncovered(root)
@@ -615,6 +616,9 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 	t.Helper()
 	reviewed := map[string]string{
+		// diff reads the lines the deployed commit adds to one listed file, the list of
+		// changes that may deploy while a permanent server is unavailable.
+		"scripts/check-production-servers.sh": "diff",
 		// diff --quiet compares the embedded Coroot recovery pathspec between
 		// related, authenticated commits and returns only a status.
 		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
@@ -669,6 +673,7 @@ func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 // The deploy's own tools must parse, resolve what they source and compile in
 // a working tree that holds only the list.
 func TestTheRestrictedTreeIsSelfContained(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("clones the repository and compiles the deploy programs")
 	}

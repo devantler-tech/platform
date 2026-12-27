@@ -147,8 +147,8 @@ spec:
     # stall the probe tuning below was only working around, and the real cause
     # of the dashboard feeling slow.
     #
-    # Author resources explicitly (Kyverno add-resource-defaults uses +(key)
-    # anchors, so these win and stay scanner-visible). Pin the CPU request to
+    # Author resources explicitly (Kyverno add-resource-defaults only fills in
+    # what is missing, so these win and stay scanner-visible). Pin the CPU request to
     # the auto-vpa minAllowed floor (15m) on purpose: VPA keeps the request
     # there, and because it preserves the authored limit:request ratio the
     # generous 2-core limit survives its proportional scaling. CPU is

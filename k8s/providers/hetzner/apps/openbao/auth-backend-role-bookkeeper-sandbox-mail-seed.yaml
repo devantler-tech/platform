@@ -1,0 +1,29 @@
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: bookkeeper-sandbox-mail-seed
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/bookkeeper-sandbox-mail-seed
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: bookkeeper-sandbox-mail-seed
+    audience: vault
+    boundServiceAccountNames:
+      - bookkeeper-sandbox-mail-seed
+    boundServiceAccountNamespaces:
+      - private-mail
+    tokenPolicies:
+      - bookkeeper-sandbox-mail-seed
+    tokenTtl: 600
+    tokenMaxTtl: 600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

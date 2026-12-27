@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,6 +125,10 @@ func (k client) stagePairedFixtureImport(run, directory string, authority paired
 	}
 	input := pairedFixtureImport{Binding: binding, PortalSHA256: receipt.PortalSHA256, IdentitySHA256: receipt.IdentitySHA256}
 	if err := k.importPairedFixture(run, directory, input); err != nil {
+		var named refusal
+		if errors.As(err, &named) {
+			return pairedFixtureImportReceipt{}, named
+		}
 		return pairedFixtureImportReceipt{}, refusal{"fixture-archive-import"}
 	}
 	if !k.verifyRestoredPairedPortal(binding, pairedFixturePortalPlanForUsers(users).VerifySQL) {

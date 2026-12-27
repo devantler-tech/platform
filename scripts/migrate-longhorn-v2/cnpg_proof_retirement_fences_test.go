@@ -36,6 +36,7 @@ func TestCNPGProofStorageReclaimFencesDoNotFenceTheSharedClass(t *testing.T) {
 }
 
 func TestCNPGProofStorageUsesNativeReclaimAdmission(t *testing.T) {
+	t.Parallel()
 	record := recoveredArchiveReceiptFixture(t)
 	record.Phase = cnpgArchiveCredentialRetired
 	policies, err := cnpgProofRetirementFences(record)

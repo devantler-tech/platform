@@ -2,7 +2,11 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - namespace.yaml
+  - service-account.yaml
+  - role.yaml
+  - role-binding.yaml
+  - cluster-role.yaml
+  - cluster-role-binding.yaml
   - oci-repository.yaml
   - helm-release.yaml
   - pod-disruption-budget-controller.yaml
@@ -12,17 +16,10 @@ resources:
   - cilium-network-policy-harbour.yaml
   - http-route-registry.yaml
   - http-route-harbour.yaml
-  - deployment-publisher-review.yaml
-  - service-publisher-review.yaml
-  - service-account-publisher-review.yaml
   - pod-disruption-budget-publisher-review.yaml
   - cilium-network-policy-publisher-review.yaml
   - http-route-publisher-review.yaml
-  - deployment-contract-probe.yaml
   - pod-disruption-budget-contract-probe.yaml
-  - service-account-contract-probe.yaml
   - role-readiness-observer.yaml
   - role-binding-readiness-observer.yaml
   - cilium-network-policy-contract-probe.yaml
-transformers:
-  - annotations-transformer-flux-handoff.yaml

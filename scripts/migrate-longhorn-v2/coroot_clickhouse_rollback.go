@@ -72,13 +72,13 @@ func (j *corootClickHouseCutoverJournal) reopenOriginal(ctx context.Context) err
 		}
 	}
 	if err := waitReadyWithin(ctx, 10*time.Minute, func(ctx context.Context) error {
-		current, err := readCorootClickHouseSources(ctx, j.client)
+		current, _, err := readCorootClickHouseSourcesWithStorage(ctx, j.client, r.AttemptSource)
 		if err != nil {
 			return err
 		}
 		if current.Controller != r.Stage.Before.Controller || current.Revision != r.Stage.Before.Revision ||
-			providerRetentionDigest(current.Members[0].Volume) != providerRetentionDigest(r.Stage.Before.Members[0].Volume) ||
-			providerRetentionDigest(current.Members[1].Volume) != providerRetentionDigest(r.Stage.Before.Members[1].Volume) {
+			!sameCorootClickHouseStorage(current.Members[0], r.Stage.Before.Members[0]) ||
+			!sameCorootClickHouseStorage(current.Members[1], r.Stage.Before.Members[1]) {
 			return errors.Join(errReadinessTerminal, errCorootClickHouseCutover)
 		}
 		_, err = observeCorootClickHouse(ctx, j.client, r.AttemptSource)

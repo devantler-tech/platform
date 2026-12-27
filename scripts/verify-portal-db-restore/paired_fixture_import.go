@@ -75,6 +75,9 @@ func (k client) importPairedFixture(run, directory string, input pairedFixtureIm
 		if err != nil || current != primary || !k.matchesPairedRestoreBinding(input.Binding) {
 			return errRefused
 		}
+		if dest.database == databaseName && !k.pairedFixtureDatabaseHolds(namespace, primary.name, dest.database, pairedPortalRuntimeConnectSQL) {
+			return refusal{"fixture-import-runtime-connect"}
+		}
 	}
 	return k.ctx.Err()
 }
@@ -133,11 +136,22 @@ const pairedPortalRuntimeRoleSQL = ` AND EXISTS (
 		AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
 )`
 
+// CloudNativePG 1.31 and later close a new database to every role that neither
+// owns it nor was granted CONNECT. The archive holds no database-level grant,
+// because it is restored into a database that already exists.
+const pairedPortalRuntimeConnectSQL = `GRANT CONNECT ON DATABASE portal TO portal_runtime;
+SELECT has_database_privilege('portal_runtime', 'portal', 'CONNECT')`
+
 func (k client) pairedFixtureDatabaseEmpty(namespace, pod, database string) bool {
 	query := pairedEmptyFixtureSQL
 	if database == databaseName {
 		query += pairedPortalRuntimeRoleSQL
 	}
+	return k.pairedFixtureDatabaseHolds(namespace, pod, database, query)
+}
+
+// pairedFixtureDatabaseHolds runs one statement list and accepts only a single true.
+func (k client) pairedFixtureDatabaseHolds(namespace, pod, database, query string) bool {
 	result, err := k.call(namespace, nil, "exec", pod, "--container=postgres", "--", "psql", "--username=postgres",
 		"--dbname="+database, "--no-password", "--no-psqlrc", "--set=ON_ERROR_STOP=1",
 		"--tuples-only", "--no-align", "--quiet", "--command="+query)

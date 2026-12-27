@@ -28,4 +28,4 @@ spec:
           memory: 64Mi
         maxAllowed:
           cpu: "3"
-          memory: 6Gi
+          memory: 640Mi

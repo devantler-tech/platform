@@ -35,6 +35,7 @@ func TestAgentMailCaptureBindsReceiptToRunningContainer(t *testing.T) {
 		{name: "replaced pod", change: "pod", rejectStage: "source-readback"},
 		{name: "replaced container", change: "container", rejectStage: "source-readback"},
 		{name: "oversized receipt", change: "receipt", rejectStage: "receipt"},
+		{name: "refused decryption", change: "identity", rejectStage: "receipt"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -57,6 +58,7 @@ func TestAgentMailCaptureBindsReceiptToRunningContainer(t *testing.T) {
 			write("agent-rotation-approval.json", fmt.Sprintf(`{"rotation":%q}`, agentMailRotation), 0600)
 			write("agent-rotation-source.json", fmt.Sprintf(`{"image":%q,"jobUid":%q,"pod":%q,"podUid":%q}`, image, jobUID, pod, podUID), 0600)
 			write("jwt", "fixture-jwt", 0600)
+			write("receipt-identity", "fixture-identity", 0600)
 			write("job.json", fmt.Sprintf(`{
   "apiVersion":"batch/v1","kind":"Job",
   "metadata":{"name":%q,"namespace":"private-mail","uid":%q,"annotations":{%s}},
@@ -82,6 +84,12 @@ fi
 			write("cosign", `#!/bin/bash
 [[ "$1" == verify && "$6" == "$CAPTURE_TEST_IMAGE" ]]
 `, 0700)
+			write("age", `#!/bin/bash
+set -eu
+[[ "$CAPTURE_TEST_CHANGE" != identity && "$1" == --decrypt && "$2" == --identity ]] || exit 1
+[[ "$(cat "$3")" == fixture-identity && "$(cat "$4")" == 'fixture ciphertext' ]] || exit 1
+printf 'fixture receipt'
+`, 0700)
 			write("kubectl", `#!/bin/bash
 set -eu
 [[ "$1 $2 $3" == '--context=admin@prod --namespace=private-mail --request-timeout=8s' ]]
@@ -97,12 +105,12 @@ case "$*" in
       esac
     fi
     cat pod.json ;;
-  'exec agent-mail-stage-123-abc12 -c stage -- /bin/cat /run/agent-rotation/agent-rotation-receipt.json')
+  'exec agent-mail-stage-123-abc12 -c stage -- /bin/cat /run/agent-rotation/agent-rotation-receipt.age.json')
     touch receipt-read
     if [[ "$CAPTURE_TEST_CHANGE" == receipt ]]; then
-      head -c 4097 /dev/zero
+      head -c 8193 /dev/zero
     else
-      printf 'fixture receipt'
+      printf '"Zml4dHVyZSBjaXBoZXJ0ZXh0"'
     fi ;;
   *) exit 99 ;;
 esac

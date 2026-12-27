@@ -10,7 +10,8 @@ type cnpgStandbyCutover struct {
 	Database, Consumer, Claim, PV, Volume, Budget benchmarkResource
 	ConsumerVersion, BudgetVersion                string
 	Spare                                         cnpgRecoveredStorage
-	Provider                                      *providerCNPGOriginal `json:",omitempty"`
+	Provider                                      *providerCNPGOriginal          `json:",omitempty"`
+	StreamingRecovery                             *cnpgRecordedStreamingRecovery `json:",omitempty"`
 }
 
 // Bind the current database and its sole volume consumer before recording a

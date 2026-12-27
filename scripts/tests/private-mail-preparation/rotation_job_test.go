@@ -3,32 +3,89 @@ package preparation_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
+
+func TestAgentMailMaintenanceIncludesCustodyHelpers(t *testing.T) {
+	scripts := filepath.Join(root(), "scripts")
+	helper := filepath.Join(scripts, "agent-mail-custody-common.shlib")
+	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("the maintenance workflow requires the shared custody library")
+	}
+	for _, name := range []string{
+		"capture-agent-mail-staging.sh",
+		"stage-agent-mail-custody.sh",
+		"read-agent-mail-retirement.sh",
+		"promote-agent-mail-custody.sh",
+		"seal-agent-mail-handoff.sh",
+	} {
+		info, err := os.Lstat(filepath.Join(scripts, name))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Errorf("the protected rotation requires an executable %s", name)
+		}
+	}
+}
 
 func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	sts := object(t, objects, "StatefulSet", "private-mail")
 	mapping(t, sts["metadata"])["uid"] = "01fb10a6-17cf-467d-8b2c-aacb31e1e6b7"
 	spec := mapping(t, mapping(t, mapping(t, sts["spec"])["template"])["spec"])
-	image := stringField(t, mapping(t, sequence(t, spec["initContainers"])[0]), "image")
-	input, err := json.Marshal(sts)
-	if err != nil {
-		t.Fatal(err)
+	configure := mapping(t, sequence(t, spec["initContainers"])[0])
+	image := stringField(t, configure, "image")
+	renderJob := func(t *testing.T, phase string) ([]byte, error) {
+		t.Helper()
+		payload, err := json.Marshal(sts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
+			phase, "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
+		cmd.Stdin = bytes.NewReader(payload)
+		return cmd.Output()
+	}
+	const driftWriter = "drift-exercise-writer"
+	volumes := sequence(t, spec["volumes"])
+	if slices.ContainsFunc(volumes, func(value any) bool { return mapping(t, value)["name"] == driftWriter }) {
+		t.Run("refuse rotation while the drift writer is mounted", func(t *testing.T) {
+			for _, phase := range []string{"stage", "retire"} {
+				output, err := renderJob(t, phase)
+				var refusal *exec.ExitError
+				if len(output) != 0 || !errors.As(err, &refusal) || refusal.ExitCode() != 2 ||
+					!bytes.Contains(refusal.Stderr, []byte("AGENT_MAIL_ROTATION_JOB=UNVERIFIED")) {
+					t.Fatalf("%s must refuse the armed drift writer: %v", phase, err)
+				}
+			}
+		})
+		// Exercise the normal rotation contract on the same fixture after removing
+		// only the temporary writer, as the protected cleanup does.
+		without := func(entries []any, name string) []any {
+			return slices.DeleteFunc(entries, func(value any) bool { return mapping(t, value)["name"] == name })
+		}
+		spec["volumes"] = without(volumes, driftWriter)
+		configure["env"] = without(sequence(t, configure["env"]), "PLATFORM_MAIL_DRIFT_WRITER_UNTIL")
+		configure["volumeMounts"] = without(sequence(t, configure["volumeMounts"]), driftWriter)
+		for _, value := range sequence(t, spec["containers"]) {
+			container := mapping(t, value)
+			if mounts, ok := container["volumeMounts"].([]any); ok {
+				container["volumeMounts"] = without(mounts, driftWriter)
+			}
+		}
 	}
 	policy := mapping(t, object(t, objects, "CiliumNetworkPolicy", "agent-mail-rotation-isolated")["spec"])
 	selector := mapping(t, mapping(t, policy["endpointSelector"])["matchLabels"])
 	for _, phase := range []string{"stage", "retire"} {
 		t.Run(phase, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
-				phase, "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
-			cmd.Stdin = bytes.NewReader(input)
-			output, err := cmd.Output()
+			output, err := renderJob(t, phase)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,6 +130,7 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 					t.Fatal("expected the staging worker command")
 				}
 				checkFailedBootstrapDoesNotPublishReceipt(t, worker)
+				checkStagedWorkerStopsWhenItsJobIsDeleted(t, worker)
 			}
 		})
 	}
@@ -102,26 +160,70 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 			}},
 		}
 		projected["sources"] = append(sources, map[string]any{"configMap": proof})
-		renderJob := func() ([]byte, error) {
-			payload, err := json.Marshal(sts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.CommandContext(t.Context(), filepath.Join(root(), "scripts/render-agent-mail-rotation-job.sh"),
-				"stage", "24680", "0123456789abcdef0123456789abcdef", image, "email-data-encrypted-1x")
-			cmd.Stdin = bytes.NewReader(payload)
-			return cmd.Output()
-		}
-		output, err := renderJob()
+		output, err := renderJob(t, "stage")
 		if err != nil || len(output) == 0 || bytes.Contains(output, []byte(proofName)) {
 			t.Fatal("the job must render without mounting the serving calendar proof")
 		}
 		proof["name"] = "unreviewed-configuration"
-		output, err = renderJob()
+		output, err = renderJob(t, "stage")
 		if err == nil || len(output) != 0 {
 			t.Fatal("the renderer admitted an unreviewed ConfigMap")
 		}
 	})
+}
+
+// A Job whose process ignores the stop signal outlives the time cleanup waits for it.
+func checkStagedWorkerStopsWhenItsJobIsDeleted(t *testing.T, worker string) {
+	t.Helper()
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "bootstrap")
+	fake := `#!/bin/bash
+set -eu
+for arg in "$@"; do
+  case "$arg" in
+    --agent-rotation-staging-dir=*) scratch=${arg#*=} ;;
+  esac
+done
+printf '%s\n' fixture >"$scratch/agent-rotation-receipt.age.json"
+printf '%s\n' AGENT_MAIL_ENROLLMENT=STAGED
+`
+	if err := os.WriteFile(binary, []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rotationDir := filepath.Join(dir, "agent-rotation")
+	worker = strings.NewReplacer(
+		"/usr/local/bin/private-mail-bootstrap", `"$FIXTURE_BOOTSTRAP"`,
+		"/run/agent-rotation", `"$FIXTURE_ROTATION"`,
+	).Replace(worker)
+	cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", worker, "agent-mail-rotation", "stage")
+	cmd.Env = append(os.Environ(), "FIXTURE_BOOTSTRAP="+binary, "FIXTURE_ROTATION="+rotationDir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	receipt := filepath.Join(rotationDir, "agent-rotation-receipt.age.json")
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(receipt); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker never published its receipt")
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("a stopped worker must end cleanly: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("the worker ignored the stop signal")
+	}
 }
 
 func checkFailedBootstrapDoesNotPublishReceipt(t *testing.T, worker string) {
@@ -137,7 +239,7 @@ for arg in "$@"; do
     --agent-rotation-staging-dir=*) scratch=${arg#*=} ;;
   esac
 done
-printf '%s\n' fixture >"$scratch/agent-rotation-receipt.json"
+printf '%s\n' fixture >"$scratch/agent-rotation-receipt.age.json"
 exit 2
 `
 	if err := os.WriteFile(binary, []byte(fake), 0700); err != nil {
@@ -147,18 +249,17 @@ exit 2
 	worker = strings.NewReplacer(
 		"/usr/local/bin/private-mail-bootstrap", `"$FIXTURE_BOOTSTRAP"`,
 		"/run/agent-rotation", `"$FIXTURE_ROTATION"`,
-		"exec /bin/sleep 120", "exit 0",
 	).Replace(worker)
 	cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", worker, "agent-mail-rotation", "stage")
 	cmd.Env = append(os.Environ(), "FIXTURE_BOOTSTRAP="+binary, "FIXTURE_ROTATION="+rotationDir)
 	if err := cmd.Run(); err == nil {
 		t.Fatal("a bootstrap failure must fail the staging Job")
 	}
-	staged, err := filepath.Glob(rotationDir + "-staging.*/agent-rotation-receipt.json")
+	staged, err := filepath.Glob(rotationDir + "-staging.*/agent-rotation-receipt.age.json")
 	if err != nil || len(staged) != 1 {
 		t.Fatal("the failing bootstrap must have written its fixture receipt")
 	}
-	if _, err := os.Stat(filepath.Join(rotationDir, "agent-rotation-receipt.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(rotationDir, "agent-rotation-receipt.age.json")); !os.IsNotExist(err) {
 		t.Fatal("an unverified receipt reached the collector path")
 	}
 }

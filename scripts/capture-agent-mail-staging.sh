@@ -19,9 +19,11 @@ source "$script_dir/agent-mail-custody-common.shlib"
 agent_custody_start "$1" "$2" "$3"
 readonly binding="$input/agent-rotation-source.json"
 readonly approval="$input/agent-rotation-approval.json"
+readonly identity="$input/receipt-identity"
 readonly k=(kubectl --context=admin@prod --namespace=private-mail --request-timeout=8s)
 agent_custody_private_file "$binding" 4096 || fail
 agent_custody_private_file "$approval" 4096 || fail
+agent_custody_private_file "$identity" 4096 || fail
 cp -- "$approval" "$work/agent-rotation-approval.json" || fail
 rotation=$(jq -ers 'select(length == 1) | first | .rotation | strings | select(test("\\A[a-f0-9]{32}\\z"))' \
   "$work/agent-rotation-approval.json" 2>/dev/null) || fail
@@ -89,14 +91,21 @@ before=$(read_staging_source) || fail
 
 stage=receipt
 readonly receipt="$work/agent-rotation-receipt.json"
-timeout 15s "${k[@]}" exec "$pod" -c stage -- /bin/cat /run/agent-rotation/agent-rotation-receipt.json 2>/dev/null |
-  head -c 4097 >"$receipt" || fail
-[[ -s "$receipt" ]] || fail
-agent_custody_private_file "$receipt" 4096 || fail
+timeout 15s "${k[@]}" exec "$pod" -c stage -- /bin/cat /run/agent-rotation/agent-rotation-receipt.age.json 2>/dev/null |
+  head -c 8193 >"$work/sealed.json" || fail
+agent_custody_private_file "$work/sealed.json" 8192 || fail
 
 stage=source-readback
 after=$(read_staging_source) || fail
 [[ "$before" == "$after" ]] || fail
+
+stage=receipt
+jq -ers 'select(length == 1) | first | strings | select(length <= 5464 and test("\\A[A-Za-z0-9+/]+={0,2}\\z"))' \
+  "$work/sealed.json" 2>/dev/null | base64 -d >"$work/receipt.age" 2>/dev/null || fail
+agent_custody_private_file "$work/receipt.age" 4096 || fail
+timeout 15s age --decrypt --identity "$identity" "$work/receipt.age" 2>/dev/null | head -c 4097 >"$receipt" || fail
+[[ -s "$receipt" ]] || fail
+agent_custody_private_file "$receipt" 4096 || fail
 
 stage=custody
 bash "$script_dir/stage-agent-mail-custody.sh" "$origin" "$jwt_file" "$work" >"$work/transfer" 2>&1 || fail

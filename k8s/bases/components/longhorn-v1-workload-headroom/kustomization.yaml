@@ -55,8 +55,17 @@ patches:
       spec:
         template:
           spec:
-            nodeSelector:
-              kubernetes.io/hostname: prod-worker-1
+            # Leave the memory of these two workers to the V2 instance managers.
+            # Every other worker is allowed: tied to one worker, the exporter
+            # had nowhere to go when that worker was full.
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values: [prod-worker-2, prod-worker-3]
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2

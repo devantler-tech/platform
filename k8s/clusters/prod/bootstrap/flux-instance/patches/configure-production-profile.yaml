@@ -17,6 +17,11 @@
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --requeue-dependency=5s
+      # Apply a new revision at once instead of after the running health
+      # check, so a fix never waits behind the revision it repairs (#6794).
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --feature-gates=CancelHealthCheckOnNewRevision=true
       # The production image-verification handoff deliberately restarts this
       # Deployment so no pre-suspension policy execution survives the
       # credential boundary. The listener needs a few seconds to bind after

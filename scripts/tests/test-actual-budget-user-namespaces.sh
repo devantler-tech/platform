@@ -12,7 +12,14 @@ source "${root_dir}/scripts/tests/lib/helm-pull.shlib"
 readonly root_dir
 scratch_dir="$(mktemp -d)"
 readonly scratch_dir
-trap 'rm -rf "${scratch_dir}"' EXIT
+readonly server="actual-budget-login-$$"
+# Remove the scratch directory and the server test's container and volume.
+cleanup() {
+  docker rm -f "${server}" >/dev/null 2>&1 || true
+  docker volume rm "${server}" >/dev/null 2>&1 || true
+  rm -rf "${scratch_dir}"
+}
+trap cleanup EXIT
 
 # Print the supplied failure message to stderr and stop the regression.
 fail() {
@@ -20,7 +27,7 @@ fail() {
   exit 1
 }
 
-for tool in kubectl yq jq helm; do
+for tool in kubectl yq jq helm docker curl; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -164,7 +171,118 @@ jq -e '[.[] | select(.kind == "Deployment") |
     "data": {"claimName": "actual-budget-data-v2"}} and
   (.spec.template.spec | has("initContainers") | not)] == [true]' \
   "${scratch_dir}/on-workload.json" >/dev/null || fail 'one writer must serve only the V2 claim'
+# The server must present the client that Dex registers for it, and both must
+# take its credential from the same place. A mix locks everyone out.
+readonly dex_patch="${scratch_dir}/k8s/providers/hetzner/infrastructure/controllers/dex/patches/stage-actual-budget-oidc-client.yaml"
+readonly app_credential="${apps_dir}/actual-budget/oidc/external-secret-actual-budget-oidc-v1.yaml"
+readonly dex_credential="${apps_dir}/actual-budget/oidc/external-secret-dex-actual-budget-oidc-v1.yaml"
+dex_client="$(yq -r '.[] | select(.path == "/spec/values/config/staticClients/-") | .value.id' "${dex_patch}")"
+app_secret="$(yq -r '.spec.target.name' "${app_credential}")"
+app_source="$(yq -o=json -I=0 '.spec.data' "${app_credential}")"
+[[ "$(yq '.spec.data | length' "${app_credential}")" == 1 &&
+"${app_source}" == "$(yq -o=json -I=0 '.spec.data' "${dex_credential}")" ]] ||
+  fail 'Actual Budget and Dex must read the same stored credential'
+yq -o=json '.' "${dex_patch}" | jq -e \
+  --arg secret "$(yq -r '.spec.target.name' "${dex_credential}")" '
+  (.[] | select(.path == "/spec/values/config/staticClients/-") | .value) as $client |
+  [.[] | select(.path == "/spec/values/envVars/-") | .value |
+    select(.name == $client.secretEnv) | .valueFrom.secretKeyRef |
+    {name, key}] == [{"name": $secret, "key": "client-secret"}]' >/dev/null ||
+  fail 'the Dex client must use the credential that Dex reads for Actual Budget'
+hostname="$(jq -r '[.[] | select(.kind == "Deployment") | .spec.template.spec.containers[].env[]? |
+  select(.name == "ACTUAL_OPENID_SERVER_HOSTNAME") | .value] | join(" ")' "${scratch_dir}/on-workload.json")"
+CALLBACK="${hostname}/openid/callback" yq -e '[.[] | select(.path == "/spec/values/config/staticClients/-") |
+  .value.redirectURIs[] | select(. == strenv(CALLBACK))] | length == 1' "${dex_patch}" >/dev/null 2>&1 ||
+  fail 'the Dex client must accept the address Actual Budget returns to'
+jq -e --arg client "${dex_client}" --arg secret "${app_secret}" '[.[] | select(.kind == "Deployment") |
+  .spec.template.spec |
+  ([.containers[] | select(any(.volumeMounts[]; .mountPath == "/var/run/actual-openid")) |
+      .env[] | select(.name == "ACTUAL_OPENID_CLIENT_ID") | .value] == [$client]) and
+  ([.volumes[] | select(.name == "openid-client-credential") | .secret |
+      {secretName, items}] == [{"secretName": $secret,
+        "items": [{"key": "client-secret", "path": "client-secret"}]}])] == [true]' \
+  "${scratch_dir}/on-workload.json" >/dev/null ||
+  fail 'production must sign in through its own Dex client and credential'
 jq -e 'all(.[]; .kind != "PersistentVolumeClaim")' "${scratch_dir}/on-workload.json" >/dev/null ||
   fail 'the production chart must use its existing V2 claim without provisioning a claim'
 
-printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage\n'
+# The server accepts only OpenID (#5071). The chart allows password and header
+# sign-in by default, and a password from before OpenID can still be stored.
+server_setting() {
+  jq -r --arg name "$1" '[.[] | select(.kind == "Deployment") | .spec.template.spec.containers[] |
+    select(.name == "actualbudget") | if $name == "image" then .image else
+      .env[] | select(.name == $name) | .value end] | join(" ")' "${scratch_dir}/on-workload.json"
+}
+allowed_methods="$(server_setting ACTUAL_ALLOWED_LOGIN_METHODS)"
+[[ "${allowed_methods}" == openid && "$(server_setting ACTUAL_OPENID_ENFORCE)" == true ]] ||
+  fail "OpenID must be the only allowed sign-in, not '${allowed_methods}'"
+
+# Ask the deployed server itself, with a password stored before OpenID.
+image="$(server_setting image)"
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
+# Start the server on the same data with the given docker options.
+start_server() {
+  local try
+  docker rm -f "${server}" >/dev/null 2>&1 || true
+  docker run --detach --name "${server}" --volume "${server}:/data" \
+    --publish 127.0.0.1::5006 "$@" "${image}" >/dev/null
+  address="http://$(docker port "${server}" 5006/tcp | head -n 1)"
+  for ((try = 0; try < 120; try++)); do
+    curl -fsS -o /dev/null "${address}/account/needs-bootstrap" 2>/dev/null && return
+    sleep 1
+  done
+  docker logs "${server}" >&2
+  fail 'the Actual Budget server did not start'
+}
+# Start it with OpenID, the allowed methods in $1 and the enforcement in $2.
+start_openid_server() {
+  local try
+  start_server --env ACTUAL_LOGIN_METHOD=openid --env "ACTUAL_ALLOWED_LOGIN_METHODS=$1" \
+    --env "ACTUAL_OPENID_ENFORCE=$2" --env ACTUAL_OPENID_CLIENT_ID=test \
+    --env ACTUAL_OPENID_CLIENT_SECRET=test --env ACTUAL_OPENID_SERVER_HOSTNAME=http://127.0.0.1 \
+    --env ACTUAL_OPENID_AUTHORIZATION_ENDPOINT=http://issuer.invalid/auth \
+    --env ACTUAL_OPENID_TOKEN_ENDPOINT=http://issuer.invalid/token \
+    --env ACTUAL_OPENID_USERINFO_ENDPOINT=http://issuer.invalid/userinfo
+  for ((try = 0; try < 30; try++)); do
+    [[ "$(docker logs "${server}" 2>&1)" == *'OpenID configured!'* ]] && return
+    sleep 1
+  done
+  fail 'the Actual Budget server did not turn on OpenID'
+}
+# Print "session" when signing in with method $1 gives one, else the reason or
+# the host the browser is sent to.
+sign_in() {
+  curl -sS --header 'content-type: application/json' \
+    --data "{\"loginMethod\":\"$1\",\"password\":\"test-only\",\"returnUrl\":\"$2\"}" \
+    "${address}/account/login" |
+    jq -r 'if .data.token then "session" elif .data.returnUrl then
+      (.data.returnUrl | split("/")[2]) else .reason end'
+}
+offered_methods() {
+  curl -fsS "${address}/account/login-methods" | jq -r '[.methods[].method] | sort | join(",")'
+}
+start_server
+curl -fsS --header 'content-type: application/json' --data '{"password":"test-only"}' \
+  "${address}/account/bootstrap" | jq -e '.status == "ok"' >/dev/null ||
+  fail 'the test server must accept its first password'
+# The control: without the setting, this server does accept the stored password.
+start_openid_server password,header,openid true
+[[ "$(sign_in password '')" == session ]] ||
+  fail 'the server test no longer shows what the setting prevents'
+# The method is written out here, so the README's way back in changes only the two
+# expected values above. Those also keep header sign-in out: this server has no
+# header sign-in set up, so asking it would prove nothing.
+start_openid_server openid true
+result="$(sign_in password '')"
+[[ "${result}" == 'Invalid redirect URL' ]] ||
+  fail "the server must refuse password sign-in, but answered '${result}'"
+[[ "$(sign_in openid http://127.0.0.1)" == issuer.invalid ]] ||
+  fail 'OpenID sign-in must still send the browser to the identity provider'
+# The way back in that the README describes.
+start_openid_server openid,password false
+[[ "$(offered_methods)" == openid,password && "$(sign_in password '')" == session ]] ||
+  fail 'the documented way back in must offer and accept the stored password'
+
+printf 'PASS: Actual Budget runs in its own user namespace in production; the setting changes only hostUsers and enforcement, and rollback preserves storage. It signs in through its own Dex client and accepts no other sign-in\n'

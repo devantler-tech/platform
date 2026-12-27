@@ -74,7 +74,7 @@ output='' url=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output) output=$2; shift 2 ;;
-    --max-time|--max-filesize|--proto|--proto-redir) shift 2 ;;
+    --max-time|--max-filesize|--proto|--proto-redir|--retry|--retry-delay) shift 2 ;;
     --disable|--fail|--silent|--show-error|--location) shift ;;
     https://*) url=$1; shift ;;
     *) exit 64 ;;

@@ -25,13 +25,15 @@ Inbound mail, migration and recovery are unchanged.
   bounced that way.
 - **Stalwart relays all outbound mail** to the SES SMTP endpoint on port 587,
   with STARTTLS and SMTP authentication.
-- **One send-only credential.** An IAM user may only `ses:SendRawEmail` on that
+- **Send-only relay identity.** An IAM user may only `ses:SendRawEmail` on that
   identity, with the sender limited to the mail domain. Crossplane creates its
   access key and publishes the key ID, which is the SMTP username, and the
   derived SES SMTP password. That password is valid only for the provider's
   own region, which is why SES runs in `eu-central-1`. A platform-applied
-  PushSecret copies the username and password to one exact OpenBao key, and the
-  Email server reads both from there. Nobody reads the values.
+  PushSecret seeds one complete username and password pair when the OpenBao
+  record is absent. OpenBao owns the active pair after initialization, and
+  the Email server reads that pair. Reconciliation preserves existing and
+  restored values.
 - **Ownership.** The identity and MAIL FROM domain grant no permission, so the
   `aws` tenant owns them. The SMTP user, its policy and its key stay
   platform-owned, like the EKS CI role, so the public tenant cannot widen them.
@@ -133,8 +135,11 @@ recipients.
 ## Consequences
 
 The account starts in the SES sandbox, so real delivery waits on production
-access. A lost or revoked access key stops outbound mail until Crossplane
-creates a new one, and the push identity stores it again. Relayed mail and its
+access. If the active key is lost or revoked, issue a replacement and
+explicitly promote the complete pair with a version-checked write to OpenBao.
+Reconcile the Email server configuration from that record and verify outbound
+delivery through the serving relay. During a planned rollover, keep the
+previous key valid until that verification passes. Relayed mail and its
 metadata are processed by SES in the EU.
 
 ## Sources

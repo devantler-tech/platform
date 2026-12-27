@@ -216,7 +216,8 @@ every cluster overlay on selected PRs and every merge group. It runs schema chec
 authorization rules and Kyverno policies against the effective Flux and Helm output. Floating-image tags fail
 CI through an enforcing copy of the admission policy. Platform admission reports those tags in Audit mode. Run
 [`scripts/validate-workload-overlays.sh`](../scripts/validate-workload-overlays.sh) with the job's pinned KSail
-release to reproduce the check offline.
+release to reproduce the check offline. When a schema download still fails after KSail's own attempts, the script
+runs that validation again, three times at most. Every other failure stops it at once.
 
 The `validate` job parses registered embedded JSON in ConfigMaps through
 [`scripts/validate-embedded-json.sh`](../scripts/validate-embedded-json.sh) and runs the Kubescape NSA and
@@ -234,12 +235,9 @@ independent guard job runs the native gateway receiver proof alongside the compl
 its original command, container controls and deadline. Thirteen independent manifest regressions run in the
 read-only `validate-manifest-regressions` PR matrix with the same pinned tools and inputs, alongside manifest
 validation. Its `contracts`, `native-storage`, and `native-mail` groups use three isolated runners with fail-fast
-disabled. Setting `max-parallel` to one retains an equivalent serial diagnostic path. The rollout fixture's
-independent mutation families use two isolated workers, retaining all cases, assertions and deadlines. Foreground cases and
-shared-input changes wait for them. Required CI refuses an unsuccessful or unexpectedly skipped selected family.
-Run `bash scripts/tests/test-policy-ci-job.sh` for routing and result-boundary controls and `bash
-scripts/tests/test-fixture-workers.sh` for worker failure and completion controls; see the [partition
-decision](adr/ci-regression-partitions.md). Policy evaluation uses the shared Kyverno CLI version from
+disabled. Setting `max-parallel` to one retains an equivalent serial diagnostic path. Required CI refuses
+an unsuccessful or unexpectedly skipped selected family. Run `bash scripts/tests/test-policy-ci-job.sh` for
+routing and result-boundary controls; see the [partition decision](adr/ci-regression-partitions.md). Policy evaluation uses the shared Kyverno CLI version from
 `.github/scripts/kyverno-version.sh` and needs no cluster or secrets.
 
 The Talos gate validates both roles offline. Production uses the same pinned KSail release as deployment to

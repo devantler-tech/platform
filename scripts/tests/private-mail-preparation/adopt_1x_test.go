@@ -122,7 +122,8 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 	for name, want := range map[string]map[string]string{
 		"configure": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/private-mail": "private-inputs ro",
 			"/etc/stalwart/tls": "tls ro", "/tmp": "initialization-temporary"},
-		"private-mail": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/stalwart/tls": "tls ro", "/tmp": "temporary"},
+		"private-mail": {"/etc/stalwart/config.json": "datastore ro config.json<nil>", "/var/lib/stalwart": "data-1x", "/etc/stalwart/tls": "tls ro",
+			"/etc/private-mail-relay": "relay ro", "/tmp": "temporary"},
 	} {
 		group := "initContainers"
 		if name == "private-mail" {

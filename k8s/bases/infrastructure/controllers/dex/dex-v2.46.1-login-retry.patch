@@ -1,0 +1,295 @@
+diff --git a/storage/sql/config.go b/storage/sql/config.go
+index 602e7f8..bf608a6 100644
+--- a/storage/sql/config.go
++++ b/storage/sql/config.go
+@@ -4,6 +4,7 @@ import (
+ 	"crypto/tls"
+ 	"crypto/x509"
+ 	"database/sql"
++	"errors"
+ 	"fmt"
+ 	"log/slog"
+ 	"net"
+@@ -65,6 +66,13 @@ type NetworkDB struct {
+ 	ConnMaxLifetime int // Seconds, default: not set
+ }
+ 
++// Postgres asks applications to retry transactions it aborts under SERIALIZABLE
++// isolation: https://www.postgresql.org/docs/current/transaction-iso.html
++func isSerializationFailure(err error) bool {
++	var pqErr *pq.Error
++	return errors.As(err, &pqErr) && pqErr.Code == "40001" // serialization_failure
++}
++
+ // SSL represents SSL options for network databases.
+ type SSL struct {
+ 	Mode   string
+diff --git a/storage/sql/crud.go b/storage/sql/crud.go
+index 3a82260..6d94341 100644
+--- a/storage/sql/crud.go
++++ b/storage/sql/crud.go
+@@ -173,7 +173,7 @@ func (c *conn) CreateAuthRequest(ctx context.Context, a storage.AuthRequest) err
+ }
+ 
+ func (c *conn) UpdateAuthRequest(ctx context.Context, id string, updater func(a storage.AuthRequest) (storage.AuthRequest, error)) error {
+-	return c.ExecTx(func(tx *trans) error {
++	return c.execTxWithRetry(func(tx *trans) error {
+ 		r, err := getAuthRequest(ctx, tx, id)
+ 		if err != nil {
+ 			return err
+@@ -214,7 +214,7 @@ func (c *conn) UpdateAuthRequest(ctx context.Context, id string, updater func(a
+ 			r.ID,
+ 		)
+ 		if err != nil {
+-			return fmt.Errorf("update auth request: %v", err)
++			return fmt.Errorf("update auth request: %w", err)
+ 		}
+ 		return nil
+ 	})
+@@ -253,7 +253,7 @@ func getAuthRequest(ctx context.Context, q querier, id string) (a storage.AuthRe
+ 		if err == sql.ErrNoRows {
+ 			return a, storage.ErrNotFound
+ 		}
+-		return a, fmt.Errorf("select auth request: %v", err)
++		return a, fmt.Errorf("select auth request: %w", err)
+ 	}
+ 	return a, nil
+ }
+diff --git a/storage/sql/retry_test.go b/storage/sql/retry_test.go
+new file mode 100644
+index 0000000..111fc47
+--- /dev/null
++++ b/storage/sql/retry_test.go
+@@ -0,0 +1,166 @@
++//go:build cgo
++
++package sql
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"fmt"
++	"log/slog"
++	"os"
++	"strconv"
++	"testing"
++	"time"
++
++	"github.com/lib/pq"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// runRetry returns how often a transaction that always fails with txErr was run.
++func runRetry(t *testing.T, txErr error) (int, error) {
++	t.Helper()
++
++	db, err := sql.Open("sqlite3", ":memory:")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { db.Close() })
++
++	flavor := flavorSQLite3
++	flavor.retryable = isSerializationFailure
++	c := &conn{db: db, flavor: &flavor, logger: slog.New(slog.DiscardHandler)}
++
++	runs := 0
++	err = c.execTxWithRetry(func(*trans) error {
++		runs++
++		return txErr
++	})
++	return runs, err
++}
++
++func TestExecTxWithRetry(t *testing.T) {
++	serialization := fmt.Errorf("update: %w", &pq.Error{Code: "40001"})
++	tests := []struct {
++		name string
++		err  error
++		runs int
++	}{
++		{"success", nil, 1},
++		{"wrapped serialization failure", serialization, maxTxRetries + 1},
++		{"other postgres error", fmt.Errorf("update: %w", &pq.Error{Code: "23505"}), 1},
++		{"updater error", errors.New("updater failed"), 1},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			runs, err := runRetry(t, tc.err)
++			if !errors.Is(err, tc.err) {
++				t.Errorf("expected error %v, got %v", tc.err, err)
++			}
++			if runs != tc.runs {
++				t.Errorf("expected %d runs, got %d", tc.runs, runs)
++			}
++		})
++	}
++}
++
++func openTestPostgres(t *testing.T) *conn {
++	t.Helper()
++
++	host := os.Getenv(testPostgresEnv)
++	if host == "" {
++		t.Skipf("test environment variable %q not set, skipping", testPostgresEnv)
++	}
++	port, err := strconv.ParseUint(getenv("DEX_POSTGRES_PORT", "5432"), 10, 16)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cfg := &Postgres{
++		NetworkDB: NetworkDB{
++			Database: getenv("DEX_POSTGRES_DATABASE", "postgres"),
++			User:     getenv("DEX_POSTGRES_USER", "postgres"),
++			Password: getenv("DEX_POSTGRES_PASSWORD", "postgres"),
++			Host:     host,
++			Port:     uint16(port),
++		},
++		SSL: SSL{Mode: pgSSLDisable},
++	}
++	c, err := cfg.open(slog.New(slog.DiscardHandler))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { c.Close() })
++	return c
++}
++
++func createAuthRequest(t *testing.T, c *conn) string {
++	t.Helper()
++
++	a := storage.AuthRequest{ID: storage.NewID(), ClientID: "client", Expiry: time.Now().Add(time.Hour)}
++	if err := c.CreateAuthRequest(t.Context(), a); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { c.DeleteAuthRequest(context.Background(), a.ID) })
++	return a.ID
++}
++
++func TestPostgresUpdateAuthRequestRetries(t *testing.T) {
++	c := openTestPostgres(t)
++
++	// conflict commits a change to the same row while another update of it is open.
++	conflict := func(t *testing.T, id string) {
++		t.Helper()
++		err := c.UpdateAuthRequest(t.Context(), id, func(a storage.AuthRequest) (storage.AuthRequest, error) {
++			a.Nonce += "x"
++			return a, nil
++		})
++		if err != nil {
++			t.Fatalf("concurrent update: %v", err)
++		}
++	}
++
++	t.Run("one conflict", func(t *testing.T) {
++		id := createAuthRequest(t, c)
++
++		runs := 0
++		err := c.UpdateAuthRequest(t.Context(), id, func(a storage.AuthRequest) (storage.AuthRequest, error) {
++			if runs++; runs == 1 {
++				conflict(t, id)
++			}
++			a.State = "updated"
++			return a, nil
++		})
++		if err != nil {
++			t.Fatalf("update: %v", err)
++		}
++		if runs != 2 {
++			t.Errorf("expected the updater to run twice, ran %d times", runs)
++		}
++
++		got, err := c.GetAuthRequest(t.Context(), id)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if got.State != "updated" || got.Nonce != "x" {
++			t.Errorf("expected both changes, got state %q and nonce %q", got.State, got.Nonce)
++		}
++	})
++
++	t.Run("conflict every time", func(t *testing.T) {
++		id := createAuthRequest(t, c)
++
++		runs := 0
++		err := c.UpdateAuthRequest(t.Context(), id, func(a storage.AuthRequest) (storage.AuthRequest, error) {
++			runs++
++			conflict(t, id)
++			return a, nil
++		})
++		if !isSerializationFailure(err) {
++			t.Errorf("expected a serialization failure, got %v", err)
++		}
++		if runs != maxTxRetries+1 {
++			t.Errorf("expected %d runs, got %d", maxTxRetries+1, runs)
++		}
++	})
++}
+diff --git a/storage/sql/sql.go b/storage/sql/sql.go
+index 1965f5f..8cb7dbe 100644
+--- a/storage/sql/sql.go
++++ b/storage/sql/sql.go
+@@ -4,6 +4,7 @@ package sql
+ import (
+ 	"database/sql"
+ 	"log/slog"
++	"math/rand"
+ 	"regexp"
+ 	"time"
+ 
+@@ -23,6 +24,9 @@ type flavor struct {
+ 
+ 	// Does the flavor support timezones?
+ 	supportsTimezones bool
++
++	// Optional check for an error after which the whole transaction can be run again.
++	retryable func(err error) bool
+ }
+ 
+ // A regexp with a replacement string.
+@@ -66,6 +70,8 @@ var (
+ 		},
+ 
+ 		supportsTimezones: true,
++
++		retryable: isSerializationFailure,
+ 	}
+ 
+ 	flavorSQLite3 = flavor{
+@@ -174,6 +180,34 @@ func (c *conn) ExecTx(fn func(tx *trans) error) error {
+ 	return sqlTx.Commit()
+ }
+ 
++const maxTxRetries = 8
++
++// The last wait is reused for later retries.
++var txRetryWaits = []time.Duration{
++	5 * time.Millisecond,
++	10 * time.Millisecond,
++	25 * time.Millisecond,
++	50 * time.Millisecond,
++	100 * time.Millisecond,
++}
++
++// execTxWithRetry is ExecTx, run again if the database aborts the transaction
++// because of a concurrent one. fn must be safe to run more than once.
++func (c *conn) execTxWithRetry(fn func(tx *trans) error) error {
++	for retry := 0; ; retry++ {
++		err := c.ExecTx(fn)
++		if err == nil || c.flavor.retryable == nil || !c.flavor.retryable(err) || retry == maxTxRetries {
++			return err
++		}
++		c.logger.Warn("retrying transaction after transient failure",
++			"attempt", retry+1, "max_attempts", maxTxRetries, "err", err)
++
++		// The jitter keeps transactions that collided from colliding again.
++		wait := txRetryWaits[min(retry, len(txRetryWaits)-1)]
++		time.Sleep(wait + time.Duration(rand.Int63n(int64(wait)+1)))
++	}
++}
++
+ type trans struct {
+ 	tx *sql.Tx
+ 	c  *conn

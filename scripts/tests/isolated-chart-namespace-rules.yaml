@@ -35,7 +35,7 @@ rules:
     # the rules are absent at render time and filled in later by the controller
     # from cluster-wide labels, so what was reviewed is not what is granted.
     # Both are rejected. This is a containment bound, not a full fingerprint of
-    # the reviewed permissions; a digest bump still needs its rules read.
+    # the reviewed permissions; a chart change still needs its rules read.
     #
     # A NAMESPACED CHILD IS NOT AUTOMATICALLY CONTAINED. Two shapes escape the
     # namespace while carrying it:
@@ -57,7 +57,7 @@ rules:
     # The reviewed emitters are PINNED BY NAME, exactly as the cluster-scoped
     # RBAC shapes are, rather than refused wholesale. The component's own
     # `OCIRepository/data-product-controller` and `HelmRelease/data-product-
-    # controller` ARE the reviewed, digest-pinned mechanism by which this chart
+    # controller` ARE the reviewed, signature-verified mechanism by which this chart
     # is installed; a blanket refusal of emitter kinds rejects the real render.
     # A reviewed emitter must additionally not redirect: `spec.targetNamespace`
     # is what sends reconciled grandchildren somewhere else, and those never
@@ -76,8 +76,16 @@ rules:
     # narrowed to read verbs, and the escalation verbs are refused outright
     # whatever resource they name.
     #
+    # THE DEPLOY IDENTITY IS THE ONE EXCEPTION, AND PLATFORM AUTHORS IT. Flux
+    # installs the release as `data-product-controller-deploy`, so that account
+    # must write the chart's own cluster-wide objects. It may create, which
+    # Kubernetes cannot limit by name, and change only the names this rule pins.
+    # It holds neither `bind` nor `escalate`, so the API server refuses to let it
+    # grant more than it has. The chart cannot render these two objects: the
+    # test's literal inventory of the chart does not contain them.
+    #
     # THE REVIEWED HelmRelease MUST NOT TAKE VALUE INPUTS THIS RENDER CANNOT
-    # SEE. Containment here rests on a filesystem render of the pinned artifact:
+    # SEE. Containment here rests on a filesystem render of the reviewed chart:
     # every child it produces is evaluated by this rule, and the component is
     # staged off every deploy overlay, so cluster admission never re-checks it.
     # That makes the render the ONLY control, and it is sound only while what it
@@ -100,11 +108,11 @@ rules:
     # CustomResourceDefinition or MutatingWebhookConfiguration carrying the
     # release namespace satisfies a containment test while landing cluster-wide.
     # Enumerating the cluster-scoped kinds to refuse cannot close that — the next
-    # unlisted kind passes exactly as the last one did. The render is pinned by
-    # digest and its kinds are therefore known, so the branch instead names the
-    # kinds the reviewed artifact actually produces and refuses everything else.
-    # A digest bump that introduces a new kind fails this rule until the kind is
-    # read and added, which is the review this containment bound depends on.
+    # unlisted kind passes exactly as the last one did. The branch instead names
+    # the kinds the reviewed chart actually produces and refuses everything else.
+    # A chart version that introduces a new kind fails this rule until the kind is
+    # read and added. In production the deploy identity enforces the same bound: it
+    # holds no permission for any other kind.
     #
     # Kustomization is deliberately absent from that set. The reviewed render
     # contains none, and a Kustomization cannot be contained by this rule even
@@ -117,7 +125,7 @@ rules:
     # THE RENDERED Namespace IS PINNED BY ITS ENFORCEMENT LABEL, not by name
     # alone. The reviewed base declares `pod-security.kubernetes.io/enforce:
     # restricted`, and a chart that renders the same-named Namespace overwrites
-    # that object on apply. Accepting it on name would let a future digest ship
+    # that object on apply. Accepting it on name would let a future release ship
     # `enforce: privileged` — or drop the label, which is the same admission
     # outcome by omission — and every workload in the isolated namespace would
     # run unrestricted while this rule stayed green. An absent or non-restricted
@@ -144,6 +152,35 @@ rules:
                 !('rbac.authorization.k8s.io' in r.apiGroups) ||
                 (has(r.verbs) &&
                  r.verbs.all(v, v in ['get', 'list', 'watch']))))) ||
+            (object.kind == 'ClusterRole' &&
+             has(object.metadata.name) &&
+             object.metadata.name == 'data-product-controller-deploy' &&
+             !has(object.aggregationRule) &&
+             has(object.rules) &&
+             object.rules.all(r,
+               has(r.apiGroups) && has(r.resources) && has(r.verbs) &&
+               !('*' in r.apiGroups) && !('*' in r.resources) &&
+               !r.verbs.exists(v, v in ['*', 'escalate', 'bind', 'impersonate',
+                                        'deletecollection']) &&
+               (r.apiGroups == ['data.devantler.tech'] ||
+                r.verbs.all(v, v in ['get', 'list', 'watch', 'create']) ||
+                (has(r.resourceNames) && r.resourceNames.size() > 0 &&
+                 r.resourceNames.all(n,
+                   n in ['data-product-controller',
+                         'dataproducts.data.devantler.tech']))))) ||
+            (object.kind == 'ClusterRoleBinding' &&
+             has(object.metadata.name) &&
+             object.metadata.name == 'data-product-controller-deploy' &&
+             has(object.roleRef) &&
+             has(object.roleRef.kind) &&
+             object.roleRef.kind == 'ClusterRole' &&
+             has(object.roleRef.name) &&
+             object.roleRef.name == 'data-product-controller-deploy' &&
+             has(object.subjects) &&
+             object.subjects.all(s,
+               has(s.kind) && s.kind == 'ServiceAccount' &&
+               has(s.name) && s.name == 'data-product-controller-deploy' &&
+               has(s.namespace) && s.namespace == 'data-product-controller')) ||
             (object.kind == 'ClusterRoleBinding' &&
              has(object.metadata.name) &&
              object.metadata.name == 'data-product-controller' &&

@@ -48,13 +48,11 @@ waiting at their common previous revision, and each guarded resource must have t
 exclusive inventory owner on the before-publish reads. The guard stops recovery while the controller retry is
 applying resources.
 
-Kustomize-controller does not cancel a running health check when a new revision arrives, because the
-`CancelHealthCheckOnNewRevision` feature gate is off. `infrastructure-controllers` applies a recovery at once,
-but `infrastructure` and `apps` apply it only after the running check passes, fails or reaches the
-`infrastructure` timeout, at most 30 minutes after that check started. The recovery's own convergence wait can
-therefore fail even though production recovers. Before starting another recovery, check whether
-`infrastructure`'s `Healthy` condition still reports a running check for the stranded revision, and wait for
-that check to end.
+Kustomize-controller cancels a running health check when a new revision arrives, because the
+`CancelHealthCheckOnNewRevision` feature gate is on. Each layer then applies the recovery without waiting for
+the old check to end. The cancelled layer briefly reports `Ready` as `False` with the reason
+`HealthCheckCanceled`, and starts on the new revision at once. A layer still applies a recovery only after the
+layers it depends on are ready at that revision.
 
 ## Hold production without wedging the deploy lane
 

@@ -1,8 +1,7 @@
 ---
 # The webmail at mail.${domain}, behind GitHub SSO (#6662). The route reaches
-# only oauth2-proxy; signing in there forwards the request to the auth-proxy,
-# the one caller Bulwark's network policy admits, so nothing reaches Bulwark
-# without the SSO session.
+# the mail OAuth2 Proxy. After sign-in it forwards the request to the mail
+# listener on auth-proxy, the caller Bulwark's network policy admits.
 #
 # The host stays DNS-only, like every company Email host: mail is read and
 # written here, so no third party terminates its TLS.
@@ -35,6 +34,6 @@ spec:
               - name: Strict-Transport-Security
                 value: max-age=63072000; includeSubDomains; preload
       backendRefs:
-        - name: oauth2-proxy
+        - name: oauth2-proxy-mail
           namespace: oauth2-proxy
           port: 80

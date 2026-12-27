@@ -28,6 +28,10 @@ Deployments. The controller observes workload status without adopting workloads
 or performing network probes itself. Keeping contract probing separate avoids
 making Harbour's readiness depend on its own Gateway endpoint.
 
+> Superseded on 2026-12-24: the deployment verifier described below was removed when KHoist
+> began to follow its own releases. See the
+> [amendment](khoist-api-only-adoption.md#amendment-khoist-follows-its-own-releases-2026-12-24).
+
 The deployment verifier derives the expected observation state from the
 checked-out Helm declaration. It reads the exact observer grant, probe
 configuration, network policy, feature state and product references in both

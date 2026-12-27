@@ -11,8 +11,6 @@ data:
   issuer_group: cert-manager.io
   issuer_kind: ClusterIssuer
   issuer_name: letsencrypt-prod
-  # Per-env prefixes inside the shared R2 bucket.
-  r2_prefix_velero: velero/prod
   # The bucket for recovery data, with a credential of its own. It holds
   # OpenBao's raft snapshots and the locked copies of OpenBao's unseal key
   # (scripts/lock-openbao-unseal-key.sh). OpenBao keeps its credential at

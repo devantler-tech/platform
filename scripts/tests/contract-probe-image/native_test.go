@@ -2,7 +2,6 @@ package contractprobeimage
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -17,9 +16,9 @@ import (
 
 func TestPublishedProbeImage(t *testing.T) {
 	t.Parallel()
-	declaration := filepath.Join("..", "..", "..", "k8s", "bases", "infrastructure", "controllers", "khoist", "deployment-contract-probe.yaml")
-	if _, err := os.Stat(declaration); err != nil {
-		t.Fatalf("read probe declaration: %v", err)
+	library := filepath.Join("..", "lib")
+	if _, err := os.Stat(filepath.Join(library, "khoist-chart.shlib")); err != nil {
+		t.Fatalf("read the reviewed chart version: %v", err)
 	}
 	if os.Getenv("CONTRACT_PROBE_IMAGE_NATIVE_TEST") != "1" {
 		t.Skip("native published-image proof is opt-in")
@@ -30,17 +29,19 @@ func TestPublishedProbeImage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 
-	data := runNative(ctx, t, "read declared image", "yq", "-o=json", ".spec.template.spec.containers", declaration)
-	var containers []struct {
-		Name  string `json:"name"`
-		Image string `json:"image"`
+	// The probe runs the image that its chart release names.
+	imageFile := filepath.Join(t.TempDir(), "image")
+	runNative(ctx, t, "read released image", "bash", "-euo", "pipefail", "-c", `
+source "$1/helm-pull.shlib"
+source "$1/khoist-chart.shlib"
+chart="$(khoist_pull_chart "$(dirname "$2")")"
+helm show values "$chart" | yq -r '.image.repository + "@" + .image.releaseDigest' >"$2"`, "bash", library, imageFile)
+	data, err := os.ReadFile(imageFile)
+	if err != nil {
+		t.Fatalf("read released image: %v", err)
 	}
-	if err := json.Unmarshal(data, &containers); err != nil || len(containers) != 1 || containers[0].Name != "contract-probe" {
-		t.Fatal("ambiguous probe declaration")
-	}
-	image := containers[0].Image
-	approved := regexp.MustCompile(`^ghcr\.io/devantler-tech/(data-product-controller|khoist):[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$`)
-	if !approved.MatchString(image) {
+	image := strings.TrimSpace(string(data))
+	if !regexp.MustCompile(`^ghcr\.io/devantler-tech/khoist@sha256:[0-9a-f]{64}$`).MatchString(image) {
 		t.Fatal("probe image is not an approved immutable first-party reference")
 	}
 

@@ -30,7 +30,7 @@ env:
   KUBESCAPE_NODE_AGENT_SOURCE_COMMIT: 4956ea26aabadb9daff42c4717842dd7bda26aa3
   UPSTREAM_IMAGE: quay.io/kubescape/node-agent:v0.3.219@sha256:2044ed750f5e20a7c5150479963e2b33108c304a40d526c0de7ed412495467c6
   IMAGE: ghcr.io/devantler-tech/platform-kubescape-node-agent
-  IMAGE_TAG: v0.3.219-alerts.1-nsfd.2-${{ github.sha }}
+  IMAGE_TAG: v0.3.219-alerts.2-nsfd.2-${{ github.sha }}
   PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/node-agent-v0.3.219-alert-classification.patch
   # node-agent replaces inspektor-gadget with this exact Kubescape fork; the
   # reviewed patch fixes its namespace-descriptor ownership (#6327) and releases

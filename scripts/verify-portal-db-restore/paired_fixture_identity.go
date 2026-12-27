@@ -3,7 +3,7 @@ package main
 import "regexp"
 
 const (
-	pairedFixtureIdentityImage        = "ghcr.io/zitadel/zitadel@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d"
+	pairedFixtureIdentityImage        = "ghcr.io/zitadel/zitadel@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323"
 	pairedIdentityServiceName         = "accounts-restore"
 	pairedIdentityDatabaseHost        = "identity-restore-rw"
 	pairedFixtureIdentityTLSSecret    = "paired-fixture-identity-tls"
@@ -23,7 +23,7 @@ func (k client) planPairedFixtureIdentity(run string, authority pairedRestoreAut
 	namespace := pairedRestoreNamespace + run
 	cluster, err := k.rebindPairedFixtureIdentityDatabase(run, namespace, authority)
 	if err != nil {
-		return nil, errRefused
+		return nil, err
 	}
 	databaseCASecret := str(cluster, "status", "certificates", "serverCASecret")
 	names, _ := value(cluster, "status", "certificates", "serverAltDNSNames").([]any)
@@ -71,14 +71,17 @@ func (k client) rebindPairedFixtureIdentityDatabase(run, namespace string, autho
 	}
 	hold := pairedFixtureHold{NamespaceUID: authority.NamespaceUID, Policy: authority.Policy}
 	if !k.pairedFixtureHoldActive(run, namespace, hold) {
-		return nil, errRefused
+		return nil, refusal{"hold"}
 	}
 	if _, err := k.pairedRestoreCluster(run, namespace, "portal-restore", authority.Portal); err != nil {
-		return nil, errRefused
+		return nil, err
 	}
 	cluster, err := k.pairedRestoreCluster(run, namespace, "identity-restore", authority.Identity)
-	if err != nil || !k.pairedFixtureHoldActive(run, namespace, hold) {
-		return nil, errRefused
+	if err != nil {
+		return nil, err
+	}
+	if !k.pairedFixtureHoldActive(run, namespace, hold) {
+		return nil, refusal{"hold"}
 	}
 	return cluster, nil
 }
@@ -155,8 +158,12 @@ func pairedFixtureIdentityDeployment(run, namespace, domain, databaseCASecret, d
 		"args":  []any{"start", "--tlsMode", "enabled", "--masterkeyFile", "/run/fixture-masterkey/masterkey"},
 		"env":   pairedFixtureIdentityEnvironment(domain, denylist),
 		"ports": []any{object{"name": "https", "containerPort": pairedProviderPort}},
+		// Ask the running provider, as production does. Its own "ready" command
+		// starts a second copy, which needs about ten seconds on the processor
+		// time requested below, so the provider kept dropping out of service.
 		"readinessProbe": object{
-			"exec": object{"command": []any{"/app/zitadel", "ready"}}, "periodSeconds": 5, "timeoutSeconds": 3,
+			"httpGet":       object{"path": "/debug/ready", "port": "https", "scheme": "HTTPS"},
+			"periodSeconds": 5, "timeoutSeconds": 3,
 		},
 		"resources": object{
 			"requests": object{"cpu": "100m", "memory": "128Mi"}, "limits": object{"memory": "512Mi"},

@@ -286,6 +286,9 @@ spec:
                   # this in-cluster Job log.
                   echo "ALERT_STATE=firing"
                   exit 1
+              # Kubernetes copies the end of a failed run's log into the pod status, so
+              # someone without access to pod logs can see what was left behind.
+              terminationMessagePolicy: FallbackToLogsOnError
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

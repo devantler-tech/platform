@@ -66,11 +66,27 @@ func TestUmamiStandbyResumeRequiresTheOriginalTerminalAttempt(t *testing.T) {
 		"umami-db-3": {"umami-db-3", "umami", "ac005841-5555-4555-8555-666666666666"},
 	}
 	owner := umamiReplacementOwner{Source: nextSource, Run: "45953070468"}
-	for _, scenario := range []string{"success", "wrong UID", "later phase", "earlier phase", "live run", "rerun", "main drift", "duplicate proof"} {
+	for _, scenario := range []string{
+		"success", "cancelled", "timed_out", "detached original", "detached continuation", "wrong detached owner",
+		"completed success", "wrong UID", "later phase", "earlier phase", "live run", "rerun", "main drift", "duplicate proof",
+	} {
 		t.Run(scenario, func(t *testing.T) {
-			current := record
+			current, scope := record, prior
 			status, attempt, uid, source := "completed", 1, prior.uid, owner.Source
+			conclusion := "failure"
 			switch scenario {
+			case "cancelled", "timed_out":
+				conclusion = scenario
+			case "completed success":
+				conclusion = "success"
+			case "detached original":
+				current.Phase = umamiReplacementOriginalDetached
+			case "detached continuation", "wrong detached owner":
+				current.Phase = umamiReplacementOriginalDetached
+				current.Continuation = &umamiReplacementOwner{Run: "45953987094", Source: strings.Repeat("b", 40)}
+				if scenario == "detached continuation" {
+					scope.run, scope.source = current.Continuation.Run, current.Continuation.Source
+				}
 			case "wrong UID":
 				uid = "ac005841-1111-4111-8111-111111111111"
 			case "earlier phase":
@@ -97,7 +113,7 @@ func TestUmamiStandbyResumeRequiresTheOriginalTerminalAttempt(t *testing.T) {
 						"app.kubernetes.io/managed-by": "github-actions", "storage.platform.devantler.tech/recovery-run": prior.run,
 					}},
 			}
-			reads := 0
+			reads, observed := 0, false
 			c := client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
 				if input != nil {
 					t.Fatal("continuation admission attempted a write")
@@ -106,26 +122,35 @@ func TestUmamiStandbyResumeRequiresTheOriginalTerminalAttempt(t *testing.T) {
 				case program == "git":
 					return []byte(source + "\trefs/heads/main\n"), nil
 				case program == "gh":
-					return json.Marshal(object{"id": 45942954918, "status": status, "conclusion": "failure",
-						"head_sha": prior.source, "head_branch": "main", "event": "workflow_dispatch",
+					return json.Marshal(object{"id": json.Number(scope.run), "status": status, "conclusion": conclusion,
+						"head_sha": scope.source, "head_branch": "main", "event": "workflow_dispatch",
 						"run_attempt": attempt, "path": ".github/workflows/prepare-longhorn-v2-node.yaml"})
 				case program == "kubectl" && len(args) > 3 && args[2] == "get" && args[3] == "configmap":
 					reads++
 					return json.Marshal(cm)
+				case program == "kubectl" && len(args) > 3 && args[2] == "get" && args[3] == "clusters.postgresql.cnpg.io":
+					observed = true
+					return nil, errors.New("stop at the first replacement readback")
 				default:
 					return nil, errors.New("unexpected command")
 				}
 			}}
-			journal, err := readResumableCNPGStandby(t.Context(), c, owner, prior, "umami-db")
-			if scenario != "success" {
+			journal, err := readResumableCNPGStandby(t.Context(), c, owner, scope, "umami-db")
+			detached := scenario == "detached original" || scenario == "detached continuation"
+			if scenario != "success" && scenario != "cancelled" && scenario != "timed_out" && !detached {
 				if err == nil {
 					t.Fatal("an unsafe continuation passed")
 				}
 				return
 			}
 			if err != nil || reads != 2 || journal.executor() != owner || journal.record.Source != prior.source ||
-				journal.record.Run != prior.run || journal.record.Phase != umamiReplacementClaimRetained {
+				journal.record.Run != prior.run || journal.record.Phase != current.Phase {
 				t.Fatalf("continuation did not preserve the prior run and its checkpoint: %v", err)
+			}
+			if detached {
+				if err := resumeCNPGStandbyReplacement(t.Context(), c, owner, scope, "umami-db"); err == nil || !observed {
+					t.Fatalf("detached continuation did not go straight to replacement readback: %v", err)
+				}
 			}
 		})
 	}

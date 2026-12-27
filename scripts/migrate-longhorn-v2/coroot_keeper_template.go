@@ -105,7 +105,7 @@ func keeperTemplateOperatorReady(deployment object) bool {
 		return false
 	}
 	container, _ := containers[0].(object)
-	return text(container, "name") == "operator" && text(container, "image") == "ghcr.io/coroot/coroot-operator:1.10.8"
+	return text(container, "name") == "operator" && text(container, "image") == "ghcr.io/coroot/coroot-operator:1.11.0"
 }
 
 // Keeper's operator pre-creates claims and preserves an existing StatefulSet's

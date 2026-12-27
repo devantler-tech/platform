@@ -9,6 +9,9 @@ resources:
   # publisher last succeeded; its grant stays here with the publisher's own.
   - role-alert-publisher-heartbeat.yaml
   - role-binding-alert-publisher-heartbeat.yaml
+  # The cluster heartbeat lists nodes; its grant sits here for the same reason.
+  - cluster-role-cluster-heartbeat.yaml
+  - cluster-role-binding-cluster-heartbeat.yaml
   - persistent-volume-claim-journal.yaml
   - job-journal-preflight.yaml
   - cron-job.yaml

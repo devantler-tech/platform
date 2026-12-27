@@ -9,6 +9,13 @@ data:
     entryPoints:
       web:
         address: ":8080"
+      # Only the mail sign-on can reach this port (its network policy), so its
+      # X-Forwarded-For is kept: the webmail limits sign-ins by the client
+      # address in it. The mail-forwarded-headers middleware drops the rest.
+      mail:
+        address: ":8081"
+        forwardedHeaders:
+          insecure: true
     providers:
       file:
         filename: /etc/traefik/dynamic.yaml
@@ -103,21 +110,21 @@ data:
         # the real scheme.
         bulwark:
           rule: "Host(`mail.${domain}`)"
-          entryPoints: ["web"]
-          middlewares: ["forwarded-proto-https"]
+          entryPoints: ["web", "mail"]
+          middlewares: ["mail-forwarded-headers"]
           service: bulwark
         # The mail server's own pages: sign-in, device sign-in, account and
         # administration, with the API they call. The /ui-* style sheet and script
         # and /auth/logout belong to the pages of the 1.x server. What mail apps and
         # programs call never comes here: the HTTPRoute sends it straight to the
         # server.
-        # Every request from here reaches the server as one client address, and
-        # the server limits and bans by address, so a path that is not one of
-        # its pages stops here with Traefik's 404. Prod-only, so this router is
+        # The server limits and bans by client address, so a path that is not one
+        # of its pages stops here with Traefik's 404. Prod-only, so this router is
         # inert on local/CI.
         stalwart:
           rule: "Host(`stalwart.${domain}`) && PathRegexp(`^/((login|device|account|admin|api)(/.*)?|ui-[0-9a-f]+[.](css|js)|auth/logout)?$`)"
-          entryPoints: ["web"]
+          entryPoints: ["web", "mail"]
+          middlewares: ["mail-forwarded-headers"]
           service: private-mail
       middlewares:
         longhorn-read-only-headers:
@@ -131,13 +138,30 @@ data:
         # Gateway -- so an app that trusts the header would otherwise be told
         # every request arrived over http. Attach it only to routers whose app
         # builds absolute URLs from the request, or derives cookie security or
-        # HSTS from its scheme (Bulwark). Apps given an explicit public hostname
+        # HSTS from its scheme (Umami). Apps given an explicit public hostname
         # (actual-budget's ACTUAL_OPENID_SERVER_HOSTNAME) do not need it and are
         # deliberately left alone.
         forwarded-proto-https:
           headers:
             customRequestHeaders:
               X-Forwarded-Proto: "https"
+        # The mail listener keeps the forwarding headers it receives, and a client
+        # can send any of them. Drop those a proxy normally sets, except
+        # X-Forwarded-For, where each proxy adds the address it saw, and state the
+        # scheme: the Gateway terminates TLS.
+        mail-forwarded-headers:
+          headers:
+            customRequestHeaders:
+              X-Forwarded-Proto: "https"
+              X-Forwarded-Host: ""
+              X-Forwarded-Method: ""
+              X-Forwarded-Port: ""
+              X-Forwarded-Prefix: ""
+              X-Forwarded-Server: ""
+              X-Forwarded-Tls-Client-Cert: ""
+              X-Forwarded-Tls-Client-Cert-Info: ""
+              X-Forwarded-Uri: ""
+              X-Real-Ip: ""
       services:
         longhorn:
           loadBalancer:
@@ -150,7 +174,7 @@ data:
         homepage:
           loadBalancer:
             servers:
-              - url: "http://homepage.homepage.svc.cluster.local:80"
+              - url: "http://homepage-primary.homepage.svc.cluster.local:80"
         hubble-ui:
           loadBalancer:
             servers:

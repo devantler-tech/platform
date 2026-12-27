@@ -87,6 +87,7 @@ func TestClickHouseExpansionPeerWaitAllowsOnlyOneYoungSuccessfulFetch(t *testing
 }
 
 func TestClickHouseExpansionPlanReadsOnlyThePostponedMember(t *testing.T) {
+	t.Parallel()
 	const member = "coroot-clickhouse-shard-0-0"
 	const peer = "coroot-clickhouse-shard-0-1"
 	const queue = `{"Kind":"MERGE_PARTS","Pending":"1","Executing":"0","Failed":"0","Tries":0,"Postponed":41742,"OldestUnix":10,"ObservedUnix":60,"ErrorCodes":[0],"PostponeReasons":["PART_SIZE_LIMIT"]}`

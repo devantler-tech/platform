@@ -19,13 +19,17 @@ This document covers the remaining rotation designs.
   `umami`, `umami-blue` and `umami-green` on the `umami-postgres` connection.
 - **Two sourcing paths coexist (mid-migration):**
   - **OpenBao → ESO**: generators (the `password-*` files in `k8s/bases/infrastructure/openbao/seed/`) seed OpenBao KV
-    once; `ExternalSecret`s sync to consumer namespaces (1h refresh). Used by
+    once; `ExternalSecret`s sync to consumer namespaces (1h refresh, 5m for
+    Dex's shared client secret). Used by
     FleetDM database and cache, actual-budget OIDC, cloudflare token, R2.
   - **SOPS → Flux postBuild substitution** reads the cluster bootstrap Secret,
-    which includes the Platform Dex client secret and oauth2-proxy cookie
-    secret. Customer Dex's preview client uses OpenBao.
+    which includes the Platform Dex client secret. The local sign-in proxy
+    reads its cookie secret from the same source. Customer Dex's preview client
+    uses OpenBao.
+  - **ESO Password generator → Deployment Secret reference** supplies the production
+    sign-in proxy's cookie key and rotates it every 30 days.
 
-### Validated finding — `refreshInterval` does **not** rotate generators
+### PushSecret generator state
 
 The `external-secret-generated-*` files in `k8s/bases/infrastructure/openbao/seed/`
 use `refreshInterval: "0"`, and the comment implies a non-zero value would rotate.
@@ -41,8 +45,8 @@ been unchanged for days and there are no live `GeneratorState` instances.
 | Class | Secrets | OpenBao-native fit | Plan |
 | --- | --- | --- | --- |
 | **Database creds** | FleetDM MySQL and Valkey | Database engine for MySQL | Coordinated rotation is a separate change |
-| **Internal random** | oauth2-proxy cookie secret | ❌ no native engine | Migrate consumer to OpenBao, rotate via scheduled Job; no shared party → only forces re-login |
-| **Shared OIDC** | `dex_client_secret` | ❌ no native engine | Unify Dex + clients on OpenBao first; coordinated rotation (short consumer refresh) to avoid auth-mismatch skew |
+| **Internal random** | oauth2-proxy cookie secret | No native engine | ESO generates and rotates the key. Active sessions may need a new sign-in. |
+| **Shared OIDC** | `dex_client_secret` | ❌ no native engine | Replaced by hand with a short consumer refresh, see below; automatic rotation needs an own client per app (#2663) |
 | **Provider tokens** | cloudflare, hcloud, github, R2 | ❌ external system-of-record | Scheduled job calling provider API → write OpenBao; mostly out of scope |
 | **Roots** | SOPS Age key, OpenBao unseal/root | ❌ | Manual runbook + calendar reminder |
 
@@ -87,24 +91,32 @@ database and cache rotation separately from server initialization.
 
 ## Non-database secrets (not OpenBao-native)
 
-- **oauth2-proxy cookie secret** — first migrate the consumer from the SOPS Flux
-  var to an OpenBao `ExternalSecret`, then rotate on a cadence via a small
-  scheduled Job that writes a fresh random value to the KV path. No shared party
-  → the only effect is forced re-login. (Cleanest non-DB rotation; can ship
-  independently of the DB work.)
-- **OIDC client secrets** — require unifying Dex (provider, currently SOPS) and
-  all clients onto OpenBao, then rotating with a short consumer `refreshInterval`
-  (or a coordinated job) so Dex and clients converge before the old secret is
-  invalid; otherwise rotation causes an auth-mismatch outage. OpenBao's own
-  sign-in method is one of those clients, and its provider cannot read the
-  secret back: it writes a new `dex_client_secret` only if it is running when
-  the synced Secret changes. A rotation must check that sign-in to OpenBao
-  through Dex still works (#7359).
+- **oauth2-proxy cookie secret** rotates through an ESO Password generator.
+  All production replicas read the same Secret at startup. Reloader rolls the
+  Deployment when that Secret changes. Until the rollout completes, a sign-in
+  may need to be retried.
+  A fresh production cluster generates a new key after External Secrets becomes
+  ready.
+- **`dex_client_secret`** (Dex's shared `public-client`) — replaced by hand. Set a new random value in
+  `k8s/clusters/prod/bootstrap/secret.enc.yaml` with `sops set`, without printing it, and merge the change.
+  - Flux gives the new value to Dex first, then KSail, then the sign-in proxy, in that order of layers. Until the
+    deploy reaches the last one, new sign-ins to KSail and to everything behind the proxy fail. Pick a quiet time,
+    and fix a layer that fails in between first. Reloader restarts KSail.
+  - OpenBao and the customer sign-in follow through OpenBao KV. The PushSecret and each ExternalSecret refresh every
+    5 minutes, and the customer sign-in setup runs every 15 minutes. Until then a new sign-in through one of these
+    can fail. Existing sessions continue.
+  - Production Actual Budget has its own Dex client and is not affected. An environment that uses the base client
+    must restart Actual Budget, which reads the value at startup.
+  - OpenBao's own sign-in method cannot read the secret back: its provider writes a new value only if it is
+    running when the synced Secret changes. After the change, check that sign-in to OpenBao through Dex works
+    (#7359).
+- **GitHub App client secret** (Dex's GitHub connectors) — a GitHub App accepts several client secrets at once.
+  Create a second one, store it as `github_app_client_secret` in the same file, and merge. Dex restarts when its
+  synced Secret changes, within about 2 hours. Delete the old secret in GitHub only after a new sign-in works.
 - **Provider tokens / roots** — manual or provider-API driven; document a runbook
   and a calendar reminder for the SOPS Age key and OpenBao unseal/root token.
 
 ## Rollout order
 
 1. FleetDM database and cache credential rotation.
-2. oauth2-proxy cookie secret migration + scheduled rotation.
-3. Later — OIDC coordination; provider-token jobs; root-secret runbook.
+2. Later — OIDC coordination; provider-token jobs; root-secret runbook.

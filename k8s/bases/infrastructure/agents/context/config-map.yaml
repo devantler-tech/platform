@@ -88,7 +88,8 @@ data:
       reads, and refuses every write. It also serves each role store's
       recorded runs: `kubectl get --raw` on
       `/api/v1/namespaces/agentic-engineer/services/<role>-lane-store-reader/proxy/runs/`,
-      where <role> is agentic-engineer or agent-improver.
+      where <role> is agentic-engineer, agentic-engineer-openai or
+      agent-improver.
     Only the hosts your Agent's egress policies name are reachable.
 
     The plugin is at /opt/agent-plugins/agentic-engineering, and the checkout's

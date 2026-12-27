@@ -1,0 +1,30 @@
+---
+apiVersion: kubernetes.vault.m.upbound.io/v1alpha1
+kind: AuthBackendRole
+metadata:
+  name: dex-actual-budget-oidc-reader
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: auth/kubernetes/role/dex-actual-budget-oidc-reader
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    backend: kubernetes
+    roleName: dex-actual-budget-oidc-reader
+    audience: vault
+    boundServiceAccountNames:
+      - dex-actual-budget-oidc-reader
+    boundServiceAccountNamespaces:
+      - dex
+    tokenPolicies:
+      - app-actual-budget-oidc-v1-readonly
+    tokenTtl: 600
+    tokenMaxTtl: 600
+    tokenNoDefaultPolicy: true
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

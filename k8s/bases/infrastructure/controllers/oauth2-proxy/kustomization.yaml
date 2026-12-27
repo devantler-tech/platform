@@ -4,7 +4,6 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - config-map.yaml
-  - helm-release.yaml
   - helm-repository.yaml
   - reference-grant.yaml
   - cilium-network-policy-allow-oauth2-proxy.yaml

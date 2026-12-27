@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -46,4 +47,34 @@ func writeApprovalSummary(validationErr error, summaryPath string) (bool, error)
 		return false, err
 	}
 	return true, nil
+}
+
+// noticeLimit keeps a notice below the 4 KiB at which GitHub cuts its text off.
+const noticeLimit = 3500
+
+// writeApprovalNotices prints the same lines as notices on the check. A job summary can't be read
+// through GitHub's API and a log lies on another host, so an agent that finishes a dependency update
+// sees neither (devantler-tech/monorepo#4368). Notices approve nothing either. Each one states which
+// part it is, because GitHub shows at most ten for a step. Outside GitHub Actions nothing is printed.
+func writeApprovalNotices(validationErr error, inActions bool, out io.Writer) error {
+	var mismatch *surfaceMismatchError
+	if !inActions || !errors.As(validationErr, &mismatch) || len(mismatch.delta) == 0 {
+		return nil
+	}
+	parts := []string{""}
+	for _, line := range mismatch.delta {
+		if len(parts[len(parts)-1])+len(line) > noticeLimit {
+			parts = append(parts, "")
+		}
+		parts[len(parts)-1] += line + "\n"
+	}
+	// The names in these lines come from the pull request. Escaped, they can't start another command.
+	escape := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	for i, part := range parts {
+		if _, err := fmt.Fprintf(out, "::notice file=%s,title=Approval needed (part %d of %d)::%s\n",
+			surfaceLedgerFile, i+1, len(parts), escape.Replace(part)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

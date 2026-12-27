@@ -1,0 +1,33 @@
+# Sign in through Actual Budget's own Dex client instead of the shared one
+# (#8124). Accounts are matched by user name, not by client. The server stores
+# this client at startup, but only if Dex answers: otherwise it starts anyway
+# and keeps the client it had. Its log then lacks "OpenID configured!", and the
+# pod needs another restart. To go back, revert the change that added this
+# patch, including its test: the shared client still accepts this app.
+- op: add
+  path: /spec/postRenderers/-
+  value:
+    kustomize:
+      patches:
+        - target:
+            group: apps
+            version: v1
+            kind: Deployment
+            name: actual-budget-actualbudget
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: actual-budget-actualbudget
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: actualbudget
+                      env:
+                        - name: ACTUAL_OPENID_CLIENT_ID
+                          value: actual-budget-oidc-v1
+                  volumes:
+                    - name: openid-client-credential
+                      secret:
+                        secretName: actual-budget-oidc-v1

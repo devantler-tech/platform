@@ -85,7 +85,7 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					if op.Type != "upsert" || len(op.Value) != 1 || len(r) != 9 || r["@type"] != "Relay" || r["name"] != "ses" ||
 						r[host] != "email-smtp.eu-central-1.amazonaws.com" || r[foreign] != nil || r["port"] != float64(587) ||
 						r["protocol"] != "smtp" || r["implicitTls"] != false || r["allowInvalidCerts"] != false ||
-						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "Value" || secret["secret"] != testRelayPassword {
+						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "File" || secret["filePath"] != "/etc/private-mail-relay/password" {
 						t.Fatal("relay route schema, endpoint or credential changed")
 					}
 					found["route"] = true
@@ -403,7 +403,8 @@ func TestTheCandidateDeclaresTheDeployedPolicy(t *testing.T) {
 				op.Value["spamFilterRulesUrl"] = "file://" + spamRulesV1Path
 				expected = append(expected,
 					operation{Type: "update", Object: "Encryption", Value: map[string]any{"gatewayEnable": false, "harvestKeys": never}},
-					operation{Type: "update", Object: "Calendar", Value: map[string]any{"shareFreeBusy": false}})
+					operation{Type: "update", Object: "Calendar", Value: map[string]any{"shareFreeBusy": false}},
+					operation{Type: "update", Object: "Asn", Value: map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{}}})
 			}
 			expected = append(expected, op)
 		}

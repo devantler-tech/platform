@@ -247,8 +247,32 @@ func TestUmamiSwitchoverRequiresTheOriginalTimelineParentAndWALFork(t *testing.T
 		{"missing history", "", false},
 	} {
 		t.Run(input.name, func(t *testing.T) {
-			if err := verifyUmamiTimelineParent(input.history, previous, promoted); (err == nil) != input.want {
+			if err := verifyCNPGTimelineHistory(input.history, previous, promoted, true); (err == nil) != input.want {
 				t.Fatalf("unexpected timeline ancestry decision: %v", err)
+			}
+		})
+	}
+}
+
+func TestCNPGStreamingRecoveryRequiresTheAncestorForkToPreserveTheBarrier(t *testing.T) {
+	barrier := postgresState{SystemID: "7560127483245078101", Timeline: "3", FlushLSN: "0/430"}
+	writer := postgresState{SystemID: barrier.SystemID, Timeline: "5", FlushLSN: "0/600"}
+	for _, trial := range []struct {
+		name, history string
+		want          bool
+	}{
+		{"valid recovery and later promotion", "1\t0/100\trecovery\n3\t0/440\tfailover\n4\t0/510\tpromotion\n", true},
+		{"first fork lost the recovery barrier", "1\t0/100\trecovery\n3\t0/400\tfailover\n4\t0/510\tpromotion\n", false},
+		{"different ancestor with later WAL", "1\t0/100\trecovery\n2\t0/440\tfailover\n4\t0/510\tpromotion\n", false},
+		{"last fork is beyond the writer flush", "1\t0/100\trecovery\n3\t0/440\tfailover\n4\t0/610\tpromotion\n", false},
+		{"fork positions run backward", "1\t0/100\trecovery\n3\t0/510\tfailover\n4\t0/440\tpromotion\n", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			if err := verifyCNPGTimelineHistory(trial.history, barrier, writer, false); (err == nil) != trial.want {
+				t.Fatalf("unexpected recovery ancestry decision: %v", err)
+			}
+			if trial.want && verifyCNPGTimelineHistory(trial.history, barrier, writer, true) == nil {
+				t.Fatal("the switchover accepted a history without the direct parent")
 			}
 		})
 	}

@@ -51,6 +51,7 @@ func TestRetirementFenceRequiresOriginalUIDReceipts(t *testing.T) {
 }
 
 func TestNativeRetirementFenceDecisions(t *testing.T) {
+	t.Parallel()
 	byPhase := map[string][]object{}
 	for _, phase := range []string{"v1", "v2"} {
 		record := retirementFenceFixture(t)

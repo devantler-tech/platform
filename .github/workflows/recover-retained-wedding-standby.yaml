@@ -7,7 +7,6 @@ name: Recover Retained Wedding Standby
     paths:
       - .github/workflows/recover-retained-wedding-standby.yaml
       - scripts/replace-wedding-standby/**
-  merge_group:
   workflow_dispatch:
     inputs:
       confirm:

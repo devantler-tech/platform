@@ -171,21 +171,17 @@ if ! yq -N -o=json -I0 '
   fail 'the rendered nightly backup must select the dedicated daily volume policy'
 fi
 # Every backup goes to `default`, the recovery bucket, reached only with the
-# `cloud` key of Velero's repository Secret. The former location stays
-# read-only with the shared credential.
+# `cloud` key of Velero's repository Secret. No other location exists.
 if ! yq -N -o=json -I0 '
   select(.kind == "HelmRelease" and .metadata.namespace == "velero" and .metadata.name == "velero") |
   .spec.values.configuration.backupStorageLocation
 ' "${rendered_controllers}" | jq -e -s '
-  length == 1 and (.[0] | length) == 2 and
+  length == 1 and (.[0] | length) == 1 and
   (.[0][0] | .name == "default" and .default == true and (has("accessMode") | not) and
     .bucket == "${r2_recovery_bucket}" and .prefix == "${r2_recovery_prefix_velero}" and
-    .credential == {name: "velero-repo-credentials", key: "cloud"}) and
-  (.[0][1] | .name == "previous" and .accessMode == "ReadOnly" and (has("default") | not) and
-    .bucket == "${r2_bucket}" and .prefix == "${r2_prefix_velero}" and
-    .credential == {name: "velero-r2-credentials", key: "cloud"})
+    .credential == {name: "velero-repo-credentials", key: "cloud"})
 ' >/dev/null; then
-  fail 'Velero must back up only to the recovery bucket through its repository Secret, and keep the former location read-only'
+  fail 'Velero must back up only to the recovery bucket through its repository Secret'
 fi
 # That Secret is written by exactly one ExternalSecret, which replaces its data
 # with the generated repository password and the recovery bucket credential in
@@ -497,6 +493,7 @@ fi
 # backup's own exclusions, so a proof that ran overnight leaves its name there.
 if ! jq 'del(.items[0]) | .items[0].spec.excludedNamespaces += ["longhorn-benchmark",
     "actual-budget-recovery-1234567890123456789", "email-data-recovery-1234567",
+    "actual-budget-offsite-recovery-1234567890123456789",
     "email-data-recovery-12345678901234567890", "longhorn-benchmark-v1-1234567890123456789",
     "longhorn-benchmark-v2-1"]' <<<"${rebuild_backups}" |
   jq -e --arg cutoff "${rebuild_cutoff}" -f "${rebuild_selector}" |
@@ -511,6 +508,8 @@ fi
 for lookalike in actual-budget flux flux-system-1 email-data openbao longhorn-benchmark-v3-1 longhorn-benchmark-v1 \
   actual-budget-recovery actual-budget-recovery- actual-budget-recovery-0 actual-budget-recovery-1x \
   actual-budget-recovery-1-data x-actual-budget-recovery-1 actual-budget-recovery-12345678901234567890 \
+  actual-budget-offsite-recovery actual-budget-offsite-recovery-0 actual-budget-offsite-recovery-1-data \
+  actual-budget-offsite-recovery-12345678901234567890 \
   email-data-recovery-01 email-data-recovery-1 email-data-recovery-123456 \
   email-data-recovery-123456789012345678901 longhorn-benchmark-v2-12345678901234567890 \
   $'actual-budget-recovery-1\n' $'actual-budget-recovery-1\nopenbao' $'openbao\nactual-budget-recovery-1'; do

@@ -91,3 +91,22 @@ the previous verifier in one revert. Flux re-applies the 2.9.1 CRD through
 The deployment receipt does not prove browser behaviour or a separate consumer. Those
 are checked after the deploy and recorded on Platform #4890. The receipt's product counts
 supply the zero-UI inventory that ADR 0024 requires before KHoist removes the field.
+
+## Amendment: KHoist follows its own releases (2026-12-24)
+
+KHoist now runs in its own Flux stage, `khoist`, and follows its own signed release tags
+(Platform #6428). The deploy no longer waits for it or compares exact digests, so the rollout
+verifier described above is gone. These controls replace it:
+
+- Flux accepts only a chart signed by KHoist's release workflow on a version tag, and the chart
+  names its own image by digest.
+- Helm installs as a deploy account limited to KHoist's namespace and a few named cluster-wide
+  objects. It can change every workload, Secret and access rule in that namespace.
+- A failed upgrade rolls back and raises the Flux alert. The publisher and the probe stay.
+- One end-to-end test runs after each platform deploy. A failure is a warning.
+
+Nothing replaces these parts of the old verifier: its checks of the registry's route, sign-in
+and endpoints, and its count of products that still declare `spec.ui`. The end-to-end test reads
+only the public product and publisher.
+
+To hold one release, set `semver: "X.Y.Z"` in the chart source. Use 11.5.0 or newer.

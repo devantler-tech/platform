@@ -17,7 +17,7 @@ allowed-IP exception. The adapter receives no credential, mailbox or TLS-key
 volume; Cilium limits the frontend to the Gateway's and the auth-proxy's
 identities and explicitly fences native and recovery endpoints. The auth-proxy
 carries the [web pages behind the GitHub sign-on](email-secure-defaults.md#web-pages-behind-the-github-sign-on);
-the one address it sends is the oauth2-proxy pod's. The address check in Caddy supplements
+it passes on the client address that the Gateway wrote. The address check in Caddy supplements
 that identity policy and cannot replace it.
 
 The configuration helper's `useProxyClientIP` setting defaults to false and

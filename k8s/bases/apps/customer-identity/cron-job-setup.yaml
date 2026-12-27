@@ -46,6 +46,7 @@
 #   the console is undone: the sign-in page says it is the client portal and
 #   that the portal is invitation-only. ZITADEL has no Danish, so English is
 #   its only language, and public organization registration stays off;
+# - proof of ownership for every domain an organization adds;
 # - the emails ZITADEL sends the Customers organization's users: every text comes
 #   from config-map-zitadel-mail-texts.yaml, so an edit in the console is undone;
 # - the Customers sign-in footer's native website link, preserving its other
@@ -175,7 +176,7 @@ spec:
                   echo "sign-token: wrote a ${lifetime}s token for ${user}"
           containers:
             - name: setup
-              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              image: docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -694,6 +695,9 @@ spec:
                         .id | strings | select(test("^[0-9]+$"))' <<<"$candidate") || fail "the mail relay configuration has drifted"
                     [[ $mail_relay_mode == active ]] || return 0
                     if [[ $(jq -r '.state' <<<"$candidate") == EMAIL_PROVIDER_INACTIVE ]]; then
+                      # Send one message through the relay to Amazon's mailbox simulator first.
+                      # When that fails, the run stops and the previous sender stays active.
+                      api POST "/admin/v1/smtp/$candidate_id/_test" '{"receiverAddress":"success@simulator.amazonses.com"}' >/dev/null
                       api POST "/admin/v1/email/$candidate_id/_activate" >/dev/null
                       changes+=("activated mail relay")
                     fi
@@ -1602,6 +1606,22 @@ spec:
                     fi
                   fi
 
+                  # --- Organization domains -----------------------------------------------------------
+                  # An organization proves that it owns a domain before ZITADEL accepts it. The update
+                  # replaces the whole policy and turns off every field left out, so the other fields go
+                  # back as read.
+                  domain_fields='{userLoginMustBeDomain: (.userLoginMustBeDomain // false),
+                    validateOrgDomains: (.validateOrgDomains // false),
+                    smtpSenderAddressMatchesInstanceDomain: (.smtpSenderAddressMatchesInstanceDomain // false)}'
+                  domain_policy=$(api GET /admin/v1/policies/domain |
+                    jq -ceS ".policy | select(type == \"object\") | $domain_fields") ||
+                    fail "the organization domain policy could not be read"
+                  if [[ $(jq -r '.validateOrgDomains' <<<"$domain_policy") != true ]]; then
+                    domain_policy=$(jq -cS '.validateOrgDomains = true' <<<"$domain_policy")
+                    api PUT /admin/v1/policies/domain "$domain_policy" >/dev/null
+                    changes+=("required proof of organization domains")
+                  fi
+
                   # --- Languages and the customers' sign-in texts -------------------------------------
                   # ZITADEL v4 refuses custom texts in "da" (LANG-lg4DP). Keep the supported English
                   # locale and add Danish instructions beside the English in the native Login V1 text.
@@ -1613,42 +1633,151 @@ spec:
                     api PUT /admin/v1/restrictions '{"disallowPublicOrgRegistration": true, "allowedLanguages": {"list": ["en"]}}' >/dev/null
                     changes+=("allowed only English and kept public organization registration off")
                   fi
-                  guidance=$(jq -cn '{
+                  guidance=$(jq -cn '
+                    "Next / Næste" as $next | "Cancel / Annuller" as $cancel | "Code / Kode" as $code
+                    | "New password / Ny adgangskode" as $new_password | "Repeat password / Gentag adgangskode" as $repeat_password
+                    | "This device or a security key / Denne enhed eller en sikkerhedsnøgle" as $device
+                    | "Authenticator app / Godkendelsesapp" as $app
+                    | "Your browser cannot do this. Update it or use another one. Din browser kan ikke dette. Opdater den, eller brug en anden." as $no_browser
+                    | "Try again or choose another way. Prøv igen, eller vælg en anden måde." as $retry
+                    | {
+                    loginText: {
+                      title: "Sign in / Log ind – Devantler Tech",
+                      nextButtonText: $next,
+                      loginNameLabel: "Email / E-mail",
+                      loginNamePlaceholder: "name@example.com",
+                      userNamePlaceholder: "name@example.com",
+                      externalUserDescription: "Or sign in with / Eller log ind med"
+                    },
                     selectAccountText: {
+                      title: "Choose account / Vælg konto",
+                      sessionStateActive: "signed in / logget ind",
+                      sessionStateInactive: "signed out / logget ud",
                       otherUser: "Use another account / Brug en anden konto",
                       description: ("For GitHub or another email address, choose Use another account. " +
                         "Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse.")
                     },
-                    passwordText: {description:
-                      "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
-                    initializeUserText: {
-                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
-                        "No code? Press Send a new code at the bottom. " +
-                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
-                        "Har du ingen kode? Tryk på Send ny kode nederst."),
-                      resendButtonText: "Send a new code / Send ny kode"
+                    # ZITADEL writes the number and "characters long." after minLength itself.
+                    passwordText: {
+                      title: "Password / Adgangskode",
+                      description: "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den.",
+                      passwordLabel: "Password / Adgangskode",
+                      resetLinkText: "Reset password / Nulstil adgangskode",
+                      backButtonText: "Back / Tilbage",
+                      nextButtonText: $next,
+                      minLength: "At least / Mindst",
+                      hasUppercase: "An uppercase letter / Et stort bogstav",
+                      hasLowercase: "A lowercase letter / Et lille bogstav",
+                      hasNumber: "A number / Et tal",
+                      hasSymbol: "A symbol / Et symbol",
+                      confirmation: "The passwords match / Adgangskoderne er ens"
                     },
-                    initPasswordText: {description:
-                      "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
-                    passwordResetDoneText: {description:
-                      "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
-                    initMfaPromptText: {description:
-                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
-                    initMfaOtpText: {descriptionOtp:
-                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
-                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
-                    verifyMfaOtpText: {description:
-                      "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
+                    initializeUserText: {
+                      description: ("Choose a password. The code is in your welcome email. No code? Press Send a new code. " +
+                        "Already have a password? Sign in from the website. " +
+                        "Vælg en adgangskode. Koden står i din velkomstmail. Ingen kode? Tryk på Send ny kode. " +
+                        "Har du allerede en adgangskode? Log ind fra hjemmesiden."),
+                      title: "Choose your password / Vælg din adgangskode",
+                      codeLabel: $code,
+                      newPasswordLabel: $new_password,
+                      newPasswordConfirmLabel: $repeat_password,
+                      resendButtonText: "Send a new code / Send ny kode",
+                      nextButtonText: $next
+                    },
+                    initializeDoneText: {
+                      title: "Your account is ready / Din konto er klar",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Næste for at logge ind med din nye adgangskode."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initPasswordDoneText: {
+                      title: "Password saved / Adgangskode gemt",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Næste for at logge ind med din nye adgangskode."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initPasswordText: {
+                      title: "Set a new password / Vælg en ny adgangskode",
+                      description: "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode.",
+                      codeLabel: $code,
+                      newPasswordLabel: $new_password,
+                      newPasswordConfirmLabel: $repeat_password,
+                      resendButtonText: "Send a new code / Send ny kode",
+                      nextButtonText: $next
+                    },
+                    passwordResetDoneText: {
+                      title: "Check your email / Tjek din e-mail",
+                      description: "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode.",
+                      nextButtonText: $next
+                    },
+                    initMfaPromptText: {
+                      title: "Protect your account / Beskyt din konto",
+                      description: ("Pick one and press Next. An authenticator app works on all your devices. " +
+                        "Vælg en, og tryk på Næste. En godkendelsesapp virker på alle dine enheder."),
+                      otpOption: $app,
+                      u2fOption: $device,
+                      skipButtonText: "Skip / Spring over",
+                      nextButtonText: $next
+                    },
+                    initMfaDoneText: {
+                      title: "Your account is protected / Din konto er beskyttet",
+                      description: ("Confirm your sign-in this way each time. Press Next to continue. " +
+                        "Bekræft dit login på denne måde, hver gang du logger ind. Tryk på Næste for at fortsætte."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initMfaU2fText: {
+                      title: "Add this device or a key / Tilføj denne enhed eller en nøgle",
+                      description: ("Give it a name you will recognize, press Add and follow the steps on the screen. " +
+                        "Giv den et navn, du kan kende igen, tryk på Tilføj, og følg trinene på skærmen."),
+                      tokenNameLabel: "Name / Navn",
+                      registerTokenButtonText: "Add / Tilføj",
+                      notSupported: $no_browser,
+                      errorRetry: $retry
+                    },
+                    mfaProvidersText: {
+                      chooseOther: "or choose another way / eller vælg en anden måde",
+                      otp: $app,
+                      u2f: $device
+                    },
+                    initMfaOtpText: {
+                      title: "Connect your app / Forbind din app",
+                      description: ("You need an authenticator app, such as Google Authenticator or Microsoft Authenticator. " +
+                        "Du skal bruge en godkendelsesapp, for eksempel Google Authenticator eller Microsoft Authenticator."),
+                      # ZITADEL shows no message for a wrong code here. It only clears the field.
+                      descriptionOtp: ("Scan the code with the app. On your phone: copy the key and paste it in the app. " +
+                        "Then enter the 6 digits from the app. If the field is cleared, enter the newest digits. " +
+                        "Scan koden med appen. På telefonen: Kopiér nøglen, og indsæt den i appen. " +
+                        "Skriv så de 6 cifre fra appen. Hvis feltet bliver tømt, så skriv de nyeste cifre."),
+                      secretLabel: "Key / Nøgle",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen",
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    verifyMfaOtpText: {
+                      title: "Enter your code / Indtast din kode",
+                      description: "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp.",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen",
+                      nextButtonText: $next
+                    },
+                    verifyMfaU2fText: {
+                      title: "Confirm your sign-in / Bekræft dit login",
+                      description: "Use the device or key you added. Brug den enhed eller nøgle, du har tilføjet.",
+                      validateTokenText: "Confirm / Bekræft",
+                      notSupported: $no_browser,
+                      errorRetry: $retry
+                    },
+                    footerText: {help: "Website (new tab) / Hjemmeside (ny fane)"}
                   }')
                   # The Customers sign-in page shows the description and then the "must be a member"
                   # line, so the invitation-only sentence is split across the two. A write replaces
                   # every custom text of the language, so a console edit is undone. A read can lag a
                   # write by a moment; then the next run only writes the same texts again.
                   desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
-                    title: "Sign in to your client portal",
                     description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
-                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
-                    footerText: {help: "Back to website (opens in a new tab)"}}')
+                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
                     jq -cS '.customText | del(.details, .isDefault, .language)
                       | map_values(if type == "object" then with_entries(select(.value != "" and .value != null)) else . end)
@@ -1681,10 +1810,8 @@ spec:
                       fail "cannot read the shared sign-in text"
                     desired_shared_text=$(jq -cS --argjson guidance "$guidance" '
                       . * $guidance |
-                      .loginText.title="Sign in to Devantler Tech" |
                       .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
-                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
-                      .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto. Need help? / Brug for hjælp? ned@devantler.tech")' <<<"$shared_text")
                     if [[ $shared_text != "$desired_shared_text" ]]; then
                       api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null
                       changes+=("set the shared sign-in text")

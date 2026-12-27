@@ -60,10 +60,20 @@ func (k client) reserveFixtureGuardRoute(binding pairedRestoreBinding) (pairedFi
 }
 
 func (k client) matchesFixtureGuardRoute(binding pairedRestoreBinding, expected pairedFixtureGuardRoute) bool {
+	return k.checkFixtureGuardRoute(binding, expected) == nil
+}
+
+func (k client) checkFixtureGuardRoute(binding pairedRestoreBinding, expected pairedFixtureGuardRoute) error {
 	service, err := k.get(pairedRestoreNamespace+binding.Run, "services", pairedFixtureGuardService)
 	if err != nil {
-		return false
+		return refuseObject("guard-service", err)
 	}
 	got, err := readFixtureGuardRoute(service, binding)
-	return err == nil && got == expected
+	if err != nil {
+		return refusal{"guard-service"}
+	}
+	if got != expected {
+		return refusal{"guard-service-changed"}
+	}
+	return nil
 }

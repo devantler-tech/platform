@@ -5,6 +5,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -22,11 +24,15 @@ func TestAgentRotationRetiresOnlyPromotedPredecessor(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		change      func(*agentRotationRetirement, map[string]string)
+		checkpoint  string
 		setBehavior string
 		wantSuccess bool
 		wantWrites  int
 	}{
 		{name: "exact replacement", wantSuccess: true, wantWrites: 1},
+		{name: "promoted replacement permits checkpoint cleanup", checkpoint: newID, wantSuccess: true, wantWrites: 1},
+		{name: "wrong checkpoint replacement is retained", checkpoint: "p4"},
+		{name: "failed native retirement retains checkpoint", checkpoint: newID, setBehavior: "noop", wantWrites: 1},
 		{name: "first promotion", change: func(p *agentRotationRetirement, _ map[string]string) {
 			p.PriorVersion, p.ActiveVersion = 0, 1
 		}, wantSuccess: true, wantWrites: 1},
@@ -115,11 +121,29 @@ func TestAgentRotationRetiresOnlyPromotedPredecessor(t *testing.T) {
 			defer server.Close()
 
 			m := management{url: server.URL, client: server.Client()}
-			if err := m.retireAgentPredecessor(t.Context(), address, account, ticket); (err == nil) != tt.wantSuccess {
+			dataDir := t.TempDir()
+			checkpointPath := filepath.Join(dataDir, agentRotationCheckpointName(rotID))
+			if tt.checkpoint != "" {
+				checkpoint := agentRotationCheckpoint{
+					agentRotationApproval: agentRotationApproval{Rotation: rotID, Address: address, Account: account,
+						Predecessor: oldID, CurrentVersion: 4},
+					Replacement: tt.checkpoint, Receipt: []byte("fixture ciphertext"),
+				}
+				if err := writeAgentRotationCheckpoint(checkpointPath, checkpoint, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.retireAgentWithCheckpoint(t.Context(), dataDir, address, account, ticket); (err == nil) != tt.wantSuccess {
 				t.Fatal("unexpected retirement verdict")
 			}
-			if tt.wantSuccess && m.retireAgentPredecessor(t.Context(), address, account, ticket) != nil {
+			if tt.wantSuccess && m.retireAgentWithCheckpoint(t.Context(), dataDir, address, account, ticket) != nil {
 				t.Fatal("the verified retirement must be retryable")
+			}
+			if tt.checkpoint != "" {
+				_, err := os.Stat(checkpointPath)
+				if tt.wantSuccess && !os.IsNotExist(err) || !tt.wantSuccess && err != nil {
+					t.Fatal("the encrypted checkpoint should be removed only after verified retirement")
+				}
 			}
 			mutex.Lock()
 			defer mutex.Unlock()

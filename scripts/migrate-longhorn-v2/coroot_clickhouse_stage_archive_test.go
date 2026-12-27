@@ -182,3 +182,41 @@ func TestReleaseClickHouseStageJournalDeletesOnlyObservedMetadata(t *testing.T) 
 		}
 	}
 }
+
+func TestClickHouseArchiveAllowsRestartedMembersOnUnchangedStorage(t *testing.T) {
+	before := clickHousePlanFixture()
+	pv := "pvc-88888888-8888-4888-8888-888888888888"
+	before.Members[1].Volume = providerVolumeClaim{}
+	before.Members[1].V2 = corootClickHouseV2Binding{
+		Claim:   benchmarkResource{Name: "data-" + before.Members[1].Pod.Name, Namespace: corootClickHouseNamespace, UID: "88888888-8888-4888-8888-888888888888"},
+		PV:      benchmarkResource{Name: pv, UID: "99999999-9999-4999-8999-999999999999"},
+		Volume:  benchmarkResource{Name: pv, Namespace: "longhorn-system", UID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+		Cutover: benchmarkResource{Name: "longhorn-v2-coroot-clickhouse-cutover-1", Namespace: "longhorn-system", UID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+	}
+	restarted := before
+	for ordinal := range restarted.Members {
+		restarted.Members[ordinal].Pod.UID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+		restarted.Members[ordinal].Process.StartedAt = "2026-12-24T09:00:00Z"
+	}
+	if !restarted.preserves(before) {
+		t.Fatal("a restarted member on unchanged storage must stay archivable")
+	}
+	for name, change := range map[string]func(*corootClickHouseSourceSet){
+		"provider disk": func(s *corootClickHouseSourceSet) { s.Members[0].Volume.Handle = "999" },
+		"V2 volume": func(s *corootClickHouseSourceSet) {
+			s.Members[1].V2.Volume.UID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		},
+		"V2 member not on V2": func(s *corootClickHouseSourceSet) { s.Members[1].V2 = corootClickHouseV2Binding{} },
+		"controller":          func(s *corootClickHouseSourceSet) { s.Controller.UID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
+		"generation":          func(s *corootClickHouseSourceSet) { s.Generation++ },
+		"revision":            func(s *corootClickHouseSourceSet) { s.Revision += "x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := restarted
+			change(&changed)
+			if changed.preserves(before) {
+				t.Fatal("changed storage or identity must hold the archive")
+			}
+		})
+	}
+}

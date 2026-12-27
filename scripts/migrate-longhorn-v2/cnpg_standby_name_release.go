@@ -186,7 +186,7 @@ func runUmamiNameRecovery(ctx context.Context, c client, input umamiStandbyNameR
 	}
 	for _, prior := range []umamiReplacementOwner{{Run: input.original.run, Source: input.original.source}, input.eviction} {
 		run, readErr := readFinishedMigrationRun(ctx, c, prior.Run, prior.Source)
-		if readErr != nil || run.Attempt != 1 || run.Conclusion != "failure" {
+		if readErr != nil || !run.interruptedFirstAttempt() {
 			return errors.New("previous Umami eviction workflow is not a verified terminal attempt")
 		}
 	}
