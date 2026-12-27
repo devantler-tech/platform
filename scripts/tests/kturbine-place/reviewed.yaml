@@ -186,9 +186,21 @@ RoleBinding/kturbine/github-token-writer:
     - kind: ServiceAccount
       name: github-token-refresher
       namespace: kturbine
+# The agents may read what the engine writes to its log, and nothing else here.
+RoleBinding/kturbine/agentic-engineer-log-reader:
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: agentic-engineer-log-reader
+  subjects:
+    - kind: ServiceAccount
+      name: cluster-reader
+      namespace: agentic-engineer
 Secret/kturbine/brokered-kturbine-token:
   type: Opaque
 # Only that they are there: what they say is in the manifests, and the second test compares the settings with the Agents.
 ConfigMap/kturbine/kturbine-settings: null
 Job/kturbine/kturbine-first-start: null
+ConfigMap/kturbine/kturbine-compare: null
+Job/kturbine/kturbine-compare: null
 PersistentVolumeClaim/kturbine/kturbine-state: null

@@ -637,6 +637,7 @@ misconfigurations:
       - k8s/providers/hetzner/infrastructure/agents/shared/deployment-cluster-reader.yaml
       - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
       - k8s/bases/infrastructure/kturbine/run/job.yaml
+      - k8s/bases/infrastructure/kturbine/run/compare/job.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.
