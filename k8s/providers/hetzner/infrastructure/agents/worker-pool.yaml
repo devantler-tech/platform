@@ -38,6 +38,23 @@ spec:
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
     serviceAccountName: agentic-engineer-worker
+    # Leave the memory of these two workers to the storage programs, as in
+    # infrastructure/controllers/kustomization.yaml. A pod with a node affinity of its
+    # own does not get the preference of the prefer-baseline-nodes policy, so the
+    # preference is repeated here: a run is safer on a worker the autoscaler keeps.
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: NotIn
+                values: [prod-worker-2, prod-worker-3]
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: ksail.io/autoscaled
+                operator: DoesNotExist
     resources:
       requests:
         cpu: 250m
