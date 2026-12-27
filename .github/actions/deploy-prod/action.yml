@@ -448,9 +448,10 @@ runs:
     - name: 🧹 Fail when Flux could not prune a removed resource
       # Flux reports a refused delete as a PruneFailed event and still
       # reports the layer reconciled, so the two steps above pass while the
-      # removed object keeps running unmanaged (#4734). Read only the events
-      # carrying this deploy's exact revision; an empty or unreadable read
-      # fails rather than passes.
+      # removed object keeps running unmanaged (#4734). Read the events carrying
+      # this deploy's exact revision, then require every layer to be Ready at
+      # it, because Kubernetes can drop events. An unproven or unreadable
+      # status fails rather than passes.
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}
