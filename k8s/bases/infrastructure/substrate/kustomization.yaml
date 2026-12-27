@@ -1,4 +1,4 @@
-# Substrate 1.0.0, the sandbox runtime kagent 1.0 runs agent harnesses on
+# Substrate 1.1.0, the sandbox runtime kagent 1.1 runs agent harnesses on
 # (devantler-tech/platform#5892). Prod-only: the Hetzner infrastructure overlay
 # opts in, because Substrate needs the beta Pod Certificate and
 # ClusterTrustBundle APIs its Talos patch enables, and gVisor workers.

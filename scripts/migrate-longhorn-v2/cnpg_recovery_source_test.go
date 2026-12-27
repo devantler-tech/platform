@@ -25,7 +25,8 @@ func recoverySourceFixture(name string) (object, object, object) {
 	c["spec"].(object)["bootstrap"] = object{"initdb": object{"database": database}}
 	c["spec"].(object)["storage"].(object)["size"] = "5Gi"
 	if ns == "customer-identity" || ns == "business-site" {
-		c["spec"].(object)["instances"], c["status"].(object)["readyInstances"] = float64(2), float64(2)
+		members := hostDatabases[ns+"/"+name].instances
+		c["spec"].(object)["instances"], c["status"].(object)["readyInstances"] = members, members
 		c["spec"].(object)["storage"] = object{"size": "10Gi", "storageClass": "hcloud"}
 	}
 	parameters := object{"barmanObjectName": storeName}
