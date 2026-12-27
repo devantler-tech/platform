@@ -87,8 +87,8 @@ data:
         "text": "/scripts/pr-body-contract.sh"
       },
       "checks": {
-        "memory": "4g",
-        "cpus": "2",
+        "memory": "2g",
+        "cpus": "1.5",
         "cluster": {
           "namespace": "kturbine-checks",
           "port": 8090,
