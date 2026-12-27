@@ -196,6 +196,15 @@ if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
   fi
 fi
 
+# One harness can give single Agents a reasoning level of their own. The variable
+# wins over a level any setting or definition names (cmd/lane-state/effort.go).
+if [ "${lane_prompt}" = 1 ] && [ -n "${LANE_MODEL_EFFORTS:-}" ]; then
+  lane_effort="$(/usr/local/bin/lane-state --resolve-effort)"
+  if [ -n "${lane_effort}" ]; then
+    export CLAUDE_CODE_EFFORT_LEVEL="${lane_effort}"
+  fi
+fi
+
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   if [ "${lane_prompt}" = 1 ]; then
     lane_prepare_prompt_run
@@ -325,6 +334,7 @@ while [ "${lane_left}" -gt 0 ]; do
         exit 1
       fi
       lane_resumed=1
+      lane_session="${lane_value}"
       set -- "$@" "${lane_arg}" "${lane_value}"
       ;;
     --setting-sources) ;;
@@ -472,7 +482,24 @@ mkfifo "${lane_pipes}/out" "${lane_pipes}/err"
 # when Claude Code starts, and removes it when the run's output ends. A run
 # without the note is still a run: the transcript then names the model alone.
 lane_note="$(mktemp "${TMPDIR:-/tmp}/lane-note.XXXXXX")" || lane_note=""
-(trap '' INT TERM; lane-redact --stream "${lane_note}" <"${lane_pipes}/out" &)
+# What Claude Code has counted for the session so far, which it goes on from when it
+# resumes one: its last cost-state line, as kagent reads it too. A count that cannot
+# be read leaves the transcript without the turn's tokens, never the run without a start.
+lane_tokens="0 0 0 0"
+if [ "${lane_resumed}" = 1 ]; then
+  lane_tokens=unknown
+  lane_sessions=0
+  for lane_file in "${CLAUDE_CONFIG_DIR:-${HOME:?}/.claude}"/projects/*/"${lane_session}.jsonl"; do
+    [ -f "${lane_file}" ] || continue
+    lane_sessions=$((lane_sessions + 1))
+    lane_tokens="$(grep -F '"cost-state"' "${lane_file}" | jq -rs '
+      (map(select(type == "object" and .type == "cost-state" and .modelUsage != null)) | last | .modelUsage // {}) |
+      [("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens") as $kind | [.[][$kind]] |
+        if all(type == "number") then add // 0 else error("no figure") end] | join(" ")' 2>/dev/null)" || lane_tokens=unknown
+  done
+  [ "${lane_sessions}" = 1 ] || lane_tokens=unknown
+fi
+(trap '' INT TERM; lane-redact --stream "${lane_note}" "${lane_tokens}" <"${lane_pipes}/out" &)
 (trap '' INT TERM; lane-redact <"${lane_pipes}/err" >&2 &)
 exec 3>"${lane_pipes}/out" 4>"${lane_pipes}/err"
 rm -r "${lane_pipes}"
