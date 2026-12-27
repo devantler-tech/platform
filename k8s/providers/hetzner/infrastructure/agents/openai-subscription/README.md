@@ -8,7 +8,9 @@ the public repositories too (6 December 2026), although OpenAI's guide for unatt
 for private automation.
 
 The Engineer is offered a start every 30 minutes at `:10` and `:40`, except from 20:00 to 21:59, and
-the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). The Engineer ends at once while the
+plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
+(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
