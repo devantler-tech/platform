@@ -39,6 +39,14 @@ jobs:
         # The daemon tries Google's Docker Hub cache first and falls back to
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -1125,7 +1133,7 @@ jobs:
       - name: 📥 Validate test download retries
         timeout-minutes: 1
         run: |
-          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/test-pinned-download-lib.sh
+          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/lib/keep-pinned-downloads.sh scripts/tests/test-pinned-download-lib.sh
           bash scripts/tests/test-pinned-download-lib.sh
 
       - name: 💾 Validate storage audit regressions
@@ -2099,6 +2107,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'placement'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -3957,6 +3975,15 @@ jobs:
         # pinned digests unchanged.
         if: matrix.suite != 'contracts'
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'native-mail'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

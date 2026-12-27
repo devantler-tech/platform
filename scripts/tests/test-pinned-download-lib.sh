@@ -10,6 +10,8 @@ library="${root_dir}/scripts/tests/lib/pinned-download.shlib"
 source "${library}"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
+# Copies kept on this machine must not decide the test.
+export PINNED_DOWNLOADS_KEPT="${scratch}/kept"
 readonly address=https://downloads.example.invalid/tool.tar.gz
 readonly other_digest=0000000000000000000000000000000000000000000000000000000000000000
 
@@ -63,6 +65,62 @@ download 0 "${other_digest}"
 [ "${status}" -eq 1 ] || fail 'a file with another digest must fail'
 grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a wrong digest must name its address'
 [ ! -e "${scratch}/tool" ] || fail 'a file with another digest must not stay'
+
+# A kept copy replaces the download, and still needs the reviewed digest (#8781).
+mkdir "${PINNED_DOWNLOADS_KEPT}"
+printf 'tool' >"${PINNED_DOWNLOADS_KEPT}/${actual_digest}"
+printf 'changed' >"${PINNED_DOWNLOADS_KEPT}/${other_digest}"
+# Every address is down: only the kept copy can make this pass.
+curl_status=22
+: >"${scratch}/calls"
+pinned_download "${address}" "${actual_digest}" "${scratch}/tool" 2>"${scratch}/stderr" ||
+  fail 'a kept copy must work while its address is down'
+[ "$(cat "${scratch}/tool")" = tool ] || fail 'the kept copy must reach the output'
+grep -qF "Using the kept copy of ${address}" "${scratch}/stderr" || fail 'the log must name a kept copy'
+if pinned_download "${address}" "${other_digest}" "${scratch}/tool" 2>"${scratch}/stderr"; then
+  fail 'a changed kept copy must fail the check'
+fi
+grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a changed kept copy must name its address'
+[ ! -e "${scratch}/tool" ] || fail 'a changed kept copy must not stay'
+[ ! -s "${scratch}/calls" ] || fail 'a kept copy must not be downloaded'
+rm -r "${PINNED_DOWNLOADS_KEPT}"
+
+# Main keeps each listed file under its digest, and keeps nothing after a lost download.
+list="${root_dir}/scripts/tests/pinned-downloads.txt"
+printf '# a comment\n\n%s %s\n' "${actual_digest}" "${address}" >"${scratch}/list"
+mkdir "${scratch}/bin"
+# shellcheck disable=SC2016 # the stub expands these itself.
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" != --output ]; do shift; done' \
+  '[ -z "${CURL_DOWN:-}" ] || exit 22' 'printf tool >"$2"' >"${scratch}/bin/curl"
+chmod +x "${scratch}/bin/curl"
+# Run the keeping script with the stub and the directory $1.
+keep() {
+  PATH="${scratch}/bin:${PATH}" PINNED_DOWNLOADS_LIST="${scratch}/list" \
+    bash "${root_dir}/scripts/tests/lib/keep-pinned-downloads.sh" "$1" 2>/dev/null
+}
+keep "${scratch}/keep" || fail 'the listed files must be kept'
+[ "$(ls "${scratch}/keep")" = "${actual_digest}" ] || fail 'a kept file must be named by its digest'
+if CURL_DOWN=1 keep "${scratch}/lost"; then fail 'a lost download must stop the keeping'; fi
+[ -z "$(ls "${scratch}/lost")" ] || fail 'a lost download must keep nothing'
+
+# Every listed digest is one that a test still uses, so a new pin cannot leave the old copy behind.
+listed=0
+while read -r digest listed_address; do
+  case "${digest}" in '' | '#'*) continue ;; esac
+  listed=$((listed + 1))
+  [[ "${digest}" =~ ^[0-9a-f]{64}$ && "${listed_address}" == https://* ]] || fail "unreadable line in ${list}: ${digest}"
+  [ -n "$(grep -rlF -e "${digest}" "${root_dir}/scripts" | grep -v "/pinned-downloads.txt\$")" ] ||
+    fail "no test uses ${listed_address} any more; update ${list}"
+done <"${list}"
+[ "${listed}" -gt 0 ] || fail "${list} lists nothing"
+
+# Only main may write the copies: a pull request's own cache must never count.
+save="$(grep -rl 'path: ~/.cache/platform-pinned-downloads' "${root_dir}/.github/workflows" |
+  while IFS= read -r file; do yq -o=json '.' "${file}" | jq -r --arg file "${file##*/}" '.jobs | to_entries[] |
+    .value as $job | $job.steps[]? | select(.with.path? == "~/.cache/platform-pinned-downloads") |
+    select(.uses | startswith("actions/cache/restore@") | not) | "\($file) \($job.if // "")"'; done)"
+[ "${save}" = "validate-main.yaml github.event_name == 'push' && github.ref == 'refs/heads/main'" ] ||
+  fail "only the push to main may save the kept downloads, not: ${save}"
 
 # A missing digest must fail before anything is downloaded, also in bash 3.2 with a trap.
 status=0

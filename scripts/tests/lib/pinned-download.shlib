@@ -6,9 +6,13 @@
 # fails, or a file with another digest, stops the test and names the address. A
 # wrong digest is never downloaded again. A transfer that stands still for 30
 # seconds counts as lost. One download ends within about four minutes.
+# When a copy named by its digest was kept in an earlier run, that copy is used
+# and nothing is downloaded, so a longer outage does not fail the check either
+# (#8781). It gets the same digest check. keep-pinned-downloads.sh writes the copies.
 # Usage: pinned_download URL SHA256 OUTPUT [CURL_ARGUMENT...]
 pinned_download() {
   local url="${1:-}" expected="${2:-}" output="${3:-}" actual status=0
+  local kept="${PINNED_DOWNLOADS_KEPT:-${HOME:-}/.cache/platform-pinned-downloads}/${2:-}"
   # `${2:?}` would end macOS's bash 3.2 with status 0 when the test has an EXIT trap.
   if [ -z "${url}" ] || [ -z "${expected}" ] || [ -z "${output}" ]; then
     printf 'FAIL: pinned_download needs an address, a digest and an output, not "%s" "%s" "%s"\n' \
@@ -16,14 +20,19 @@ pinned_download() {
     return 2
   fi
   shift 3
-  curl --disable --fail --silent --show-error --location --tlsv1.2 \
-    --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
-    --speed-limit 1024 --speed-time 30 \
-    --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
-    "$@" --output "${output}" "${url}" || status=$?
+  if [ -f "${kept}" ]; then
+    printf 'Using the kept copy of %s\n' "${url}" >&2
+    cp -- "${kept}" "${output}" || status=$?
+  else
+    curl --disable --fail --silent --show-error --location --tlsv1.2 \
+      --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
+      --speed-limit 1024 --speed-time 30 \
+      --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
+      "$@" --output "${output}" "${url}" || status=$?
+  fi
   if [ "${status}" -ne 0 ]; then
     rm -f -- "${output}"
-    printf 'FAIL: could not download %s (curl status %s)\n' "${url}" "${status}" >&2
+    printf 'FAIL: could not download %s (status %s)\n' "${url}" "${status}" >&2
     return "${status}"
   fi
   if command -v sha256sum >/dev/null 2>&1; then

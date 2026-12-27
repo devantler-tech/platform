@@ -55,6 +55,14 @@ jobs:
         # The daemon tries Google's Docker Hub cache first and falls back to
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -114,6 +122,42 @@ jobs:
           name: testkube-webapp-e2e-${{ github.run_attempt }}
           path: ${{ runner.temp }}/testkube-results/webapp-e2e/
           retention-days: 7
+
+  # Keeps the pinned files that required checks download, so an outage of their host does not fail
+  # a check (#8781). Pull requests and merge groups can only restore caches that main saved or their
+  # own, and no other job saves this one. It only helps, so its failure does not fail main.
+  keep-pinned-downloads:
+    name: 📦 Keep Pinned Downloads
+    continue-on-error: true
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout repository
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔍 Look for this list's files
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          lookup-only: true
+
+      - name: 📥 Download the listed files
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: bash scripts/tests/lib/keep-pinned-downloads.sh ~/.cache/platform-pinned-downloads
+
+      - name: 📤 Save the files
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
 
   # Compiles the Go tests for the complete regression job in ci.yaml, which every production deploy
   # waits for. It does not run them, so it stores no result that
