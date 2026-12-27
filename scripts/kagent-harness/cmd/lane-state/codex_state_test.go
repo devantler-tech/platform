@@ -218,3 +218,47 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		})
 	}
 }
+
+// kagent's driver ends a run on a question it does not know, so a question
+// whether a command may run gets its refusal here and never reaches the driver.
+func TestAQuestionWhetherACommandMayRunIsRefused(t *testing.T) {
+	store := newTestStore(t)
+	answers := filepath.Join(t.TempDir(), "answers")
+	t.Setenv("TEST_CODEX_ANSWERS", answers)
+	script := `
+		IFS= read -r start
+		for question in \
+			'"id":"a","method":"item/commandExecution/requestApproval"' \
+			'"id":7,"method":"item/fileChange/requestApproval"'
+		do
+			printf '%s\n' '{"jsonrpc":"2.0",'"$question"',"params":{"threadId":"root","turnId":"main","itemId":"call"}}'
+			IFS= read -r answer
+			printf '%s\n' "$answer" >>"$TEST_CODEX_ANSWERS"
+		done
+		printf '%s\n' '{"jsonrpc":"2.0","id":8,"method":"mcpServer/elicitation/request","params":{"threadId":"root"}}'
+	` + strings.Replace(emitNativeCompletion, "IFS= read -r request\n", "", 1)
+	var output strings.Builder
+	args := []string{"--codex-stdio", "sh", "-ec", script}
+	// The driver keeps its side open until the turn has ended.
+	stdin, driver := io.Pipe()
+	t.Cleanup(func() { _ = driver.Close() })
+	go func() { _, _ = io.WriteString(driver, nativeStart) }()
+	if err := run(t.Context(), store.url, args, stdin, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"jsonrpc":"2.0","id":"a","result":{"decision":"decline"}}` + "\n" + `{"jsonrpc":"2.0","id":7,"result":{"decision":"decline"}}` + "\n"
+	if string(got) != want {
+		t.Errorf("answered %q, want %q", got, want)
+	}
+	if strings.Contains(output.String(), "requestApproval") {
+		t.Error("the driver got a question it ends the run on")
+	}
+	// The driver knows how to answer this one.
+	if !strings.Contains(output.String(), "mcpServer/elicitation/request") || !strings.Contains(output.String(), "turn/completed") {
+		t.Errorf("the driver did not get the rest: %s", output.String())
+	}
+}
