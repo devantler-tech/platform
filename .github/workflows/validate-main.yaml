@@ -150,7 +150,9 @@ jobs:
 
       - name: 📥 Download the listed files
         if: steps.lookup.outputs.cache-hit != 'true'
-        run: bash scripts/tests/lib/keep-pinned-downloads.sh ~/.cache/platform-pinned-downloads
+        run: |
+          source scripts/tests/lib/pinned-download.shlib
+          keep_pinned_downloads scripts/tests/pinned-downloads.txt ~/.cache/platform-pinned-downloads
 
       - name: 📤 Save the files
         if: steps.lookup.outputs.cache-hit != 'true'

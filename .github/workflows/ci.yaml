@@ -1133,7 +1133,7 @@ jobs:
       - name: 📥 Validate test download retries
         timeout-minutes: 1
         run: |
-          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/lib/keep-pinned-downloads.sh scripts/tests/test-pinned-download-lib.sh
+          shellcheck scripts/tests/lib/pinned-download.shlib scripts/tests/test-pinned-download-lib.sh
           bash scripts/tests/test-pinned-download-lib.sh
 
       - name: 💾 Validate storage audit regressions

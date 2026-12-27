@@ -93,10 +93,10 @@ mkdir "${scratch}/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" != --output ]; do shift; done' \
   '[ -z "${CURL_DOWN:-}" ] || exit 22' 'printf tool >"$2"' >"${scratch}/bin/curl"
 chmod +x "${scratch}/bin/curl"
-# Run the keeping script with the stub and the directory $1.
+# Keep the listed files in the directory $1, with the stub as curl.
 keep() {
-  PATH="${scratch}/bin:${PATH}" PINNED_DOWNLOADS_LIST="${scratch}/list" \
-    bash "${root_dir}/scripts/tests/lib/keep-pinned-downloads.sh" "$1" 2>/dev/null
+  PATH="${scratch}/bin:${PATH}" bash -c 'set -euo pipefail; source "$1"; keep_pinned_downloads "$2" "$3"' _ \
+    "${library}" "${scratch}/list" "$1" 2>/dev/null
 }
 keep "${scratch}/keep" || fail 'the listed files must be kept'
 [ "$(ls "${scratch}/keep")" = "${actual_digest}" ] || fail 'a kept file must be named by its digest'
