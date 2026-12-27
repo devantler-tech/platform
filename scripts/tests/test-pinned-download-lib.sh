@@ -109,7 +109,8 @@ while read -r digest listed_address; do
   case "${digest}" in '' | '#'*) continue ;; esac
   listed=$((listed + 1))
   [[ "${digest}" =~ ^[0-9a-f]{64}$ && "${listed_address}" == https://* ]] || fail "unreadable line in ${list}: ${digest}"
-  [ -n "$(grep -rlF -e "${digest}" "${root_dir}/scripts" | grep -v "/pinned-downloads.txt\$")" ] ||
+  users="$(grep -rlF -e "${digest}" "${root_dir}/scripts")"
+  [ "${users}" != "${list}" ] ||
     fail "no test uses ${listed_address} any more; update ${list}"
 done <"${list}"
 [ "${listed}" -gt 0 ] || fail "${list} lists nothing"
