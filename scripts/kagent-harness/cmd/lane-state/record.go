@@ -91,6 +91,8 @@ type runRecord struct {
 	limits usageLimits
 	// paced is a run that ended before any work, so it has no transcript.
 	paced bool
+	// fast is a Codex run that asks for the model's fast tier.
+	fast bool
 
 	started, ended time.Time
 	outcome        string
