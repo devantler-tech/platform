@@ -1,0 +1,18 @@
+# The namespaces whose program logs the agents may read (cluster-role.yaml says how they are chosen).
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cluster-role.yaml
+  - role-binding-arc-systems.yaml
+  - role-binding-cnpg-system.yaml
+  - role-binding-data-product-controller.yaml
+  - role-binding-flagger-system.yaml
+  - role-binding-keda.yaml
+  - role-binding-kro-system.yaml
+  - role-binding-ksail-operator.yaml
+  - role-binding-kyverno.yaml
+  - role-binding-longhorn-system.yaml
+  - role-binding-reloader.yaml
+  - role-binding-velero.yaml
+  - role-binding-vertical-pod-autoscaler.yaml

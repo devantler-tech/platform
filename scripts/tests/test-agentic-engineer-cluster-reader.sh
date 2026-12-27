@@ -59,7 +59,7 @@ for name in account cluster_role role deployment service network policy agent ga
 done
 
 # Exactly the kinds the role gives a reason for, with get and list only: no Secrets, ConfigMaps,
-# wildcards or writes, and logs only from Flux's controllers.
+# wildcards or writes. Logs are granted per namespace below.
 want_cluster='[
   {"apiGroups":[""],"resources":["events","nodes","persistentvolumeclaims","persistentvolumes","pods"],"verbs":["get","list"]},
   {"apiGroups":["apiextensions.k8s.io"],"resources":["customresourcedefinitions"],"verbs":["get","list"]},
@@ -88,13 +88,27 @@ rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.reso
 [[ "$(q "${role}" '.metadata.namespace')" == flux-system ]] || fail 'the Flux controllers role is not in flux-system'
 [[ "$(rules "${role}")" == '[{"apiGroups":[""],"resources":["pods/log"],"verbs":["get"]},{"apiGroups":["apps"],"resources":["deployments"],"verbs":["get","list"]}]' ]] ||
   fail "the flux-system role grants more than reading Deployments and logs: $(rules "${role}")"
-# The service account holds those two grants and the role stores' run reader, and nothing else in
+# Logs of our own programs: one role that reads logs and nothing else, bound in exactly these
+# namespaces. Adding one here means its logs hold no personal data and no credentials.
+want_logs='arc-systems cnpg-system data-product-controller flagger-system keda kro-system ksail-operator kyverno longhorn-system reloader velero vertical-pod-autoscaler'
+log_role="$(doc agents.yaml ClusterRole agentic-engineer-log-reader)"
+[[ -n "${log_role}" ]] || fail 'the log reader role is not rendered'
+[[ "$(rules "${log_role}")" == '[{"apiGroups":[""],"resources":["pods/log"],"verbs":["get"]}]' ]] ||
+  fail "the log reader grants more than reading logs: $(rules "${log_role}")"
+# log_bindings: each binding of the log role as <kind> <namespace> <subjects>.
+log_bindings="$(yq -o=json -I=0 'select((.kind == "RoleBinding" or .kind == "ClusterRoleBinding") and .roleRef.name == "agentic-engineer-log-reader")' \
+  "${work}/agents.yaml" | jq -r '[.kind, (.metadata.namespace // "-"), .roleRef.kind, ([.subjects[] | "\(.kind)/\(.namespace)/\(.name)"] | join(","))] | join(" ")' | sort)"
+want_bindings="$(for ns in ${want_logs}; do
+  printf 'RoleBinding %s ClusterRole ServiceAccount/agentic-engineer/cluster-reader\n' "${ns}"
+done | sort)"
+[[ "${log_bindings}" == "${want_bindings}" ]] || fail "the log reader is bound differently than approved: ${log_bindings}"
+# The service account holds those grants and the role stores' run reader, and nothing else in
 # any provider's lane: the whole agents layer is rendered for this, so a grant added beside another
 # provider is seen too.
 bound="$(yq -o=json -I=0 'select((.kind == "RoleBinding" or .kind == "ClusterRoleBinding") and
   ([.subjects[] | select(.kind == "ServiceAccount" and .name == "cluster-reader" and .namespace == "agentic-engineer")] | length) > 0)
-  | .kind + "/" + .roleRef.kind + "/" + .roleRef.name' "${work}/agents.yaml" | tr -d '"' | sort | tr '\n' ' ')"
-[[ "${bound}" == 'ClusterRoleBinding/ClusterRole/agentic-engineer-cluster-reader RoleBinding/Role/agentic-engineer-cluster-reader RoleBinding/Role/run-reader ' ]] ||
+  | .kind + "/" + .roleRef.kind + "/" + .roleRef.name' "${work}/agents.yaml" | tr -d '"' | sort -u | tr '\n' ' ')"
+[[ "${bound}" == 'ClusterRoleBinding/ClusterRole/agentic-engineer-cluster-reader RoleBinding/ClusterRole/agentic-engineer-log-reader RoleBinding/Role/agentic-engineer-cluster-reader RoleBinding/Role/run-reader ' ]] ||
   fail "the cluster-reader account is bound to something else: ${bound}"
 for binding in ClusterRoleBinding RoleBinding; do
   subjects="$(q "$(doc agents.yaml "${binding}" agentic-engineer-cluster-reader)" '[.subjects[] | .kind + "/" + .namespace + "/" + .name] | join(" ")')"
