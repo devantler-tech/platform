@@ -202,6 +202,8 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||vpa-updater-event-writer fc666b
 
 rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-cluster-reader 5dce803297e80550adc686bb38d472df665757babda7cadb94bc616d37183961
 
+rbac.authorization.k8s.io/v1|ClusterRole||agentic-engineer-log-reader 4ba755440d0e6f69ed1b7e74c240c9f7b312e8308a9ce2d79c01c3a4aa0c3b73
+
 rbac.authorization.k8s.io/v1|ClusterRole||cert-manager-tenant-edit a8c843da74bcae63ea8b45955bcfaf0adafbb5a1b2b505fea4c737e645d886ab
 
 rbac.authorization.k8s.io/v1|ClusterRole||certificates:kubelet-serving-cert-approver f67625382c513c71d0bb2a0136ed5c54aca75739da3b4477b2dc144ed8f7f230
@@ -268,6 +270,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|agentic-engineer|run-reader 69e954a2d28
 
 rbac.authorization.k8s.io/v1|RoleBinding|anthropic|anthropic-managed-resources 5e2a5d6be44384f239f6ed1bd1a6acee02c139e73f744b0b7c0cb418f14f2c8c
 
+rbac.authorization.k8s.io/v1|RoleBinding|arc-systems|agentic-engineer-log-reader 9d784713305aa877a5fecd396a9f86699fca11c7edd825567bfa6c7c3ed117e1
+
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner 8274a39255824643103df536878b268c4912fc73751ea5cd44b2a05f561e63e4
 
 rbac.authorization.k8s.io/v1|RoleBinding|ascoachingogvaner|ascoachingogvaner-dns-records a682e37abfa9e9cb65cf379191c9e5a635c911f92dfddbeab06fd1c89815f5d5
@@ -282,6 +286,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|aws|aws-managed-resources 796a59a9435a2
 
 rbac.authorization.k8s.io/v1|RoleBinding|cloudflare|cloudflare-managed-resources f95fb0dad4286e939fb9db8557f0f164ff5ca7ac5b779c8a07dc135400ddd944
 
+rbac.authorization.k8s.io/v1|RoleBinding|cnpg-system|agentic-engineer-log-reader df0ff5446a9c3f83028797bd52c609efa7112b637e5b291e6555b00fce644fdf
+
 rbac.authorization.k8s.io/v1|RoleBinding|customer-identity|customer-identity-setup cdb74be765b0e860090ec7944c455cccc020ba24ff40be66bf60d9a4d770e7fe
 
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-controller-deploy f90bfef677c2683821b3ef49366218caf645f82e420a94834bc5464c096f5e1d
@@ -291,6 +297,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|data-product-re
 rbac.authorization.k8s.io/v1|RoleBinding|data-product-controller|khoist-documentation 552b0402ee55719f7e93255de5a31d41e9da9d6d1946c3c148cf2bcdba0d797d
 
 rbac.authorization.k8s.io/v1|RoleBinding|default|events:kubelet-serving-cert-approver 6dad8252a9f52aba51dbb5838f1ffedbaf776e44d262a348fe6cf64f737a0cfb
+
+rbac.authorization.k8s.io/v1|RoleBinding|flagger-system|agentic-engineer-log-reader f8e741ff91912f99117953b618c1de916d016aa3efabe36a02a0ae310f02c223
 
 rbac.authorization.k8s.io/v1|RoleBinding|fleetdm|fleetdm-port-forward 7dbcd1e3ffca27ec6617a5c34556df6d0b3ed4804ad1ce58eefffa199e88cc0f
 
@@ -302,11 +310,23 @@ rbac.authorization.k8s.io/v1|RoleBinding|github-config|github-token-writer ded54
 
 rbac.authorization.k8s.io/v1|RoleBinding|healthchecks|healthchecks-managed-resources 8f79121dac6ccf564ccce4f7368ba6333248989bd3d39e6cb643bc42f5849992
 
+rbac.authorization.k8s.io/v1|RoleBinding|keda|agentic-engineer-log-reader f57547d754e1e005fd68ff6750495a8ab1241760207d17cc7cddd1b00b575e51
+
+rbac.authorization.k8s.io/v1|RoleBinding|kro-system|agentic-engineer-log-reader 691e6dce9241a01e01a7ae16471c573a38975b580f024fe1b9aeb54498358271
+
+rbac.authorization.k8s.io/v1|RoleBinding|ksail-operator|agentic-engineer-log-reader 22a8046ad43637f4ef92537ec3581ae1e6d64f3df84dea6cafbf83b8975c050a
+
+rbac.authorization.k8s.io/v1|RoleBinding|kturbine-checks|kturbine-checks 2beabe21be7ca73d4183a67eda4de1f331b9bf09b92aab930cbdd003570b18de
+
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-dns 52c4972d4b6d0853666151dfb1d2d893392af5a0366b9b7ce3f132c6312eaaa9
 
 rbac.authorization.k8s.io/v1|RoleBinding|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver fd1544b5865ff4cd7e374db6c5173d0bda5a3a556234c400c1ff7b9303e96eaa
 
 rbac.authorization.k8s.io/v1|RoleBinding|kubescape|kubescape-scheduler bd1eb77de4dbb6aee02515d82e6ce7a0fbc9ca8be9bc8481a28d6ba62b8f92d1
+
+rbac.authorization.k8s.io/v1|RoleBinding|kyverno|agentic-engineer-log-reader 504e9e02653a09708000804ad8fe4624eb56d17e19f67d2d794fa0fbe0d7c3e0
+
+rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|agentic-engineer-log-reader e2012c6d258cc2da1b656fc0e25e534c4552b25962123ab5cba81dddb6a956df
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-controller:mutate-csi-sidecars e30d75a4de4b5865f3ac2e9f3b1293eea1c2d7862a81ec158b4c5499389a7c3c
 
@@ -326,11 +346,17 @@ rbac.authorization.k8s.io/v1|RoleBinding|openbao|vault-config 53bb1afd798d1b0738
 
 rbac.authorization.k8s.io/v1|RoleBinding|private-mail|mail-alert-publisher 55a2b0421169d6624ce37d76d8e2d17e04ea6b2a279492ad209508610dad286c
 
+rbac.authorization.k8s.io/v1|RoleBinding|reloader|agentic-engineer-log-reader 789a666c84d36ad1fcd0bb31d89aeeb3160b2d743622c5db8a4d4bade5e35365
+
 rbac.authorization.k8s.io/v1|RoleBinding|unifi|unifi-managed-resources 49259ae42075ecd762e85d3e9be0f08836259349d654a418e9cadde4483189e0
+
+rbac.authorization.k8s.io/v1|RoleBinding|velero|agentic-engineer-log-reader 5e6f28df02ea372fdebeb34664aa9f44d710b55fb7e9c05afc951bb2a6c5d306
 
 rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-backup-result-alert 7e28c47fcb8e15682c870fffa3cd2f1499b866742184366c81b72ff9b14c9923
 
 rbac.authorization.k8s.io/v1|RoleBinding|velero|velero-maintenance-oom-alert 9be353b6be9f4e3c372ac662c91bc6d45d2e38cd30bc8bd245b5c30d77d16a66
+
+rbac.authorization.k8s.io/v1|RoleBinding|vertical-pod-autoscaler|agentic-engineer-log-reader 8389a61ef5740144cc733f92ec720aa8625883b9a32fec933269eb650133bcaa
 
 rbac.authorization.k8s.io/v1|RoleBinding|vertical-pod-autoscaler|vpa-leader-election b9313fb1cf739b05a897b57fed89c2f869abd9e1b12d2be98c7f62baa76be03a
 
@@ -342,7 +368,7 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader d5a7ec434ae27b4738b9c7f11400488cb670d0126c5aecf4ff9317934c138dc2
+rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader 698a1771e0bd2faa5655beefe2b09b2fe41e548795e74c3ab10e8c855831a8e1
 
 rbac.authorization.k8s.io/v1|Role|anthropic|anthropic-managed-resources 62a9b9eb5b1b46da4374926c995c296c8da6d12a67bb8a3ee4351a02aa166f51
 
@@ -373,6 +399,8 @@ rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 
 rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 
 rbac.authorization.k8s.io/v1|Role|healthchecks|healthchecks-managed-resources e907b2f70e6f7c94281d21a35cdb52c71e48cf798da76eddcc80eb73178bd83f
+
+rbac.authorization.k8s.io/v1|Role|kturbine-checks|kturbine-checks 5347b46162fc6d4ba6f54513af87c8c0ab7d0872051d164cd3e0e486055d4abd
 
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 

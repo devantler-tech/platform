@@ -237,7 +237,8 @@ configMapGenerator:
           # this fixed table; an unlisted name falls back to platform-alert.
           def alertmanager_routes:
             ["crossplane-sync", "flux-reconciliation", "kubescape-runtime",
-             "longhorn-disk-space", "platform-alert", "stranded-autoscaler-node"];
+             "longhorn-disk-space", "longhorn-disk-space-critical", "platform-alert",
+             "stranded-autoscaler-node"];
           def alertmanager_route:
             (.labels.alertname // "") as $name
             | if ($name | type) != "string" then "platform-alert"
@@ -246,6 +247,7 @@ configMapGenerator:
               elif ($name | startswith("Crossplane")) then "crossplane-sync"
               elif $name == "StrandedAutoscalerNode" then "stranded-autoscaler-node"
               elif $name == "LonghornDiskSpaceLow" then "longhorn-disk-space"
+              elif $name == "LonghornDiskSpaceCritical" then "longhorn-disk-space-critical"
               else "platform-alert"
               end;
           # Peers do not share pushed alerts, so a firing alert on either peer counts and
@@ -303,7 +305,7 @@ configMapGenerator:
           # that slot after it has published everything else, so the Job still fails
           # and the publisher's out-of-band heartbeat stops.
           observed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          owned='crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space platform-alert stranded-autoscaler-node coroot-incident'
+          owned='crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space longhorn-disk-space-critical platform-alert stranded-autoscaler-node coroot-incident'
           for entry in ${DETECTORS-}; do
             route=${entry#*:}
             route=${route%%:*}

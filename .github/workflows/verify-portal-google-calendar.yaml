@@ -7,7 +7,7 @@ name: Verify Portal Calendar or Stripe Test Mode
       confirm:
         description: >-
           Type verify-portal-google-calendar, verify-portal-icloud-calendar, verify-portal-icloud-calendar-acceptance,
-          verify-portal-stalwart-calendar, or verify-company-stripe-test
+          verify-portal-stalwart-calendar, verify-company-stripe-test, or verify-company-stripe-pace
         required: true
         type: string
       stalwart_image_digest:
@@ -22,7 +22,7 @@ jobs:
     name: Verify the selected portal provider
     if: ${{ github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 16
     environment: prod
     permissions:
       contents: read
@@ -50,6 +50,7 @@ jobs:
               printf '%s\n' provider=stalwart "runtime_digest=$STALWART_IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
               ;;
             verify-company-stripe-test) printf 'provider=company-stripe-test\n' >> "$GITHUB_OUTPUT" ;;
+            verify-company-stripe-pace) printf 'provider=company-stripe-pace\n' >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
 

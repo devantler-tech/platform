@@ -315,6 +315,16 @@ misconfigurations:
       (Crossplane's ZITADEL token, platform#7306). So the identity cannot
       list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
       delete one.
+  # KTurbine's checks. scripts/tests/kturbine-place compares the role and its binding with a reviewed list
+  # over everything production applies.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/kturbine/checks/role.yaml
+    statement: >-
+      This is a namespaced Role in the kturbine-checks namespace, bound only to the engine's own
+      ServiceAccount (kturbine/kturbine). The engine tests each change in a Pod of its own there, so it
+      has to start and remove Pods. It has no exec, no attach, no Secret and no other workload kind, and
+      the namespace holds nothing but these Pods, under a quota and without a way out.
   - id: KSV-0048
     paths:
       - k8s/bases/infrastructure/controllers/khoist/role.yaml
