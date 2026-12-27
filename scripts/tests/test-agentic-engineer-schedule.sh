@@ -146,14 +146,14 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
   ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
 # Every Agent can download what our builds and tests need, without a credential, and the chart part of
 # that list is exactly the HTTPS repositories our manifests name. KTurbine's have a list of their own
-# (egress-policy-public-code.yaml beside them).
+# (egress-policy-public-code.yaml beside them), and the closed ones may reach no package at all.
 chart_origins="$(grep -rlE '^kind: HelmRepository$' "${root}/k8s" | while IFS= read -r file; do
   yq -N 'select(.kind == "HelmRepository") | .spec.url' "${file}"
 done | sed -nE 's#^(https://[^/]+).*#\1#p' | sort -u | jq -Rnc '[inputs]')"
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
   jq -es --argjson charts "${chart_origins}" '
     ($charts | length > 0) and
-    all(.[] | select(.kind == "Agent" and (.metadata.name | IN("kturbine-claude-low", "kturbine-claude-medium") | not));
+    all(.[] | select(.kind == "Agent" and (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not));
       any(.spec.egressPolicyRefs[]; .name == "packages")) and
     ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "packages") | .spec.destinations[]] |
       all(.[]; keys == ["origin"]) and
