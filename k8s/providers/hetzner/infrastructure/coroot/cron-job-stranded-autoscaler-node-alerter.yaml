@@ -23,7 +23,7 @@
 #
 # It also reports a Longhorn block disk with less than DISK_FREE_PERCENT physical
 # free space. A V2 disk has no file system, so no file-system alert sees it fill,
-# and Longhorn's thin volumes may reserve 3.1 times a disk (the Longhorn
+# and Longhorn's thin volumes may reserve 3.2 times a disk (the Longhorn
 # HelmRelease's storageOverProvisioningPercentage). Longhorn places no replica
 # below 25% free, so the alert fires before that floor is reached.
 #

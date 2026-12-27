@@ -18,7 +18,7 @@ const (
 // Longhorn volumes are thin: a claim reserves its full size but uses only what
 // was written. Longhorn limits reservations to this percentage of a disk. The
 // separate physical free-space floor below still limits what is really stored.
-const longhornOverProvisioningPercent = 310
+const longhornOverProvisioningPercent = 320
 
 // longhornMinimalAvailablePercent must equal storageMinimalAvailablePercentage in the
 // Longhorn HelmRelease. It is temporarily below the default of 25 (platform#7947).
