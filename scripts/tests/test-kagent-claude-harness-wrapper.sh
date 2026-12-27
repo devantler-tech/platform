@@ -994,6 +994,7 @@ done
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
+  'spent|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-5' \
   'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-opus-5-5' \
   'onlyfable|agentic-engineer|proof|1|claude-FABLE-5-2||' \
   'bothfable|agentic-engineer|proof|1|claude-fable-5-2|claude-fable-5|' \
@@ -1004,6 +1005,8 @@ for case in \
   IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
   mkdir -p "${work}/helpers-${name}"
   printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
+  # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
+  [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
   LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
@@ -1056,6 +1059,7 @@ for guard_helpers in 0 1; do
 done
 guard_helpers=1
 guard 2 "starting the plugin's own surveyor, which lacks this project's rules" '' '' Agent '{"subagent_type":"agentic-engineering:portfolio-surveyor"}'
+guard 2 'waking a finished helper' '' '' SendMessage '{"to":"a1","message":"go on"}'
 guard 0 'the Engineer runs a command' '' '' Bash '{"command":"git push"}'
 for kind in lane-helper portfolio-surveyor platform-security-surveyor; do guard 0 "starting ${kind}" '' '' Agent "{\"subagent_type\":\"${kind}\"}"; done
 for kind in '{}' '{"subagent_type":"general-purpose"}' '{"subagent_type":"Explore"}' '{"subagent_type":7}'; do guard 2 "starting ${kind}" '' '' Agent "${kind}"; done
@@ -1083,13 +1087,13 @@ for end in "$(date +%s)" 'soon' ''; do
 done
 guard_started="$(($(date +%s) - 10801))"
 guard 2 'a helper after three hours' '' '' Agent '{"subagent_type":"lane-helper"}'
-guard 2 'more work for a helper after three hours' '' '' SendMessage '{}'
 guard 0 'a command after three hours' '' '' Bash '{"command":"true"}'
 guard_started=''
 guard 2 'a run that does not know its start' '' '' Agent '{"subagent_type":"lane-helper"}'
 guard_helpers=0
 guard 2 'a helper in a lane without' '' '' Agent '{"subagent_type":"lane-helper"}'
 guard 2 'a helper that writes in a lane without' a1 lane-helper Read '{}'
+guard 0 'a message in a lane without helpers' '' '' SendMessage '{}'
 guard 0 'another helper in a lane without' '' '' Agent '{"subagent_type":"Explore"}'
 guard 0 'another helper working in a lane without' a1 Explore Bash '{}'
 for broken in '' '{' '{}' '[]' '{"tool_name":"Bash","agent_id":7}'; do

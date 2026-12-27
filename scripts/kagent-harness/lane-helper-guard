@@ -7,7 +7,8 @@
 # LANE_HELPERS is how many helpers may write code at once. Without it, none may, and
 # the run's other subagents work as before. With it:
 # - the run starts only `lane-helper` and the two surveyors, whose own hook keeps
-#   them reading, and starts nothing more three hours after its own start;
+#   them reading, and starts nothing more three hours after its own start. It sends a
+#   helper no message, because that would wake a finished one past the limit;
 # - a lane-helper has no shell, no network and no GitHub tool, so it cannot push,
 #   merge, claim or start another program. It reads, and changes files in one folder:
 #   LANE_HELPER_ROOT/<name>, the work folder the Engineer made for it. No other
@@ -54,8 +55,10 @@ if [ -z "${agent}" ]; then
   fi
   case "${LANE_RUN_STARTED:-}" in '' | *[!0-9]*) refuse 'the start of the run is not known' ;; esac
   [ $((now - LANE_RUN_STARTED)) -lt 10800 ] || refuse 'the run is over three hours old: finish and save, start nothing new'
+  # A message wakes a finished helper, and Claude Code does not count that against the limit.
+  [ "${tool}" != SendMessage ] || refuse 'a helper is not given more work: start a new one'
   case "${tool}:${wanted}" in
-    SendMessage:* | Agent:lane-helper | Task:lane-helper | Agent:portfolio-surveyor | Task:portfolio-surveyor | \
+    Agent:lane-helper | Task:lane-helper | Agent:portfolio-surveyor | Task:portfolio-surveyor | \
       Agent:platform-security-surveyor | Task:platform-security-surveyor) allow ;;
     *) refuse 'only lane-helper, portfolio-surveyor and platform-security-surveyor may be started' ;;
   esac

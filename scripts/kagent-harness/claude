@@ -531,8 +531,11 @@ if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION
   unset LANE_PACE_LEAD
 fi
 unset LANE_PACE_LIMITS
+# The model this run ends up on, which its helpers take too.
+lane_run_model="${lane_model}"
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
+    lane_run_model="${lane_fallback}"
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
     printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}', so the run moved to ${lane_fallback}" >"${lane_note:-/dev/null}" || :
     lane_left=$#
@@ -555,9 +558,9 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
   fi
 fi
 # Helpers that write code, for a scheduled run of the Engineer only (lane-helper-guard).
-# Every helper runs on the lane's model, or on its fallback when that is a Fable
-# model, whatever a call or a definition asks for. With neither, there are none.
-lane_helper_model="${lane_model}"
+# Every helper runs on the model the run itself uses, or on the fallback when that is
+# a Fable model, whatever a call or a definition asks for. With neither, there are none.
+lane_helper_model="${lane_run_model}"
 case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) lane_helper_model="${lane_fallback}" ;; esac
 case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) LANE_HELPERS=0 ;; esac
 if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then LANE_HELPERS=0; fi
