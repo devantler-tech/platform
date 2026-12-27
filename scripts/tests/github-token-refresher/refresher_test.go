@@ -808,8 +808,9 @@ func TestManifests(t *testing.T) {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
 		switch w.identity {
 		case "kturbine":
-			// The engine's own Pod mounts it.
+			// The engine's own Pods mount it.
 			allowed[filepath.Clean(k8s+"bases/infrastructure/kturbine/run")] = 1
+			allowed[filepath.Clean(k8s+"bases/infrastructure/kturbine/run/compare")] = 1
 		case "agentic-engineer":
 			allowed[filepath.Join(filepath.Dir(w.destination), "egress-policy-github.yaml")] = 1
 		}
