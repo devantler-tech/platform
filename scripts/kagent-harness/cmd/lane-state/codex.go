@@ -156,9 +156,6 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return nil, false, err
 	}
-	if record.fast {
-		args = slices.Insert(slices.Clone(args), 1, "-c", `service_tier="priority"`)
-	}
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second

@@ -24,13 +24,10 @@ lane too.
   [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
   model runs it on general settings. The image build fails when the release does not know the model of a
   `model-config.yaml` here, so update the release before naming a newer model.
-- **Fast tier:** a paced Engineer run asks for the model's fast tier, which is quicker and uses more of the plan,
-  only while the week is far enough behind its pace (`LANE_PACE_FAST` in
-  [harness-openai.yaml](../harness-openai.yaml)). Every other run gets the ordinary tier, also when the week
-  cannot be read or the setting is missing. The API lane never asks for it.
-- **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
-  (`LANE_PACE_RESERVE`) until the last hours before the reset (`LANE_PACE_LEAD`). From then on runs may use
-  that too, because the reset would take it away.
+- **Fast tier:** a run with the plan's sign-in asks for the model's fast tier, which is quicker and uses more of
+  the plan. To go back, take `-c 'service_tier="priority"'` out of the
+  [wrapper](../../../../../../scripts/kagent-harness/codex) and pin the image that change publishes. The API lane
+  never asks for it.
 
 ## What keeps it in
 
