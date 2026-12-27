@@ -25,6 +25,17 @@ const signInRequirements = `# Written by lane-state for a run that signs in with
 name = "OpenAI"
 wire_api = "responses"
 requires_openai_auth = true
+
+# Asks before the turn ends whether the run goes on (sendback.go).
+[features]
+hooks = true
+[hooks]
+managed_dir = "/usr/local/bin"
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/local/bin/lane-state --stop-hook"
+timeout = 120
 `
 
 // A sign-in file is a few kilobytes of tokens.

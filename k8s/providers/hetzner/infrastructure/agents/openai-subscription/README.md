@@ -20,6 +20,17 @@ Set both schedules' `paused` to `true` in
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
 
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a run with the plan's sign-in asks for the model's fast tier, which is quicker and uses more of
+  the plan. To go back, take `-c 'service_tier="priority"'` out of the
+  [wrapper](../../../../../../scripts/kagent-harness/codex) and pin the image that change publishes. The API lane
+  never asks for it.
+
 ## What keeps it in
 
 - **Billing:** the ModelConfig names no address, and its key is random and never valid, so a request that
