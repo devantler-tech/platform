@@ -34,8 +34,8 @@ spec:
                     values: [v1]
       restartPolicy: Never
       serviceAccountName: kturbine
-      # It starts the Pods of a check.
-      automountServiceAccountToken: true
+      # It starts the Pods of a check with its own token, mounted below with a short lifetime.
+      automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
@@ -93,6 +93,9 @@ spec:
             - name: stop
               mountPath: /stop
               readOnly: true
+            - name: identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
         - name: first
           image: ghcr.io/devantler-tech/kturbine:2.1.0@sha256:995d234b481ecb9bb0834da9b006f094657f633ff4e22a7ef4d1fc16b43cda24
           imagePullPolicy: IfNotPresent
@@ -135,3 +138,15 @@ spec:
           configMap:
             name: kturbine-stop
             optional: true
+        - name: identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

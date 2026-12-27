@@ -317,3 +317,35 @@ func TestTheSettingsNameTheAgentsModelAndLevel(t *testing.T) {
 		}
 	}
 }
+
+// The scanner cannot see that the engine's token is short-lived, so .trivyignore.yaml excepts its Jobs.
+func TestTheEnginesTokenIsShortLived(t *testing.T) {
+	jobs := 0
+	for _, doc := range production(t) {
+		if at(doc, "kind") != "Job" || at(doc, "metadata", "namespace") != "kturbine" {
+			continue
+		}
+		jobs++
+		pod := at(doc, "spec", "template", "spec")
+		if at(pod, "automountServiceAccountToken") != false {
+			t.Errorf("%s mounts a token by itself", name(doc))
+		}
+		tokens := 0
+		for _, volume := range list(pod, "volumes") {
+			for _, source := range list(volume, "projected", "sources") {
+				if token := at(source, "serviceAccountToken"); token != nil {
+					tokens++
+					if life, ok := at(token, "expirationSeconds").(float64); !ok || life > 3600 {
+						t.Errorf("%s: a token lives longer than an hour", name(doc))
+					}
+				}
+			}
+		}
+		if tokens != 1 {
+			t.Errorf("%s has %d tokens, want one", name(doc), tokens)
+		}
+	}
+	if jobs == 0 {
+		t.Error("there is no Job of the engine")
+	}
+}
