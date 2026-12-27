@@ -367,32 +367,6 @@ patches:
                       app.kubernetes.io/component: updater
                       app.kubernetes.io/name: vpa
                       app.kubernetes.io/instance: vertical-pod-autoscaler
-  # A little more room for the same update. Each of these also runs two copies.
-  - target:
-      group: helm.toolkit.fluxcd.io
-      version: v2
-      kind: HelmRelease
-      name: external-secrets
-    patch: |-
-      - op: add
-        path: /spec/values/webhook/affinity
-        value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: kubernetes.io/hostname
-                      operator: NotIn
-                      values: [prod-worker-2, prod-worker-3]
-          podAntiAffinity:
-            preferredDuringSchedulingIgnoredDuringExecution:
-              - weight: 100
-                podAffinityTerm:
-                  topologyKey: kubernetes.io/hostname
-                  labelSelector:
-                    matchLabels:
-                      app.kubernetes.io/name: external-secrets-webhook
-                      app.kubernetes.io/instance: external-secrets
     # The publisher has its own egress policy and must not inherit Coroot's.
   - target:
       group: cilium.io
