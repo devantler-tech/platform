@@ -1,6 +1,6 @@
 # The first start: it makes the state directory, and then starts twice without a task. Both starts have to
 # end cleanly. A Job with a task leaves out `create`, so that lost records are noticed and never
-# replaced by empty ones.
+# replaced by empty ones. After a change to this Job it runs once more, which harms nothing.
 #
 # It has no ttlSecondsAfterFinished: Flux would create a Job that is gone once more, and so run it again.
 apiVersion: batch/v1
@@ -49,12 +49,16 @@ spec:
         - name: create
           image: ghcr.io/devantler-tech/kturbine:2.4.0@sha256:9f6eeede9353f0f9376333e00cf1362651e57544e4d2074b795b9ac3039b744f
           imagePullPolicy: IfNotPresent
+          # A lane that is new in the settings gets its counter here. No start works without it.
           command:
-            [
-              sh,
-              -ec,
-              "test -d /state/engine || kturbine -config /etc/kturbine/settings.json -create",
-            ]
+            - sh
+            - -ec
+            - |
+              settings=/etc/kturbine/settings.json
+              test -d /state/engine || kturbine -config $settings -create
+              for lane in $(jq -r '.lanes | keys[]' $settings); do
+                test -e "/state/engine/runs-$lane" || kturbine -config $settings -add-lane "$lane"
+              done
           env: &env
             - name: HOME
               value: /tmp
