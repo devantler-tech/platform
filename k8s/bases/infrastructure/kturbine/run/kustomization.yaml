@@ -1,8 +1,8 @@
 # KTurbine's engine. Nothing starts it by itself: a Job without a task only finishes what an earlier start
 # left behind, and a task is a Job of its own, added by a pull request (devantler-tech/kturbine#3).
 #
-# To stop it, add a ConfigMap `kturbine-stop` with the key `stop` here: the engine then starts nothing more
-# and ends a running session.
+# To stop it, add a ConfigMap `kturbine-stop` with the key `stop` here: the engine then starts nothing
+# more. A session that already runs goes on until its time is up or its Job is removed.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
