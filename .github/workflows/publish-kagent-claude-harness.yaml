@@ -152,6 +152,7 @@ jobs:
             done
             check "Codex uses the portfolio wrapper" test "$(command -v codex)" = /usr/local/sbin/codex
             check "reasoning effort is xhigh" grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            check "commands keep the PATH that holds apply_patch" grep -Fxq "allow_login_shell = false" /etc/codex/config.toml
             check "system config is read-only" test ! -w /etc/codex/config.toml
             check "requirements point to runtime state" test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
             check "image has no runtime requirements" test ! -e /etc/codex/requirements.toml
