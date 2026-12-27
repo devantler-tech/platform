@@ -510,8 +510,13 @@ lane_limited() {
   lane_probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/lane-probe.XXXXXX")" || return 1
   trap 'rmdir "${lane_probe_dir}" 2>/dev/null; exit 143' HUP INT TERM
   lane_probe="$(cd "${lane_probe_dir}" && unset KAGENT_SCHEDULED_INVOCATION && printf 'Reply with the word ok.' |
-    LANE_PROBE=1 timeout --foreground 120 /usr/local/libexec/claude-code/claude -p --model "$1" --output-format json \
+    LANE_PROBE=1 timeout --foreground 120 /usr/local/libexec/claude-code/claude -p --model "$1" --output-format stream-json --verbose \
       --tools "" --max-turns 1 --strict-mcp-config --setting-sources project 2>/dev/null)" || :
+  # What it says about the plan's limits is for the run's pace. The rest is the answer.
+  lane_probe_limits="$(printf '%s\n' "${lane_probe}" |
+    jq -c 'select(type == "object" and .type == "rate_limit_event") | .rate_limit_info | select(type == "object")' 2>/dev/null | tail -n 5)" || :
+  lane_probe="$(printf '%s' "${lane_probe}" |
+    jq -cs 'map(select(type != "object" or .type == "result" or (has("type") | not))) | if length == 1 then .[0] else empty end' 2>/dev/null)" || :
   rmdir "${lane_probe_dir}" 2>/dev/null || :
   trap - HUP INT TERM
   lane_probe_answer="$(printf '%s' "${lane_probe}" | jq -rjs 'if length == 1 then (.[0] | if type == "array" then last else . end |
@@ -520,6 +525,12 @@ lane_limited() {
   printf '%s' "${lane_probe}" | jq -es 'length == 1 and (.[0] | if type == "array" then last else . end |
     type == "object" and .is_error == true and ((.result // "") | tostring | test("limit"; "i")))' >/dev/null 2>&1
 }
+# Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
+# Improver keeps its few set times, and a person's message is always answered.
+if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then
+  unset LANE_PACE_LEAD
+fi
+unset LANE_PACE_LIMITS
 if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "${lane_fallback}" ]; then
   if lane_limited "${lane_model}"; then
     echo "claude: the allowance for ${lane_model} is used up; running on ${lane_fallback}" >&2
@@ -542,6 +553,11 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
     printf '%s\n' "asked for ${lane_model}; its allowance check answered '${lane_probe_answer:-no answer}'; ${lane_fallback} is the fallback" >"${lane_note:-/dev/null}" || :
     set -- "$@" --fallback-model "${lane_fallback}"
   fi
+fi
+if [ -n "${LANE_PACE_LEAD:-}" ]; then
+  # Without a fallback nothing was asked yet.
+  if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi
+  export LANE_PACE_LIMITS="${lane_probe_limits:-}"
 fi
 set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
   --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}

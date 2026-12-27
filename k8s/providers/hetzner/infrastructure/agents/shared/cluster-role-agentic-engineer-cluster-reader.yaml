@@ -1,8 +1,9 @@
 # What the agents read across the cluster, through the proxy in deployment-cluster-reader.yaml. Only
 # get and list. Agents also read public text, so every kind here has a reason, and what holds a
 # credential, personal data or a list of weaknesses stays out: Secrets, ConfigMaps, mail and sign-in
-# settings, monitoring addresses and Kubescape's results. Program logs stay out too, except those of
-# Flux's own controllers (role-agentic-engineer-cluster-reader.yaml).
+# settings, monitoring addresses and Kubescape's results. Program logs are opened one namespace at a
+# time: Flux's controllers (role-agentic-engineer-cluster-reader.yaml) and our own programs
+# (log-reader/).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

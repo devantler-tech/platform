@@ -13,6 +13,20 @@ Nobody keeps this queue. Any run that is about to queue a change follows these s
 5. **Take the first ready change, at any hour.** Repairs go first, then changes that must be live before a fixed date, then alerting, backup and recovery, then everything else. If the next one is not ready, the first ready one behind it goes. Nobody holds a place.
 6. **Check production after each deploy, before queueing the next change.** All servers are ready, Flux is ready, every database has all its copies, and no pod waits for an image or for memory. If one of these fails, queue nothing except the repair.
 
+Three more rules hold for every change that deploys:
+
+- **Keep the queue empty during the nightly backup.** Its start is `schedules.daily-full.schedule` in
+  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). Queue a change only if it can be live and
+  checked before that. Queue the next one when the newest `velero-daily-full-*` backup is `Completed`. Only the
+  repair of something that is broken right now does not wait.
+- **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
+  Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
+  `storageScheduled` plus the new size must stay below
+  `(storageMaximum - storageReserved) x storage-over-provisioning-percentage / 100`. Without that room the change
+  deploys, but its volume never attaches and its pod stays `Pending`.
+- **Do not lower a database's `instances` while one of its copies is not ready.** The operator can remove a healthy
+  copy and keep the broken one. Make the broken copy start first.
+
 When changes are stacked, queue only the last one if it contains the others, and close those once it has merged.
 
 **A change waits for a condition, not for a day.** Write the condition in the hold, for example "after #8626 is live" or "after the launch".
@@ -68,6 +82,9 @@ current tip of `main` after the production lock is released. Never force-cancel 
 GitHub's force-cancel endpoint bypasses conditions such as `always()` and can strand the speculative
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
+
+**Some runs are never cancelled:** a running heal, and a deploy that changes storage or a database. Let it finish, then
+repair forward.
 
 **Leaving the queue does not stop a deploy that has passed its last queue check.** A run whose pull
 request leaves the queue earlier ends by itself: at the next read of its turn wait, or at the check
