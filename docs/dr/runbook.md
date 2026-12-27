@@ -850,6 +850,9 @@ stops every volume with a replica on it, so free space, move replicas to another
 before it gets there. Read the disks with
 `kubectl -n longhorn-system get nodes.longhorn.io -o yaml` (`status.diskStatus`).
 
+Below 20% it also raises `LonghornDiskSpaceCritical`, which opens a GitHub issue of its own while the
+first one is still open. The same steps help. Take them at once.
+
 #### Pre-flight — check these before draining anything
 
 `hcloud server delete` neither cordons nor drains the node, and it does not wait
