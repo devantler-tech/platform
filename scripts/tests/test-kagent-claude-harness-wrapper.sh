@@ -1079,12 +1079,13 @@ plain() {
   local name="$1"
   shift
   LANE_MEMORY_STORE_BINDINGS='[]' LANE_PLUGIN_OCI="${native_image}" GH_TOKEN=x GITHUB_TOKEN=x KUBECONFIG=/x LANE_HELPERS=2 \
+    LANE_SWITCH_URL_WITHOUT_ROLE="${plain_switch-http://switch.test/plain}" \
     LANE_PACE_LEAD=6h LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" \
     LANE_PORTFOLIO_MEMORY_URL=https://memory.test/mcp KAGENT_SCHEDULED_INVOCATION=x call "${name}" "${sign_in}" "$@"
 }
 STUB_BINDING="- - ${address%/token}" plain plain -p --model claude-opus-5-5 --setting-sources "" --plugin-dir /given --output-format stream-json
 [[ "${status}" == 0 ]] || fail "a run without a role failed: $(cat "${work}/plain/err")"
-[[ "$(args plain)" == "-p|--model|claude-opus-5-5|--output-format|stream-json|--strict-mcp-config|--setting-sources||" ]] ||
+[[ "$(args plain)" == "-p|--model|claude-opus-5-5|--output-format|stream-json|--disallowedTools|WebSearch,WebFetch|--strict-mcp-config|--setting-sources||" ]] ||
   fail "a run without a role got other arguments: $(args plain)"
 grep -qx "PWD=${work}/data/workspace/task" "${work}/plain/env" || fail 'a run without a role did not start in its own folder'
 if grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_(AGENT_ROLE|HELPER.*|MEMORY_STORE_ORIGIN|PACE.*|PLUGIN_OCI|PORTFOLIO_MEMORY_URL))=' "${work}/plain/env"; then
@@ -1092,6 +1093,10 @@ if grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_(AGENT_ROLE|HELPER.*|MEMORY_
 fi
 [[ ! -e "${work}/plain/state-origin" ]] || fail 'a run without a role went through a state store'
 if grep -q Authorization "${work}/plain/curl-switch"; then fail 'a run without a role asked for the switch with a credential'; fi
+grep -qx http://switch.test/plain "${work}/plain/curl-switch" || fail 'a run without a role read the switch elsewhere'
+plain_switch='' STUB_BINDING="- - ${address%/token}" plain plain-blind -p
+[[ "${status}" != 0 && ! -e "${work}/plain-blind/curl-switch" && ! -e "${work}/plain-blind/env" ]] ||
+  fail 'a run without a role started without a switch of its own'
 clean_env plain
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/plain/env" || fail 'the sign-in did not reach a run without a role'
 STUB_SWITCH='{"state":"closed"}' STUB_BINDING="- - ${address%/token}" plain plain-off -p
@@ -1336,7 +1341,7 @@ export GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfi
 bindings="[{\"agent\":\"agents/engineer\",\"role\":\"agentic-engineer\",\"origin\":\"${role_store}\"}]"
 [[ "$(LANE_MEMORY_STORE_BINDINGS="${bindings}" LANE_MEMORY_DIR=/memory LANE_AGENT_ROLE=agentic-engineer \
   GITHUB_TOKEN=x LANE_CODEX_CHECKOUT=x LANE_MEMORY_SAVE_MODE=snapshot LANE_MEMORY_STORE_ORIGIN=x STUB_ENV="${work}/codex-env" \
-  STUB_BINDING="- - ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|--without-role|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  STUB_BINDING="- - ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|--without-role|${sign_in_store}|${work}/codex-real|-c|web_search=\"disabled\"|app-server|--stdio|" ]] ||
   fail 'an Agent without a role did not run app-server with its sign-in alone'
 if without_role_leaks "${work}/codex-env"; then fail 'an Agent without a role was given something of a role'; fi
 [[ ! -e "${codex_plugin}" && ! -L "${codex_plugin}" && ! -e "${codex_checkout}" ]] ||

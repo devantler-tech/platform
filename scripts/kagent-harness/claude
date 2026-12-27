@@ -55,8 +55,10 @@
 # An Agent bound without a role, in the form the Codex image takes too, gets its
 # provider's sign-in and nothing else: no plugin, no portfolio checkout, no memory,
 # no GitHub token and no settings but kagent's own hooks and permissions. It starts
-# in a folder of its own. Without a token it reads the lane's switch as anyone does,
-# which GitHub allows less often, so a switched-off lane ends it within minutes.
+# in a folder of its own. It reads the lane's switch
+# without a token, at an address of its own that must reach nothing else: merged work
+# it may be asked to repeat is public on GitHub. GitHub allows few questions without a
+# token, so a switched-off lane ends it within minutes. It cannot search the web either.
 set -eu
 # shellcheck source=scripts/kagent-harness/lane-bootstrap
 . /opt/kagent-lane/bootstrap
@@ -125,6 +127,7 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
         exit 1
       fi
       lane_plain=1
+      LANE_SWITCH_URL="${LANE_SWITCH_URL_WITHOUT_ROLE:-}"
       unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_HELPERS LANE_MEMORY_DIR LANE_MEMORY_SAVE_MODE \
         LANE_MEMORY_STORE_ORIGIN LANE_PACE_LEAD LANE_PLUGIN_OCI LANE_PORTFOLIO_MEMORY_URL
       ;;
@@ -627,6 +630,9 @@ lane_sources=""
 if [ "${lane_plain}" = 0 ]; then
   lane_sources=project
   set -- "$@" --plugin-dir "${plugin}"
+else
+  # The provider runs a web search, so the network rules do not stop it.
+  set -- "$@" --disallowedTools WebSearch,WebFetch
 fi
 set -- /usr/local/libexec/claude-code/claude "$@" \
   --strict-mcp-config --setting-sources "${lane_sources}" ${lane_settings:+--settings "${lane_settings}"}

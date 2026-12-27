@@ -51,9 +51,9 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   passes through a redactor.
 - **An Agent without a role:** an entry in `LANE_MEMORY_STORE_BINDINGS` with only `agent` and `signIn`, where
   `signIn` is the address of this lane's sign-in store. Its run gets the sign-in and nothing else of the lane:
-  no plugin, no portfolio checkout, no memory, no record, no GitHub token and no cluster view. Its egress
-  policies must name `https://api.github.com` without a credential, or it cannot read the switch and does not
-  start.
+  no plugin, no portfolio checkout, no memory, no record, no GitHub token, no cluster view and no web search.
+  It reads the switch at `LANE_SWITCH_URL_WITHOUT_ROLE`, and does not start without it. That address must
+  answer with the switch and nothing else, so that such an Agent needs no way to GitHub.
 - **Model:** Claude Opus 5.6 (`model-config.yaml`) at `medium` effort, with Claude Opus 5.5 at the
   same effort as its fallback. The effort and the fallback are variables of the harness
   (`kustomization.yaml`). The subscription has an allowance for each model family, and Claude Code
