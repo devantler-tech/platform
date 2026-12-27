@@ -48,9 +48,10 @@ k apply -f "${work}/namespaces.yaml"
 k apply -f "${PWD}/pods.yaml"
 k wait --for=condition=Ready pod/controller -n kagent --timeout=180s
 
-# First without the policies: a call that fails now would prove nothing when it fails later.
+# First without the policies: a call that fails now would prove nothing when it fails later. The server
+# answers the path that climbs out with a redirect, so that one arrives too.
 ask open kturbine
-[[ "$(grep -c '^200 ' "${work}/open")" == "${calls}" ]]
+[[ "$(grep -cE '^(200|301) ' "${work}/open")" == "${calls}" ]]
 
 k apply -f "${work}/policies.yaml"
 # New rules need a moment to reach the node.
