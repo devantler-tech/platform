@@ -50,9 +50,9 @@ FROM go-toolchain AS go
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/sendback.go \
-    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
+    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go ./lane-state/effort.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go
 
 FROM go AS kagent-source
 
@@ -256,6 +256,9 @@ COPY --chmod=0755 claude /usr/local/bin/claude
 COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
+# Claude Code always loads this file, and no other settings can switch its hook off.
+COPY --chmod=0755 lane-helper-guard /usr/local/bin/lane-helper-guard
+COPY --chmod=0644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
 RUN claude --version && git --version && jq --version && \
     test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json && \
