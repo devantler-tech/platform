@@ -988,6 +988,25 @@ for case in engineer:agentic-engineer:proof: no-fallback:agentic-engineer:proof:
     *) ! grep -q '^LANE_PACE_' "${work}/${pace_case}/env" || fail "${pace_case} is paced" ;;
   esac
 done
+# An Engineer that is sent back to work gets the stop hook beside the hooks kagent gives.
+printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"Bash"}],"Stop":[{"hooks":[]}]},"env":{"A":"b"}}' >"${work}/back.json"
+for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: person:agentic-engineer::; do
+  IFS=: read -r back_case role proof hooks <<<"${case}"
+  back_case="back-${back_case}"
+  LANE_SEND_BACK=3 LANE_AGENT_ROLE="${role}" LANE_MEMORY_STORE_ORIGIN="${state_origin}" KAGENT_SCHEDULED_INVOCATION="${proof}" \
+    call "${back_case}" "${sign_in}" -p --output-format stream-json --settings "${work}/back.json" --model x
+  [[ "${status}" == 0 ]] || fail "${back_case} did not run: $(cat "${work}/${back_case}/err")"
+  given="$(args "${back_case}" | sed 's/.*|--settings|\([^|]*\)|.*/\1/')"
+  if [[ -n "${hooks}" ]]; then
+    grep -qx LANE_SEND_BACK=3 "${work}/${back_case}/env" || fail "${back_case} lost its setting"
+    jq -e '(.hooks.Stop | length) == 2 and (.hooks.Stop[1].hooks[0].command | endswith("/lane-state --stop-hook"))
+      and (.hooks.PreToolUse | length) == 1 and (has("env") | not)' "${given}" >/dev/null || fail "${back_case} has the settings $(cat "${given}")"
+  else
+    ! grep -q '^LANE_SEND_BACK=' "${work}/${back_case}/env" || fail "${back_case} is sent back"
+    ! grep -q stop-hook "${given}" || fail "${back_case} has the stop hook"
+  fi
+  rm -f "${given}"
+done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 [[ "$(args pace-no-fallback)" != *fallback* ]] || fail 'a lane without a fallback got one from its pace'
 # The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
@@ -1217,7 +1236,7 @@ if [ "$1" = --resolve-binding ]; then
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
 [ -z "${STUB_ENV:-}" ] || env >"${STUB_ENV}"
-printf '%s' "${LANE_PACE_LEAD-unset}" >"${STUB_ARGS}.pace"
+printf '%s' "${LANE_PACE_LEAD-unset}${LANE_SEND_BACK+ back}" >"${STUB_ARGS}.pace"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1276,9 +1295,9 @@ without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: th
 unset GH_TOKEN KUBECONFIG
 # Only a turn the driver names as scheduled is paced, and only the Engineer's.
 # The API's lane has no sign-in and no weekly limit.
-for case in agentic-engineer:1:plan:6h agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+for case in 'agentic-engineer:1:plan:6h back' agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
   IFS=: read -r role scheduled plan want <<<"${case}"
-  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
+  LANE_PACE_LEAD=6h LANE_SEND_BACK=3 LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
     codex_call app-server --stdio >/dev/null
   [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
 done

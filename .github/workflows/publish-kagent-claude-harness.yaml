@@ -171,6 +171,26 @@ jobs:
             check "image has no OpenAI API key" test -z "${OPENAI_API_KEY:-}"
             check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
 
+      - name: Set up Go
+        if: matrix.target == 'claude' || matrix.target == 'codex'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # A new version of either program could stop asking its stop hook, and runs would
+      # then end early without a sign.
+      - name: Send a run of the image's own program back to work
+        if: matrix.target == 'claude' || matrix.target == 'codex'
+        env:
+          PROGRAM: ${{ matrix.target == 'claude' && '/usr/local/libexec/claude-code/claude' || '/usr/local/bin/codex' }}
+        run: |
+          CGO_ENABLED=0 go test -c -o "${RUNNER_TEMP}/lane-state.test" ./scripts/kagent-harness/cmd/lane-state
+          docker run --rm --network none -e LANE_TEST_PROGRAM="${PROGRAM}" \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            120 /lane-state.test -test.run '^TestTheImagesProgramIsSentBack$' -test.v | tee "${RUNNER_TEMP}/sent-back"
+          grep -q '^--- PASS: TestTheImagesProgramIsSentBack' "${RUNNER_TEMP}/sent-back"
+
       - name: Run the pre-flight scripts in the harness
         if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
         run: scripts/kagent-harness/smoke-preflight.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"
