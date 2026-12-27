@@ -24,7 +24,7 @@ ARG CLAUDE_CODE_VERSION=2.1.354
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
+FROM docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9 AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
@@ -51,15 +51,15 @@ WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
     ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go \
     ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
 
 FROM go AS kagent-source
 
 # Use the controller publisher's source revision so the binaries agree with it on
-# the scheduled invocation protocol. The 1.0.0 and 1.0.1 Claude harness sources
-# match, and the native harness is the one the 1.0.1 golang-adk image runs.
-ARG KAGENT_SOURCE_REVISION=558e3d761d8ed2b0d23bfef1867a9d1915210121
+# the scheduled invocation protocol. Their 1.1.1 base images below are the ones
+# in the 1.1.1 chart's harness catalog.
+ARG KAGENT_SOURCE_REVISION=1728858c3b60e94f5c637b3cd3227310f859ba94
 # hadolint ignore=DL3018
 RUN apk add --no-cache git
 RUN git init -q /upstream && \
@@ -104,11 +104,22 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3e460d87977a3808927f069fccb58cb18f1 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
+# What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
+# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
+# packages 22.
+FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
+# The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
+ARG NPM_VERSION=12.2.3
+RUN npm install --global "npm@${NPM_VERSION}"
+FROM docker.io/alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba AS helm
+FROM reg.kyverno.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c AS kyverno
+FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 AS shellcheck
+
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
-FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS plugin
-ARG AGENT_PLUGINS_COMMIT=52a6eabc22b2efd5c5a6ebf55908c8a5202c34e3
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
+ARG AGENT_PLUGINS_COMMIT=e6ae59ed15ec44698b620b2f6f4ed70fa0004563
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -148,9 +159,14 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 COPY --from=ksail /ksail /usr/local/bin/ksail
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=helm /usr/bin/helm /usr/local/bin/helm
+COPY --from=kyverno /ko-app/kubectl-kyverno /usr/local/bin/kyverno
+COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 
-# Match the built-in kagent image in the 1.0.1 chart's harness catalog.
-FROM ghcr.io/kagent-dev/kagent/golang-adk:1.0.1@sha256:d3b1151d39c529a6f921a58a995ff699963012001d2e5075f69bf613abebc24d AS native
+# Match the built-in kagent image in the 1.1.1 chart's harness catalog.
+FROM ghcr.io/kagent-dev/kagent/golang-adk:1.1.1@sha256:6dbe1c41417233d03f1b69d8ce6dd386c7aeeef0b10a0ff657e9b37fe20c2c28 AS native
 
 USER 0
 # The rebuilt harness takes the base image's place at its entrypoint, and runs
@@ -169,7 +185,7 @@ ENV KUBECONFIG=/opt/kagent-lane/kubeconfig
 USER 65532:65532
 HEALTHCHECK NONE
 
-FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1@sha256:6885f229b4ee70c9babf37f89ef5d93438eab049875e5bc129799fef6e4cfd19 AS codex
+FROM ghcr.io/kagent-dev/kagent/codex-harness:1.1.1@sha256:c7a7804c546b7a74821f1ada7aeb1e421bc0dcfb67bd57427f40009626e906a9 AS codex
 
 USER 0
 COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-codex
@@ -195,7 +211,7 @@ USER 65532:65532
 RUN codex --version
 HEALTHCHECK NONE
 
-FROM ghcr.io/kagent-dev/kagent/claude-harness:1.0.0@sha256:54629b4e47ad08ab931ae815492d2533f4a3dd6ce007eda06863675afb4f99d2 AS claude
+FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS claude
 
 USER 0
 COPY --from=native-claude /kagent-claude /usr/local/bin/kagent-claude

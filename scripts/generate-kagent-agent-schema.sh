@@ -10,8 +10,8 @@ fi
 
 chart_pin="$root/k8s/bases/infrastructure/controllers/kagent/oci-repository-crds.yaml"
 chart_source=oci://ghcr.io/kagent-dev/kagent/helm/kagent-crds
-chart_version=1.0.1
-chart_sha256=6a6aebfc2667d5a6f1c058741b672b3023844b05e78b921b7576a5b71dd57b4b
+chart_version=1.1.1
+chart_sha256=64db2197b2682482a747049b158175b2432bdae4ee14d0e199228303ab8993fd
 
 if [[ "$(yq -er '.spec.url' "$chart_pin")" != "$chart_source" ||
 "$(yq -er '.spec.ref.tag' "$chart_pin")" != "$chart_version" ]]; then

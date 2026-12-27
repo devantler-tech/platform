@@ -86,7 +86,7 @@ func TestCustomerEmailsAreComplete(t *testing.T) {
 		"invite_user":     {"Welcome to your client portal"},
 		"passwordreset":   {"Reset your password", "ABC123"},
 		"verifyemail":     {"Confirm your email address", "ABC123"},
-		"password_change": {"Your password has changed"},
+		"password_change": {"A password was chosen for your account", "portal.devantler.tech", "If this was not you"},
 	} {
 		texts, ok := declared[path]
 		if !ok {

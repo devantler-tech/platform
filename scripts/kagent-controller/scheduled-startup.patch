@@ -1,5 +1,5 @@
 diff --git a/go/core/internal/controller/scheduledrun/controller.go b/go/core/internal/controller/scheduledrun/controller.go
-index c73aa954e9cf7d10656d7da29626369f66768e89..95b1b0a2afcf12bcb508b30ed361b5ca3a0886bc 100644
+index c73aa95..95b1b0a 100644
 --- a/go/core/internal/controller/scheduledrun/controller.go
 +++ b/go/core/internal/controller/scheduledrun/controller.go
 @@ -17,0 +18 @@ import (
@@ -104,7 +104,7 @@ index c73aa954e9cf7d10656d7da29626369f66768e89..95b1b0a2afcf12bcb508b30ed361b5ca
 +		}
 diff --git a/go/core/internal/controller/scheduledrun/deadline_test.go b/go/core/internal/controller/scheduledrun/deadline_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..72e17526fbe7b0064e13b79bb358ca0591a15d71
+index 0000000..72e1752
 --- /dev/null
 +++ b/go/core/internal/controller/scheduledrun/deadline_test.go
 @@ -0,0 +1,204 @@
@@ -314,7 +314,7 @@ index 0000000000000000000000000000000000000000..72e17526fbe7b0064e13b79bb358ca05
 +}
 diff --git a/go/core/internal/controller/scheduledrun/startup_test.go b/go/core/internal/controller/scheduledrun/startup_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..1efe70de91bb0ff360daabfbd7ae9fe50b305e89
+index 0000000..1efe70d
 --- /dev/null
 +++ b/go/core/internal/controller/scheduledrun/startup_test.go
 @@ -0,0 +1,196 @@
@@ -515,7 +515,7 @@ index 0000000000000000000000000000000000000000..1efe70de91bb0ff360daabfbd7ae9fe5
 +	require.Equal(t, 1, gateway.sends)
 +}
 diff --git a/go/core/internal/database/scheduled_runs.go b/go/core/internal/database/scheduled_runs.go
-index 6f372545e2be9e2e8622e1740bc69a86886626d8..86c83c3a260aabaed09bc5ba7cf4996b93ff8aa8 100644
+index 6f37254..86c83c3 100644
 --- a/go/core/internal/database/scheduled_runs.go
 +++ b/go/core/internal/database/scheduled_runs.go
 @@ -19,0 +20 @@ import (
@@ -532,7 +532,7 @@ index 6f372545e2be9e2e8622e1740bc69a86886626d8..86c83c3a260aabaed09bc5ba7cf4996b
 +// dispatch. They may reclaim an unstarted runtime after the startup window.
 diff --git a/go/core/internal/database/scheduled_startup_test.go b/go/core/internal/database/scheduled_startup_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..d66da9a28310b6330bf4cdba2c36da1ab9e3a60d
+index 0000000..d66da9a
 --- /dev/null
 +++ b/go/core/internal/database/scheduled_startup_test.go
 @@ -0,0 +1,157 @@
@@ -694,7 +694,7 @@ index 0000000000000000000000000000000000000000..d66da9a28310b6330bf4cdba2c36da1a
 +	require.NotNil(t, finished.GetCompletedAt())
 +}
 diff --git a/go/core/internal/database/session_deletion.go b/go/core/internal/database/session_deletion.go
-index 7b7b22dd467b2c622cac102e7661f81729c13628..e96c87919abdf669deb6d014017df0a725d609f2 100644
+index 7b956b4..889f88a 100644
 --- a/go/core/internal/database/session_deletion.go
 +++ b/go/core/internal/database/session_deletion.go
 @@ -4,0 +5 @@ import (
@@ -744,7 +744,7 @@ index 7b7b22dd467b2c622cac102e7661f81729c13628..e96c87919abdf669deb6d014017df0a7
 +}
 +
 diff --git a/go/core/internal/grpcserver/scheduledrun_controller_test.go b/go/core/internal/grpcserver/scheduledrun_controller_test.go
-index 244ad99763fa4d41fa11732430afbefe029268c1..7bddb5e6920530c5abfe8f213cfcd05c351eba6f 100644
+index 1e353d8..6e503f7 100644
 --- a/go/core/internal/grpcserver/scheduledrun_controller_test.go
 +++ b/go/core/internal/grpcserver/scheduledrun_controller_test.go
 @@ -87,0 +88,4 @@ func (w *scheduledControllerWorkflow) Delete(ctx context.Context, session *apiv1
@@ -754,7 +754,7 @@ index 244ad99763fa4d41fa11732430afbefe029268c1..7bddb5e6920530c5abfe8f213cfcd05c
 +
 diff --git a/go/core/internal/scheduling/startup.go b/go/core/internal/scheduling/startup.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..161f4acac4137353db8cc803a0c00cfea616b4a3
+index 0000000..161f4ac
 --- /dev/null
 +++ b/go/core/internal/scheduling/startup.go
 @@ -0,0 +1,18 @@
@@ -777,12 +777,12 @@ index 0000000000000000000000000000000000000000..161f4acac4137353db8cc803a0c00cfe
 +	DeadlineCancelGrace = 10 * time.Minute
 +)
 diff --git a/go/core/internal/service/session/workflow.go b/go/core/internal/service/session/workflow.go
-index 14e3c617839fc626be1328c79e8635bbccfc1daf..e5864ce899fd57b067f0060365644fe27781f5c3 100644
+index 3fe4966..b2aa1a3 100644
 --- a/go/core/internal/service/session/workflow.go
 +++ b/go/core/internal/service/session/workflow.go
-@@ -17,0 +18 @@ type workflowStore interface {
+@@ -22,0 +23 @@ type workflowStore interface {
 +	BeginUnstartedSessionDeletion(context.Context, string, database.ScheduledRunExecutionLease) (*database.SessionOperation, error)
-@@ -114,0 +116,11 @@ func (w *ActorWorkflow) Delete(ctx context.Context, session *apiv1.Session, forc
+@@ -185,0 +187,11 @@ func (w *ActorWorkflow) Delete(ctx context.Context, session *apiv1.Session, forc
 +// DeleteUnstarted is scheduler cleanup for a session with no accepted work.
 +func (w *ActorWorkflow) DeleteUnstarted(ctx context.Context, session *apiv1.Session, lease database.ScheduledRunExecutionLease) (*apiv1.Session, error) {
 +	ctx, cancel := context.WithTimeout(ctx, database.RuntimeOperationTimeout)
