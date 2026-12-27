@@ -27,6 +27,9 @@ var applicationReleaseJSON []byte
 //go:embed webui-v1-pins.json
 var applicationV1ReleaseJSON []byte
 
+//go:embed webui-v1.3-pins.json
+var applicationV13ReleaseJSON []byte
+
 // pinnedApplicationDigestFor binds the selected server schema to its reviewed UI.
 func pinnedApplicationDigestFor(version string) (string, error) {
 	profile, err := schemaFor(version)
@@ -34,8 +37,11 @@ func pinnedApplicationDigestFor(version string) (string, error) {
 		return "", err
 	}
 	metadata := applicationReleaseJSON
-	if profile.v1 {
+	switch profile.version {
+	case "1.2.1":
 		metadata = applicationV1ReleaseJSON
+	case "1.3.2":
+		metadata = applicationV13ReleaseJSON
 	}
 	var release struct {
 		Version       string `json:"version"`

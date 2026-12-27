@@ -21,6 +21,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${2:-0.16.27}" in
   0.16.27) pins="$root/webui-pins.json" ;;
   1.2.1) pins="$root/webui-v1-pins.json" ;;
+  1.3.2) pins="$root/webui-v1.3-pins.json" ;;
   *)
     echo 'Unsupported Email runtime version.' >&2
     exit 2

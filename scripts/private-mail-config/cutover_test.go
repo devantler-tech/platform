@@ -259,7 +259,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 
 // Both servers' setups refuse a retired store, whatever else asks for them.
 func TestARetiredStoreStartsNoServer(t *testing.T) {
-	for _, version := range []string{"", "0.16.27", "1.2.1"} {
+	for _, version := range []string{"", "0.16.27", "1.2.1", "1.3.2"} {
 		r, started := runtimeFixture(t, matchedTools(t, version))
 		if err := os.WriteFile(filepath.Join(r.dataDir, storeGenerationMarker), []byte(retiredMark("claim-a")), 0600); err != nil {
 			t.Fatal(err)
@@ -331,7 +331,7 @@ func TestOnly1xRegistersTheWebmail(t *testing.T) {
 		redirects = append(redirects, `"https://webmail.DOMAIN/`+language+`/auth/callback":true`)
 	}
 	want = strings.Replace(want, "REDIRECTS", strings.Join(redirects, ","), 1)
-	for _, version := range []string{"", "0.16.27", "1.2.1"} {
+	for _, version := range []string{"", "0.16.27", "1.2.1", "1.3.2"} {
 		for _, host := range []string{"", "webmail." + fixture().Domain} {
 			v := fixture()
 			v.RuntimeVersion, v.webmailHostname = version, host
@@ -340,7 +340,7 @@ func TestOnly1xRegistersTheWebmail(t *testing.T) {
 				t.Fatal(err)
 			}
 			registered := strings.Contains(string(plan), strings.ReplaceAll(want, "DOMAIN", fixture().Domain))
-			if registered != (version == "1.2.1" && host != "") || registered != strings.Contains(string(plan), "OAuthClient") {
+			if registered != (version >= "1" && host != "") || registered != strings.Contains(string(plan), "OAuthClient") {
 				t.Errorf("%q with host %q: registered = %v", version, host, registered)
 			}
 		}
