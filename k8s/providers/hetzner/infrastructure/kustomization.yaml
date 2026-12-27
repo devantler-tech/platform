@@ -132,6 +132,8 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Longhorn recurring jobs need the CRDs that its HelmRelease in controllers installs.
+  - recurring-jobs/
   # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
   # Enable for a bounded trial, capture the Job result, then remove the entry
   # so its ephemeral PVC and Longhorn volume are garbage-collected.
