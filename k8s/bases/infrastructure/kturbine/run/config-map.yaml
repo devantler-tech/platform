@@ -1,5 +1,8 @@
 # The reviewed settings. The model and the effort have to be the ones the lane's Agent really runs with
 # (providers/hetzner/infrastructure/agents/kturbine/): the engine holds a task that another one answered.
+#
+# listPrices are the public prices (https://platform.claude.com/docs/en/about-claude/pricing), so that the report
+# can compare the options. `written` is the price for a cache of one hour.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,6 +25,9 @@ data:
             }
           ]
         }
+      },
+      "listPrices": {
+        "claude-opus-5-6": {"input": 4, "cached": 0.2, "written": 8, "output": 20}
       },
       "lanes": {
         "claude-low": {

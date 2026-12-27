@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: create
-          image: ghcr.io/devantler-tech/kturbine:2.0.0@sha256:4e4810b0a19c83c7eb41fcd4b61275ff966526af2de710bc64a4fed39499cd4a
+          image: ghcr.io/devantler-tech/kturbine:2.1.0@sha256:995d234b481ecb9bb0834da9b006f094657f633ff4e22a7ef4d1fc16b43cda24
           imagePullPolicy: IfNotPresent
           command:
             [
@@ -94,7 +94,7 @@ spec:
               mountPath: /stop
               readOnly: true
         - name: first
-          image: ghcr.io/devantler-tech/kturbine:2.0.0@sha256:4e4810b0a19c83c7eb41fcd4b61275ff966526af2de710bc64a4fed39499cd4a
+          image: ghcr.io/devantler-tech/kturbine:2.1.0@sha256:995d234b481ecb9bb0834da9b006f094657f633ff4e22a7ef4d1fc16b43cda24
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
@@ -103,7 +103,7 @@ spec:
           volumeMounts: *mounts
       containers:
         - name: second
-          image: ghcr.io/devantler-tech/kturbine:2.0.0@sha256:4e4810b0a19c83c7eb41fcd4b61275ff966526af2de710bc64a4fed39499cd4a
+          image: ghcr.io/devantler-tech/kturbine:2.1.0@sha256:995d234b481ecb9bb0834da9b006f094657f633ff4e22a7ef4d1fc16b43cda24
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
