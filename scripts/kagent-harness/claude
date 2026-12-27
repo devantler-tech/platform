@@ -51,6 +51,14 @@
 # prints passes through lane-redact, which drops the pieces of a reply and keeps
 # the whole: a secret split over pieces would pass. Without LANE_SIGN_IN_URL
 # nothing changes.
+#
+# An Agent bound without a role, in the form the Codex image takes too, gets its
+# provider's sign-in and nothing else: no plugin, no portfolio checkout, no memory,
+# no GitHub token and no settings but kagent's own hooks and permissions. It starts
+# in a folder of its own. It reads the lane's switch
+# without a token, at an address of its own that must reach nothing else: merged work
+# it may be asked to repeat is public on GitHub. GitHub allows few questions without a
+# token, so a switched-off lane ends it within minutes. It cannot search the web either.
 set -eu
 # shellcheck source=scripts/kagent-harness/lane-bootstrap
 . /opt/kagent-lane/bootstrap
@@ -108,6 +116,24 @@ for lane_arg in "$@"; do
     -p | --print) lane_prompt=1 ;;
   esac
 done
+lane_plain=0
+lane_binding=""
+if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
+  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  case "${lane_binding}" in
+    '- - '*)
+      if [ "${lane_binding#- - }/token" != "${LANE_SIGN_IN_URL:-}" ]; then
+        echo "claude: an Agent without a role must name this lane's sign-in; nothing was run" >&2
+        exit 1
+      fi
+      lane_plain=1
+      LANE_SWITCH_URL="${LANE_SWITCH_URL_WITHOUT_ROLE:-}"
+      # Such a run is asked for one model by name, so it fails rather than move to another.
+      unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_FALLBACK_MODEL LANE_HELPERS LANE_MEMORY_DIR LANE_MEMORY_SAVE_MODE \
+        LANE_MEMORY_STORE_ORIGIN LANE_PACE_LEAD LANE_PLUGIN_OCI LANE_PORTFOLIO_MEMORY_URL
+      ;;
+  esac
+fi
 lane_plugin_subpath=opt/agent-plugins/agentic-engineering
 plugin=/${lane_plugin_subpath}
 lane_native_plugin=0
@@ -167,8 +193,7 @@ fi
 
 lane_role="${LANE_AGENT_ROLE:-}"
 lane_state_origin="${LANE_MEMORY_STORE_ORIGIN:-}"
-if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
-  lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+if [ -n "${lane_binding}" ] && [ "${lane_plain}" = 0 ]; then
   lane_role="${lane_binding%% *}"
   lane_state_origin="${lane_binding#* }"
 fi
@@ -233,7 +258,9 @@ fi
 # a minute apart in which nobody could say. The gateway replaces the placeholder.
 lane_placeholder=kagent-credential-injected
 lane_switch() {
-  lane_answer="$(curl -q -fsS --max-time 20 -H "Authorization: Bearer ${lane_placeholder}" "${LANE_SWITCH_URL}" 2>/dev/null)" || lane_answer=""
+  set --
+  [ "${lane_plain}" = 1 ] || set -- -H "Authorization: Bearer ${lane_placeholder}"
+  lane_answer="$(curl -q -fsS --max-time 20 "$@" "${LANE_SWITCH_URL}" 2>/dev/null)" || lane_answer=""
   printf '%s' "${lane_answer}" |
     jq -r 'if .pull_request == null and (.state == "open" or .state == "closed") then .state else "unknown" end' 2>/dev/null || echo unknown
 }
@@ -299,7 +326,7 @@ while [ "${lane_left}" -gt 0 ]; do
     --plugin-dir)
       # The checked native path is added once below. An Agent bound to no
       # role keeps the controller's default paths.
-      if [ "${lane_native_plugin}" = 0 ] && [ -z "${lane_role}" ]; then
+      if [ "${lane_native_plugin}" = 0 ] && [ -z "${lane_role}" ] && [ "${lane_plain}" = 0 ]; then
         set -- "$@" "${lane_arg}" "${lane_value}"
       fi
       ;;
@@ -412,7 +439,14 @@ if [ -n "${lane_permission_prompt}" ] || [ -n "${LANE_PORTFOLIO_MEMORY_URL:-}" ]
   set -- "$@" --mcp-config "${lane_mcp_config}"
 fi
 
-lane_prepare_prompt_run
+if [ "${lane_plain}" = 1 ]; then
+  # Always the same folder, or --resume cannot find the session.
+  lane_folder=/data/workspace/task
+  mkdir -p "${lane_folder}"
+  cd "${lane_folder}"
+else
+  lane_prepare_prompt_run
+fi
 # Of kagent's own settings file, only its hooks and permissions reach Claude Code:
 # its other settings, such as variables or a key helper, could choose another
 # provider, key or address.
@@ -439,17 +473,24 @@ lane_mark="$$-$(date -u +%s)"
 lane_pid=$$
 lane_watch() {
   lane_unknown=0
+  # In checks a minute apart. GitHub answers 60 an hour without a token.
+  lane_every=1
+  lane_give_up=10
+  if [ "${lane_plain}" = 1 ]; then
+    lane_every=5
+    lane_give_up=3
+  fi
   lane_ticks=0
   while kill -0 "${lane_pid}" 2>/dev/null; do
     sleep 5 || return 0
     lane_ticks=$((lane_ticks + 1))
-    if [ "$((lane_ticks % 12))" != 0 ]; then continue; fi
+    if [ "$((lane_ticks % 12))" != 0 ] || [ "$((lane_ticks / 12 % lane_every))" != 0 ]; then continue; fi
     case "$(lane_switch)" in
       open) lane_unknown=0 ;;
       closed) return 0 ;;
       *)
         lane_unknown=$((lane_unknown + 1))
-        if [ "${lane_unknown}" -ge 10 ]; then return 0; fi
+        if [ "${lane_unknown}" -ge "${lane_give_up}" ]; then return 0; fi
         ;;
     esac
   done
@@ -555,7 +596,7 @@ lane_limited() {
 # Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
 # Improver keeps its few set times, and a person's message is always answered.
 if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then
-  unset LANE_PACE_LEAD LANE_SEND_BACK
+  unset LANE_PACE_LEAD
 fi
 unset LANE_PACE_LIMITS
 # The model this run ends up on, which its helpers take too.
@@ -606,21 +647,16 @@ if [ -n "${LANE_PACE_LEAD:-}" ]; then
   if [ -z "${lane_probe_limits+set}" ] && [ -n "${lane_model}" ]; then lane_limited "${lane_model}" || :; fi
   export LANE_PACE_LIMITS="${lane_probe_limits:-}"
 fi
-# The stop hook asks lane-state whether the run goes on (cmd/lane-state/sendback.go).
-if [ -n "${LANE_SEND_BACK:-}" ] && [ -n "${lane_state_origin}" ]; then
-  lane_merged="$(mktemp "${TMPDIR:-/tmp}/lane-settings.XXXXXX")"
-  if { [ -n "${lane_settings}" ] && cat "${lane_settings}" || echo '{}'; } |
-    jq -e '.hooks.Stop += [{hooks: [{type: "command", command: "/usr/local/bin/lane-state --stop-hook", timeout: 120}]}]' \
-      >"${lane_merged}" 2>/dev/null; then
-    [ -z "${lane_settings}" ] || rm -f "${lane_settings}"
-    lane_settings="${lane_merged}"
-  else
-    echo 'claude: the stop hook could not be added; the run ends when its turn does' >&2
-    unset LANE_SEND_BACK
-  fi
+lane_sources=""
+if [ "${lane_plain}" = 0 ]; then
+  lane_sources=project
+  set -- "$@" --plugin-dir "${plugin}"
+else
+  # The provider runs a web search, so the network rules do not stop it.
+  set -- "$@" --disallowedTools WebSearch,WebFetch
 fi
-set -- /usr/local/libexec/claude-code/claude "$@" --plugin-dir "${plugin}" \
-  --strict-mcp-config --setting-sources project ${lane_settings:+--settings "${lane_settings}"}
+set -- /usr/local/libexec/claude-code/claude "$@" \
+  --strict-mcp-config --setting-sources "${lane_sources}" ${lane_settings:+--settings "${lane_settings}"}
 if [ -n "${lane_state_origin}" ]; then
   set -- /usr/local/bin/lane-state "${lane_state_origin}" "$@"
 fi
