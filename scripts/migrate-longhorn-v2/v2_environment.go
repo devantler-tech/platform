@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// v2ManagerImage is qualified against the reviewed Longhorn 1.13.0 chart;
-// matching unreviewed live declarations cannot establish image provenance.
+// v2ManagerImage is the reviewed V2 instance manager. Every V2 instance manager
+// must run it, so the tools refuse while a rolling engine upgrade is unfinished.
+// Unreviewed live declarations cannot establish image provenance.
 const v2ManagerImage = runtimeStockImage
 
 // verifyV2Settings binds coexistence and effective SPDK configuration to the

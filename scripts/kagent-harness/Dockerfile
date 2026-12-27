@@ -24,7 +24,7 @@ ARG CLAUDE_CODE_VERSION=2.1.354
 
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
+FROM docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9 AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
@@ -109,17 +109,17 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # packages 22.
 FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
 # The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
-ARG NPM_VERSION=11.21.3
+ARG NPM_VERSION=12.2.3
 RUN npm install --global "npm@${NPM_VERSION}"
-FROM docker.io/alpine/helm:4.3.1@sha256:e3f8d5c462d75470fbb1fce79ad5c20063657096d1f98c0fcea869e2600e2e5e AS helm
+FROM docker.io/alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba AS helm
 FROM reg.kyverno.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c AS kyverno
-FROM docker.io/koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d AS shellcheck
+FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 AS shellcheck
 
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=4be03f5356d66dd58031b2fb96ebdcb57c07aa43
+ARG AGENT_PLUGINS_COMMIT=e6ae59ed15ec44698b620b2f6f4ed70fa0004563
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018

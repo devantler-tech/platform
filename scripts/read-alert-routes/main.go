@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,10 +45,13 @@ type object struct {
 }
 type summary struct{ projects, corootSlack, providers, fluxSlack, alerts, checks, candidates, amSlack int }
 
+// accounts may start this observation. prod-operation.yaml holds the same list for what only reads.
+var accounts = []string{"devantler", "botantler-1[bot]", "botantler-2[bot]"}
+
 func allowed(env func(string) string) bool {
 	return env("GITHUB_ACTIONS") == "true" && env("GITHUB_REPOSITORY") == "devantler-tech/platform" &&
 		env("GITHUB_EVENT_NAME") == "workflow_dispatch" && env("GITHUB_REF") == "refs/heads/main" &&
-		env("GITHUB_RUN_ATTEMPT") == "1" && env("GITHUB_ACTOR") == "devantler" &&
+		env("GITHUB_RUN_ATTEMPT") == "1" && slices.Contains(accounts, env("GITHUB_ACTOR")) &&
 		env("RUNNER_ENVIRONMENT") == "github-hosted" && env("PROD_OPERATION") == "read-alert-routes" &&
 		regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(env("GITHUB_SHA"))
 }

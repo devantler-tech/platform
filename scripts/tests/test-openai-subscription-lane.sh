@@ -85,13 +85,15 @@ object EgressPolicy openai-sign-in | holds 'the plan or its store is reached ano
   --arg store "${store}"
 # Both roles share the template and the harness, each reaches only its own role store, and neither
 # reaches the API's model proxy.
+# The Engineer's store is the OpenAI providers' own, so that a Claude Engineer can work meanwhile.
+state_store() { [[ "$1" == agentic-engineer ]] && printf agentic-engineer-openai-lane-store || printf "%s-lane-store" "$1"; }
 for role in agentic-engineer agent-improver; do
   # shellcheck disable=SC2016 # $state is a jq argument.
   object Agent "${role}-openai-subscription" | holds "${role} does not use the shared template and harness, or reaches another store" '
     .metadata.namespace == "agentic-engineer" and (.spec | keys == ["egressPolicyRefs", "harnessRef", "template"])
     and .spec.template == {"ref": {"name": "openai-subscription"}} and .spec.harnessRef == {"name": "openai"}
     and .spec.egressPolicyRefs == [{"name": "openai-sign-in"}, {"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
-  ' --arg state "${role}-lane-store"
+  ' --arg state "$(state_store "${role}")"
 done
 # Only the subscription's Agents name its sign-in, and every policy an Agent names is in the catalog.
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
@@ -102,12 +104,21 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/
     all(.[] | select(.kind == "Agent" and (.metadata.name | endswith("-openai-subscription"))); all(.spec.egressPolicyRefs[].name; IN($policies[])))
   ' >/dev/null || fail 'another Agent names the sign-in, or an Agent names a policy the catalog lacks'
 
+# An OpenAI and a Claude Engineer hold different stores, so neither waits for the other.
+yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    def stores($provider): [.[] | select(.metadata.name | startswith("agentic-engineer-" + $provider)) |
+      [.spec.egressPolicyRefs[].name | select(endswith("-lane-store"))]] | sort;
+    stores("openai-") == [["agentic-engineer-openai-lane-store"], ["agentic-engineer-openai-lane-store"]] and
+    stores("claude-") == [["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
+  ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
+
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
 (cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
 bindings="$(shared Harness openai | jq -er '.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value')"
 for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engineer-openai-subscription agent-improver-openai-subscription; do
   role="${agent%-openai-*}"
-  want="${role} http://${role}-lane-store.agentic-engineer.svc.cluster.local:8080"
+  want="${role} http://$(state_store "${role}").agentic-engineer.svc.cluster.local:8080"
   [[ "${agent}" == *-subscription ]] && want="${want} ${store}"
   got="$(OTEL_RESOURCE_ATTRIBUTES="gen_ai.main_agent.id=agentic-engineer/${agent}" LANE_MEMORY_STORE_BINDINGS="${bindings}" \
     "${work}/lane-state" --resolve-binding)" || fail "the harness has no valid binding for ${agent}"

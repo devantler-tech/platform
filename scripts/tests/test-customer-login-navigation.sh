@@ -40,16 +40,23 @@ assert_bilingual_guidance() {
     and (.initializeDoneText.title == "Your account is ready / Din konto er klar")
     and (.initPasswordDoneText.title == "Password saved / Adgangskode gemt")
     and ([.initializeDoneText, .initPasswordDoneText, .initMfaDoneText]
-      | all(.description | contains("Press Next") and contains("Tryk på Next")))
+      | all(.description | contains("Press Next") and contains("Tryk på Næste")))
     and (.initMfaPromptText | .title == "Protect your account / Beskyt din konto"
       and .otpOption == "Authenticator app / Godkendelsesapp"
       and .u2fOption == "This device or a security key / Denne enhed eller en sikkerhedsnøgle")
     and (.initMfaDoneText.title == "Your account is protected / Din konto er beskyttet")
-    and (.initMfaPromptText.description | contains("press Next") and contains("tryk på Next"))
+    and (.initMfaPromptText.description | contains("press Next") and contains("tryk på Næste"))
     and (.initMfaOtpText | .title == "Connect your app / Forbind din app" and .secretLabel == "Key / Nøgle"
       and .codeLabel == "6 digits from the app / 6 cifre fra appen"
       and (.description | contains("You need an authenticator app") and contains("Du skal bruge en godkendelsesapp"))
       and (.descriptionOtp | length <= 500 and contains("If the field is cleared") and contains("Hvis feltet bliver tømt")))
+    and .loginText.title == "Sign in / Log ind – Devantler Tech"
+    and (.passwordText | .passwordLabel == "Password / Adgangskode" and .resetLinkText == "Reset password / Nulstil adgangskode")
+    # Every heading, field name and button has a Danish half, and every button that
+    # moves on has the name the instructions use.
+    and ([.. | .nextButtonText? // empty] | length == 11 and all(. == "Next / Næste"))
+    and ([.. | objects | to_entries[] | select(.key | test("^(title|.*Label|.*ButtonText|.*Option|has[A-Z].*|minLength|confirmation|otherUser|help)$")) | .value]
+      | length > 50 and all(contains(" / ")))
   ' <<<"$1" >/dev/null || fail 'Missing bilingual sign-in or recovery instructions'
 }
 api() {
@@ -64,11 +71,10 @@ api() {
       'GET /admin/v1/text/login/en') jq -n --slurpfile t "$scratch/shared-texts.json" '{customText:$t[0]}' ;;
       'PUT /admin/v1/text/login/en')
         assert_bilingual_guidance "$body"
-        jq -e '.loginText.title == "Sign in to Devantler Tech"
-          and .loginText.nextButtonText == "Continue"
-          and .passwordText.backButtonText == "Go back"
-          and .footerText.privacy == "Privacy"
-          and .footerText.help == "Back to website (opens in a new tab)"' <<<"$body" >/dev/null ||
+        jq -e '.loginText.descriptionLinkingProcess == "Link it"
+          and .logoutText.description == "Goodbye"
+          and .footerText.privacyPolicy == "Privacy"
+          and .footerText.help == "Website (new tab) / Hjemmeside (ny fane)"' <<<"$body" >/dev/null ||
           fail 'Shared guidance replaced existing controls'
         printf '%s\n' "$body" >"$scratch/shared-texts.json"
         printf 'shared texts\n' >>"$scratch/writes"
@@ -83,7 +89,7 @@ api() {
     'GET /management/v1/text/login/en') jq -n --slurpfile t "$scratch/texts.json" '{customText:$t[0]}' ;;
     'PUT /management/v1/text/login/en')
       assert_bilingual_guidance "$body"
-      jq -e '.footerText.help == "Back to website (opens in a new tab)"
+      jq -e '.footerText.help == "Website (new tab) / Hjemmeside (ny fane)"
         and (.loginText.description | contains("The portal is invitation-only.") and contains("kun adgang med invitation"))
         and .loginText.userMustBeMemberOfOrg == "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"' <<<"$body" >/dev/null || fail 'Wrong login text'
       printf '%s\n' "$body" >"$scratch/texts.json"
@@ -112,7 +118,7 @@ for inherited in true false; do
   expected_method=PUT
   [[ $inherited == false ]] || expected_method=POST
   printf '{}\n' >"$scratch/texts.json"
-  printf '%s\n' '{"loginText":{"nextButtonText":"Continue"},"passwordText":{"backButtonText":"Go back"},"footerText":{"privacy":"Privacy"}}' >"$scratch/shared-texts.json"
+  printf '%s\n' '{"loginText":{"descriptionLinkingProcess":"Link it","nextButtonText":"Continue"},"logoutText":{"description":"Goodbye"},"footerText":{"privacyPolicy":"Privacy"}}' >"$scratch/shared-texts.json"
   : >"$scratch/writes"
   jq -n --argjson inherited "$inherited" '{policy:{isDefault:$inherited,
     details:{sequence:"42"}, tosLink:"https://example.invalid/terms",
