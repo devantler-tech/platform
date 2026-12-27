@@ -35,7 +35,7 @@ spec:
       # snapshot only costs the next run a cold start.
       storageSize: 10Gi
       # Not a login. The post-renderers below replace both with a reference to
-      # rustfs-credentials-2 (external-secret-rustfs.yaml).
+      # rustfs-credentials-2 (external-secret-rustfs-2.yaml).
       accessKey: set-by-post-renderer
       secretKey: set-by-post-renderer
     ateApi:
