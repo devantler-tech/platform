@@ -18,7 +18,7 @@ spec:
   chart:
     spec:
       chart: longhorn
-      version: 1.13.0
+      version: 1.13.1
       sourceRef:
         kind: HelmRepository
         name: longhorn
@@ -56,10 +56,10 @@ spec:
       # Volumes are thin: a claim reserves its full size but stores only what was
       # written. On 29 November 2026 each V2 disk had 125 of 139 GiB reserved and
       # about 10 GiB written, and all data still to be migrated measured about
-      # 90 GiB per disk. Reservations may therefore reach three times a disk, while
+      # 90 GiB per disk. Reservations may therefore reach 3.2 times a disk, while
       # the free-space floor below still limits what is really stored. Change this
       # together with longhornOverProvisioningPercent in scripts/migrate-longhorn-v2.
-      storageOverProvisioningPercentage: 300
+      storageOverProvisioningPercentage: 320
       # TEMPORARY (platform#7947): 15 instead of the Longhorn default of 25. Below this
       # share of free space Longhorn places no new copy and takes no interrupted copy
       # back. The lower value frees nothing; it keeps repairs possible until deleted
@@ -336,7 +336,7 @@ spec:
           # that watch Pods and PersistentVolumes cluster-wide. Unlike the
           # DaemonSet of the same image it mounts no volume and no host path,
           # opens only the unprivileged health port 9505 and never writes to its
-          # filesystem (read at tag v1.13.0: app/global.go builds API clients,
+          # filesystem (read at tag v1.13.1: app/global.go builds API clients,
           # runs the Lease election and serves /v1/healthz). So it gets a full
           # non-root context rather than a C-0211 exception. The image's default
           # user is root; the explicit numeric uid overrides it, and

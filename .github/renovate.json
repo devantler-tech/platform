@@ -1,5 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "TEMPORARY (platform#8298): automatic merging is off everywhere in this file, so that no update deploys in the middle of the Longhorn upgrade. Updates still open as pull requests and wait. Revert this change once #8736 is live and checked. Until then the rules below that say automerge is on do not apply.",
   "extends": ["config:recommended"],
   "dependencyDashboard": false,
   "assigneesFromCodeOwners": true,
@@ -174,6 +175,14 @@
     },
     {
       "customType": "regex",
+      "description": "Track the npm that the kagent harness image installs over the one inside the Node image, which can lag behind npm's security fixes.",
+      "managerFilePatterns": ["/^scripts/kagent-harness/Dockerfile$/"],
+      "matchStrings": ["ARG NPM_VERSION=(?<currentValue>\\S+)"],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "npm"
+    },
+    {
+      "customType": "regex",
       "description": "Move the kagent harness, plugin and memory images to the newest published one (#6254). The manifests pin a digest without a tag, so this manager supplies the tag: the publish workflow points main at an image only after its signature is verified. It also reads the plugin's oci: references, which the kubernetes manager does not see.",
       "managerFilePatterns": ["/^k8s/.+/agents/.+\\.ya?ml$/"],
       "matchStrings": [
@@ -215,16 +224,16 @@
     }
   ],
   "minor": {
-    "automerge": true
+    "automerge": false
   },
   "patch": {
-    "automerge": true
+    "automerge": false
   },
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security", "priority/high"],
     "minimumReleaseAge": "0 days",
-    "automerge": true
+    "automerge": false
   },
   "packageRules": [
     {
@@ -341,7 +350,7 @@
         "/^velero$/",
         "/^reloader$/"
       ],
-      "automerge": true,
+      "automerge": false,
       "labels": ["security/review-required"]
     },
     {
@@ -352,13 +361,13 @@
         "ksail.prod.yaml",
         "ksail.yaml"
       ],
-      "automerge": true,
+      "automerge": false,
       "labels": ["security/review-required"]
     },
     {
       "description": "Major versions — automerged. CI (full system-test, kubescape NSA scan, manifest validation) is the trust gate.",
       "matchUpdateTypes": ["major"],
-      "automerge": true
+      "automerge": false
     },
     {
       "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
