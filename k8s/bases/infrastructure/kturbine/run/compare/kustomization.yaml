@@ -19,17 +19,15 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - config-map.yaml
   - job.yaml
 configMapGenerator:
   # fix.json is tasks/fix.json of devantler-tech/kturbine at e197dea80197e3f80cab74eeec62ba6407434a80, byte for
   # byte. The engine knows a task by its whole entry, so a changed one would count as new.
   - name: kturbine-compare
     namespace: kturbine
+    behavior: merge # adds the list to config-map.yaml
     files:
-      - compare.sh
       - fix.json
-    options:
-      disableNameSuffixHash: true
-      annotations:
-        # Flux would otherwise replace what looks like one of its variables.
-        kustomize.toolkit.fluxcd.io/substitute: disabled
+generatorOptions:
+  disableNameSuffixHash: true

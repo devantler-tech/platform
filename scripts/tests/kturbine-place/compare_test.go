@@ -190,6 +190,7 @@ func prepare(t *testing.T, k *kagentStandIn) *attempt {
 		t.Fatal(err)
 	}
 	for file, content := range map[string]string{
+		"compare.sh":    text(runObjects(t)["ConfigMap/kturbine/kturbine-compare"], "data", "compare.sh"),
 		"settings.json": string(raw),
 		"nc":            "#!/bin/sh\nexec sleep 60\n",
 		"kturbine":      "#!/bin/sh\necho \"$*\" >>" + a.dir + "/engine\ncase \"$*\" in *-report*) ;; *) exit \"${ENGINE:-0}\" ;; esac\n",
@@ -202,7 +203,7 @@ func prepare(t *testing.T, k *kagentStandIn) *attempt {
 }
 
 func (a *attempt) start(number string, env ...string) error {
-	a.cmd = exec.Command("bash", run+"/compare/compare.sh", a.dir+"/settings.json", "list.json", a.dir)
+	a.cmd = exec.Command("bash", a.dir+"/compare.sh", a.dir+"/settings.json", "list.json", a.dir)
 	a.cmd.Env = append(os.Environ(), append(env, "PATH="+a.dir+":"+os.Getenv("PATH"), "START="+number, "POLL=0.05")...)
 	a.cmd.Stdout, a.cmd.Stderr = &a.out, &a.out
 	a.cmd.WaitDelay = 5 * time.Second
