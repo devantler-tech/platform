@@ -11,4 +11,5 @@ spec:
     name: claude-subscription
   egressPolicyRefs:
     - name: claude-sign-in
+    - name: lane-switch
     - name: public-code

@@ -8,4 +8,5 @@ resources:
   - deployment.yaml
   - service.yaml
   - service-github-upstream.yaml
+  - service-lane-switch.yaml
   - cilium-network-policy.yaml

@@ -73,11 +73,12 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 10
+  and (.spec.env | length) == 11
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson | .LANE_MODEL_EFFORTS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
+    "LANE_SWITCH_URL_WITHOUT_ROLE": "http://lane-switch.kagent-credentials.svc.cluster.local:8082/claude",
     "CLAUDE_CODE_EFFORT_LEVEL": "medium",
     "LANE_FALLBACK_MODEL": "claude-opus-5-5",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -220,8 +221,8 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
     .metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and
     (.data | keys) == ["system-prompt"] and (.data["system-prompt"] | contains("kagent-credential-injected"))'
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
-  jq -se --arg sign_in "${store}" '(add | sort) == [$sign_in]' >/dev/null ||
-  fail 'the subscription lane names another origin than its sign-in store'
+  jq -se --arg sign_in "${store}" '(add | sort) == ([$sign_in, "http://lane-switch.kagent-credentials.svc.cluster.local:8082"] | sort)' >/dev/null ||
+  fail 'the subscription lane names another origin than its sign-in store and its switch'
 # Several providers share a role store, so the stores live beside the lanes.
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
@@ -287,12 +288,12 @@ for role in agentic-engineer agent-improver; do
         .spec.egress == [{toEndpoints:[{matchLabels:($labels+{"k8s:io.kubernetes.pod.namespace":"agentic-engineer"})}],toPorts:$port}])
     ' >/dev/null || fail "${role} is reachable outside the gateway's dedicated route and the API server's view of its runs"
 done
-# KTurbine's Agents, whole: one model at two reasoning levels, with the sign-in, public code and a prompt.
+# KTurbine's Agents, whole: one model at two reasoning levels, with the sign-in, the lane's switch, public code and a prompt.
 # The harness test above gives each its own level and nobody else one, and no schedule starts them.
 for level in low medium; do
   shared Agent "kturbine-claude-${level}" | holds "KTurbine's Agent at ${level} is not the reviewed one" '
     .metadata.namespace == "agentic-engineer" and .spec == {"template": {"ref": {"name": "kturbine-claude"}},
-      "harnessRef": {"name": "claude-subscription"}, "egressPolicyRefs": [{"name": "claude-sign-in"}, {"name": "public-code"}]}'
+      "harnessRef": {"name": "claude-subscription"}, "egressPolicyRefs": [{"name": "claude-sign-in"}, {"name": "lane-switch"}, {"name": "public-code"}]}'
 done
 shared AgentTemplate kturbine-claude | holds "KTurbine's template has more than a model and a prompt" \
   '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "claude-subscription"}'
