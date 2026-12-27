@@ -106,6 +106,7 @@ jq -es '
     ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0 * * *","false"],
     ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
     ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","20,50 0-18,22,23 * * *","false"],
+    ["agentic-engineer-claude-subscription-2","agentic-engineer-claude-subscription-2","0,30 0-18,22,23 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
     ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 * * * *","false"],
     ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],

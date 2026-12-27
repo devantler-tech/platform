@@ -53,11 +53,13 @@ holds() {
 }
 store=http://claude-sign-in.kagent-credentials.svc.cluster.local:8080
 switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
-role_stores='["agent-improver-lane-store","agentic-engineer-lane-store","agentic-engineer-openai-lane-store"]'
+role_stores='["agent-improver-lane-store","agentic-engineer-claude-2-lane-store","agentic-engineer-lane-store","agentic-engineer-openai-lane-store"]'
 # Each role's Agent finds its own store through the harness, by the Agent's name.
 bindings='[
   {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer",
    "origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+  {"agent":"agentic-engineer/agentic-engineer-claude-subscription-2","role":"agentic-engineer",
+   "origin":"http://agentic-engineer-claude-2-lane-store.agentic-engineer.svc.cluster.local:8080"},
   {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver",
    "origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
 ]'
@@ -95,13 +97,14 @@ object AgentTemplate claude-subscription | holds 'the template uses another plug
   and ($pluginImage | test("^ghcr[.]io/devantler-tech/platform-kagent-agentic-engineering-plugin@sha256:[0-9a-f]{64}$"))
   and .spec.systemPromptFrom == {"name": "agent-context", "key": "system-prompt"}
 ' --arg pluginImage "${plugin_image}"
-[[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
-  fail 'the lane has another Agent, template or harness than its two roles share'
+[[ "$(yq -N 'select(.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness") | .kind + "/" + .metadata.name' "${work}/rendered.yaml" | sort | paste -sd ' ' -)" == 'Agent/agent-improver-claude-subscription Agent/agentic-engineer-claude-subscription Agent/agentic-engineer-claude-subscription-2 AgentTemplate/claude-subscription Harness/claude-subscription' ]] ||
+  fail 'the lane has another Agent, template or harness than its three Agents share'
 
 # The aggregate build can resolve names differently from an individual binding.
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 # Each provider has one template and one model named after it, and one Agent of each role named
-# <role>-<provider> on them. The OpenAI providers share the harness `openai`; every other provider
+# <role>-<provider> on them. The Claude subscription has a second Engineer. The OpenAI providers
+# share the harness `openai`; every other provider
 # has its own, named after it.
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer" and
@@ -114,11 +117,11 @@ yq -N -o=json -I=0 '
     (map(select(.kind == "ModelConfig") | .metadata.name) | sort) == $providers and
     (map(select(.kind == "Harness") | .metadata.name) | sort) == ([$providers[] | harness] | unique) and
     (map(select(.kind == "Agent") | .metadata.name) | sort) ==
-      ([$providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p] | sort) and
+      ([($providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p), "agentic-engineer-claude-subscription-2"] | sort) and
     all(.[] | select(.kind == "AgentTemplate");
       (.spec.plugins | length) == 1 and .spec.plugins[0].source.oci == $pluginImage) and
     all(.[] | select(.kind == "AgentTemplate"); .spec.modelConfig == {name: .metadata.name}) and
-    all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "")) as $p |
+    all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "") | sub("^claude-subscription-2$"; "claude-subscription")) as $p |
       .spec.template == {ref: {name: $p}} and .spec.harnessRef == {name: ($p | harness)})
   ' --arg pluginImage "${plugin_image}" >/dev/null ||
   fail 'a provider binding has unexpected names or does not use the shared OCI plugin'
