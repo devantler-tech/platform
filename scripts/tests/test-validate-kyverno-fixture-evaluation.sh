@@ -297,7 +297,7 @@ fi
 # selector or mutates with a JSON patch, as add-security-context does both, even for a base
 # rule that matches plain Pods.
 root="$(copy autogen-policy-filtered add-baseline-context)"
-yq -i '.results += [{"policy": "add-security-context", "rule": "autogen-add-baseline-context-optin-namespaces", "kind": "Deployment", "resources": ["observability/operator-deploy"], "result": "skip"}]' \
+yq -i '.results += [{"policy": "add-security-context", "rule": "autogen-add-baseline-context-optin-namespaces", "kind": "Pod", "resources": ["velero/plain"], "result": "skip"}]' \
   "${root}/tests/add-baseline-context/kyverno-test.yaml"
 if kyverno_passes "autogen rule of a policy that filters by selector" "${root}"; then
   expect_fail "autogen rule of a policy that filters by selector" "${root}" 1 "a match or exclude filters by name, names, selector"
