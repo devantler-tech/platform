@@ -139,6 +139,17 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
+  # Keep running V2 volumes on their current engine. This overrides the value in
+  # longhorn/helm-release.yaml. A node that is already upgrading still finishes.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+      name: longhorn
+      namespace: longhorn-system
+    patch: |
+      - op: add
+        path: /spec/values/defaultSettings/allowInstanceManagerAutomaticUpgrade
+        value: '{"v2":"false"}'
   # The shared component runs before this overlay removes Cilium's opt-in.
   - patch: |
       apiVersion: helm.toolkit.fluxcd.io/v2
