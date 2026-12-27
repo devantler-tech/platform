@@ -61,6 +61,9 @@ func pinnedApplicationDigestFor(version string) (string, error) {
 	return release.SHA256, nil
 }
 
+// The web interface of 2.3.0 is 1.2 MB. stage-webui.sh downloads no more than this either.
+const maxWebUIBytes = 2 << 20
+
 func verifyApplicationAsset(path, digest string) (result error) {
 	expected, err := hex.DecodeString(digest)
 	if err != nil || len(expected) != sha256.Size {
@@ -76,12 +79,12 @@ func verifyApplicationAsset(path, digest string) (result error) {
 		}
 	}()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 1048576 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxWebUIBytes {
 		return errConfiguration
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, 1048577))
-	if err != nil || n != info.Size() || n > 1048576 || !bytes.Equal(h.Sum(nil), expected) {
+	n, err := io.Copy(h, io.LimitReader(f, maxWebUIBytes+1))
+	if err != nil || n != info.Size() || n > maxWebUIBytes || !bytes.Equal(h.Sum(nil), expected) {
 		return errConfiguration
 	}
 	return nil

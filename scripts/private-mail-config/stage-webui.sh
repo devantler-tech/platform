@@ -37,7 +37,7 @@ license_digest="$(jq -er '.license_sha256 | select(type == "string" and test("^[
 }
 work="$(mktemp -d "$destination/.webui-stage.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --max-filesize 1048576 --proto '=https' --proto-redir '=https' \
+curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --max-filesize 2097152 --proto '=https' --proto-redir '=https' \
   --output "$work/webui.zip" "$url"
 curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --max-filesize 65536 --proto '=https' --proto-redir '=https' \
   --output "$work/webui.LICENSE" "https://raw.githubusercontent.com/stalwartlabs/webui/v${version}/LICENSES/AGPL-3.0-only.txt"
