@@ -178,6 +178,7 @@ new_case() { # name node...
 run_case() {
   result=0
   PATH="${work_dir}/bin:${PATH}" CASE_DIR="${case_dir}" DECLARED_POOLS="${pools:-autoscale-cx43 autoscale-cx53}" DISK_FREE_PERCENT=40 \
+    DISK_CRITICAL_PERCENT=20 \
     IMAGE_WAIT_SECONDS="${image_wait}" IMAGE_RECENT_SECONDS="${image_recent}" \
     KUBERNETES_SERVICE_HOST=api.example.invalid KUBERNETES_SERVICE_PORT_HTTPS=443 \
     sh "${case_dir}/sensor.sh" >"${case_dir}/output.log" 2>&1 || result=$?
@@ -223,6 +224,8 @@ run_case
 # A block disk below the floor alerts; a file-system disk below it does not.
 floor="$(yq -r "${container} | .env[] | select(.name == \"DISK_FREE_PERCENT\") | .value" "${manifest}")"
 [ "${floor}" -gt 25 ] || fail 'the disk alert must fire above the 25% floor where Longhorn stops placing replicas'
+critical="$(yq -r "${container} | .env[] | select(.name == \"DISK_CRITICAL_PERCENT\") | .value" "${manifest}")"
+[ "${critical}" -gt 0 ] && [ "${critical}" -lt "${floor}" ] || fail 'the critical disk alert must fire after the first one'
 new_case disk-low "${baseline[@]}"
 disks "$(block node-a 39)" "$(block node-b 40)" >"${case_dir}/disks.json"
 run_case
@@ -233,8 +236,18 @@ head -n1 "${case_dir}/alerts.jsonl" | jq -e 'length == 1
   fail 'only the block disk below the floor must alert'
 grep -q 'every autoscaler node belongs' "${case_dir}/output.log" || fail 'a disk alert must not hide the node result'
 
+# Much less space is a second alert beside the first, so it gets its own issue.
+new_case disk-critical "${baseline[@]}"
+disks "$(block node-a 19)" "$(block node-b 20)" >"${case_dir}/disks.json"
+run_case
+[ "$result" = 0 ] || fail "a critical disk must be delivered: $(cat "${case_dir}/output.log")"
+head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels | "\(.alertname) \(.severity) \(.node) \(.disk)"] == [
+  "LonghornDiskSpaceLow warning node-a longhorn-v2", "LonghornDiskSpaceCritical critical node-a longhorn-v2",
+  "LonghornDiskSpaceLow warning node-b longhorn-v2"] and (.[1].annotations.description | contains("below 20%"))' >/dev/null ||
+  fail "a disk below 20% must raise both alerts, and one at 20% only the first: $(cat "${case_dir}/alerts.jsonl")"
+
 new_case both "${baseline[@]}" "$(node autoscale-cx33-3132cc6ce1a4b0c9)"
-disks "$(block node-a 5)" >"${case_dir}/disks.json"
+disks "$(block node-a 25)" >"${case_dir}/disks.json"
 run_case
 head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode", "LonghornDiskSpaceLow"]' >/dev/null ||
   fail 'a stranded node and a low disk must both alert'
@@ -272,7 +285,7 @@ done
 
 # A disk that is not Ready fails the Job but must not hide a low disk elsewhere.
 new_case disk-not-ready-low "${baseline[@]}"
-disks "$(block node-a 10)" "$(block node-b 90 | jq -c '.status.diskStatus["longhorn-v2"].conditions = [{type:"Ready",status:"False"}]')" >"${case_dir}/disks.json"
+disks "$(block node-a 30)" "$(block node-b 90 | jq -c '.status.diskStatus["longhorn-v2"].conditions = [{type:"Ready",status:"False"}]')" >"${case_dir}/disks.json"
 run_case
 [ "$result" != 0 ] || fail 'a disk that is not Ready must fail the Job'
 head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels | {alertname, node}] == [{alertname: "LonghornDiskSpaceLow", node: "node-a"}]' >/dev/null ||

@@ -91,6 +91,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
+| Alertmanager `LonghornDiskSpaceCritical` | `longhorn-disk-space-critical` | Storage disk space is critically low |
 | Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
