@@ -32,6 +32,11 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
+    # A scheduled run of the Engineer that stops while the board has work it can start
+    # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
+    # drops this for an Agent that pays per token.
+    - name: LANE_SEND_BACK
+      value: "3"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [
