@@ -196,6 +196,15 @@ if [ "${lane_prompt}" = 1 ] && [ -n "${lane_role}" ]; then
   fi
 fi
 
+# One harness can give single Agents a reasoning level of their own. The variable
+# wins over a level any setting or definition names (cmd/lane-state/effort.go).
+if [ "${lane_prompt}" = 1 ] && [ -n "${LANE_MODEL_EFFORTS:-}" ]; then
+  lane_effort="$(/usr/local/bin/lane-state --resolve-effort)"
+  if [ -n "${lane_effort}" ]; then
+    export CLAUDE_CODE_EFFORT_LEVEL="${lane_effort}"
+  fi
+fi
+
 if [ -z "${LANE_SIGN_IN_URL+set}" ]; then
   if [ "${lane_prompt}" = 1 ]; then
     lane_prepare_prompt_run

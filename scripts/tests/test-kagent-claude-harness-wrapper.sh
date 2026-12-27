@@ -725,6 +725,11 @@ done
 
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh
+if [ "$1" = --resolve-effort ]; then
+  [ "${LANE_MODEL_EFFORTS}" != wrong ] || exit 1
+  printf '%s\n' "${STUB_EFFORT:-}"
+  exit 0
+fi
 printf '%s\n' "$1" >"${STUB_DIR}/state-origin"
 shift
 exec "$@"
@@ -1018,12 +1023,25 @@ eventually 'a run that kept its model did not say so in its transcript' said sai
   "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
 eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
 eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
-[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 4 ]] ||
   fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
 named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
 [[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
   fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
 eventually 'the note on how the model was chosen outlived the run' note_gone
+# The transcript also names the reasoning level. An Agent can have its own, which wins over the
+# harness's, and a table the harness cannot read stops the run before the sign-in is asked for.
+eventually 'the transcript does not name the reasoning level' said said-kept 'this turn ran at xhigh effort'
+LANE_MODEL_EFFORTS='{}' STUB_EFFORT=low STUB_STREAM="${init}" call own-effort "${sign_in}" -p --model claude-opus-5-5
+eventually "the transcript does not name the Agent's own reasoning level" said own-effort 'this turn ran at low effort'
+grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=low' "${work}/own-effort/env" || fail "an Agent did not get its own reasoning level"
+LANE_MODEL_EFFORTS='{}' STUB_STREAM="${init}" call harness-effort "${sign_in}" -p --model claude-opus-5-5
+eventually "an Agent without its own reasoning level lost the harness's" said harness-effort 'this turn ran at xhigh effort'
+LANE_MODEL_EFFORTS=wrong call wrong-effort "${sign_in}" -p --model claude-opus-5-5
+[[ "${status}" != 0 && ! -e "${work}/wrong-effort/env" && ! -e "${work}/wrong-effort/curl" ]] ||
+  fail 'a run started although its reasoning level could not be read'
+printf '%s\n' "${init}" | env -u CLAUDE_CODE_EFFORT_LEVEL sh "${context}/lane-redact" --stream | grep -Fq 'this turn ran at unknown effort' ||
+  fail 'a run without a reasoning level does not say so'
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||

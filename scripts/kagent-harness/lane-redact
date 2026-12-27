@@ -15,6 +15,10 @@
 # assistant message marked <synthetic>, which is how Claude Code marks text of
 # its own that no model call produced, and it is only added between replies.
 # Its id carries the time, so two turns of one session never share one.
+#
+# A second line names the reasoning level the run was started with. Claude Code
+# lets that variable win over every other setting of the level, and no reply names
+# one. A run without it says "unknown".
 stream=0
 note=""
 if [ "${1:-}" = --stream ]; then stream=1; note="${2:-}"; fi
@@ -58,5 +62,7 @@ exec awk -v stream="${stream}" -v note="${note}" '
     how = ""
     if (note != "" && (getline how < note) > 0) how = " (" how ")"
     say("the run starts on " (named == "" ? "a model Claude Code did not name" : named) how)
+    effort = ENVIRON["CLAUDE_CODE_EFFORT_LEVEL"]
+    say("this turn ran at " (effort ~ /^(low|medium|high|xhigh|max)$/ ? effort : "unknown") " effort")
   }
   END { if (note != "") system("rm -f -- \"" note "\"") }'
