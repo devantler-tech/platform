@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -68,8 +69,8 @@ func paceOf(limits *usageLimits, now time.Time, lead time.Duration, reserve floa
 	return ahead, fmt.Sprintf("Pace: %.1f%% of the week's limit used, %.1f%% planned by now, so %s", w.Used, line, decision)
 }
 
-// checkPace decides whether this run starts, before it takes its role's memory
-// or a model turn.
+// checkPace decides whether this run ends early, before it takes its role's
+// memory or a model turn. It ends only when nothing is broken either.
 func checkPace(ctx context.Context, codex bool, args []string, record *runRecord) bool {
 	setting := os.Getenv(paceLeadVariable)
 	if setting == "" {
@@ -93,7 +94,54 @@ func checkPace(ctx context.Context, codex bool, args []string, record *runRecord
 	}
 	ahead, fact := paceOf(&record.limits, time.Now(), lead, reserve)
 	record.Facts = append(record.Facts, fact)
-	return ahead
+	if !ahead {
+		return false
+	}
+	if trouble := findTrouble(ctx, os.Getenv("LANE_CODEX_CHECKOUT")); trouble != "" {
+		record.Facts = append(record.Facts, "Pace: "+trouble+", so the run works after all")
+		return false
+	}
+	return true
+}
+
+// healthTime bounds the checks below. Reading every repository takes about a
+// minute.
+var healthTime = 5 * time.Minute
+
+// findTrouble says why a run that is ahead of its pace must work all the same,
+// or nothing when both checks prove that nothing is broken. They are the
+// portfolio's own, from its checkout, which is the working directory unless
+// one is named. The checks also fail when they cannot tell.
+func findTrouble(ctx context.Context, checkout string) string {
+	ctx, cancel := context.WithTimeout(ctx, healthTime)
+	defer cancel()
+	checks := []struct{ subject, script, args string }{
+		{"the platform", "platform-live-health.sh", ""},
+		{"the main branches", "main-head-rung0-probe.sh", "--org devantler-tech"},
+	}
+	results := make([]chan error, len(checks))
+	for i, check := range checks {
+		results[i] = make(chan error, 1)
+		go func() {
+			command := exec.CommandContext(ctx, ".claude/scripts/"+check.script, strings.Fields(check.args)...)
+			command.Dir = checkout
+			// The scripts start programs of their own, which must end with them.
+			command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+			command.WaitDelay = 5 * time.Second
+			results[i] <- command.Run()
+		}()
+	}
+	var trouble []string
+	for i, check := range checks {
+		err := <-results[i]
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
+			trouble = append(trouble, "something is broken on "+check.subject)
+		} else if err != nil {
+			trouble = append(trouble, "the check of "+check.subject+" could not tell")
+		}
+	}
+	return strings.Join(trouble, " and ")
 }
 
 // askCodexLimits asks an app-server of its own, which starts no thread and

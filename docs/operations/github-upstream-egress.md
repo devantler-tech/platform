@@ -7,10 +7,11 @@ Each kagent Agent in the `agentic-engineer` catalog has both policies:
   `http://github-upstream.kagent-credentials.svc.cluster.local:8082`.
 
 The PAT route exists for three things the App cannot do: request CodeRabbit and Codex
-reviews of the lane's own pull requests, which neither answers for an App
-(maintainer direction, 13 December 2026; devantler-tech/monorepo#5418), post a
+reviews, which neither answers for an App (maintainer direction, 13 December
+2026; devantler-tech/monorepo#5418). Since 26 December 2026 that covers every open
+devantler-tech pull request, whoever opened it. The second is to post a
 [cross-lane review](#cross-lane-reviews) when no review provider answers
-(maintainer decision, 20 December 2026), and
+(maintainer decision, 20 December 2026), and the third to
 contribute to the allow-listed upstream projects below (#7703). Envoy lets only
 these calls through, and refuses everything else with `403`:
 
