@@ -102,12 +102,15 @@ object AgentTemplate claude-subscription | holds 'the template uses another plug
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 # Each provider has one template and one model named after it, and one Agent of each role named
 # <role>-<provider> on them. The OpenAI providers share the harness `openai`; every other provider
-# has its own, named after it.
+# has its own, named after it. KTurbine's Agents are none of them: test-openai-subscription-lane.sh
+# holds those to their own rules.
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer" and
     (.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness" or .kind == "ModelConfig"))
 ' "${work}/catalog.yaml" |
   jq -se '
+    map(select((.kind == "Agent" and (.metadata.name | IN("kturbine-openai-low", "kturbine-openai-medium")) or
+      (.kind == "AgentTemplate" and .metadata.name == "kturbine-openai")) | not)) |
     def harness: if startswith("openai-") then "openai" else . end;
     (map(select(.kind == "AgentTemplate") | .metadata.name) | sort) as $providers |
     ($providers | length) > 0 and

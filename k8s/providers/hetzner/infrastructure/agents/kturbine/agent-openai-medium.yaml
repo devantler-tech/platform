@@ -1,0 +1,14 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: kturbine-openai-medium
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: kturbine-openai
+  harnessRef:
+    name: openai
+  egressPolicyRefs:
+    - name: openai-sign-in
+    - name: github-public
