@@ -98,7 +98,8 @@ func policyMatches(want, actual any, key string) bool {
 	// must not accept a trust that an earlier plan left in place. So are the
 	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
 	// is not declared must not survive.
-	case "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
+	// The address lists are empty, and an empty list must not match one with sources.
+	case "asnUrls", "geoUrls", "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
@@ -314,6 +315,11 @@ func (m management) verify(ctx context.Context, plan []byte) error {
 	}
 	ids := map[string]string{}
 	for _, op := range ops {
+		// The hourly check's key cannot read this setting, so it misses a change made
+		// by hand. The next start restores the declared value.
+		if op.Object == "Asn" && m.apiKey != "" {
+			continue
+		}
 		if err := m.verifyOperation(ctx, op, ids); err != nil {
 			// Name the object only; values and credentials stay out of the error.
 			return objectError{object: op.Object, err: err}

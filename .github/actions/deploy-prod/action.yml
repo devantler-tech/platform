@@ -45,6 +45,18 @@ inputs:
       step that needs it. Needs Go on the runner.
     required: false
     default: "false"
+  server-check-mode:
+    description: >-
+      deploy stops while a permanent server is not ready, closed or missing. The merge-queue heal
+      passes restore: it still publishes main, and leaves out the cluster update.
+    required: false
+    default: deploy
+
+outputs:
+  stopped_before_production:
+    description: >-
+      "true" only when a server check stopped this deploy before its first change to production.
+    value: ${{ steps.servers_ready.outputs.stopped || steps.servers_still_ready.outputs.stopped }}
 
 runs:
   using: composite
@@ -183,6 +195,15 @@ runs:
           "See docs/dr/runbook.md → 'Endpoint selection during ordinary deployments' and, for confirmed credential failures, 'Credential refresh after a full rebuild'."
         exit 1
 
+    - name: 🚧 Stop while a permanent server is unavailable
+      id: servers_ready
+      # A deploy that waited behind server maintenance starts as soon as the lock is
+      # free, also when a server is still closed (#8689).
+      shell: bash
+      env:
+        SERVER_CHECK_MODE: ${{ inputs.server-check-mode }}
+      run: ./scripts/check-production-servers.sh before-production
+
     - name: 🧱 Register and verify the Talos Image Factory schematic
       # KSail computes this content-addressed ID when it folds the declarative
       # extensions and kernel arguments into the installer image. Image Factory
@@ -229,6 +250,27 @@ runs:
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
 
+    - name: 🔥 Wait for the publication check to compile
+      shell: bash
+      env:
+        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
+      # Two builds at once would compile the same packages twice.
+      run: |
+        for ((second = 0; second < 100; second++)); do
+          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
+          sleep 1
+        done
+
+    - name: 🚧 Look at the servers again before the first change
+      id: servers_still_ready
+      # The runner-pool step is the first that can change production, and the recheck of the
+      # recovery source must directly precede it. A server can close or fail during the checks
+      # above. Until here a stop leaves production untouched: every step before only reads.
+      shell: bash
+      env:
+        SERVER_CHECK_MODE: ${{ inputs.server-check-mode }}
+      run: ./scripts/check-production-servers.sh before-production
+
     - name: 🧭 Recheck the recovery source before the live handoff
       id: verify_recovery_before_handoff
       # Main can advance while preparing a recovery. Refuse an obsolete source
@@ -269,17 +311,6 @@ runs:
           printf 'tenants=%s\n' "${VERIFY_TENANT_HANDOFF}"
           printf 'testkube=%s\n' "${VERIFY_TESTKUBE_HANDOFF}"
         } >>"${GITHUB_OUTPUT}"
-
-    - name: 🔥 Wait for the publication check to compile
-      shell: bash
-      env:
-        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
-      # Two builds at once would compile the same packages twice.
-      run: |
-        for ((second = 0; second < 100; second++)); do
-          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
-          sleep 1
-        done
 
     - name: 🛡️ Suspend autoscaling for gated Cilium rollout
       id: cilium_rollout_gate
@@ -509,6 +540,18 @@ runs:
       env:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-revision-ready
+
+    - name: 🚧 Keep the cluster update away from an unavailable server
+      id: servers_ready_for_update
+      # Publishing manifests changes no server, but the next step does. A server can fail
+      # while Flux applies the manifests, and a heal comes this far with a server missing.
+      if: >-
+        steps.cilium_rollout_gate.outputs.active != 'true' &&
+        steps.wait_flux_revision.outcome == 'success'
+      shell: bash
+      env:
+        SERVER_CHECK_MODE: ${{ inputs.server-check-mode }}
+      run: ./scripts/check-production-servers.sh before-cluster-update
 
     - name: 🔄 Update cluster (Talos machine config)
       id: cluster_update

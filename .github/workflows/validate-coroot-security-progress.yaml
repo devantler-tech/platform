@@ -99,7 +99,7 @@ jobs:
       - name: Exercise the collector and loopback metrics server
         shell: bash
         env:
-          COLLECTOR_IMAGE: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+          COLLECTOR_IMAGE: docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9
           SERVER_IMAGE: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
         run: |
           set -euo pipefail

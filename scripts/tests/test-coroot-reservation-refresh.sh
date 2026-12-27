@@ -20,19 +20,21 @@ done
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure" >"${scratch}/infrastructure.yaml"
 yq -e '
   select(.kind == "Coroot" and .metadata.name == "coroot") |
-  .spec.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-21-coroot-reservation-refresh" and
+  .spec.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-26-coroot-volume-priority" and
   .spec.podAnnotations."secret.reloader.stakater.com/reload" == "coroot-db-app,coroot-mcp-agent" and
   .spec.replicas == 2 and
   .spec.resources.requests.memory == "1Gi" and
-  .spec.resources.limits.memory == "6Gi" and
-  .spec.clickhouse.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-25-clickhouse-reservation-refresh" and
+  .spec.resources.limits.memory == "4Gi" and
+  .spec.resources.limits.cpu == "4" and
+  (.spec.env[] | select(.name == "GOMEMLIMIT") | .value) == "3686MiB" and
+  .spec.clickhouse.podAnnotations."platform.devantler.tech/vpa-recommendation-rollout" == "2026-12-26-clickhouse-volume-priority" and
   .spec.clickhouse.replicas == 2 and
   .spec.clickhouse.resources.requests.memory == "512Mi" and
-  .spec.clickhouse.resources.limits.memory == "2Gi" and
+  .spec.clickhouse.resources.limits.memory == "2560Mi" and
   (.spec.clickhouse.keeper.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not) and
   (.spec.prometheus.podAnnotations | has("platform.devantler.tech/vpa-recommendation-rollout") | not)
 ' "${scratch}/infrastructure.yaml" >/dev/null || {
-  printf 'FAIL: refresh only the Coroot servers and ClickHouse without changing authored sizing or credential reloads\n' >&2
+  printf 'FAIL: refresh only the Coroot servers and ClickHouse with their fixed memory limits and credential reloads\n' >&2
   exit 1
 }
 
@@ -54,4 +56,4 @@ yq -e '.spec.generate[0].expression' \
   exit 1
 }
 
-printf 'PASS: the Coroot servers and ClickHouse receive an HA-preserving refresh of their admission-time reservations\n'
+printf 'PASS: the Coroot servers and ClickHouse receive fixed memory limits through an HA-preserving rollout\n'

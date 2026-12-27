@@ -1,0 +1,103 @@
+---
+name: Watch Control Plane Price
+
+# The control planes run on an expensive server type because the cheaper ones were sold out (#7976).
+# Once a day this asks Hetzner whether a cheaper type that is large enough can be ordered, and
+# writes one comment on that issue when it can. It only reads from Hetzner and changes no server.
+# Move the control planes with resize-control-planes.yaml, then delete this workflow, its script and
+# its test together with the change that closes the issue.
+"on":
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: watch-control-plane-price
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: 🔎 Look for a cheaper server type
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: prod
+    permissions:
+      contents: read # checkout repository
+    outputs:
+      types: ${{ steps.find.outputs.types }}
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 📥 Read the server types
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          printf 'Authorization: Bearer %s\n' "${HCLOUD_TOKEN}" |
+            curl --disable --fail --no-progress-meter --proto '=https' --proto-default https \
+              --connect-timeout 5 --max-time 20 --retry 2 --retry-max-time 60 --header @- \
+              --output "${RUNNER_TEMP}/server-types.json" \
+              'api.hetzner.cloud/v1/server_types?per_page=50'
+
+      - name: 🔎 Compare them with the current type
+        id: find
+        run: |
+          types=$(bash scripts/find-cheaper-control-plane-types.sh \
+            "${RUNNER_TEMP}/server-types.json" ksail.prod.yaml)
+          if [[ -z "${types}" ]]; then
+            echo "No cheaper server type can be ordered today." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          { echo 'types<<END_OF_TYPES'; echo "${types}"; echo 'END_OF_TYPES'; } >> "${GITHUB_OUTPUT}"
+          { echo '```text'; echo "${types}"; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
+
+  tell:
+    name: 💬 Say so on the issue
+    needs: find
+    if: needs.find.outputs.types != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # comment on the issue that waits for a cheaper type
+    steps:
+      - name: 💬 Comment at most once a week with the same answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TYPES: ${{ needs.find.outputs.types }}
+          ISSUE: "7976"
+          MARKER: "<!-- watch-control-plane-price -->"
+        run: |
+          set -euo pipefail
+          api="repos/${GITHUB_REPOSITORY}/issues/${ISSUE}"
+          state=$(gh api "${api}" --jq .state)
+          if [[ "${state}" == closed ]]; then
+            echo "::notice::Issue ${ISSUE} is closed, so this workflow can be deleted."
+            exit 0
+          fi
+          since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh api --paginate "${api}/comments?since=${since}&per_page=100" |
+            jq -s --arg marker "${MARKER}" --arg since "${since}" --arg types "${TYPES}" \
+              '[.[][] | select(.user.login == "github-actions[bot]" and .created_at >= $since
+                and (.body | startswith($marker) and contains($types)))] | length')
+          if [[ "${recent}" != 0 ]]; then
+            echo "The issue got the same answer less than a week ago."
+            exit 0
+          fi
+          {
+            echo "${MARKER}"
+            echo "**A cheaper server type for the control planes can be ordered now.**"
+            echo
+            echo "Type, location, price and current price, in EUR a month without VAT:"
+            echo
+            echo '```text'
+            echo "${TYPES}"
+            echo '```'
+            echo
+            echo "Stock can run out again. The steps are in this issue's description."
+          } > "${RUNNER_TEMP}/comment.md"
+          gh api --method POST "${api}/comments" -F body=@"${RUNNER_TEMP}/comment.md" --silent

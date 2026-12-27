@@ -240,7 +240,8 @@ jobs:
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
-          ksail --config ksail.prod.yaml workload validate
+          source scripts/tests/lib/ksail-validate.shlib
+          ksail_validate --config ksail.prod.yaml workload validate
 
       - name: 📤 Share the downloaded schemas with merge-queue runs
         # A merge-queue run can only restore caches that main saved. Without this copy it

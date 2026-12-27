@@ -241,9 +241,9 @@ oidc_proof=$!
 dockerfile="$root/scripts/private-mail-config/Dockerfile"
 old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
 old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
-docker pull --quiet "$old_cli" >/dev/null &
+docker_download pull --quiet "$old_cli" >/dev/null &
 cli_download=$!
-docker pull --quiet "$old_server" >/dev/null &
+docker_download pull --quiet "$old_server" >/dev/null &
 server_download=$!
 
 bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
@@ -599,10 +599,13 @@ stop
 serve
 native TestNativeRecoveryPopulatedCensus "container:$name"
 echo 'PASS: the recovery proof marks, reads and counts the serving store'
+if docker logs "$name" 2>&1 | grep -F 'ASN/Geo'; then fail 'the server still downloads lists of addresses'; fi
+echo 'PASS: the server downloads no lists of addresses after a restart'
 
 for drift in 'SieveUserInterpreter|{"maxRedirects":1}|{"maxRedirects":0}' \
   'Encryption|{"harvestKeys":{"match":{},"else":"true"}}|{"harvestKeys":{"match":{},"else":"false"}}' \
-  'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}'; do
+  'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}' \
+  'Asn|{"@type":"Resource","asnUrls":{"https://example.test/a.csv":true},"geoUrls":{}}|{"@type":"Resource","asnUrls":{},"geoUrls":{}}'; do
   IFS='|' read -r object wider declared <<<"$drift"
   change "$object" "{\"update\":{\"singleton\":$wider}}"
   expect_check 1 "drift in $object:"

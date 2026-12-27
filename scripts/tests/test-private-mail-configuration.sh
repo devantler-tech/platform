@@ -52,6 +52,8 @@ test_diagnostic_log_privacy() (
 test_diagnostic_log_privacy
 if [ "${1:-}" = --test-log-privacy ]; then exit 0; fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 fixture_user="$(id -u):$(id -g)"
 [ "$(id -u)" != 0 ] || {
   echo 'FAIL: native mail proof requires an unprivileged fixture user' >&2
@@ -100,15 +102,15 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' 
   -addext 'subjectAltName=DNS:mail.example.test' -keyout "$scratch/etc/tls/tls.key" \
   -out "$scratch/etc/tls/tls.crt" >"$scratch/certificate.log" 2>&1
 chmod 644 "$scratch/etc/config.json" "$scratch/etc/tls/"*
-docker pull "$server" >/dev/null
-docker pull "$cli" >/dev/null
+docker_download pull "$server" >/dev/null
+docker_download pull "$cli" >/dev/null
 docker network create --internal "$network" >/dev/null
 mkdir "$scratch/build"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" build -trimpath -ldflags='-s -w' -o "$scratch/build/private-mail-bootstrap" ./scripts/private-mail-config
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/email-recovery-native.test" ./scripts/verify-email-data-recovery
 cp "$root/scripts/private-mail-config/Dockerfile" "$scratch/build/Dockerfile"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/build"
-docker build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log" 2>&1
+docker_download build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log"
 mkdir "$scratch/reader-proof"
 docker run --rm --network none --read-only --user "$fixture_user" --cpus 1 --memory 128m \
   --cap-drop ALL --security-opt no-new-privileges:true --env EMAIL_RECOVERY_NATIVE_TEST=1 \

@@ -403,7 +403,8 @@ func TestTheCandidateDeclaresTheDeployedPolicy(t *testing.T) {
 				op.Value["spamFilterRulesUrl"] = "file://" + spamRulesV1Path
 				expected = append(expected,
 					operation{Type: "update", Object: "Encryption", Value: map[string]any{"gatewayEnable": false, "harvestKeys": never}},
-					operation{Type: "update", Object: "Calendar", Value: map[string]any{"shareFreeBusy": false}})
+					operation{Type: "update", Object: "Calendar", Value: map[string]any{"shareFreeBusy": false}},
+					operation{Type: "update", Object: "Asn", Value: map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{}}})
 			}
 			expected = append(expected, op)
 		}

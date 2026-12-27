@@ -1,0 +1,286 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "forProvider": {
+          "additionalProperties": false,
+          "properties": {
+            "match": {
+              "additionalProperties": {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              "maxProperties": 8,
+              "minProperties": 1,
+              "type": "object"
+            },
+            "object": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Z][A-Za-z0-9]{0,63}$",
+              "type": "string",
+              "x-kubernetes-validations": [
+                {
+                  "message": "spec.forProvider.object is immutable",
+                  "rule": "self == oldSelf"
+                }
+              ]
+            },
+            "references": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "match": {
+                    "additionalProperties": {
+                      "maxLength": 1024,
+                      "type": "string"
+                    },
+                    "maxProperties": 8,
+                    "minProperties": 1,
+                    "type": "object"
+                  },
+                  "object": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[A-Z][A-Za-z0-9]{0,63}$",
+                    "type": "string"
+                  },
+                  "placeholder": {
+                    "maxLength": 64,
+                    "minLength": 3,
+                    "pattern": "^[A-Z][A-Z0-9_]*$",
+                    "type": "string"
+                  },
+                  "property": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[a-z][A-Za-z0-9]*$",
+                    "type": "string",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "the ID of the object itself cannot be set",
+                        "rule": "self != 'id'"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "match",
+                  "object",
+                  "property"
+                ],
+                "type": "object"
+              },
+              "maxItems": 16,
+              "type": "array",
+              "x-kubernetes-list-map-keys": [
+                "property"
+              ],
+              "x-kubernetes-list-type": "map"
+            },
+            "secretRefs": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "format": {
+                    "default": "Text",
+                    "enum": [
+                      "Text",
+                      "JSON"
+                    ],
+                    "type": "string"
+                  },
+                  "key": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "property": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[a-z][A-Za-z0-9]*$",
+                    "type": "string",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "the ID of the object itself cannot be set",
+                        "rule": "self != 'id'"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "name",
+                  "property"
+                ],
+                "type": "object"
+              },
+              "maxItems": 16,
+              "type": "array",
+              "x-kubernetes-list-map-keys": [
+                "property"
+              ],
+              "x-kubernetes-list-type": "map"
+            },
+            "value": {
+              "type": "object",
+              "x-kubernetes-preserve-unknown-fields": true
+            }
+          },
+          "required": [
+            "object",
+            "value"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "spec.forProvider.match is immutable",
+              "rule": "has(self.match) == has(oldSelf.match) && (!has(self.match) || self.match == oldSelf.match)"
+            }
+          ]
+        },
+        "managementPolicies": {
+          "default": [
+            "*"
+          ],
+          "items": {
+            "enum": [
+              "Observe",
+              "Create",
+              "Update",
+              "Delete",
+              "LateInitialize",
+              "*"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "providerConfigRef": {
+          "additionalProperties": false,
+          "default": {
+            "kind": "ClusterProviderConfig",
+            "name": "default"
+          },
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        "writeConnectionSecretToRef": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "forProvider"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "additionalProperties": false,
+      "properties": {
+        "atProvider": {
+          "additionalProperties": false,
+          "properties": {
+            "differs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-kubernetes-list-type": "set"
+            },
+            "reloadPending": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lastTransitionTime": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "observedGeneration": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastTransitionTime",
+              "reason",
+              "status",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "lastHandledReconcileAt": {
+          "type": "string"
+        },
+        "observedGeneration": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}
