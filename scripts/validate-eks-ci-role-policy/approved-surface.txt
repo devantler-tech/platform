@@ -88,6 +88,8 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
 
+iam.aws.m.upbound.io/v1beta1|Role|aws|account-contact-inspection 5cec343a46ae7b6a836dca8e0623041ae43d511aeab0e5f861d318ae4c12b27f
+
 iam.aws.m.upbound.io/v1beta1|Role|aws|business-site-ses 9a5210dd95bd85c121520381f7a068f00340d355f16722e88b54051eed36b6e9
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|customer-identity-ses fa317bc805e6fac89b3b7f7a03cb4e57245d0a6c7001a74acf0f9ee4e4c52002
