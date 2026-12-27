@@ -1,0 +1,61 @@
+# The reviewed settings. The model and the effort have to be the ones the lane's Agent really runs with
+# (providers/hetzner/infrastructure/agents/kturbine/): the engine holds a task that another one answered.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kturbine-settings
+  namespace: kturbine
+data:
+  settings.json: |
+    {
+      "state": "/state/engine",
+      "stop": "/stop/stop",
+      "sessionMinutes": 30,
+      "maxLines": 100,
+      "maxFiles": 3,
+      "workflows": {
+        "fix": {
+          "options": [
+            {
+              "name": "single",
+              "steps": [{"lane": "claude-medium", "model": "claude-opus-5-6", "effort": "medium"}]
+            }
+          ]
+        }
+      },
+      "lanes": {
+        "claude-low": {
+          "agent": "agentic-engineer/kturbine-claude-low",
+          "runsPerDay": 3,
+          "runsPerTask": 1,
+          "subAgents": "off"
+        },
+        "claude-medium": {
+          "agent": "agentic-engineer/kturbine-claude-medium",
+          "runsPerDay": 3,
+          "runsPerTask": 1,
+          "subAgents": "off"
+        }
+      },
+      "kagent": {"url": "http://kagent-controller.kagent.svc.cluster.local.:8083"},
+      "github": {
+        "api": "https://api.github.com/graphql",
+        "clone": "https://github.com/",
+        "tokenFile": "/etc/github/token"
+      },
+      "scripts": {
+        "claim": "/scripts/agent-claim.sh",
+        "text": "/scripts/pr-body-contract.sh"
+      },
+      "checks": {
+        "memory": "4g",
+        "cpus": "2",
+        "cluster": {
+          "namespace": "kturbine-checks",
+          "port": 8090,
+          "disk": "8g",
+          "atOnce": 1,
+          "dir": "/checks"
+        }
+      }
+    }

@@ -21,6 +21,12 @@ type object = map[string]any
 
 var ours = []string{"kturbine", "kturbine-checks"}
 
+// refresher is what keeps the engine's GitHub token fresh. scripts/tests/github-token-refresher pins all of it.
+var refresher = []string{
+	"CiliumNetworkPolicy/kturbine/allow-github-token-refresher", "ConfigMap/kturbine/github-token-refresher",
+	"Deployment/kturbine/github-token-refresher", "ServiceAccount/kturbine/github-token-refresher",
+}
+
 // at walks through maps and returns nil where the way ends.
 func at(v any, path ...string) any {
 	for _, key := range path {
@@ -105,6 +111,9 @@ func problems(docs []object, want map[string]object) []string {
 	seen := map[string]int{}
 	for _, doc := range docs {
 		key, kind := name(doc), text(doc, "kind")
+		if slices.Contains(refresher, key) {
+			continue
+		}
 		if slices.Contains(ours, text(doc, "metadata", "namespace")) || kind == "Namespace" && slices.Contains(ours, text(doc, "metadata", "name")) {
 			seen[key]++
 			got := object{}
@@ -113,7 +122,8 @@ func problems(docs []object, want map[string]object) []string {
 					got[field] = value
 				}
 			}
-			if reviewed, ok := want[key]; !ok || !reflect.DeepEqual(got, reviewed) {
+			// Without a value, only its name is reviewed here.
+			if reviewed, ok := want[key]; !ok || reviewed != nil && !reflect.DeepEqual(got, reviewed) {
 				say("%s is not the reviewed one", key)
 			}
 			if kind == "Namespace" {
@@ -239,6 +249,71 @@ func TestThePlaceIsClosed(t *testing.T) {
 	} {
 		if len(problems(change(clone(t, docs)), want)) == 0 {
 			t.Errorf("not noticed: %s", what)
+		}
+	}
+}
+
+// The engine holds a task that another model or level answered. So its settings have to name what each Agent really
+// runs with.
+func TestTheSettingsNameTheAgentsModelAndLevel(t *testing.T) {
+	objects := map[string]object{}
+	for _, doc := range production(t) {
+		objects[name(doc)] = doc
+	}
+	get := func(kind, name string) object {
+		doc, ok := objects[kind+"/agentic-engineer/"+name]
+		if !ok {
+			t.Fatal("no", kind, name)
+		}
+		return doc
+	}
+	var settings struct {
+		Workflows map[string]struct {
+			Options []struct {
+				Steps []struct{ Lane, Model, Effort string }
+			}
+		}
+		Lanes map[string]struct {
+			Agent, SubAgents string
+			Paid             any
+		}
+	}
+	raw := text(objects["ConfigMap/kturbine/kturbine-settings"], "data", "settings.json")
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Lanes) == 0 || len(settings.Workflows) == 0 {
+		t.Fatal("no lanes or no workflows")
+	}
+	for lane, l := range settings.Lanes {
+		agent, ok := strings.CutPrefix(l.Agent, "agentic-engineer/kturbine-")
+		if !ok || l.SubAgents != "off" || l.Paid != nil {
+			t.Errorf("%s does not run on an Agent of KTurbine's own, alone and without a price per call", lane)
+			continue
+		}
+		get("Agent", "kturbine-"+agent)
+	}
+	for kind, workflow := range settings.Workflows {
+		for _, option := range workflow.Options {
+			for _, step := range option.Steps {
+				key := settings.Lanes[step.Lane].Agent
+				spec := at(get("Agent", strings.TrimPrefix(key, "agentic-engineer/")), "spec")
+				model := text(get("AgentTemplate", text(spec, "template", "ref", "name")), "spec", "modelConfig", "name")
+				if got := text(get("ModelConfig", model), "spec", "model"); got != step.Model {
+					t.Errorf("%s: %s runs %s, not %s", kind, key, got, step.Model)
+				}
+				efforts := map[string]string{}
+				for _, env := range list(get("Harness", text(spec, "harnessRef", "name")), "spec", "env") {
+					if text(env, "name") == "LANE_MODEL_EFFORTS" {
+						if err := json.Unmarshal([]byte(text(env, "value")), &efforts); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if efforts[key] != step.Effort {
+					t.Errorf("%s: %s runs at %q, not at %q", kind, key, efforts[key], step.Effort)
+				}
+			}
 		}
 	}
 }

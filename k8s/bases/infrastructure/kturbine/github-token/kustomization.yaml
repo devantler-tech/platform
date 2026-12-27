@@ -1,0 +1,10 @@
+# The engine's GitHub token, for its test repository only (devantler-tech/.github, kturbine.sts.yaml): an
+# empty Secret and the right to write it, for the refresher that fills it
+# (../../github-credentials/runtime/tokens/kturbine).
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secret.yaml
+  - role.yaml
+  - role-binding.yaml
