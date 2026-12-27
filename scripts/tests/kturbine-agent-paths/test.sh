@@ -49,9 +49,16 @@ k apply -f "${PWD}/pods.yaml"
 k wait --for=condition=Ready pod/controller -n kagent --timeout=180s
 
 # First without the policies: a call that fails now would prove nothing when it fails later. The server
-# answers the path that climbs out with a redirect, so that one arrives too.
-ask open kturbine
-[[ "$(grep -cE '^(200|301) ' "${work}/open")" == "${calls}" ]]
+# answers the path that climbs out with a redirect, so that one arrives too. In a new cluster the address of
+# a service can need a moment, so this one is asked again until every call arrives.
+arrived=0
+for try in $(seq 6); do
+  ask "open-${try}" kturbine
+  arrived="$(grep -cE '^(200|301) ' "${work}/open-${try}" || true)"
+  [[ "${arrived}" == "${calls}" ]] && break
+  sleep 10
+done
+[[ "${arrived}" == "${calls}" ]]
 
 k apply -f "${work}/policies.yaml"
 # New rules need a moment to reach the node.
