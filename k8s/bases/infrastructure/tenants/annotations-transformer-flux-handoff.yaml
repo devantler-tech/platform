@@ -26,6 +26,9 @@ fieldSpecs:
   - kind: OCIRepository
     path: metadata/annotations
     create: true
+  - kind: OpenIDConnectProvider
+    path: metadata/annotations
+    create: true
   - kind: Policy
     path: metadata/annotations
     create: true
