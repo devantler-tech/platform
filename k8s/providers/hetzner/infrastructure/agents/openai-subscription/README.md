@@ -8,9 +8,7 @@ the public repositories too (6 December 2026), although OpenAI's guide for unatt
 for private automation.
 
 The Engineer is offered a start every 30 minutes at `:10` and `:40`, except from 20:00 to 21:59, and
-the Improver at 03:05 and 15:05 (Europe/Copenhagen). The Engineer ends at once while the
-plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
-(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
@@ -19,6 +17,17 @@ Set both schedules' `paused` to `true` in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
+
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a run with the plan's sign-in asks for the model's fast tier, which is quicker and uses more of
+  the plan. To go back, take `-c 'service_tier="priority"'` out of the
+  [wrapper](../../../../../../scripts/kagent-harness/codex) and pin the image that change publishes. The API lane
+  never asks for it.
 
 ## What keeps it in
 
