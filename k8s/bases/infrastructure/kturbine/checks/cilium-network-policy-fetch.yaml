@@ -23,6 +23,8 @@ spec:
     - toFQDNs:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
+        # The proxy redirects some module archives here.
+        - matchName: storage.googleapis.com
       toPorts:
         - ports:
             - port: "443"

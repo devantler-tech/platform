@@ -43,7 +43,7 @@ CiliumNetworkPolicy/kturbine-checks/allow-fetch:
       - &files
         toEndpoints: [{matchLabels: {"k8s:io.kubernetes.pod.namespace": kturbine, app.kubernetes.io/name: kturbine}}]
         toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
-      - toFQDNs: [{matchName: proxy.golang.org}, {matchName: sum.golang.org}]
+      - toFQDNs: [{matchName: proxy.golang.org}, {matchName: sum.golang.org}, {matchName: storage.googleapis.com}]
         toPorts: [{ports: [{port: "443", protocol: TCP}]}]
       - *names
 CiliumNetworkPolicy/kturbine-checks/allow-check:
