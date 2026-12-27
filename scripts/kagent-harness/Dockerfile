@@ -107,7 +107,7 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
 # the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
 # packages 22.
-FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
+FROM docker.io/library/node:26-alpine3.22@sha256:c7932b9e5e337b0e733d6e16abc1b0e104759e8b05e59ed56586cce967d26dfe AS node
 # The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
 ARG NPM_VERSION=12.2.3
 RUN npm install --global "npm@${NPM_VERSION}"
