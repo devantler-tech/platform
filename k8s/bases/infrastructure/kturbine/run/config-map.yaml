@@ -92,7 +92,7 @@ data:
         "cluster": {
           "namespace": "kturbine-checks",
           "port": 8090,
-          "disk": "10g",
+          "disk": "4g",
           "atOnce": 1,
           "dir": "/checks"
         }

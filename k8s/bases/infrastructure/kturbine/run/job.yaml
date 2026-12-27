@@ -66,11 +66,11 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
-              ephemeral-storage: 10Gi
+              ephemeral-storage: 6Gi
             limits:
               cpu: "1"
               memory: 512Mi
-              ephemeral-storage: 10Gi
+              ephemeral-storage: 6Gi
           securityContext: &locked
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -120,7 +120,7 @@ spec:
         # The files of a check, apart from the records: a full one must not stop those.
         - name: checks
           emptyDir:
-            sizeLimit: 8Gi
+            sizeLimit: 4Gi
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi
