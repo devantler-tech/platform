@@ -153,7 +153,7 @@ runs:
         STAGING_DIGEST: ${{ steps.resolve_staging.outputs.digest }}
       run: |
         set -euo pipefail
-        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"
+        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"
 
     - name: 📋 Generate SBOM (CycloneDX)
       id: generate_sbom

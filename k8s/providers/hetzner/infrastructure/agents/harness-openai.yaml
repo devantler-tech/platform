@@ -21,7 +21,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:8301b217d13271e5c60adfca39b111a5c423d9dba08132201bac6cb085625a2b
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:9e627e088b33634d22df67174b5c33aea6c5fe49bc84e4fa5442778caed9c139
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -32,6 +32,11 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
+    # A scheduled run of the Engineer that stops while the board has work it can start
+    # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
+    # drops this for an Agent that pays per token.
+    - name: LANE_SEND_BACK
+      value: "3"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

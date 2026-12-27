@@ -179,142 +179,40 @@ check coroot-node-agent-mutated.yaml '.spec.initContainers[0].securityContext.se
 check coroot-node-agent-mutated.yaml '.spec.securityContext.seLinuxOptions' \
   null "pod-scope SELinux fill created an object where the author set none"
 
-# CONTROLLER KINDS. Kubescape scores the STORED controller spec, and the pod
-# rules never reach it (this policy has no autogen rules; measured 2026-09-03
-# against live prod: 0 of 15 observability and 0 of 12 longhorn-system stored
-# specs carried either field after the namespaces were opted in). The
-# controller-kind rules close that at the object Kubescape reads. Every state
-# the pod fixtures pin is asserted again here, on the kinds the residual
-# population consists of. Pod-level assertions on the templates use a different
-# path per kind: `spec.template.spec` and, for CronJobs, `spec.jobTemplate`.
+# COROOT TEMPLATES (#3990, #4997). Kubescape scores the STORED controller spec,
+# which the pod rules never reach. add-coroot-baseline-context fills it in for the
+# workloads the Coroot operator writes. Compare every whole object: `kyverno test`
+# reports a fixture the policy never touched as passed, and it cannot tell an
+# empty seLinuxOptions from none.
+coroot_policy="${repo_root}/k8s/bases/infrastructure/cluster-policies/best-practices/add-coroot-baseline-context.yaml"
+coroot_tests="${repo_root}/tests/add-coroot-baseline-context"
+mkdir "${out_dir}/coroot"
+if ! kyverno apply "${coroot_policy}" --resource "${coroot_tests}/resources.yaml" \
+  --values-file "${coroot_tests}/values.yaml" --output "${out_dir}/coroot" --remove-color \
+  >"${out_dir}/coroot.log" 2>&1; then
+  echo "::error::kyverno apply failed for add-coroot-baseline-context"
+  sed -n '1,60p' "${out_dir}/coroot.log"
+  exit 1
+fi
 
-# ON state — the plain operator-written shape receives both fields, on the
-# template and on every container and initContainer.
-check operator-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "opted-in Deployment template did not receive fsGroupChangePolicy"
-check operator-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in Deployment container did not retain an empty seLinuxOptions object"
-check operator-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in Deployment initContainer did not retain an empty seLinuxOptions object"
-check operator-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions' \
-  null "controller pod-scope SELinux fill created an object where the author set none"
-
-# A StatefulSet without initContainers: the foreach must tolerate the absent
-# field rather than dropping the container mutation with it.
-check server-sts-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "opted-in StatefulSet template did not receive fsGroupChangePolicy"
-check server-sts-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in StatefulSet container did not retain an empty seLinuxOptions object"
-
-# A privileged DaemonSet, the shape Longhorn actually runs: privilege is
-# untouched and the two fields are supplied beside it.
-check manager-ds-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "opted-in DaemonSet template did not receive fsGroupChangePolicy"
-check manager-ds-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in DaemonSet container did not retain an empty seLinuxOptions object"
-check manager-ds-mutated.yaml '.spec.template.spec.containers[0].securityContext.privileged' \
-  true "controller rule changed a privilege field it must not touch"
-
-# The jobTemplate path.
-check nightly-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "opted-in CronJob template did not receive fsGroupChangePolicy"
-check nightly-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in CronJob container did not retain an empty seLinuxOptions object"
-check nightly-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in CronJob initContainer did not retain an empty seLinuxOptions object"
-
-# OFF state — an unlabelled namespace's controllers are untouched.
-check unlabelled-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  null "unlabelled namespace Deployment was mutated at the template level"
-check unlabelled-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "unlabelled namespace Deployment had seLinuxOptions injected"
-
-# Conditional anchors — a controller that sets its own values keeps them.
-check preset-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  Always "preset Deployment fsGroupChangePolicy was overwritten"
-check preset-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions.level' \
-  s9 "preset Deployment container seLinuxOptions was overwritten"
-check preset-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions.level' \
-  s9 "preset Deployment initContainer seLinuxOptions was overwritten"
-
-# The wholesale-replace guard at controller scope: a complete pod-level SELinux
-# object stays the only one, and fsGroupChangePolicy still lands.
-check podlevel-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "Deployment pod-level SELinux options were overridden by a container-level injection"
-check podlevel-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  null "Deployment pod-level SELinux options were overridden by an initContainer-level injection"
-check podlevel-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions.level' \
-  s9 "Deployment pod-level seLinuxOptions.level was not preserved"
-check podlevel-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "controller rule did not fire on the podlevel-deploy fixture"
-
-# Partial pod options on a controller also retain runtime level selection.
-check podlevel-partial-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions.level' \
-  null "partial Deployment pod-level seLinuxOptions overrode runtime level selection"
-check podlevel-partial-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions.user' \
-  system_u "partial Deployment pod-level seLinuxOptions lost its pre-existing user"
-check podlevel-partial-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "container-level injection replaced the partial Deployment pod-level SELinux object"
-
-# A standalone Job (CREATE-only kind) takes the template path like the others.
-check oneshot-job-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "opted-in Job template did not receive fsGroupChangePolicy"
-check oneshot-job-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "opted-in Job container did not retain an empty seLinuxOptions object"
-
-# Partial CronJob pod options are inherited without adding a fixed level.
-check podlevel-partial-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.seLinuxOptions.level' \
-  null "partial CronJob pod-level seLinuxOptions overrode runtime level selection"
-check podlevel-partial-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.seLinuxOptions.user' \
-  system_u "partial CronJob pod-level seLinuxOptions lost its pre-existing user"
-check podlevel-partial-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "container-level injection replaced the partial CronJob pod-level SELinux object"
-check podlevel-partial-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  null "initContainer-level injection replaced the partial CronJob pod-level SELinux object"
-check podlevel-partial-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "CronJob rule did not fire on the podlevel-partial-cronjob fixture"
-
-# A complete pod-level object on a CronJob: preserved, containers untouched.
-check podlevel-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.seLinuxOptions.level' \
-  s9 "CronJob pod-level seLinuxOptions.level was not preserved"
-check podlevel-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "CronJob pod-level SELinux options were overridden by a container-level injection"
-
-# The controller rules are gated by their OWN label. A namespace carrying only
-# the pod-rule label (kubescape in values.yaml) must see no controller mutation,
-# or the separate rollout gate is not a gate.
-check podlabel-only-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  null "pod-rule label alone mutated a controller template"
-check podlabel-only-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "pod-rule label alone injected seLinuxOptions into a controller"
-
-# COROOT SCOPE (#3990). Behind their own `baseline-context-coroot` namespace label,
-# the controller rules reach only objects the Coroot operator generated. ON state:
-# an operator-generated Deployment and DaemonSet receive both fields, and the
-# DaemonSet keeps its privilege.
-check coroot-owned-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "Coroot-generated Deployment did not receive fsGroupChangePolicy"
-check coroot-owned-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "Coroot-generated Deployment container did not retain an empty seLinuxOptions object"
-check coroot-owned-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  '{}' "Coroot-generated Deployment initContainer did not retain an empty seLinuxOptions object"
-check coroot-owned-ds-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  OnRootMismatch "Coroot-generated DaemonSet did not receive fsGroupChangePolicy"
-check coroot-owned-ds-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "Coroot-generated DaemonSet container did not retain an empty seLinuxOptions object"
-check coroot-owned-ds-mutated.yaml '.spec.template.spec.containers[0].securityContext.privileged' \
-  true "Coroot scope changed a privilege field it must not touch"
-
-# OFF state — the scope is the conjunction of both labels. A non-operator workload
-# in the scoped namespace, and an operator workload in an unscoped one, are untouched.
-check coroot-other-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  null "Coroot scope reached a workload the operator did not generate"
-check coroot-other-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "Coroot scope injected seLinuxOptions into a workload the operator did not generate"
-check coroot-unscoped-deploy-mutated.yaml '.spec.template.spec.securityContext.fsGroupChangePolicy' \
-  null "Coroot-generated Deployment was mutated without the namespace scope label"
-check coroot-unscoped-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "Coroot-generated Deployment had seLinuxOptions injected without the namespace scope label"
+compared=0
+while IFS= read -r name; do
+  expected="$(name="${name}" yq -o json 'select(.metadata.name == strenv(name)) | sort_keys(..)' "${coroot_tests}/patched-resources.yaml")"
+  if [ -z "${expected}" ]; then
+    expected="$(name="${name}" yq -o json 'select(.metadata.name == strenv(name)) | sort_keys(..)' "${coroot_tests}/resources.yaml")"
+  fi
+  actual="$(yq -o json 'select(document_index == 0) | sort_keys(..)' "${out_dir}/coroot/${name}-mutated.yaml")"
+  if [ "${actual}" != "${expected}" ]; then
+    echo "::error::add-coroot-baseline-context did not give the expected ${name}"
+    diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${actual}") || true
+    fail=1
+  fi
+  compared=$((compared + 1))
+done < <(yq -N '.metadata.name' "${coroot_tests}/resources.yaml")
+if [ "${compared}" -ne 12 ]; then
+  echo "::error::compared ${compared} Coroot fixtures instead of 12"
+  fail=1
+fi
 
 # An explicitly empty container object is a complete override. Preserve it while
 # leaving siblings that inherit the pod options untouched.
@@ -326,14 +224,6 @@ check empty-override-mutated.yaml '.spec.containers[1].securityContext.seLinuxOp
   null "a container with no override was injected beside an empty-override sibling (pod)"
 check empty-override-mutated.yaml '.spec.securityContext.seLinuxOptions.level' \
   s9 "pod-level level was not preserved beside an empty container override (pod)"
-check empty-override-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  '{}' "empty container-level SELinux override was not preserved (Deployment)"
-check empty-override-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  '{}' "empty initContainer-level SELinux override was not preserved (Deployment)"
-check empty-override-deploy-mutated.yaml '.spec.template.spec.containers[1].securityContext.seLinuxOptions' \
-  null "a container with no override was injected beside an empty-override sibling (Deployment)"
-check empty-override-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions.level' \
-  s9 "pod-level level was not preserved beside an empty container override (Deployment)"
 
 # General namespaces must retain every other security default while preserving
 # whole pod options, including empty maps, on both container paths.
@@ -369,16 +259,6 @@ check empty-pod-mutated.yaml '.spec.initContainers[0].securityContext.seLinuxOpt
   null "empty-pod initContainers changed SELinux defaults or inheritance"
 check empty-pod-mutated.yaml '.spec.securityContext.seLinuxOptions' \
   '{}' "empty-pod changed explicit empty pod options"
-check empty-pod-deploy-mutated.yaml '.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "empty-pod-deploy containers changed SELinux defaults or inheritance"
-check empty-pod-deploy-mutated.yaml '.spec.template.spec.initContainers[0].securityContext.seLinuxOptions' \
-  null "empty-pod-deploy initContainers changed SELinux defaults or inheritance"
-check empty-pod-deploy-mutated.yaml '.spec.template.spec.securityContext.seLinuxOptions' \
-  '{}' "empty-pod-deploy changed explicit empty pod options"
-check empty-pod-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.containers[0].securityContext.seLinuxOptions' \
-  null "empty-pod-cronjob containers changed SELinux defaults or inheritance"
-check empty-pod-cronjob-mutated.yaml '.spec.jobTemplate.spec.template.spec.securityContext.seLinuxOptions' \
-  '{}' "empty-pod-cronjob changed explicit empty pod options"
 
 # ROLLOUT INVENTORY. The rules above ship default-off, so what they actually do
 # in the cluster is decided entirely by which namespaces carry the opt-in label —
@@ -410,39 +290,9 @@ if [ "${actual_optin}" != "${expected_optin}" ]; then
   fail=1
 fi
 
-# The controller-kind rules carry their OWN opt-in label, because writing the
-# fields into a stored pod template rolls the workload. Nothing is opted in yet:
-# this pins the default-off state, and each namespace is added here only with the
-# post-rollout read-back of its workloads recorded on the namespace manifest. The
-# label alone updates nothing already stored (helm-controller does not reapply an
-# unchanged template), so a flip also restarts each existing controller to backfill
-# the fields and watches its owner for a reconcile loop — the procedure is spelled
-# out beside the rules in add-security-context.yaml.
-expected_controllers_optin=""
-
-# `grep -rl` exits 1 when nothing matches; under pipefail that would abort the assignment
-# and the gate would die before comparing against the (legitimately empty) inventory,
-# so the no-match case is folded into an empty list rather than an errexit.
-actual_controllers_optin="$(
-  { grep -rl 'pod-security.devantler.tech/baseline-context-controllers' --include='*.yaml' "${repo_root}/k8s" 2>/dev/null || true; } |
-    while IFS= read -r f; do
-      yq -N '
-        select(.kind == "Namespace" and
-               .metadata.labels."pod-security.devantler.tech/baseline-context-controllers" == "enabled") |
-        .metadata.name
-      ' "${f}" 2>/dev/null
-    done | awk 'NF' | LC_ALL=C sort -u | paste -sd, -
-)"
-
-if [ "${actual_controllers_optin}" != "${expected_controllers_optin}" ]; then
-  echo "::error::baseline-context-controllers opt-in inventory changed: expected '${expected_controllers_optin}', got '${actual_controllers_optin}'"
-  echo "::error::a namespace joins the controller rollout only together with its measured post-rollout read-back"
-  fail=1
-fi
-
-# The Coroot scope label is pinned the same way (#3990). It rolls the six
-# operator-generated workloads, so a namespace joins only together with the
-# admission write and the before-publish and after-reconcile convergence guard
+# The Coroot scope label is pinned the same way (#3990). Writing the fields into a
+# stored template restarts the workload, so a namespace joins only together with
+# the admission write and the before-publish and after-reconcile convergence guard
 # for their owner; observability has all three (#4028).
 expected_coroot_optin="observability"
 

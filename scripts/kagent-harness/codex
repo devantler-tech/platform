@@ -6,11 +6,11 @@ if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
   if [ "${lane_binding#- - }" != "${lane_binding}" ]; then
     # An Agent without a role: no plugin, no portfolio checkout and no memory. It holds
-    # no GitHub token either, so it does not send the placeholder of one, and git and
-    # curl read public repositories as anyone does.
+    # no GitHub token either, so it does not send the placeholder of one. The provider
+    # runs a web search, where no network rule reaches, so it is off.
     unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_CODEX_CHECKOUT LANE_MEMORY_DIR \
       LANE_MEMORY_SAVE_MODE LANE_MEMORY_STORE_BINDINGS LANE_MEMORY_STORE_ORIGIN LANE_PLUGIN_OCI
-    exec /usr/local/bin/lane-state --without-role "${lane_binding#- - }" /usr/local/bin/codex "$@"
+    exec /usr/local/bin/lane-state --without-role "${lane_binding#- - }" /usr/local/bin/codex -c 'web_search="disabled"' "$@"
   fi
   lane_role="${lane_binding%% *}"
   # shellcheck source=scripts/kagent-harness/lane-bootstrap
@@ -51,12 +51,16 @@ if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   # Improver keeps its few set times, and a person's message is always answered.
   # An API lane has no sign-in and no weekly limit, so it is not paced either.
   if [ "${lane_binding#* }" = "${lane_binding##* }" ] || [ "${lane_role}" != agentic-engineer ] || [ "${LANE_TURN_SCHEDULED:-}" != 1 ]; then
-    unset LANE_PACE_LEAD
+    unset LANE_PACE_LEAD LANE_SEND_BACK
   fi
   lane_stores="${lane_binding#* }"
   lane_origin="${lane_stores%% *}"
   if [ "${lane_origin}" != "${lane_stores}" ]; then
-    exec /usr/local/bin/lane-state "${lane_origin}" --codex-stdio --sign-in "${lane_stores#* }" /usr/local/bin/codex "$@"
+    # A plan's week is paid for whether it is used or not, and only one run at a time
+    # can hold its sign-in, so a run asks for the model's fast tier: twice the speed for
+    # more of the week. Never for an API lane, which pays by the token.
+    exec /usr/local/bin/lane-state "${lane_origin}" --codex-stdio --sign-in "${lane_stores#* }" \
+      /usr/local/bin/codex -c 'service_tier="priority"' "$@"
   fi
   exec /usr/local/bin/lane-state "${lane_origin}" --codex-stdio /usr/local/bin/codex "$@"
 fi

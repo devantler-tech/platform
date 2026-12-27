@@ -511,7 +511,7 @@ func TestOnlyATurnThatDidNotCompleteNamesItsCodexError(t *testing.T) {
 				`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main",` + tc.turn + `}}}` + "\n"
 			record := &runRecord{}
 			invocation := &codexInvocation{threadID: "root", startID: "3"}
-			if _, _, err := readCodex(strings.NewReader(frames), io.Discard, invocation, func() {}, record); err != nil {
+			if _, _, err := readCodex(strings.NewReader(frames), io.Discard, invocation, io.Discard, func() {}, record, nil); err != nil {
 				t.Fatal(err)
 			}
 			var got []string

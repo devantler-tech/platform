@@ -88,6 +88,8 @@ iam.aws.m.upbound.io/v1beta1|Policy|aws|eks-ci-smoke-boundary 0eaddc4fbad95cac57
 
 iam.aws.m.upbound.io/v1beta1|Policy|aws|email-smtp-send b01b55a2656c6b091b7ccb2a6ebb901841bb555b2faff79c1915c5e171c8e15c
 
+iam.aws.m.upbound.io/v1beta1|Role|aws|account-contact-inspection 5cec343a46ae7b6a836dca8e0623041ae43d511aeab0e5f861d318ae4c12b27f
+
 iam.aws.m.upbound.io/v1beta1|Role|aws|business-site-ses 9a5210dd95bd85c121520381f7a068f00340d355f16722e88b54051eed36b6e9
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|customer-identity-ses fa317bc805e6fac89b3b7f7a03cb4e57245d0a6c7001a74acf0f9ee4e4c52002
@@ -135,6 +137,8 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment f1026106649da634546c5730d78afa7415142a7711547b1c43b7a33e281bab70
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 285b96979fa7069fb566aa5a32218686345baaf195925928c556858ef1f16b37
+
+policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
 
 policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683
 
@@ -316,6 +320,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|kro-system|agentic-engineer-log-reader 
 
 rbac.authorization.k8s.io/v1|RoleBinding|ksail-operator|agentic-engineer-log-reader 22a8046ad43637f4ef92537ec3581ae1e6d64f3df84dea6cafbf83b8975c050a
 
+rbac.authorization.k8s.io/v1|RoleBinding|kturbine-checks|kturbine-checks 2beabe21be7ca73d4183a67eda4de1f331b9bf09b92aab930cbdd003570b18de
+
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-dns 52c4972d4b6d0853666151dfb1d2d893392af5a0366b9b7ce3f132c6312eaaa9
 
 rbac.authorization.k8s.io/v1|RoleBinding|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver fd1544b5865ff4cd7e374db6c5173d0bda5a3a556234c400c1ff7b9303e96eaa
@@ -380,7 +386,7 @@ rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fc
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
-rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
+rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 52bd0e3811fe7497679be4c77e9e98d8f7388bde47cefea4098e601d75b71831
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-controller-deploy 6b586199ad69033e8c1526dc8915552c0c8d3e83a2a22a7cbfee080dedbb79c7
 
@@ -397,6 +403,8 @@ rbac.authorization.k8s.io/v1|Role|github-config|github-config-managed-resources 
 rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6e06769a660a1e0252cc0e9cd7f8b7e43e3f827adf3b35a2b5134
 
 rbac.authorization.k8s.io/v1|Role|healthchecks|healthchecks-managed-resources e907b2f70e6f7c94281d21a35cdb52c71e48cf798da76eddcc80eb73178bd83f
+
+rbac.authorization.k8s.io/v1|Role|kturbine-checks|kturbine-checks 5347b46162fc6d4ba6f54513af87c8c0ab7d0872051d164cd3e0e486055d4abd
 
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 

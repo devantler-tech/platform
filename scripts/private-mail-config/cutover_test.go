@@ -327,7 +327,7 @@ func TestCutoverCommandsRefuseOtherArguments(t *testing.T) {
 func TestOnly1xRegistersTheWebmail(t *testing.T) {
 	want := `{"@type":"upsert","matchOn":["clientId"],"object":"OAuthClient","value":{"webmail":{"clientId":"bulwark","description":"Webmail","expiresAt":null,"grantTypes":{"authorizationCode":true,"refreshToken":true},"postLogoutRedirectUris":{},"redirectUris":{REDIRECTS},"scopes":{"calendars":true,"contacts":true,"files":true,"mail":true},"secret":null}}}`
 	var redirects []string
-	for _, language := range strings.Fields("ar ca cs da de el en es et fa fr he hu it ja ko lv mn nb nl nn pl pt ro ru sk sv th tr uk vi zh-TW zh") {
+	for _, language := range strings.Fields("ar ca cs da de el en es et fa fr he hu it ja ko lv mn nb nl nn pl pt ro ru sk sl sv th tr uk vi zh-TW zh") {
 		redirects = append(redirects, `"https://webmail.DOMAIN/`+language+`/auth/callback":true`)
 	}
 	want = strings.Replace(want, "REDIRECTS", strings.Join(redirects, ","), 1)
@@ -422,7 +422,7 @@ func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
 // Another version of the webmail can send another callback.
 func TestTheRegisteredLanguagesAreTheDeployedWebmails(t *testing.T) {
 	manifest, err := os.ReadFile("../../k8s/providers/hetzner/apps/bulwark/deployment.yaml")
-	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.22.2@sha256:707097284fdb66163c6fc4a6349fb0b82029054097063eb257b017eee2832e83") {
+	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.26.1@sha256:67c73c1c5b876cc5020fddf79fd6ac879dd1780cb0fb231caba38c0ab49610fd") {
 		t.Fatal("compare webmailLanguages with i18n/routing.ts of the deployed version")
 	}
 	for _, build := range []string{"NEXT_PUBLIC_BASE_PATH", "POST_LOGOUT"} {
