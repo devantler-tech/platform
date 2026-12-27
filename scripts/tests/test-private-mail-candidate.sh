@@ -457,8 +457,11 @@ revoke_booking=$(jq -nc --arg owner "$owner_id" --arg booking "$booking_id" --ar
 calendar_as maintainer "$owner_password" "$revoke_booking" |
   jq -e --arg calendar "$calendar_id" '.methodResponses[0][1].updated | has($calendar)' >/dev/null ||
   fail 'the fixture could not revoke the selected availability grant'
+# 1.2 answers a reader without a share with nothing, and 1.3 refuses the request.
 calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
-  jq -e '.methodResponses[0] | .[0]=="Principal/getAvailability" and .[1].list==[]' >/dev/null ||
+  jq -e --arg runtime "$runtime" '.methodResponses[0] | if $runtime == "1.2.1"
+    then .[0]=="Principal/getAvailability" and .[1].list==[]
+    else .[0]=="error" and .[1].type=="forbidden" and (.[1] | has("list") | not) end' >/dev/null ||
   fail 'a revoked grant still supplied the working hours proof'
 echo 'PASS: revoking the selected share removes the working hours proof'
 
