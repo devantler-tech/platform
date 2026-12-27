@@ -148,10 +148,11 @@ yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credential
   yq -N -o=json '.' | jq -e '
     ([.static_resources.listeners[] | select(.name == "github-upstream") |
       .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[] | .route // empty] | unique) ==
-      [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"}] and
+      [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"},
+        {"cluster":"github-upstream","host_rewrite_literal":"api.github.com","prefix_rewrite":"/repos/devantler-tech/monorepo/issues/5270"}] and
     [.static_resources.listeners[] | select(.name == "github-upstream") |
       .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[-1] |
-      [.match.prefix, .direct_response.status]] == [["/", 403]] and
+      [.match.prefix, .direct_response.status]] == [["/", 403], ["/", 403]] and
     [.static_resources.clusters[] | select(.name == "github-upstream") |
       .load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address] ==
       [{"address":"api.github.com","port_value":443}] and
