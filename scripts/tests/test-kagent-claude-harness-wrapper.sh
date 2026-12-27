@@ -138,6 +138,13 @@ for install in 'COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-cod
   'COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
   grep -Fxq "${install}" <<<"${codex_source}" || fail "the Codex image lacks: ${install}"
 done
+# The adapter refuses any Codex release but the one it was built for, so the build of the adapter and
+# the install read one value.
+grep -Eq '^ARG CODEX_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "${dockerfile}" || fail 'the Codex release is not pinned'
+for stage in native-codex codex; do
+  stage_source="$(awk -v stage="${stage}" '/^FROM / { active = ($NF == stage) } active' "${dockerfile}")"
+  grep -Fxq 'ARG CODEX_VERSION' <<<"${stage_source}" || fail "the ${stage} stage does not read the pinned Codex release"
+done
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk:[^@]+@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
   fail 'the native target is not built on the pinned kagent runtime'
 for target in codex claude native; do
@@ -1426,8 +1433,8 @@ codex_call() {
   fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
 [[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
-  fail 'a plan binding did not run app-server with its sign-in store'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|-c|service_tier=\"priority\"|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store and the fast tier'
 # An Agent without a role gets its sign-in and nothing of a role: no store, plugin or checkout, and
 # not the placeholder of a GitHub token. A role's run keeps them, so the check can fail.
 without_role_leaks() {

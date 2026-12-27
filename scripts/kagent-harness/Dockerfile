@@ -22,6 +22,10 @@
 # the adapter build and the install below both read this one value.
 ARG CLAUDE_CODE_VERSION=2.1.354
 
+# The Codex release the Codex harness installs, for the same reason: kagent's
+# adapter refuses to start unless Codex reports the release it was built for.
+ARG CODEX_VERSION=0.180.0
+
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
 FROM docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9 AS kubectl
@@ -86,7 +90,15 @@ RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-
 
 FROM kagent-source AS native-codex
 COPY codex-terminal-frame.patch /tmp/codex-terminal-frame.patch
+# As with Claude Code above: the kagent controller names the Codex release that
+# upstream's own image ships (0.161.0), which does not know the agents' model. The
+# adapter checks for the release this image installs instead.
+ARG CODEX_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/codex-terminal-frame.patch && \
+    sed -i "s/PinnedCodexVersion *= \"0\.161\.0\"/PinnedCodexVersion = \"${CODEX_VERSION}\"/" harness/codex/config/config.go && \
+    grep -q "PinnedCodexVersion = \"${CODEX_VERSION}\"" harness/codex/config/config.go && \
+    sed -i "s/ExpectedVersion: cfg\.ExpectedCodexVersion,/ExpectedVersion: config.PinnedCodexVersion,/" harness/codex/internal/adapter/adapter.go && \
+    grep -q "ExpectedVersion: config.PinnedCodexVersion," harness/codex/internal/adapter/adapter.go && \
     CGO_ENABLED=0 go test -mod=readonly ./harness/codex/internal/driver && \
     CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-codex ./harness/codex/cmd
 
@@ -193,6 +205,28 @@ COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
 COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# The base image ships Codex 0.161.0. A model that a release does not know runs on
+# Codex's general settings instead of its own instructions, tools and context size,
+# and says so only in Codex's log. gpt-6.2-sol needs 0.166.0 or later. The release
+# installed here comes from the place the base image takes its own, and is checked
+# against the release's published checksum.
+ARG CODEX_VERSION
+ARG CODEX_AMD64_SHA256=2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2
+ARG CODEX_ARM64_SHA256=bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+        amd64) platform="x86_64-unknown-linux-musl"; checksum="${CODEX_AMD64_SHA256}" ;; \
+        arm64) platform="aarch64-unknown-linux-musl"; checksum="${CODEX_ARM64_SHA256}" ;; \
+        *) echo "unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 5 --retry-all-errors --max-time 300 -o /tmp/codex.tar.gz \
+        "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-package-${platform}.tar.gz" && \
+    printf '%s  %s\n' "${checksum}" /tmp/codex.tar.gz >/tmp/codex.sha256 && \
+    sha256sum -c /tmp/codex.sha256 && \
+    rm -r /usr/local/codex-path /usr/local/codex-resources && \
+    tar -xzf /tmp/codex.tar.gz -C /usr/local && \
+    rm /tmp/codex.tar.gz /tmp/codex.sha256 && \
+    test "$(/usr/local/bin/codex --version)" = "codex-cli ${CODEX_VERSION}"
 RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 # Codex reads its requirements, the layer above the provider kagent names for

@@ -100,6 +100,11 @@ func imageClaude(t *testing.T, program, model string, stream io.Writer, record *
 }
 
 func imageCodex(t *testing.T, program, model string, stream io.Writer, record *runRecord) (bool, error) {
+	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", stream, record)
+}
+
+// imageCodexTurn runs one turn of name with the image's Codex, whose provider is the server at model.
+func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.Writer, record *runRecord) (bool, error) {
 	folder := filepath.Join(os.Getenv("HOME"), ".codex")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
@@ -130,14 +135,14 @@ func imageCodex(t *testing.T, program, model string, stream io.Writer, record *r
 			switch reply.ID {
 			case "1":
 				_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","method":"initialized","params":{}}
-{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"never","sandbox":"danger-full-access","model":"gpt-5.5","modelProvider":"kagent-openai"}}
+{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"never","sandbox":"danger-full-access","model":"`+name+`","modelProvider":"kagent-openai"}}
 `)
 			case "2":
 				_, _ = fmt.Fprintf(driver, `{"jsonrpc":"2.0","id":3,"method":"turn/start","params":{"threadId":%q,"input":[{"type":"text","text":"hello"}]}}`+"\n", reply.Result.Thread.ID)
 			}
 		}
 	}()
-	_, success, err := runCodex(t.Context(), []string{program, "app-server"}, requests, io.MultiWriter(stdout, stream), os.Stderr, t.TempDir(), record)
+	_, success, err := runCodex(t.Context(), args, requests, io.MultiWriter(stdout, stream), os.Stderr, t.TempDir(), record)
 	_ = stdout.Close()
 	return success, err
 }
