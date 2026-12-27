@@ -367,12 +367,12 @@ func TestRecoveryCapacityRequiresStrictPhysicalFreeFloor(t *testing.T) {
 func TestRecoveryCapacityPreservesLogicalReserveAtTheNativeBoundary(t *testing.T) {
 	n, r, b := recoveryCapacityFixture()
 	path, name := text(r[0], "spec", "diskPath"), text(r[0], "spec", "nodeID")
-	// Thin volumes may reserve three times the 91 GiB that is usable on a 95 GiB
-	// disk: 273 GiB, less the 10 GiB request and the 2 GiB margin.
-	const permitted = 261 * recoveryGiB
+	// Thin volumes may reserve 3.1 times the 91 GiB that is usable on a 95 GiB
+	// disk: 282.1 GiB, less the 10 GiB request and the 2 GiB margin.
+	const permitted = 91*recoveryGiB*31/10 - 12*recoveryGiB
 	for _, delta := range []uint64{0, 1} {
 		ledger := object{}
-		for i, bytes := range []uint64{90 * recoveryGiB, 90 * recoveryGiB, 81*recoveryGiB + delta} {
+		for i, bytes := range []uint64{90 * recoveryGiB, 90 * recoveryGiB, permitted - 180*recoveryGiB + delta} {
 			id := fmt.Sprintf("thin-%d", i)
 			ledger[id] = float64(bytes)
 			replica := resource(id)
