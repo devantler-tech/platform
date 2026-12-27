@@ -19,11 +19,8 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  # One member until the second can be rebuilt: its first copy on Longhorn V2 went
-  # its own way on the writer's timeline, and synchronous writes waited for it.
-  # Back to two, with synchronous replication, after that (#5842).
-  instances: 1
-  enablePDB: false
+  instances: 2
+  enablePDB: true
   priorityClassName: hcloud-volume-workload
   env:
     - name: PLATFORM_DATABASE_PRIORITY_CLASS
@@ -54,6 +51,14 @@ spec:
       coroot.com/postgres-scrape-credentials-secret-password-key: password
       coroot.com/postgres-scrape-param-sslmode: require
   postgresql:
+    # Same quorum replication as the other databases (#5842). While the standby is
+    # healthy, every commit waits for it, so a promoted standby holds every
+    # committed transaction. `preferred` keeps writes going when it is not; those
+    # commits exist only on the primary until the standby or the archive has them.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
     parameters:
       pg_stat_statements.max: "10000"
       pg_stat_statements.track: all

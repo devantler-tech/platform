@@ -3,7 +3,13 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl github-cli jq nodejs npm perl procps-ng socat yq-go
+apk add --no-cache bubblewrap coreutils curl github-cli jq libstdc++ openssl perl procps-ng socat yq-go
+# npm runs no package's install scripts unless a command asks for them, for example with
+# npm rebuild --ignore-scripts=false <package>.
+ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+npm config set --location=global ignore-scripts=true
+test "$(npm config get ignore-scripts)" = true
 gh --version
 jq --version
 yq --version
@@ -30,3 +36,7 @@ go version
 ksail --version
 flux --version
 kubectl version --client
+helm version
+kyverno version
+openssl version
+shellcheck --version
