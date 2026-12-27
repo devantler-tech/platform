@@ -41,8 +41,9 @@ import (
 // report means the record is whole.
 const (
 	runsFolder = "/runs/"
-	// The store keeps a role's records for this many days by their UTC date.
-	runRetentionDays = 14
+	// The store keeps a role's records for this many days by their UTC date, or
+	// for fewer when they pass recordBudget first.
+	runRetentionDays = 60
 	// The report keeps at most this much of the run's final message.
 	maxFinalMessage = 64 << 10
 	// A run of a Codex root thread spawns its subagents as threads of their own.

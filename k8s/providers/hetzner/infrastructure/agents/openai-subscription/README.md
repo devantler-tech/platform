@@ -7,8 +7,8 @@ on their [kagent schedules](../../services/agent-schedules/). The maintainer cho
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The Engineer is offered a start every 30 minutes, at `:10` and `:40`, and ends at once while the week's use
-is ahead (`LANE_PACE_LEAD`). The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+The Engineer is offered a start every 30 minutes at `:10` and `:40`, except from 20:00 to 21:59, and
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
@@ -38,6 +38,12 @@ lane too.
   spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
+
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness-openai.yaml](../harness-openai.yaml)). The API's Agents share the harness, but their runs are never sent on.
 
 ## What cannot be prevented
 

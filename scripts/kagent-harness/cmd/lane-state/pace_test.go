@@ -33,19 +33,98 @@ func TestThePaceIsALineToTheReset(t *testing.T) {
 		"Codex names the length":     {used: 51, left: 87 * time.Hour, name: "primary", mins: 10080, ahead: true, want: "ends before any work"},
 		"only a shorter limit":       {used: 99, left: time.Hour, name: "five_hour", mins: 300, want: "could not be read, so the run works"},
 		"a reset in the past":        {used: 100, left: -time.Hour, name: "seven_day", want: "could not be read, so the run works"},
+		"more than there is":         {used: 125, left: 87 * time.Hour, name: "seven_day", want: "could not be read, so the run works"},
 		"a reset too far away":       {used: 100, left: week + time.Hour, name: "seven_day", want: "could not be read, so the run works"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var limits usageLimits
 			limits.add(tc.name, &tc.used, now.Add(tc.left).Unix(), tc.mins)
-			ahead, fact := paceOf(&limits, now, lead)
+			ahead, fact := paceOf(&limits, now, lead, 0)
 			if ahead != tc.ahead || !strings.Contains(fact, tc.want) {
 				t.Fatalf("ahead=%v %q, want ahead=%v %q", ahead, fact, tc.ahead, tc.want)
 			}
 		})
 	}
-	if ahead, _ := paceOf(&usageLimits{}, now, lead); ahead {
+	if ahead, _ := paceOf(&usageLimits{}, now, lead, 0); ahead {
 		t.Fatal("an unknown limit held a run back")
+	}
+}
+
+// Codex reviews pull requests on the same plan, so the Engineer leaves it a share.
+func TestAReserveKeepsAShareForOtherWork(t *testing.T) {
+	now := time.Now()
+	const lead = 6 * time.Hour
+	for name, tc := range map[string]struct {
+		used  float64
+		left  time.Duration
+		ahead bool
+	}{
+		"halfway, behind the lower line": {used: 44, left: 87 * time.Hour},
+		"halfway, ahead of it":           {used: 46, left: 87 * time.Hour, ahead: true},
+		"the last hours, below it":       {used: 89, left: 3 * time.Hour},
+		"the last hours, in the reserve": {used: 91, left: 3 * time.Hour, ahead: true},
+		"a new week":                     {used: 0, left: week},
+	} {
+		var limits usageLimits
+		limits.add("primary", &tc.used, now.Add(tc.left).Unix(), 10080)
+		if ahead, fact := paceOf(&limits, now, lead, 10); ahead != tc.ahead {
+			t.Errorf("%s: ahead=%v %q", name, ahead, fact)
+		}
+	}
+}
+
+func TestTheReserveIsASettingOfTheLane(t *testing.T) {
+	for reserve, want := range map[string]string{
+		"":     "50% used, so it works",
+		"10":   "50% used, so it ends",
+		"100":  "not valid",
+		"-1":   "not valid",
+		"NaN":  "not valid",
+		"much": "not valid",
+	} {
+		t.Setenv(paceLeadVariable, "6h")
+		t.Setenv(paceReserveVariable, reserve)
+		t.Setenv(paceLimitsVariable, claudeLimits(0.5))
+		healthChecks(t, "exit 0", "exit 0")
+		var record runRecord
+		ahead := checkPace(t.Context(), false, nil, &record)
+		got := "50% used, so it works"
+		if strings.Contains(record.Facts[0], "not valid") {
+			got = "not valid"
+		}
+		if ahead {
+			got = "50% used, so it ends"
+		}
+		if got != want {
+			t.Errorf("reserve %q: %s, want %s: %q", reserve, got, want, record.Facts)
+		}
+	}
+}
+
+// The answer to account/rateLimits/read names the plan's limit twice. The one
+// under its own id counts.
+func TestThePlansOwnLimitCounts(t *testing.T) {
+	now := time.Now()
+	resets := now.Add(87 * time.Hour).Unix()
+	limit := func(id string, used int) string {
+		return fmt.Sprintf(`{"limitId":%q,"primary":{"usedPercent":%d,"windowDurationMins":10080,"resetsAt":%d}}`, id, used, resets)
+	}
+	for name, tc := range map[string]struct {
+		answer string
+		want   string
+	}{
+		"both agree":           {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 90) + `}}`, "90.0% of"},
+		"they disagree":        {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 10) + `}}`, "10.0% of"},
+		"another limit first":  {`{"rateLimits":` + limit("premium", 90) + `,"rateLimitsByLimitId":{"codex":` + limit("codex", 10) + `,"premium":` + limit("premium", 90) + `}}`, "10.0% of"},
+		"only under its id":    {`{"rateLimitsByLimitId":{"codex":` + limit("", 10) + `}}`, "10.0% of"},
+		"its own one is empty": {`{"rateLimits":` + limit("codex", 90) + `,"rateLimitsByLimitId":{"codex":{"primary":null}}}`, "90.0% of"},
+		"another limit alone":  {`{"rateLimits":` + limit("premium", 90) + `}`, "could not be read"},
+	} {
+		var limits usageLimits
+		limits.readCodex(json.RawMessage(tc.answer))
+		if _, fact := paceOf(&limits, now, 6*time.Hour, 0); !strings.Contains(fact, tc.want) {
+			t.Errorf("%s: %q, want %q", name, fact, tc.want)
+		}
 	}
 }
 
@@ -56,12 +135,12 @@ func TestAnEarlyResetMovesTheLine(t *testing.T) {
 	var limits usageLimits
 	used := 80.0
 	limits.add("seven_day", &used, now.Add(80*time.Hour).Unix(), 0)
-	if ahead, _ := paceOf(&limits, now, 0); !ahead {
+	if ahead, _ := paceOf(&limits, now, 0, 0); !ahead {
 		t.Fatal("80% after half the week is ahead")
 	}
 	used = 1
 	limits.add("seven_day", &used, now.Add(160*time.Hour).Unix(), 0)
-	if ahead, _ := paceOf(&limits, now, 0); ahead {
+	if ahead, _ := paceOf(&limits, now, 0, 0); ahead {
 		t.Fatal("the new week still used the old one's share")
 	}
 }
@@ -75,6 +154,7 @@ func TestAClaudeRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 	claudeHome(t)
 	t.Setenv(paceLeadVariable, "6h")
 	t.Setenv(paceLimitsVariable, claudeLimits(0.9))
+	healthChecks(t, "exit 0", "exit 0")
 	store := newTestStore(t)
 	store.log = &eventLog{}
 	started := filepath.Join(t.TempDir(), "started")
@@ -108,6 +188,59 @@ func TestAClaudeRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 			t.Errorf("the report lacks %q:\n%s", want, report)
 		}
 	}
+}
+
+// healthChecks is a checkout whose two checks do as told.
+func healthChecks(t *testing.T, platform, heads string) {
+	t.Helper()
+	checkout := t.TempDir()
+	scripts := filepath.Join(checkout, ".claude", "scripts")
+	if err := os.MkdirAll(scripts, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"platform-live-health.sh":  platform,
+		"main-head-rung0-probe.sh": `[ "$*" = "--org devantler-tech" ] || exit 64; ` + heads,
+	} {
+		if err := os.WriteFile(filepath.Join(scripts, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("LANE_CODEX_CHECKOUT", checkout)
+}
+
+func TestARunAheadOfItsPaceWorksUnlessNothingIsBroken(t *testing.T) {
+	previous := healthTime
+	healthTime = 2 * time.Second
+	t.Cleanup(func() { healthTime = previous })
+	for name, tc := range map[string]struct{ platform, heads, want string }{
+		"nothing broken":     {"exit 0", "exit 0", ""},
+		"platform broken":    {"exit 1", "exit 0", "something is broken on the platform, so"},
+		"head broken":        {"exit 0", "exit 1", "something is broken on the main branches, so"},
+		"platform not known": {"exit 2", "exit 0", "the check of the platform could not tell, so"},
+		"both":               {"exit 1", "exit 2", "something is broken on the platform and the check of the main branches could not tell, so"},
+		"never answers":      {"exit 0", "sleep 30; exit 0", "the check of the main branches could not tell, so"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(paceLeadVariable, "6h")
+			t.Setenv(paceLimitsVariable, claudeLimits(0.9))
+			healthChecks(t, tc.platform, tc.heads)
+			record, begun := &runRecord{}, time.Now()
+			ahead := checkPace(t.Context(), false, nil, record)
+			facts := strings.Join(record.Facts, "\n")
+			if ahead != (tc.want == "") || !strings.Contains(facts, tc.want) || (tc.want == "" && len(record.Facts) != 1) {
+				t.Fatalf("ahead %t: %q", ahead, facts)
+			}
+			if time.Since(begun) > 6*time.Second {
+				t.Fatal("a check held up the run")
+			}
+		})
+	}
+	t.Run("no checks", func(t *testing.T) {
+		if trouble := findTrouble(t.Context(), t.TempDir()); !strings.Contains(trouble, "could not tell") {
+			t.Fatalf("missing checks count as proof: %q", trouble)
+		}
+	})
 }
 
 func TestAClaudeRunWorksUnlessItIsAhead(t *testing.T) {
@@ -160,6 +293,7 @@ func TestACodexRunAheadOfItsPaceEndsBeforeAnyWork(t *testing.T) {
 	recording(t)
 	f := newSignInFixture(t, storedSignIn)
 	t.Setenv(paceLeadVariable, "6h")
+	healthChecks(t, "exit 0", "exit 0")
 	asked := filepath.Join(t.TempDir(), "asked")
 	var output, stderr bytes.Buffer
 	// The question's app-server refreshes the sign-in, which must be saved.
