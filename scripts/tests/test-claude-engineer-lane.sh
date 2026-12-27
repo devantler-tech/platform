@@ -464,6 +464,14 @@ store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") 
 [[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "the role store does not run a digest-pinned rclone: ${store_image}"
 (cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+# The harness takes these tables as they are: one mistake in a table stops every Agent it names.
+for table in "${bindings}" "${api_bindings}"; do
+  while IFS=$'\t' read -r agent want; do
+    got="$(OTEL_RESOURCE_ATTRIBUTES="gen_ai.main_agent.id=${agent}" LANE_MEMORY_STORE_BINDINGS="${table}" \
+      "${work}/lane-state" --resolve-binding)" || fail "the harness has no valid binding for ${agent}"
+    [[ "${got}" == "${want}" ]] || fail "${agent} resolves to '${got}', not '${want}'"
+  done < <(jq -r '.[] | [.agent, ([.role, .origin, (.signIn // empty)] | join(" "))] | @tsv' <<<"${table}")
+done
 mkdir -p "${work}/memory"
 store="claude-api-memory-$$-${RANDOM}"
 docker run -d --name "${store}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
