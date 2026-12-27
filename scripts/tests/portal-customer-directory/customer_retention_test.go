@@ -3,6 +3,7 @@ package portaldirectory
 import (
 	"encoding/json"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -60,11 +61,33 @@ func retentionSettings(t *testing.T, settings string) map[string]string {
 	return values
 }
 
+// requireRetentionDatabase reads the address as the check does: its own login, the portal
+// database, and full TLS verification against the mounted certificate, nothing else.
+func requireRetentionDatabase(t *testing.T, address, password string) {
+	t.Helper()
+	database, err := url.Parse(address)
+	if err != nil || database.User == nil {
+		t.Fatal("the check cannot read its database address")
+	}
+	got, present := database.User.Password()
+	if !present || got != password {
+		t.Fatalf("database password = %q, want %q", got, password)
+	}
+	database.User = url.User(database.User.Username())
+	const want = "postgres://portal_customer_retention@business-site-portal-db-rw.business-site.svc:5432/portal" +
+		"?sslmode=verify-full&sslrootcert=/run/customer-retention/ca.crt"
+	if database.String() != want {
+		t.Fatalf("database address = %s, want %s", database, want)
+	}
+}
+
 func TestRetentionSecretHoldsExactlyTheThreeFiles(t *testing.T) {
+	// Characters that would end the password too early if they were not escaped.
+	const password = "fictional+p@ss/word?"
 	files := retentionFiles(t, map[string]string{
 		"ca": "fictional-ca\n",
 		"record": retentionRecord(map[string]string{
-			"database-password": "fictional+password", "token": "fictional-token",
+			"database-password": password, "token": "fictional-token",
 			"org-id": "123", "control-id": "456",
 		}),
 	})
@@ -72,8 +95,6 @@ func TestRetentionSecretHoldsExactlyTheThreeFiles(t *testing.T) {
 		t.Fatalf("wrong certificate or token file: %q", files)
 	}
 	want := map[string]string{
-		"PORTAL_DATABASE_URL": "postgres://portal_customer_retention:fictional%2Bpassword@business-site-portal-db-rw.business-site.svc:5432/portal" +
-			"?sslmode=verify-full&sslrootcert=/run/customer-retention/ca.crt",
 		"PORTAL_OIDC_ISSUER":                   "https://login.devantler.tech",
 		"PORTAL_OPERATOR_SUBJECTS":             "CiRjM2JjNGNjNS00NDNmLTRjODYtODRhZS01MTZlMzYyOTY0NTESEGN1c3RvbWVyLXppdGFkZWw",
 		"PORTAL_ZITADEL_URL":                   "https://accounts.devantler.tech",
@@ -81,7 +102,10 @@ func TestRetentionSecretHoldsExactlyTheThreeFiles(t *testing.T) {
 		"PORTAL_ZITADEL_TOKEN_PROJECTION_FILE": "/run/customer-retention/reader-token",
 		"PORTAL_RETENTION_CONTROL_ID":          "456",
 	}
-	if got := retentionSettings(t, files["settings"]); !reflect.DeepEqual(got, want) {
+	got := retentionSettings(t, files["settings"])
+	requireRetentionDatabase(t, got["PORTAL_DATABASE_URL"], password)
+	delete(got, "PORTAL_DATABASE_URL")
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %v, want %v", got, want)
 	}
 	// The check compares people with the same operator, sign-in service and directory
@@ -114,10 +138,10 @@ func TestRetentionSecretStaysReadyWithoutItsRecord(t *testing.T) {
 			files := retentionFiles(t, inputs)
 			settings := retentionSettings(t, files["settings"])
 			if len(settings) != 7 || files["ca.crt"] != "" || files["reader-token"] != values["token"] ||
-				settings["PORTAL_ZITADEL_ORG_ID"] != values["org-id"] || settings["PORTAL_RETENTION_CONTROL_ID"] != values["control-id"] ||
-				!strings.HasPrefix(settings["PORTAL_DATABASE_URL"], "postgres://portal_customer_retention:"+values["database-password"]+"@") {
+				settings["PORTAL_ZITADEL_ORG_ID"] != values["org-id"] || settings["PORTAL_RETENTION_CONTROL_ID"] != values["control-id"] {
 				t.Fatalf("a missing value must stay empty, so that the check refuses it: %q", files)
 			}
+			requireRetentionDatabase(t, settings["PORTAL_DATABASE_URL"], values["database-password"])
 		})
 	}
 }
