@@ -104,6 +104,15 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/
     all(.[] | select(.kind == "Agent" and (.metadata.name | endswith("-openai-subscription"))); all(.spec.egressPolicyRefs[].name; IN($policies[])))
   ' >/dev/null || fail 'another Agent names the sign-in, or an Agent names a policy the catalog lacks'
 
+# An OpenAI and a Claude Engineer hold different stores, so neither waits for the other.
+yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
+  jq -se '
+    def stores($provider): [.[] | select(.metadata.name | startswith("agentic-engineer-" + $provider)) |
+      [.spec.egressPolicyRefs[].name | select(endswith("-lane-store"))]] | sort;
+    stores("openai-") == [["agentic-engineer-openai-lane-store"], ["agentic-engineer-openai-lane-store"]] and
+    stores("claude-") == [["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
+  ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
+
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
 (cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
 bindings="$(shared Harness openai | jq -er '.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value')"
@@ -115,15 +124,6 @@ for agent in agentic-engineer-openai-api agent-improver-openai-api agentic-engin
     "${work}/lane-state" --resolve-binding)" || fail "the harness has no valid binding for ${agent}"
   [[ "${got}" == "${want}" ]] || fail "${agent} resolves to '${got}', not '${want}'"
 done
-
-# An OpenAI and a Claude Engineer hold different stores, so neither waits for the other.
-yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
-  jq -se '
-    def stores($provider): [.[] | select(.metadata.name | startswith("agentic-engineer-" + $provider)) |
-      [.spec.egressPolicyRefs[].name | select(endswith("-lane-store"))]] | sort;
-    stores("openai-") == [["agentic-engineer-openai-lane-store"], ["agentic-engineer-openai-lane-store"]] and
-    stores("claude-") == [["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
-  ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
 
 # kagent may read every Secret of the lane's namespace, so the sign-in and its store are in another.
 for kind in Deployment Service PersistentVolumeClaim CiliumNetworkPolicy; do
