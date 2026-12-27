@@ -1,0 +1,29 @@
+# One extra backup of vault-snapshots-recovery-v2, taken once when this is applied. It uses the
+# nightly backup's volume rules, which skip the two older claims that carry the same label.
+# Remove this file once the backup is complete: Velero deletes the backup after 14 days, and Flux
+# would then take a new one.
+---
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: vault-snapshots-recovery-20261227
+  namespace: velero
+  annotations:
+    # Removing this file must not delete the backup.
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  storageLocation: default
+  ttl: 336h0m0s
+  includedNamespaces:
+    - openbao
+  includedNamespaceScopedResources:
+    - persistentvolumeclaims
+  labelSelector:
+    matchLabels:
+      kustomize.toolkit.fluxcd.io/name: infrastructure
+  resourcePolicy:
+    kind: configmap
+    name: velero-daily-volume-policies
+  snapshotMoveData: true
+  csiSnapshotTimeout: 10m0s
+  itemOperationTimeout: 4h0m0s
