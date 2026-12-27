@@ -123,7 +123,10 @@ jobs:
           fi
           bash scripts/private-mail-config/stage-webui.sh "${build_dir}" "${STALWART_RUNTIME}"
       - name: Build the selected image locally
-        run: docker buildx build --platform linux/amd64 --load --tag email-bootstrap-verify "${RUNNER_TEMP}/private-mail-build"
+        run: |
+          # shellcheck source=/dev/null
+          source scripts/tests/lib/pinned-download.shlib
+          docker_download buildx build --platform linux/amd64 --load --tag email-bootstrap-verify "${RUNNER_TEMP}/private-mail-build"
       - name: Prove the candidate image on its own server
         if: matrix.runtime == '1.2.1'
         run: |
@@ -162,6 +165,13 @@ jobs:
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
         with:
           driver: docker-container
+      # The action below does not try again when GitHub loses a download. This build does, and
+      # leaves the files in the builder that the action uses.
+      - name: Fetch the pinned files
+        run: |
+          # shellcheck source=/dev/null
+          source scripts/tests/lib/pinned-download.shlib
+          docker_download buildx build --platform linux/amd64 "${RUNNER_TEMP}/private-mail-build"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
