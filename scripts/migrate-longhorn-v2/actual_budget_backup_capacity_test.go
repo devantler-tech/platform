@@ -259,7 +259,7 @@ func TestActualBudgetReservationWritesItsOwnerAndReserveTogether(t *testing.T) {
 // skips, so every entry point that writes or reasons about placement refuses,
 // and none of them may change a reservation.
 func TestActualBudgetStagingRefusesTheLargerPercentage(t *testing.T) {
-	for _, percent := range []string{"300", "100"} {
+	for _, percent := range []string{"310", "100"} {
 		t.Run(percent, func(t *testing.T) {
 			f, p := newPreparationAPI(t, "draining")
 			f.overProvisioning = percent
@@ -287,11 +287,11 @@ func TestActualBudgetStagingRefusesTheLargerPercentage(t *testing.T) {
 			} {
 				err := entry()
 				differs := err != nil && strings.Contains(err.Error(), "differ from the reviewed V1 budget")
-				if differs != (percent == "300") {
+				if differs != (percent == "310") {
 					t.Errorf("%s at %s%%: %v", name, percent, err)
 				}
 			}
-			if percent == "300" && writes != 0 {
+			if percent == "310" && writes != 0 {
 				t.Fatalf("a refused step wrote %d times", writes)
 			}
 		})
