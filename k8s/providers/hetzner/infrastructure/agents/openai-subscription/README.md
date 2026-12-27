@@ -50,6 +50,12 @@ lane too.
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
 
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness-openai.yaml](../harness-openai.yaml)). The API's Agents share the harness, but their runs are never sent on.
+
 ## What cannot be prevented
 
 - The sign-in is in the run's files while the run is under way, so a command the run is talked into can read
