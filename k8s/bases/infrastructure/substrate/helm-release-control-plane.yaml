@@ -35,7 +35,7 @@ spec:
       # snapshot only costs the next run a cold start.
       storageSize: 10Gi
       # Not a login. The post-renderers below replace both with a reference to
-      # rustfs-credentials (external-secret-rustfs.yaml).
+      # rustfs-credentials-2 (external-secret-rustfs.yaml).
       accessKey: set-by-post-renderer
       secretKey: set-by-post-renderer
     ateApi:
@@ -147,7 +147,7 @@ spec:
               metadata:
                 name: any
                 annotations:
-                  secret.reloader.stakater.com/reload: rustfs-credentials
+                  secret.reloader.stakater.com/reload: rustfs-credentials-2
               spec:
                 template:
                   spec:
@@ -158,13 +158,13 @@ spec:
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_ACCESS_KEY_ID
                           - name: RUSTFS_SECRET_KEY
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_SECRET_ACCESS_KEY
           - target:
               kind: Deployment
@@ -175,7 +175,7 @@ spec:
               metadata:
                 name: any
                 annotations:
-                  secret.reloader.stakater.com/reload: rustfs-credentials
+                  secret.reloader.stakater.com/reload: rustfs-credentials-2
               spec:
                 template:
                   spec:
@@ -186,13 +186,13 @@ spec:
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_ACCESS_KEY_ID
                           - name: AWS_SECRET_ACCESS_KEY
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_SECRET_ACCESS_KEY
           - target:
               kind: Job
@@ -212,11 +212,11 @@ spec:
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_ACCESS_KEY_ID
                           - name: AWS_SECRET_ACCESS_KEY
                             value: null
                             valueFrom:
                               secretKeyRef:
-                                name: rustfs-credentials
+                                name: rustfs-credentials-2
                                 key: AWS_SECRET_ACCESS_KEY

@@ -108,14 +108,14 @@ post_render baseline '.patches |= map(select(.patch | contains("helm.sh/hook:") 
 # Every program reads the storage login from its Secret, and restarts when it changes.
 assert_login_reference() { # <render> <kind/name> <container> <id variable> <key variable>
   jq -e --arg key "${2%%/*}/${namespace}/${2#*/}" --arg container "$3" --arg id "$4" --arg secret "$5" '
-    def ref($field): {valueFrom: {secretKeyRef: {name: "rustfs-credentials", key: $field}}};
+    def ref($field): {valueFrom: {secretKeyRef: {name: "rustfs-credentials-2", key: $field}}};
     [.[$key].spec.template.spec | (.containers + (.initContainers // []))[] | select(.name == $container)] as $match
     | ($match | length) == 1 and ($match[0].image // "") != ""
       and ([$match[0].env[] | select(.name == $id) | del(.name)] == [ref("AWS_ACCESS_KEY_ID")])
       and ([$match[0].env[] | select(.name == $secret) | del(.name)] == [ref("AWS_SECRET_ACCESS_KEY")])
       and (.[$key].kind == "Job"
-        or .[$key].metadata.annotations["secret.reloader.stakater.com/reload"] == "rustfs-credentials")
-  ' "$1" >/dev/null || fail "$2 must read the storage login from rustfs-credentials"
+        or .[$key].metadata.annotations["secret.reloader.stakater.com/reload"] == "rustfs-credentials-2")
+  ' "$1" >/dev/null || fail "$2 must read the storage login from rustfs-credentials-2"
 }
 assert_login_reference "${work}/after.json" Deployment/rustfs rustfs RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY
 assert_login_reference "${work}/after.json" Deployment/ate-api-server objectstore-plugin AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
