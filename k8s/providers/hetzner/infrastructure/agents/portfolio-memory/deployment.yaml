@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: memory
-          image: ghcr.io/devantler-tech/platform-kagent-portfolio-memory@sha256:b209103e208e944ca33c51a7e4ff4308e5f78662386147c1c6bdd1f5b1dbf64c
+          image: ghcr.io/devantler-tech/platform-kagent-portfolio-memory@sha256:c5db90febb0b6dd56b597629f2db4f7e428afa31e869c8ab645caf417becab5d
           args: [/memory-config/config.json]
           ports:
             - {name: https, containerPort: 8443}

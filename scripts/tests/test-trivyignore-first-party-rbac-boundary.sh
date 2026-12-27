@@ -107,6 +107,8 @@ readonly reviewed_pairs=(
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
   "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
+  # Premise asserted by scripts/tests/kturbine-place.
+  "KSV-0048:k8s/bases/infrastructure/kturbine/checks/role.yaml"
   # Premises asserted in section 6 below.
   "KSV-0048:k8s/bases/infrastructure/controllers/khoist/role.yaml"
   "KSV-0056:k8s/bases/infrastructure/controllers/khoist/role.yaml"
