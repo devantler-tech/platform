@@ -176,20 +176,27 @@ bindings (or switch the subject to a Dex group such as
 ## Break-glass admin access
 
 There is **no admin path via OIDC** — by design. When a write or an
-otherwise-forbidden operation is genuinely required, retrieve the root
-**client-certificate** kubeconfig from either the locked iCloud Note on the
-trusted operator device or the approved OpenBao break-glass path. OpenBao is
-itself protected by Dex OIDC and restricts the admin role to the configured
-platform administrator.
+otherwise-forbidden operation is genuinely required, make a short-lived
+**client-certificate** kubeconfig from the admin `talosconfig` in the locked
+iCloud Note on the trusted operator device. It opens the Talos API directly, so it
+does not depend on Dex. The approved OpenBao break-glass path holds the same file.
+OpenBao is itself protected by Dex OIDC and restricts the admin role to the
+configured platform administrator.
+
+Update the server addresses in the note whenever control-plane servers are
+replaced, and replace the note before its client certificate expires.
 
 The ambient `~/.kube/config` must contain only the OIDC reader context. Never
 merge the root user into it; materialize the break-glass kubeconfig as a
 short-lived, mode-`0600` file instead:
 
-1. Retrieve the root kubeconfig from the vault and point `KUBECONFIG` at its
-   short-lived path, e.g.:
+1. Save the note as a short-lived mode-`0600` file, make the kubeconfig from it,
+   and point `KUBECONFIG` at that file, e.g.:
 
    ```bash
+   talosctl --talosconfig /private/path/to/admin-talosconfig.yaml \
+     --nodes <control-plane-address> \
+     kubeconfig /private/path/to/root-kubeconfig.yaml --merge=false
    export KUBECONFIG=/private/path/to/root-kubeconfig.yaml
    kubectl config use-context admin@prod
    ```
@@ -201,9 +208,9 @@ short-lived, mode-`0600` file instead:
    kubectl config use-context oidc@prod
    ```
 
-3. Remove the temporary root kubeconfig from the workstation and verify both
-   `kubectl config current-context` and `kubectl auth whoami` use the OIDC
-   identity again.
+3. Remove the temporary talosconfig and root kubeconfig from the workstation, and
+   verify both `kubectl config current-context` and `kubectl auth whoami` use the
+   OIDC identity again.
 
 The root cert authenticates directly against the cluster CA and bypasses
 OIDC/RBAC role limits (it is `cluster-admin`), so treat it accordingly: pull
@@ -211,10 +218,6 @@ it only when needed and never persist it in your day-to-day kubeconfig.
 
 Talos follows the same reader-by-default pattern; see
 [Talos API access](./talos-access.md).
-
-Last-resort regeneration (if the vault copy is lost): a fresh admin
-kubeconfig can be minted from the Talos control plane with
-`talosctl --talosconfig <admin-talosconfig> kubeconfig`.
 
 ## Dex client configuration
 

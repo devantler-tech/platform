@@ -191,7 +191,7 @@ func readRuntimeInventory(ctx context.Context, c client) (runtimeInventoryReceip
 					switch text(o, "value") {
 					case runtimeRetirementImage:
 						result.Default = "reviewed"
-					case "docker.io/longhornio/longhorn-instance-manager:v1.13.0", "longhornio/longhorn-instance-manager:v1.13.0":
+					case "docker.io/longhornio/longhorn-instance-manager:v1.13.1", "longhornio/longhorn-instance-manager:v1.13.1":
 						result.Default = "stock"
 					}
 				}

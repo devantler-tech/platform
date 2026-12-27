@@ -4,10 +4,12 @@
 # template and ModelConfig, and what a run can reach from the Agent's egress
 # policies, so the providers need no harness of their own. The wrapper finds each
 # run's Agent in the identity kagent stamps on it, and from
-# LANE_MEMORY_STORE_BINDINGS that Agent's role and the role's store, the one
-# every provider of the role shares (role-stores/). A subscription Agent's entry
-# also names its sign-in store: the run holds that sign-in for the whole run and
-# uses it in place of the API's provider (openai-subscription/).
+# LANE_MEMORY_STORE_BINDINGS that Agent's role and its store (role-stores/). Both
+# OpenAI Engineers share one, apart from the Claude Engineers', so an OpenAI and a
+# Claude Engineer can work at the same time. The Improvers of every provider share
+# one. A subscription Agent's entry also names its sign-in store: the run holds
+# that sign-in for the whole run and uses it in place of the API's provider
+# (openai-subscription/).
 #
 # GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
 # header and Substrate's gateway replaces it with the role's GitHub token.
@@ -19,7 +21,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:f6380f70698aa6342abb89ea8571986ae5f2085bf987e04531f5181d52ed09b9
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:14026baf9ae5c5cada2577b251770bf0a0ffb22444b26f4165d210a2c7f544eb
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -30,11 +32,16 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
+    # A scheduled run of the Engineer that stops while the board has work it can start
+    # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
+    # drops this for an Agent that pays per token.
+    - name: LANE_SEND_BACK
+      value: "3"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [
-          {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-openai-lane-store.agentic-engineer.svc.cluster.local:8080"},
           {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
-          {"agent":"agentic-engineer/agentic-engineer-openai-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agentic-engineer-openai-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-openai-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
           {"agent":"agentic-engineer/agent-improver-openai-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
         ]

@@ -27,6 +27,22 @@ func main() {
 		fmt.Println(resolvedBinding(binding))
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--stop-hook" {
+		// Exit code 2 would send the run back too, so a failure is only told.
+		if err := askStop(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state: the stop hook could not ask:", err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--resolve-effort" {
+		effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state:", err)
+			os.Exit(1)
+		}
+		fmt.Println(effort)
+		return
+	}
 	if len(os.Args) < 3 {
 		fmt.Fprintln(os.Stderr, "lane-state: expected a state origin and a harness command")
 		os.Exit(2)
@@ -35,7 +51,11 @@ func main() {
 	recordRuns = true
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	start, args := run, os.Args[1:]
+	if args[0] == "--without-role" {
+		start, args = runWithoutRole, args[1:]
+	}
+	if err := start(ctx, args[0], args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "lane-state:", err)
 		os.Exit(1)
 	}
@@ -61,6 +81,31 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 		err = errors.Join(err, writeErr)
 	}
 	return errors.Join(err, recordErr)
+}
+
+// runWithoutRole runs one Codex turn of an Agent without a role. It holds the
+// provider's sign-in as every run of that provider does, and knows no role
+// store: it restores no memory, tells the run of none, and saves no record.
+func runWithoutRole(ctx context.Context, signInOrigin string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("missing harness command")
+	}
+	processCtx, cancelProcess := context.WithCancel(ctx)
+	defer cancelProcess()
+	signIn, err := openSignIn(ctx, signInOrigin, stderr)
+	if err != nil {
+		return err
+	}
+	signIn.keep(ctx, cancelProcess)
+	terminal, success, err := runCodex(processCtx, args, stdin, stdout, stderr, "", &runRecord{})
+	// The driver stops the process within seconds of a turn's last frame, so the
+	// sign-in is saved first. A run reports success only once that is done.
+	err = errors.Join(err, signIn.close(ctx))
+	if len(terminal) != 0 && (!success || err == nil) {
+		_, writeErr := stdout.Write(terminal)
+		err = errors.Join(err, writeErr)
+	}
+	return err
 }
 
 // runWithState runs one turn between restoring and saving its role's memory.
@@ -123,6 +168,16 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if err := removeFile(codexRequirements); err != nil {
 			return nil, fmt.Errorf("remove the sign-in requirements: %w", err)
 		}
+	}
+	if !session && checkPace(processCtx, codex, args, record) {
+		record.started = time.Now().UTC()
+		terminal, err := endAhead(codex, stdin, stdout, record)
+		record.ended = time.Now().UTC()
+		// A run reports success only once the sign-in it refreshed is saved.
+		if err := errors.Join(err, signIn.close(ctx)); err != nil {
+			return nil, err
+		}
+		return terminal, nil
 	}
 	if retain != nil {
 		return store.runWithSnapshot(ctx, processCtx, runTurn, args, stdin, stdout, stderr, record, signIn, retain)
@@ -272,6 +327,9 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)
 	command.Stdin = stdin
+	back, closeBack := openSendBack(ctx, record)
+	defer closeBack()
+	command.Env = append(command.Env, back.environment()...)
 	// Let os/exec own both output pipes so WaitDelay covers inherited
 	// descriptors after an ordinary exit as well as after cancellation.
 	stream, writer := io.Pipe()
@@ -288,7 +346,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readTurn(stream, stdout, record)
+	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
@@ -302,7 +360,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
-func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bool, error) {
+func readTurn(stream io.Reader, stdout io.Writer, record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var terminal []byte
 	var success bool
 	lines := bufio.NewScanner(stream)
@@ -314,15 +372,21 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 			Subtype string `json:"subtype"`
 			IsError bool   `json:"is_error"`
 			Session string `json:"session_id"`
-			Origin  struct {
+			// Limits is what Claude Code says about the plan's limits in a rate_limit_event.
+			Limits json.RawMessage `json:"rate_limit_info"`
+			Origin struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 		}
 		parsed := json.Unmarshal(line, &result) == nil
 		// Every frame names the session; the first that does names it for the record.
 		if parsed && record.Session == "" {
-			record.Session = result.Session
+			back.guard(func() { record.Session = result.Session })
 		}
+		if parsed && result.Type == "rate_limit_event" {
+			back.guard(func() { record.limits.readClaude(result.Limits) })
+		}
+		back.sawClaude(line)
 		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
 				return nil, false, errors.New("more than one terminal Claude result")

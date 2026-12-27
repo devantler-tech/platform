@@ -32,6 +32,7 @@ var routes = map[string]string{
 	"flux-reconciliation":           "Flux reconciliation requires investigation",
 	"kubescape-runtime":             "Runtime threat detection requires investigation",
 	"longhorn-disk-space":           "Storage disk space requires attention",
+	"longhorn-disk-space-critical":  "Storage disk space is critically low",
 	"platform-alert":                "Platform alert requires investigation",
 	"posture-staleness":             "Security posture scan freshness requires attention",
 	"prune-protected-orphan":        "Prune-protected resource cleanup requires attention",
@@ -47,7 +48,7 @@ var routes = map[string]string{
 // that has not attempted one yet, so several flapping routes together cannot
 // silence a route that fires for the first time that day.
 const (
-	maxRoutes        = 17
+	maxRoutes        = 18
 	maxDailyAttempts = 32
 	maxRouteAttempts = maxDailyAttempts / 4
 	maxPending       = 64

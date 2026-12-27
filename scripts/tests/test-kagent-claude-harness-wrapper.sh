@@ -138,6 +138,13 @@ for install in 'COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-cod
   'COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
   grep -Fxq "${install}" <<<"${codex_source}" || fail "the Codex image lacks: ${install}"
 done
+# The adapter refuses any Codex release but the one it was built for, so the build of the adapter and
+# the install read one value.
+grep -Eq '^ARG CODEX_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "${dockerfile}" || fail 'the Codex release is not pinned'
+for stage in native-codex codex; do
+  stage_source="$(awk -v stage="${stage}" '/^FROM / { active = ($NF == stage) } active' "${dockerfile}")"
+  grep -Fxq 'ARG CODEX_VERSION' <<<"${stage_source}" || fail "the ${stage} stage does not read the pinned Codex release"
+done
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk:[^@]+@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
   fail 'the native target is not built on the pinned kagent runtime'
 for target in codex claude native; do
@@ -166,6 +173,12 @@ grep -Fxq "test \"\$(env -u GOTOOLCHAIN go env GOTOOLCHAIN)\" = local" "${instal
 if grep -Eq '^ENV (PATH|GO[A-Z]*)=' "${dockerfile}"; then
   fail "Go's setup rests on the image's ENV, which a run need not get"
 fi
+# The checks an agent runs use the same Kyverno as GitHub's, and npm runs no install scripts by default.
+kyverno_release="$(GITHUB_OUTPUT=/dev/stdout bash "${root}/.github/scripts/kyverno-version.sh")"
+grep -Fq "FROM reg.kyverno.io/kyverno/kyverno-cli:${kyverno_release#release=}@sha256:" "${context}/Dockerfile" ||
+  fail "the image's Kyverno is not the version the checks use"
+grep -Fxq 'npm config set --location=global ignore-scripts=true' "${installer}" ||
+  fail 'npm runs install scripts by default'
 if grep -Eq '^apk add .*[[:space:]]go([[:space:]]|$)' "${installer}"; then
   fail "Alpine's go package is back"
 fi
@@ -349,6 +362,7 @@ make_wrapper() {
   sed -e "s|${real}|${work}/real-claude|g" -e "s|^  checkout=${checkout}\$|  checkout=$2|" \
     -e "s|^  repo_url=${repo_url}\$|  repo_url=$3|" \
     -e "s|/usr/local/bin/lane-state|${work}/lane-state|g" \
+    -e "s|^  lane_folder=/data/workspace/task\$|  lane_folder=${work}/data/workspace/task|" \
     -e "s|^plugin=.*$|plugin=${plugin}|" \
     -e "s|/opt/kagent-lane/bootstrap|${work}/lane-bootstrap|g" \
     -e 's#^    sleep 5 ||#    sleep 0.1 ||#' -e 's|ticks % 12|ticks % 2|' -e 's|^    sleep 10 |    sleep 1 |' \
@@ -538,6 +552,16 @@ cp "${work}/settings.json" "${mon}/.claude/settings.json"
   fail "rewriting the sources split another argument: $(args otherspaced)"
 [[ "$(run notprompt '' --setting-sources '' --version)" == 0 && "$(args notprompt)" == '--setting-sources||--version|' ]] ||
   fail "a call without -p had its sources changed: $(args notprompt)"
+# kagent names its workspace with --add-dir: the run does not get that folder, whose settings nothing
+# checked, and any other folder stops it.
+[[ "$(run adddir '' -p --system-prompt-snapshot off --setting-sources '' --add-dir /data/workspace --settings s)" == 0 ]] ||
+  fail "a prompt run with kagent 1.1's arguments failed"
+[[ "$(args adddir)" == "-p|--system-prompt-snapshot|off|--setting-sources|project|--settings|s|--plugin-dir|${plugin}|" ]] ||
+  fail "a prompt run got other arguments from kagent 1.1's: $(args adddir)"
+for given in '--add-dir /data' --add-dir=/data --add-dir=/data/workspace '--add-dir /data/workspace/other' --add-dir; do
+  # shellcheck disable=SC2086 # the words are the arguments
+  [[ "$(run otherdir '' -p ${given})" != 0 && ! -e "${work}/otherdir/args" ]] || fail "a prompt run started with ${given}"
+done
 # The long form is a prompt run too: it starts in the checkout, so project never loads another
 # folder's settings.
 [[ "$(run longprint '' --print --setting-sources '')" == 0 ]] || fail 'a --print run failed'
@@ -685,6 +709,10 @@ if ! grep -qx "PWD=${mon}" "${work}/signed-in/env" || ! grep -qx GH_TELEMETRY=0 
   fail "a signed-in run did not start in the checkout"
 fi
 clean_env signed-in
+call signed-in-kagent11 "${sign_in}" -p --system-prompt-snapshot off --setting-sources "" --add-dir /data/workspace
+[[ "${status}" == 0 ]] || fail "a signed-in run refused kagent 1.1's arguments: $(cat "${work}/signed-in-kagent11/err")"
+[[ "$(args signed-in-kagent11)" == "-p|--system-prompt-snapshot|off|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
+  fail "a signed-in run got other arguments from kagent 1.1's: $(args signed-in-kagent11)"
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/signed-in/env" || fail 'the sign-in did not reach Claude Code'
 grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=xhigh' "${work}/signed-in/env" || fail 'a signed-in run lost its effort'
 [[ "$(head -n 3 "${work}/signed-in/curl" | tr '\n' ' ')" == '-q -fsS --max-time ' ]] || fail 'the sign-in is asked for without a limit, or with the settings of another'
@@ -705,6 +733,12 @@ done
 
 cat >"${work}/lane-state" <<'SH'
 #!/bin/sh
+if [ "$1" = --resolve-binding ]; then printf '%s\n' "${STUB_BINDING}"; exit 0; fi
+if [ "$1" = --resolve-effort ]; then
+  [ "${LANE_MODEL_EFFORTS}" != wrong ] || exit 1
+  printf '%s\n' "${STUB_EFFORT:-}"
+  exit 0
+fi
 printf '%s\n' "$1" >"${STUB_DIR}/state-origin"
 shift
 exec "$@"
@@ -908,7 +942,7 @@ call sources "${sign_in}" -p --setting-sources project --strict-mcp-config --mod
 # limit moves the run to the fallback. A value that is not a model name starts nothing, and a run
 # cannot name a fallback itself.
 round=0
-probe_args='-p|--model|claude-fable-5-2|--output-format|json|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
+probe_args='-p|--model|claude-fable-5-2|--output-format|stream-json|--verbose|--tools||--max-turns|1|--strict-mcp-config|--setting-sources|project|'
 kept="-p|--model|claude-fable-5-2|--fallback-model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|"
 for answer in '{"is_error":false,"result":"ok"}' '{"is_error":true,"result":"API Error: 500"}' '' 'not json' \
   '{"is_error":false,"result":"there is no limit"}' '{"is_error":true,"result":"limit"} {"is_error":true,"result":"limit"}'; do
@@ -943,6 +977,164 @@ for answer in '{"is_error":true,"result":"You'"'"'ve hit your Fable limit · res
     fail "a run whose model is at its limit did not move to the fallback: $(args "${probe_case}")"
   grep -q 'running on claude-opus-5-5' "${work}/${probe_case}/err" || fail 'a run moved to the fallback without saying so'
 done
+# A lane that paces itself passes on what the question said about the plan's limits, and nothing else
+# of it. Only a scheduled run of the Engineer is paced.
+limits='{"status":"allowed","rateLimitType":"seven_day","utilization":0.4,"resetsAt":1798700400}'
+asked='{"type":"system","subtype":"init"}
+{"type":"rate_limit_event","rate_limit_info":'"${limits}"'}
+{"type":"assistant","message":{"content":"ok"}}
+{"type":"result","is_error":false,"result":"ok"}'
+paced() { grep -qx "LANE_PACE_LEAD=6h" "${work}/$1/env"; }
+for case in engineer:agentic-engineer:proof: no-fallback:agentic-engineer:proof:none improver:agent-improver:proof: person:agentic-engineer::; do
+  IFS=: read -r pace_case role proof fallback <<<"${case}"
+  pace_case="pace-${pace_case}"
+  mkdir -p "${work}/${pace_case}"
+  printf '%s\n' "${asked}" >"${work}/${pace_case}/probe"
+  [[ "${fallback}" == none ]] && fallback='' || fallback=claude-opus-5-5
+  LANE_PACE_LEAD=6h LANE_PACE_LIMITS=inherited LANE_AGENT_ROLE="${role}" KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" \
+    call "${pace_case}" "${sign_in}" -p --model claude-fable-5-2
+  [[ "${status}" == 0 ]] || fail "${pace_case} did not run: $(cat "${work}/${pace_case}/err")"
+  case "${pace_case}" in
+    pace-engineer | pace-no-fallback)
+      paced "${pace_case}" || fail "${pace_case} lost its pace"
+      grep -Fqx "LANE_PACE_LIMITS=${limits}" "${work}/${pace_case}/env" || fail "${pace_case} was not told the limits: $(grep PACE "${work}/${pace_case}/env")"
+      ;;
+    *) ! grep -q '^LANE_PACE_' "${work}/${pace_case}/env" || fail "${pace_case} is paced" ;;
+  esac
+done
+# An Engineer that is sent back to work gets the stop hook beside the hooks kagent gives.
+printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"Bash"}],"Stop":[{"hooks":[]}]},"env":{"A":"b"}}' >"${work}/back.json"
+for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: person:agentic-engineer::; do
+  IFS=: read -r back_case role proof hooks <<<"${case}"
+  back_case="back-${back_case}"
+  LANE_SEND_BACK=3 LANE_AGENT_ROLE="${role}" LANE_MEMORY_STORE_ORIGIN="${state_origin}" KAGENT_SCHEDULED_INVOCATION="${proof}" \
+    call "${back_case}" "${sign_in}" -p --output-format stream-json --settings "${work}/back.json" --model x
+  [[ "${status}" == 0 ]] || fail "${back_case} did not run: $(cat "${work}/${back_case}/err")"
+  given="$(args "${back_case}" | sed 's/.*|--settings|\([^|]*\)|.*/\1/')"
+  if [[ -n "${hooks}" ]]; then
+    grep -qx LANE_SEND_BACK=3 "${work}/${back_case}/env" || fail "${back_case} lost its setting"
+    jq -e '(.hooks.Stop | length) == 2 and (.hooks.Stop[1].hooks[0].command | endswith("/lane-state --stop-hook"))
+      and (.hooks.PreToolUse | length) == 1 and (has("env") | not)' "${given}" >/dev/null || fail "${back_case} has the settings $(cat "${given}")"
+  else
+    ! grep -q '^LANE_SEND_BACK=' "${work}/${back_case}/env" || fail "${back_case} is sent back"
+    ! grep -q stop-hook "${given}" || fail "${back_case} has the stop hook"
+  fi
+  rm -f "${given}"
+done
+[[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
+
+# Helpers: only a scheduled Engineer run has any, never on a Fable model, whatever its settings were.
+for case in \
+  'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
+  'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
+  'spent|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-5' \
+  'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-opus-5-5' \
+  'onlyfable|agentic-engineer|proof|1|claude-FABLE-5-2||' \
+  'bothfable|agentic-engineer|proof|1|claude-fable-5-2|claude-fable-5|' \
+  'many|agentic-engineer|proof|4|claude-opus-5-6||' \
+  'unset|agentic-engineer|proof||claude-opus-5-6||' \
+  'improver|agent-improver|proof|1|claude-opus-5-6||' \
+  'person|agentic-engineer||1|claude-opus-5-6||'; do
+  IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
+  mkdir -p "${work}/helpers-${name}"
+  printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
+  # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
+  [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
+  LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+    KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
+  [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
+  env_file="${work}/helpers-${name}/env"
+  if [[ -n "${want}" ]]; then
+    for line in "LANE_HELPERS=${want%%:*}" "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=${want%%:*}" "CLAUDE_CODE_SUBAGENT_MODEL=${want#*:}" \
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1; do
+      grep -Fqx "${line}" "${env_file}" || fail "helpers-${name} lacks ${line}"
+    done
+    grep -Eq '^LANE_RUN_STARTED=[0-9]+$' "${env_file}" || fail "helpers-${name} does not know when it started"
+  else
+    ! grep -Eq '^LANE_(HELPER|RUN_STARTED)' "${env_file}" || fail "helpers-${name} may have helpers"
+  fi
+done
+
+# The guard. guard <0|2> <what> <agent> <type> <tool> <input>
+for line in 'COPY --chmod=0755 lane-helper-guard /usr/local/bin/lane-helper-guard' \
+  'COPY --chmod=0644 claude-managed-settings.json /etc/claude-code/managed-settings.json'; do
+  grep -Fxq "${line}" "${dockerfile}" || fail "the image does not load the guard: ${line}"
+done
+jq -e '.hooks | keys == ["PreToolUse"] and .PreToolUse == [{matcher: "*", hooks: [{type: "command", command: "/usr/local/bin/lane-helper-guard", onFailure: "block"}]}]' \
+  "${context}/claude-managed-settings.json" >/dev/null || fail 'the guard does not see every tool call'
+helper_root="${work}/guard/helpers"
+mkdir -p "${helper_root}"/{one,two,three,plain} "${work}/guard/outside"
+for name in one two three; do
+  printf 'gitdir: x\n' >"${helper_root}/${name}/.git"
+  printf '%s\n' "$(($(date +%s) + 600))" >"${helper_root}/${name}.until"
+done
+printf '%s\n' "$(($(date +%s) + 600))" >"${helper_root}/plain.until"
+printf 'x\n' | tee "${helper_root}/one/a" "${work}/guard/outside/a" >/dev/null
+ln -s "${work}/guard/outside" "${helper_root}/one/link"
+ln -s "${work}/guard/outside/a" "${helper_root}/one/filelink"
+ln "${work}/guard/outside/a" "${helper_root}/one/hardlink"
+guard_started="$(date +%s)"
+guard() {
+  local want="$1" what="$2" got=0
+  jq -cn --arg agent "$3" --arg type "$4" --arg tool "$5" --argjson input "$6" \
+    '{tool_name:$tool, tool_input:$input} + (if $agent == "" then {} else {agent_id:$agent, agent_type:$type} end)' |
+    LANE_HELPERS="${guard_helpers}" LANE_HELPER_ROOT="${helper_root}" LANE_RUN_STARTED="${guard_started}" \
+      sh "${context}/lane-helper-guard" >/dev/null 2>"${work}/guard/err" || got=$?
+  [[ "${got}" == "${want}" ]] || fail "guard: ${what} ended with ${got}, not ${want}: $(cat "${work}/guard/err")"
+}
+writes() { guard "$1" "$2" "$3" lane-helper Write "$(jq -cn --arg path "$4" '{file_path:$path, content:"x"}')"; }
+# A plugin's agent carries the plugin's name. None of them is our helper, with or without helpers.
+for guard_helpers in 0 1; do
+  for kind in agentic-engineering:lane-helper other:lane-helper Lane-Helper; do
+    guard 2 "starting ${kind} with ${guard_helpers}" '' '' Agent "{\"subagent_type\":\"${kind}\"}"
+    for tool in Write Bash Read; do guard 2 "${kind} using ${tool} with ${guard_helpers}" a1 "${kind}" "${tool}" "{\"file_path\":\"${helper_root}/one/a\"}"; done
+  done
+done
+guard_helpers=1
+guard 2 "starting the plugin's own surveyor, which lacks this project's rules" '' '' Agent '{"subagent_type":"agentic-engineering:portfolio-surveyor"}'
+guard 2 'waking a finished helper' '' '' SendMessage '{"to":"a1","message":"go on"}'
+guard 0 'the Engineer runs a command' '' '' Bash '{"command":"git push"}'
+for kind in lane-helper portfolio-surveyor platform-security-surveyor; do guard 0 "starting ${kind}" '' '' Agent "{\"subagent_type\":\"${kind}\"}"; done
+for kind in '{}' '{"subagent_type":"general-purpose"}' '{"subagent_type":"Explore"}' '{"subagent_type":7}'; do guard 2 "starting ${kind}" '' '' Agent "${kind}"; done
+guard 2 'starting a workflow' '' '' Workflow '{}'
+guard 2 'a helper of another kind' a1 general-purpose Read '{}'
+guard 0 'a surveyor reading' a1 portfolio-surveyor Bash '{"command":"gh api x"}'
+for tool in Read Grep Glob; do guard 0 "a helper using ${tool}" a1 lane-helper "${tool}" '{}'; done
+for tool in Bash Monitor WebFetch Agent Workflow Skill NotebookEdit SendMessage mcp__github__merge; do guard 2 "a helper using ${tool}" a1 lane-helper "${tool}" '{"command":"true"}'; done
+writes 0 'a file in its folder' a1 "${helper_root}/one/a"
+writes 0 'a new file in a new folder' a1 "${helper_root}/one/new/deep/b"
+writes 2 'a second folder' a1 "${helper_root}/two/a"
+writes 2 "another helper's folder" a2 "${helper_root}/one/a"
+writes 0 'a folder of its own' a2 "${helper_root}/two/a"
+for path in "${work}/guard/outside/a" "${helper_root}/one/link/a" "${helper_root}/one/filelink" "${helper_root}/one/hardlink" \
+  "${helper_root}/one/../two/a" "${helper_root}/one.until" "${helper_root}/.bound/folder-one" "${helper_root}/one/.git" \
+  "${helper_root}/one/.GIT/config" "${helper_root}/one/sub/.git/hooks/x" one/a "" "${helper_root}/one"$'\n'"/a"; do
+  writes 2 "the path '${path}'" a1 "${path}"
+done
+writes 2 'a folder that is no checkout' a3 "${helper_root}/plain/a"
+rm "${helper_root}/three.until"
+writes 2 'a task without an end' a3 "${helper_root}/three/a"
+for end in "$(date +%s)" 'soon' ''; do
+  printf '%s\n' "${end}" >"${helper_root}/one.until"
+  writes 2 "a task that ends at '${end}'" a1 "${helper_root}/one/a"
+done
+guard_started="$(($(date +%s) - 10801))"
+guard 2 'a helper after three hours' '' '' Agent '{"subagent_type":"lane-helper"}'
+guard 0 'a command after three hours' '' '' Bash '{"command":"true"}'
+guard_started=''
+guard 2 'a run that does not know its start' '' '' Agent '{"subagent_type":"lane-helper"}'
+guard_helpers=0
+guard 2 'a helper in a lane without' '' '' Agent '{"subagent_type":"lane-helper"}'
+guard 2 'a helper that writes in a lane without' a1 lane-helper Read '{}'
+guard 0 'a message in a lane without helpers' '' '' SendMessage '{}'
+guard 0 'another helper in a lane without' '' '' Agent '{"subagent_type":"Explore"}'
+guard 0 'another helper working in a lane without' a1 Explore Bash '{}'
+for broken in '' '{' '{}' '[]' '{"tool_name":"Bash","agent_id":7}'; do
+  got=0
+  printf '%s' "${broken}" | sh "${context}/lane-helper-guard" >/dev/null 2>&1 || got=$?
+  [[ "${got}" == 2 ]] || fail "guard: the call '${broken}' was not refused"
+done
+[[ "$(args pace-no-fallback)" != *fallback* ]] || fail 'a lane without a fallback got one from its pace'
 # The transcript says which model serves the run and how it was chosen: kagent keeps a run's text, not
 # its model. The line is added where Claude Code starts and before a main-thread reply from another
 # model, as text no model call produced, and the note it is read from does not outlive the run.
@@ -971,12 +1163,86 @@ eventually 'a run that kept its model did not say so in its transcript' said sai
   "the run starts on claude-fable-5-2 (asked for claude-fable-5-2; its allowance check answered 'ok'; claude-opus-5-5 is the fallback)"
 eventually 'a reply served by the fallback was not named in the transcript' said said-kept 'this reply is served by claude-opus-5-5'
 eventually 'a whole reply from another model was not named in the transcript' said said-kept 'this reply is served by claude-sonnet-5-5'
-[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 3 ]] ||
+[[ "$(grep -c '"<synthetic>"' "${work}/said-kept/out")" == 4 ]] ||
   fail "the transcript named a model for a subagent's reply, the same model twice, or a model a reply only mentions: $(cat "${work}/said-kept/out")"
 named="$(grep -n 'served by claude-opus-5-5' "${work}/said-kept/out" | cut -d: -f1)"
 [[ "$(sed -n "$((named + 1))p" "${work}/said-kept/out")" == "$(printf '%s\n' "${stream}" | sed -n 4p)" ]] ||
   fail "the model was not named right before the reply it serves: $(cat "${work}/said-kept/out")"
 eventually 'the note on how the model was chosen outlived the run' note_gone
+# The transcript also names the reasoning level. An Agent can have its own, which wins over the
+# harness's, and a table the harness cannot read stops the run before the sign-in is asked for.
+eventually 'the transcript does not name the reasoning level' said said-kept 'this turn ran at xhigh effort'
+LANE_MODEL_EFFORTS='{}' STUB_EFFORT=low STUB_STREAM="${init}" call own-effort "${sign_in}" -p --model claude-opus-5-5
+eventually "the transcript does not name the Agent's own reasoning level" said own-effort 'this turn ran at low effort'
+grep -qx 'CLAUDE_CODE_EFFORT_LEVEL=low' "${work}/own-effort/env" || fail "an Agent did not get its own reasoning level"
+LANE_MODEL_EFFORTS='{}' STUB_STREAM="${init}" call harness-effort "${sign_in}" -p --model claude-opus-5-5
+eventually "an Agent without its own reasoning level lost the harness's" said harness-effort 'this turn ran at xhigh effort'
+LANE_MODEL_EFFORTS=wrong call wrong-effort "${sign_in}" -p --model claude-opus-5-5
+[[ "${status}" != 0 && ! -e "${work}/wrong-effort/env" && ! -e "${work}/wrong-effort/curl" ]] ||
+  fail 'a run started although its reasoning level could not be read'
+no_effort="$(printf '%s\n' "${init}" | env -u CLAUDE_CODE_EFFORT_LEVEL sh "${context}/lane-redact" --stream)"
+[[ "${no_effort}" == *'this turn ran at unknown effort'* ]] ||
+  fail 'a run without a reasoning level does not say so'
+# Right before the event that ends the turn, the transcript says how many tokens the turn used.
+# Claude Code counts the session, so a resumed one starts from its last cost-state line. A count
+# that is not whole leaves the line out, and the end of a background task is not the turn's.
+counts() { printf '{"inputTokens":%d,"cacheReadInputTokens":%d,"cacheCreationInputTokens":%d,"outputTokens":%d}' "$@"; }
+ended="{\"type\":\"result\",\"subtype\":\"success\",\"modelUsage\":{\"a\":$(counts 10 3000000 40 20),\"b\":$(counts 1 3 4 2)}}"
+STUB_STREAM="${init}
+${ended/\"subtype\"/\"origin\":{\"kind\":\"task-notification\"\},\"subtype\"}
+${ended}" call tokens "${sign_in}" -p --model claude-opus-5-5
+eventually "the transcript does not say what the turn used" said tokens 'this turn used 11 input, 3000003 cached, 44 written, 22 output tokens'
+[[ "$(grep -c 'this turn used' "${work}/tokens/out")" == 1 ]] || fail "a background task's end was counted as the turn's"
+used="$(grep -n 'this turn used' "${work}/tokens/out" | cut -d: -f1)"
+[[ "$(sed -n "$((used + 1))p" "${work}/tokens/out")" == "${ended}" ]] || fail "the tokens are not named right before the turn's end"
+mkdir -p "${work}/sessions/projects/one" "${work}/sessions/projects/two"
+session_file="${work}/sessions/projects/one/resumed.jsonl"
+printf '%s\n' "{\"type\":\"cost-state\",\"modelUsage\":{\"a\":$(counts 1 1 1 1)}}" '{"type":"user","text":"\"cost-state\""}' \
+  "{\"type\":\"cost-state\",\"modelUsage\":{\"a\":$(counts 5 1000000 10 5),\"b\":$(counts 1 0 0 1)}}" >"${session_file}"
+CLAUDE_CONFIG_DIR="${work}/sessions" STUB_STREAM="${init}
+${ended}" call tokens-resumed "${sign_in}" -p --model claude-opus-5-5 --resume resumed
+eventually "a resumed session's earlier tokens were counted again" said tokens-resumed 'this turn used 5 input, 2000003 cached, 34 written, 16 output tokens'
+cp "${session_file}" "${work}/sessions/projects/two/resumed.jsonl"
+CLAUDE_CONFIG_DIR="${work}/sessions" STUB_STREAM="${init}
+${ended}" call tokens-unknown "${sign_in}" -p --model claude-opus-5-5 --resume resumed
+eventually 'a run without a starting count did not end' grep -Fxq "${ended}" "${work}/tokens-unknown/out"
+if grep -q 'this turn used' "${work}/tokens-unknown/out"; then fail 'the transcript names tokens although the starting count is unknown'; fi
+partial="${init}
+{\"type\":\"result\",\"modelUsage\":{\"a\":{\"inputTokens\":1}}}"
+[[ "$(printf '%s\n' "${partial}" | sh "${context}/lane-redact" --stream '' '0 0 0 0')" != *'this turn used'* ]] ||
+  fail 'the transcript names tokens although a figure is missing'
+# An Agent bound without a role gets the sign-in and nothing else of the lane: no plugin, checkout, role,
+# state store, GitHub token, cluster view, helpers or pace. It reads the switch without a credential.
+plain() {
+  local name="$1"
+  shift
+  LANE_MEMORY_STORE_BINDINGS='[]' LANE_PLUGIN_OCI="${native_image}" GH_TOKEN=x GITHUB_TOKEN=x KUBECONFIG=/x LANE_HELPERS=2 \
+    LANE_SWITCH_URL_WITHOUT_ROLE="${plain_switch-http://switch.test/plain}" \
+    LANE_FALLBACK_MODEL=claude-opus-5-1 LANE_PACE_LEAD=6h LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" \
+    LANE_PORTFOLIO_MEMORY_URL=https://memory.test/mcp KAGENT_SCHEDULED_INVOCATION=x call "${name}" "${sign_in}" "$@"
+}
+STUB_BINDING="- - ${address%/token}" plain plain -p --model claude-opus-5-5 --setting-sources "" --plugin-dir /given --output-format stream-json
+[[ "${status}" == 0 ]] || fail "a run without a role failed: $(cat "${work}/plain/err")"
+[[ "$(args plain)" == "-p|--model|claude-opus-5-5|--output-format|stream-json|--disallowedTools|WebSearch,WebFetch|--strict-mcp-config|--setting-sources||" ]] ||
+  fail "a run without a role got other arguments: $(args plain)"
+grep -qx "PWD=${work}/data/workspace/task" "${work}/plain/env" || fail 'a run without a role did not start in its own folder'
+if grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_(AGENT_ROLE|FALLBACK_MODEL|HELPER.*|MEMORY_STORE_ORIGIN|PACE.*|PLUGIN_OCI|PORTFOLIO_MEMORY_URL))=' "${work}/plain/env"; then
+  fail 'a run without a role got something of the lane'
+fi
+[[ ! -e "${work}/plain/probe-args" ]] || fail 'a run without a role asked about its allowance to choose a model'
+[[ ! -e "${work}/plain/state-origin" ]] || fail 'a run without a role went through a state store'
+if grep -q Authorization "${work}/plain/curl-switch"; then fail 'a run without a role asked for the switch with a credential'; fi
+grep -qx http://switch.test/plain "${work}/plain/curl-switch" || fail 'a run without a role read the switch elsewhere'
+plain_switch='' STUB_BINDING="- - ${address%/token}" plain plain-blind -p
+[[ "${status}" != 0 && ! -e "${work}/plain-blind/curl-switch" && ! -e "${work}/plain-blind/env" ]] ||
+  fail 'a run without a role started without a switch of its own'
+clean_env plain
+grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/plain/env" || fail 'the sign-in did not reach a run without a role'
+STUB_SWITCH='{"state":"closed"}' STUB_BINDING="- - ${address%/token}" plain plain-off -p
+[[ "${status}" != 0 && ! -e "${work}/plain-off/env" ]] || fail 'a run without a role started in a lane that is switched off'
+STUB_BINDING='- - http://other.test' plain plain-other -p
+[[ "${status}" != 0 && ! -e "${work}/plain-other/curl" && ! -e "${work}/plain-other/env" ]] ||
+  fail "a run without a role took a sign-in its entry does not name"
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
@@ -1169,6 +1435,8 @@ if [ "$1" = --resolve-binding ]; then
   exit 0
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
+[ -z "${STUB_ENV:-}" ] || env >"${STUB_ENV}"
+printf '%s' "${LANE_PACE_LEAD-unset}${LANE_SEND_BACK+ back}" >"${STUB_ARGS}.pace"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1199,8 +1467,45 @@ codex_call() {
   fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
 [[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
-  fail 'a plan binding did not run app-server with its sign-in store'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|-c|service_tier=\"priority\"|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store and the fast tier'
+# An Agent without a role gets its sign-in and nothing of a role: no store, plugin or checkout, and
+# not the placeholder of a GitHub token. A role's run keeps them, so the check can fail.
+without_role_leaks() {
+  grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_[A-Z_]*)=|lane-store' "$1"
+}
+rm "${codex_plugin}"
+mv "${codex_checkout}" "${codex_checkout}.kept"
+export GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfig
+bindings="[{\"agent\":\"agents/engineer\",\"role\":\"agentic-engineer\",\"origin\":\"${role_store}\"}]"
+[[ "$(LANE_MEMORY_STORE_BINDINGS="${bindings}" LANE_MEMORY_DIR=/memory LANE_AGENT_ROLE=agentic-engineer \
+  GITHUB_TOKEN=x LANE_CODEX_CHECKOUT=x LANE_MEMORY_SAVE_MODE=snapshot LANE_MEMORY_STORE_ORIGIN=x STUB_ENV="${work}/codex-env" \
+  STUB_BINDING="- - ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|--without-role|${sign_in_store}|${work}/codex-real|-c|web_search=\"disabled\"|app-server|--stdio|" ]] ||
+  fail 'an Agent without a role did not run app-server with its sign-in alone'
+if without_role_leaks "${work}/codex-env"; then fail 'an Agent without a role was given something of a role'; fi
+[[ ! -e "${codex_plugin}" && ! -L "${codex_plugin}" && ! -e "${codex_checkout}" ]] ||
+  fail 'an Agent without a role got the plugin or the portfolio checkout'
+mv "${codex_checkout}.kept" "${codex_checkout}"
+LANE_MEMORY_STORE_BINDINGS="${bindings}" STUB_ENV="${work}/codex-role-env" STUB_BINDING="agentic-engineer ${role_store}" \
+  codex_call app-server --stdio >/dev/null
+for kept in GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kubeconfig "LANE_CODEX_CHECKOUT=${codex_checkout}"; do
+  grep -Fxq "${kept}" "${work}/codex-role-env" || fail "a run with a role lost ${kept%%=*}"
+done
+without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: the check for a role'\''s things finds none in its run'
+unset GH_TOKEN KUBECONFIG
+# Only a turn the driver names as scheduled is paced, and only the Engineer's.
+# The API's lane has no sign-in and no weekly limit.
+for case in 'agentic-engineer:1:plan:6h back' agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+  IFS=: read -r role scheduled plan want <<<"${case}"
+  LANE_PACE_LEAD=6h LANE_SEND_BACK=3 LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
+    codex_call app-server --stdio >/dev/null
+  [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
+done
+# shellcheck disable=SC2016 # the schedule's own text
+grep -Fq 'prompt="Scheduled run of the devantler-tech $role:' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules/job-schedule-agents.yaml" ||
+  fail "the schedules' prompt is not the one the Codex driver knows"
+grep -Fq 'strings.HasPrefix(turn.Prompt, "Scheduled run of the devantler-tech ")' "${context}/codex-terminal-frame.patch" ||
+  fail "the Codex driver does not know the schedules' prompt"
 [[ "$(LANE_MEMORY_STORE_BINDINGS='[]' codex_call --version)" == "codex|--version|" ]] ||
   fail 'a call other than app-server did not reach Codex unchanged'
 mkdir "${work}/unsupported-ps"

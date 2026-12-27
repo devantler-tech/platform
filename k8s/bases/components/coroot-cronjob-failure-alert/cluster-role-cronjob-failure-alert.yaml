@@ -1,0 +1,21 @@
+# Lets the detector read every CronJob and find its failed runs. Read-only: no
+# pods, no logs, no Secrets, no write verb.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cronjob-failure-alert
+rules:
+  - apiGroups:
+      - batch
+    resources:
+      - cronjobs
+    verbs:
+      - get
+      - list
+  - apiGroups:
+      - batch
+    resources:
+      - jobs
+    verbs:
+      - list

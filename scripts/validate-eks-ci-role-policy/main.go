@@ -1905,6 +1905,9 @@ func run(repoRoot string, stdout io.Writer, stderr io.Writer) int {
 		case written:
 			_, _ = fmt.Fprintln(stderr, "EKS CI role policy: the exact approval edit is also in this job's summary.")
 		}
+		if noticeErr := writeApprovalNotices(err, os.Getenv("GITHUB_ACTIONS") == "true", stdout); noticeErr != nil {
+			_, _ = fmt.Fprintf(stderr, "EKS CI role policy: approval notices not written: %v\n", noticeErr)
+		}
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, "EKS CI role authorization contract passed.")
