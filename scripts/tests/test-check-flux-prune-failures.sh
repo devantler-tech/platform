@@ -21,14 +21,21 @@ cat >"${fake_kubectl}" <<'EOS'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
-  '--context admin@prod -n flux-system get events --field-selector involvedObject.kind=Kustomization -o json')
+  '--context admin@prod -n flux-system get events --field-selector involvedObject.kind=Kustomization -o json --request-timeout=20s')
     [[ "${FAKE_KUBECTL_FAIL:-}" != "events" ]] || {
       printf 'the server has asked for the client to provide credentials\n' >&2
       exit 1
     }
     cat "${FAKE_EVENTS_FILE}"
     ;;
-  '--context admin@prod -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json')
+  '--context admin@prod -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io -o json --request-timeout='*s)
+    arguments="$*"
+    seconds="${arguments##*--request-timeout=}"
+    seconds="${seconds%s}"
+    [[ "${seconds}" -ge 1 && "${seconds}" -le "${FAKE_REQUEST_LIMIT}" ]] || {
+      printf 'unexpected request timeout: %s\n' "${seconds}" >&2
+      exit 91
+    }
     [[ "${FAKE_KUBECTL_FAIL:-}" != "status" ]] || {
       printf 'the server has asked for the client to provide credentials\n' >&2
       exit 1
@@ -81,19 +88,21 @@ status_file() {
 
 all_ready="$(status_file ready)"
 
-# run_check <events-file> <status-files> [env assignment]...
+# run_check <seconds> <events-file> <status-files> [env assignment]...
 run_check() {
-  local events="$1" statuses="$2"
-  shift 2
+  local seconds="$1" events="$2" statuses="$3" limit=20
+  shift 3
+  [[ "${seconds}" -ge "${limit}" ]] || limit="${seconds}"
   rm -f "${tmp_dir}/calls"
   env KUBECTL="${fake_kubectl}" FAKE_EVENTS_FILE="${events}" FAKE_STATUS_FILES="${statuses}" \
-    FAKE_CALLS_FILE="${tmp_dir}/calls" FLUX_PRUNE_ATTEMPTS=3 FLUX_PRUNE_INTERVAL_SECONDS=0 \
+    FAKE_CALLS_FILE="${tmp_dir}/calls" FAKE_REQUEST_LIMIT="${limit}" \
+    FLUX_PRUNE_TIMEOUT_SECONDS="${seconds}" FLUX_PRUNE_INTERVAL_SECONDS="${INTERVAL:-1}" \
     "$@" bash "${script}" "${digest}" 2>&1
 }
 
 expect_pass() {
   local name="$1" events="$2" statuses="$3" output
-  if ! output="$(run_check "${events}" "${statuses}")"; then
+  if ! output="$(run_check 60 "${events}" "${statuses}")"; then
     printf 'FAIL %s: expected a pass, got:\n%s\n' "${name}" "${output}" >&2
     exit 1
   fi
@@ -106,7 +115,7 @@ expect_pass() {
 expect_fail() {
   local name="$1" events="$2" statuses="$3" want="$4" output
   shift 4
-  if output="$(run_check "${events}" "${statuses}" "$@")"; then
+  if output="$(run_check "${SECONDS_LIMIT:-1}" "${events}" "${statuses}" "$@")"; then
     printf 'FAIL %s: expected a failure, got a pass:\n%s\n' "${name}" "${output}" >&2
     exit 1
   fi
@@ -194,9 +203,17 @@ expect_pass 'settles later' "${clean}" "${busy}:${busy}:${all_ready}"
   printf 'FAIL settles later: expected 3 status reads\n' >&2
   exit 1
 }
-expect_fail 'never settles' "${clean}" "${busy}" 'apps is not Ready (Ready=Unknown, reason Progressing)'
 
-# 11. An unreadable or unparsable answer fails.
+# 11. The wait ends in time: it tries again only when another try still fits.
+started="${SECONDS}"
+SECONDS_LIMIT=3 expect_fail 'never settles' "${clean}" "${busy}" 'apps is not Ready (Ready=Unknown, reason Progressing)'
+calls="$(cat "${tmp_dir}/calls")"
+[[ "${calls}" -ge 2 && "${calls}" -le 3 && "$((SECONDS - started))" -le 10 ]] || {
+  printf 'FAIL never settles: %s status reads in %s seconds\n' "${calls}" "$((SECONDS - started))" >&2
+  exit 1
+}
+
+# 12. An unreadable or unparsable answer fails.
 printf 'not json\n' >"${tmp_dir}/garbage.json"
 : >"${tmp_dir}/nothing.json"
 expect_fail 'unreadable events' "${clean}" "${all_ready}" 'Could not read the Flux Kustomization events' FAKE_KUBECTL_FAIL=events
@@ -205,7 +222,7 @@ expect_fail 'unreadable status' "${clean}" "${all_ready}" 'the Kustomizations co
 expect_fail 'unparsable status' "${clean}" "${tmp_dir}/garbage.json" 'the Kustomizations could not be parsed'
 expect_fail 'empty status' "${clean}" "${tmp_dir}/nothing.json" 'the Kustomizations could not be parsed'
 
-# 12. A malformed digest is a usage error.
+# 13. A malformed digest is a usage error.
 if KUBECTL="${fake_kubectl}" bash "${script}" 'latest' >/dev/null 2>&1; then
   printf 'FAIL usage: a malformed digest was accepted\n' >&2
   exit 1

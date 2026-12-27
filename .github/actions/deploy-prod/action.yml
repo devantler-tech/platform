@@ -446,12 +446,12 @@ runs:
       run: bash scripts/verify-longhorn-csi-registration.sh
 
     - name: 🧹 Fail when Flux could not prune a removed resource
-      # Flux reports a refused delete as a PruneFailed event and still
-      # reports the layer reconciled, so the two steps above pass while the
-      # removed object keeps running unmanaged (#4734). Read the events carrying
-      # this deploy's exact revision, then require every layer to be Ready at
-      # it, because Kubernetes can drop events. An unproven or unreadable
-      # status fails rather than passes.
+      # The steps above judge the reconcile and two layers. A refused delete in
+      # any layer leaves the removed object running (#4734): Flux records a
+      # PruneFailed event and sets that layer to not Ready until a retry
+      # succeeds. Kubernetes can drop the event, so every layer must also be
+      # Ready at this deploy's exact revision. An unproven or unreadable
+      # status fails.
       shell: bash
       env:
         PLATFORM_MANIFEST_DIGEST: ${{ steps.publish_platform_manifest.outputs.digest }}

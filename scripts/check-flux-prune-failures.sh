@@ -32,14 +32,14 @@ readonly digest="$1"
 readonly kubectl_bin="${KUBECTL:-kubectl}"
 readonly revision="latest@${digest}"
 # A layer can be reconciling again when this runs, so its status gets time to settle.
-readonly attempts="${FLUX_PRUNE_ATTEMPTS:-30}"
+readonly timeout="${FLUX_PRUNE_TIMEOUT_SECONDS:-300}"
 readonly interval="${FLUX_PRUNE_INTERVAL_SECONDS:-10}"
-[[ "${attempts}" =~ ^[1-9][0-9]*$ && "${interval}" =~ ^[0-9]+$ ]] || usage
+[[ "${timeout}" =~ ^[1-9][0-9]*$ && "${interval}" =~ ^[0-9]+$ ]] || usage
 # The root sync and the stages that gate a production deployment.
 readonly layers_json='["flux-system","bootstrap","infrastructure-controllers","infrastructure","infrastructure-tenants","infrastructure-services","apps"]'
 
 if ! events="$("${kubectl_bin}" --context admin@prod -n flux-system get events \
-  --field-selector involvedObject.kind=Kustomization -o json)"; then
+  --field-selector involvedObject.kind=Kustomization -o json --request-timeout=20s)"; then
   printf '::error::Could not read the Flux Kustomization events, so a failed prune cannot be ruled out.\n' >&2
   exit 1
 fi
@@ -78,16 +78,16 @@ if [[ -n "${rows}" ]]; then
   exit 1
 fi
 
-# One line per layer that is not proven to be Ready at this revision.
-unproven=''
-for ((attempt = 1; attempt <= attempts; attempt++)); do
-  [[ "${attempt}" -eq 1 ]] || sleep "${interval}"
+# Names every layer that is not proven to be Ready at this revision, or nothing.
+# $1 is the time limit of the request in seconds.
+unproven_layers() {
+  local status
   if ! status="$("${kubectl_bin}" --context admin@prod -n flux-system get \
-    kustomizations.kustomize.toolkit.fluxcd.io -o json)"; then
-    unproven='the Kustomizations could not be read'
-    continue
+    kustomizations.kustomize.toolkit.fluxcd.io -o json --request-timeout="$1s")"; then
+    printf 'the Kustomizations could not be read'
+    return
   fi
-  if ! unproven="$(jq -er --arg revision "${revision}" --argjson layers "${layers_json}" '
+  jq -er --arg revision "${revision}" --argjson layers "${layers_json}" '
     if (.items | type) != "array" then error("not a list") else . end
     | (reduce .items[] as $item ({}; .[$item.metadata.name] = $item)) as $found
     | [$layers[] as $layer
@@ -100,14 +100,23 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
             or $item.status.observedGeneration != $item.metadata.generation then
             "\($layer) is not Ready (Ready=\($ready.status // "none"), reason \($ready.reason // "none"))"
           else empty end]
-    | join("; ")' <<<"${status}")"; then
-    unproven='the Kustomizations could not be parsed'
-    continue
-  fi
+    | join("; ")' <<<"${status}" || printf 'the Kustomizations could not be parsed'
+}
+
+# The deploy holds the shared production lock while this waits, so the time is
+# bounded: a request gets at most 20 seconds and never more than what is left.
+readonly deadline=$((SECONDS + timeout))
+while true; do
+  request=$((deadline - SECONDS))
+  [[ "${request}" -ge 1 ]] || request=1
+  [[ "${request}" -le 20 ]] || request=20
+  unproven="$(unproven_layers "${request}")"
   if [[ -z "${unproven}" ]]; then
     printf 'Every Flux layer is Ready at %s, so none of them has a failed prune.\n' "${revision}"
     exit 0
   fi
+  ((SECONDS + interval < deadline)) || break
+  sleep "${interval}"
 done
 
 printf '::error::A failed prune cannot be ruled out for %s: %s.\n' "${revision}" "${unproven}" >&2
