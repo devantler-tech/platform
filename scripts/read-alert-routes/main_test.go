@@ -69,6 +69,16 @@ func TestObservedConfigurationIsClosedAndPeersAgree(t *testing.T) {
 	}
 }
 
+func TestTheAgentsMayStartTheObservation(t *testing.T) {
+	for _, account := range []string{"botantler-1[bot]", "botantler-2[bot]"} {
+		env := dispatch()
+		env["GITHUB_ACTOR"] = account
+		if code, out, _ := execute(t, env, responses(), nil); code != 0 {
+			t.Errorf("%s: %d %q", account, code, out)
+		}
+	}
+}
+
 func TestInvalidDispatchReadsNothing(t *testing.T) {
 	for key, bad := range map[string]string{"GITHUB_ACTIONS": "false", "GITHUB_REPOSITORY": "other/repo", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/proposal", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_ACTOR": "other", "GITHUB_SHA": "short", "RUNNER_ENVIRONMENT": "self-hosted", "PROD_OPERATION": "yes"} {
 		t.Run(key, func(t *testing.T) {

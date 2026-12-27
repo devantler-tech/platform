@@ -10,7 +10,8 @@ name: Production Operation
 # Guards, all before checkout:
 # - dispatched on devantler-tech/platform, from refs/heads/main, first attempt
 #   only (a re-run never reuses an earlier approval);
-# - triggered by devantler;
+# - triggered by devantler, or by one of the agents' two GitHub Apps for a fixed list of
+#   operations that only read;
 # - on a GitHub-hosted runner;
 # - the typed confirmation equals the operation name.
 # The prod environment additionally admits only protected branches, and the
@@ -82,7 +83,7 @@ jobs:
       PROD_OPERATION_PROGRAM: ${{ inputs.program }}
       PROD_OPERATION_ARGS: ${{ inputs.args }}
     steps:
-      - name: Require the confirmed first-attempt main dispatch by devantler
+      - name: Require the confirmed first-attempt main dispatch by an approved account
         shell: bash
         run: |
           set -euo pipefail
@@ -101,7 +102,25 @@ jobs:
           [[ "${GITHUB_REF}" == refs/heads/main ]] || refuse 'not dispatched from main'
           [[ "${GITHUB_WORKFLOW_REF:-}" =~ ${caller_pattern} ]] || refuse 'caller is not a workflow on main in this repository'
           [[ "${GITHUB_RUN_ATTEMPT}" == 1 ]] || refuse 'a re-run never reuses an earlier approval'
-          [[ "${GITHUB_ACTOR}" == devantler && "${GITHUB_TRIGGERING_ACTOR}" == devantler ]] || refuse 'not dispatched by devantler'
+          case "${GITHUB_ACTOR}" in
+            devantler) ;;
+            # The scheduled agents may start what only reads, so that no person has to do it for
+            # them (devantler-tech/monorepo#4737). Name, program and arguments count together. An
+            # operation that creates, changes or deletes anything never goes on this list.
+            "botantler-1[bot]" | "botantler-2[bot]")
+              case "${PROD_OPERATION}|${PROD_OPERATION_PROGRAM}|${PROD_OPERATION_ARGS}" in
+                "observe-kagent-identities|scripts/observe-kagent-identities|") ;;
+                "observe-runtime-health|scripts/observe-runtime-health|") ;;
+                "observe-waiting-pods|scripts/recreate-waiting-pods|observe") ;;
+                "read-alert-routes|scripts/read-alert-routes|") ;;
+                "verify-mail-settings|scripts/verify-mail-settings|") ;;
+                "verify-stalwart-generated-secrets|scripts/verify-stalwart-generated-secrets|") ;;
+                *) refuse 'not an operation the agents may start' ;;
+              esac
+              ;;
+            *) refuse 'not dispatched by an approved account' ;;
+          esac
+          [[ "${GITHUB_TRIGGERING_ACTOR}" == "${GITHUB_ACTOR}" ]] || refuse 'started by one account and triggered by another'
           [[ "${RUNNER_ENVIRONMENT}" == github-hosted ]] || refuse 'not a GitHub-hosted runner'
           [[ "${PROD_OPERATION}" =~ ${name_pattern} ]] || refuse 'operation is not a plain name'
           [[ "${PROD_OPERATION_CONFIRM}" == "${PROD_OPERATION}" ]] || refuse 'the typed confirmation does not equal the operation name'

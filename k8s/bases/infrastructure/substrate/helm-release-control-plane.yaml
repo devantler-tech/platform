@@ -30,7 +30,7 @@ spec:
     atelet:
       enabled: false
     # kagent sets each Harness's snapshot location and needs golden egress
-    # policies; both are preview gates in Substrate 1.0.0.
+    # policies; both are preview gates in Substrate 1.1.0.
     preview:
       - PerTemplateSnapshotLocation
       - GoldenEgressPolicy
@@ -80,27 +80,6 @@ spec:
                 name: any
                 labels:
                   platform.devantler.tech/replica-floor: exempt
-          # The chart hard-codes RUST_LOG=debug on the egress gateway. During an agent
-          # run that is about 60 HTTP/2 frame lines a second, which fill the log
-          # store and push out other history (#6143). atenet-router already logs at
-          # info, the gateway default, and info keeps one line per request. Retire
-          # this patch when the chart makes the level configurable.
-          - target:
-              kind: Deployment
-              name: atenet-egress
-            patch: |
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: any
-              spec:
-                template:
-                  spec:
-                    containers:
-                      - name: agentgateway
-                        env:
-                          - name: RUST_LOG
-                            value: info
           # Keep the original sandbox cache through a claim switch or Helm rollback.
           # Retirement follows a verified V2 recovery copy.
           - target:

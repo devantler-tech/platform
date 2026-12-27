@@ -1,7 +1,9 @@
 # What the agents read across the cluster, through the proxy in deployment-cluster-reader.yaml. Only
 # get and list. Agents also read public text, so every kind here has a reason, and what holds a
-# credential, personal data, program output or a list of weaknesses stays out: Secrets, ConfigMaps,
-# logs, mail and sign-in settings, monitoring addresses and Kubescape's results.
+# credential, personal data or a list of weaknesses stays out: Secrets, ConfigMaps, mail and sign-in
+# settings, monitoring addresses and Kubescape's results. Program logs are opened one namespace at a
+# time: Flux's controllers (role-agentic-engineer-cluster-reader.yaml) and our own programs
+# (log-reader/).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -45,6 +47,17 @@ rules:
   # Does a changed policy still report on the same objects?
   - apiGroups: ["wgpolicyk8s.io"]
     resources: ["policyreports", "clusterpolicyreports"]
+    verbs: ["get", "list"]
+  # Does every policy report ready after a Kyverno update? This repository already shows their content.
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["deletingpolicies", "generatingpolicies", "imagevalidatingpolicies", "mutatingpolicies", "validatingpolicies"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kyverno.io"]
+    resources: ["clusterpolicies"]
+    verbs: ["get", "list"]
+  # Which versions of a kind does the cluster still store, before an update drops one?
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
     verbs: ["get", "list"]
   # Is an updated provider healthy, and are its resources in sync? Only kinds a handed-over check
   # names, because others carry network, mail and account data.
