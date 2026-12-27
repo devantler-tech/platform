@@ -157,6 +157,13 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
         "https://proxy.golang.org", "https://registry.npmjs.org", "https://storage.googleapis.com",
         "https://sum.golang.org"] | sort))
   ' >/dev/null || fail 'the packages policy is missing from an Agent, holds a credential, or differs from the reviewed hosts and the HelmRepository URLs'
+# Every Agent can look at our public websites after a release, and at nothing where somebody signs in.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es '
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "public-sites")) and
+    [.[] | select(.kind == "EgressPolicy" and .metadata.name == "public-sites") | .spec.destinations] ==
+      [[{"origin":"https://devantler.tech"}, {"origin":"https://ksail.devantler.tech"}]]
+  ' >/dev/null || fail 'the public-sites policy is missing from an Agent, holds a credential, or names another host'
 yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
   yq -N -o=json '.' | jq -e '
     ([.static_resources.listeners[] | select(.name == "github-upstream") |
