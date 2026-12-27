@@ -45,7 +45,7 @@ func v2ReadinessFixtureForRoute(legacy bool) (inventory, []object) {
 	for i, n := range s.nodes[:6] {
 		im := resource(fmt.Sprintf("im-%d", i))
 		im["metadata"].(object)["namespace"] = "longhorn-system"
-		im["spec"] = object{"nodeID": text(n, "metadata", "name"), "dataEngine": "v2", "type": "aio", "image": runtimeStockImage}
+		im["spec"] = object{"nodeID": text(n, "metadata", "name"), "dataEngine": "v2", "type": "aio", "image": v2ManagerImage}
 		im["status"] = object{"currentState": "running"}
 		managers = append(managers, im)
 		p := resource(text(im, "metadata", "name"))
@@ -67,7 +67,7 @@ func TestV2RuntimeRejectsTheEarlierRebuiltPermanentWorkerRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, managers := v2ReadinessFixtureForRoute(true)
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("the temporary-only route accepted raw storage on original workers")
 	}
 }
@@ -102,18 +102,18 @@ func TestV2RuntimeRequiresAnExactBindingForTheRetainedReserve(t *testing.T) {
 		"instanceManagerName": "manager-for-retained-worker",
 		"conditions":          []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "True"}},
 	}
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("an additional disk was accepted without a verified binding")
 	}
 	binding := cnpgRecoveryDiskBinding{Selection: temporaryReserveSelection, Node: node, NodeUID: text(lh, "metadata", "uid"),
 		DiskUUID: "retained-disk", InstanceManager: "manager-for-retained-worker", DiskName: "longhorn-v2-retained"}
 	s.reserve = &binding
-	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+	if err := verifyV2Runtime(s, managers, pools, v2ManagerImage); err != nil {
 		t.Fatal("the exact bound reserve was rejected", err)
 	}
 	status := statuses["longhorn-v2-retained"].(object)
 	status["conditions"] = []any{object{"type": "Ready", "status": "True"}, object{"type": "Schedulable", "status": "False", "reason": "DiskPressure"}}
-	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+	if err := verifyV2Runtime(s, managers, pools, v2ManagerImage); err != nil {
 		t.Fatal("a healthy reserve carrying existing copies was rejected under disk pressure", err)
 	}
 	// A closed reserve stays part of the runtime only while its replicas match.
@@ -127,23 +127,23 @@ func TestV2RuntimeRequiresAnExactBindingForTheRetainedReserve(t *testing.T) {
 	status["scheduledReplica"] = object{"retained-replica": float64(recoveryGiB)}
 	replicas := s.replicas
 	s.replicas = append(slices.Clone(replicas), replica)
-	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+	if err := verifyV2Runtime(s, managers, pools, v2ManagerImage); err != nil {
 		t.Fatal("a closed reserve with an exact replica ledger was rejected", err)
 	}
 	status["scheduledReplica"] = object{"another-replica": float64(recoveryGiB)}
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("a closed reserve was accepted with a ledger that does not match its replicas")
 	}
 	s.replicas = replicas
 	status["storageScheduled"], status["scheduledReplica"] = float64(0), object{}
 	disk["allowScheduling"] = true
 	status["diskUUID"] = primary["diskUUID"]
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("the reserve reused the primary disk identity")
 	}
 	status["diskUUID"] = binding.DiskUUID
 	status["diskPath"] = "/dev/another-path"
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("a different raw mapper was accepted")
 	}
 }
@@ -174,19 +174,19 @@ func TestV2RuntimeRequiresTheAttachedDiskBindingOnItsOriginalWorker(t *testing.T
 	statuses[temporaryAttachedDiskName] = object{"diskUUID": diskUUID, "diskPath": text(spec, "path"),
 		"diskType": "block", "diskDriver": "aio", "instanceManagerName": manager, "conditions": readyConditions(),
 		"storageMaximum": float64(55 * recoveryGiB), "storageScheduled": float64(0), "scheduledReplica": object{}}
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("an unbound attached disk qualified")
 	}
 	binding := cnpgRecoveryDiskBinding{Selection: "temporary-v1-1", Node: worker, NodeUID: text(node, "metadata", "uid"),
 		DiskName: temporaryAttachedDiskName, DiskUUID: diskUUID, InstanceManager: manager}
 	s.attached = map[string]cnpgRecoveryDiskBinding{worker: binding}
-	if err := verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+	if err := verifyV2Runtime(s, managers, pools, v2ManagerImage); err != nil {
 		t.Fatal("the exact held attached disk did not qualify", err)
 	}
 	binding.DiskUUID = text(statuses, "longhorn-v2", "diskUUID")
 	valueObject(statuses, temporaryAttachedDiskName)["diskUUID"] = binding.DiskUUID
 	s.attached[worker] = binding
-	if verifyV2Runtime(s, managers, pools, runtimeStockImage) == nil {
+	if verifyV2Runtime(s, managers, pools, v2ManagerImage) == nil {
 		t.Fatal("the new disk duplicated the primary disk UID")
 	}
 }
@@ -199,7 +199,7 @@ func TestV2RuntimeRequiresRealRawDisksAndReservedReactors(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, managers := v2ReadinessFixture()
-	if err = verifyV2Runtime(s, managers, pools, runtimeStockImage); err != nil {
+	if err = verifyV2Runtime(s, managers, pools, v2ManagerImage); err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*inventory, *[]object){
@@ -278,7 +278,7 @@ func TestV2RuntimeRequiresRealRawDisksAndReservedReactors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, m := v2ReadinessFixture()
 			change(&s, &m)
-			if verifyV2Runtime(s, m, pools, runtimeStockImage) == nil {
+			if verifyV2Runtime(s, m, pools, v2ManagerImage) == nil {
 				t.Fatal("V2 canary admitted without its real runtime prerequisites")
 			}
 		})
@@ -293,8 +293,8 @@ func TestV2ClientsAcceptTheEquivalentStockImageReferences(t *testing.T) {
 	const unqualified = "longhornio/longhorn-instance-manager:v1.13.0"
 	for _, images := range []struct{ manager, pod string }{
 		{unqualified, unqualified},
-		{runtimeStockImage, unqualified},
-		{unqualified, runtimeStockImage},
+		{v2ManagerImage, unqualified},
+		{unqualified, v2ManagerImage},
 	} {
 		s, managers := v2ReadinessFixture()
 		valueObject(managers[0], "spec")["image"] = images.manager

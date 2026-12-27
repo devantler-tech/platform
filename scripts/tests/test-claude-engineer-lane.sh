@@ -53,7 +53,7 @@ holds() {
 }
 store=http://claude-sign-in.kagent-credentials.svc.cluster.local:8080
 switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
-role_stores='["agent-improver-lane-store","agentic-engineer-lane-store"]'
+role_stores='["agent-improver-lane-store","agentic-engineer-lane-store","agentic-engineer-openai-lane-store"]'
 # Each role's Agent finds its own store through the harness, by the Agent's name.
 bindings='[
   {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer",
@@ -216,7 +216,7 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
   jq -se --arg sign_in "${store}" '(add | sort) == [$sign_in]' >/dev/null ||
   fail 'the subscription lane names another origin than its sign-in store'
-# The role stores are shared by every provider of a role, so they live beside the lanes.
+# Several providers share a role store, so the stores live beside the lanes.
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
     [.[] | select(.metadata.name | IN($role_stores[])) | {(.metadata.name): [.spec.destinations[].origin]}] | add ==

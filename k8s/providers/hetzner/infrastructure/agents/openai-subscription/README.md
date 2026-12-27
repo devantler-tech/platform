@@ -7,7 +7,7 @@ on their [kagent schedules](../../services/agent-schedules/). The maintainer cho
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-They run at the low pace of the other providers: the Engineer every three hours at `:35` from 01:35, and
+The Engineer is offered a start every 30 minutes at `:10` and `:40`, except from 20:00 to 21:59, and
 the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
