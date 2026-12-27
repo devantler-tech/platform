@@ -42,8 +42,10 @@ func readCNPGProofRetirementArchive(ctx context.Context, c client, record cnpgPr
 
 func cnpgProofBackupStillRetained(store, backup object, now time.Time) bool {
 	stopped, err := time.Parse(time.RFC3339, text(backup, "status", "stoppedAt"))
-	return err == nil && !stopped.After(now) && now.Before(stopped.AddDate(0, 0, 30)) &&
-		text(store, "spec", "retentionPolicy") == "30d"
+	// The archives kept 30 days until devantler-tech/cloudflare#211 shortened them to 21.
+	days, known := map[string]int{"30d": 30, "21d": 21}[text(store, "spec", "retentionPolicy")]
+
+	return err == nil && known && !stopped.After(now) && now.Before(stopped.AddDate(0, 0, days))
 }
 
 // Verify the original production lineage and the backup the isolated proof
