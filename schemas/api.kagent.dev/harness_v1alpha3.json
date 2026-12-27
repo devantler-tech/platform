@@ -1,0 +1,386 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "byo": {
+          "type": "object"
+        },
+        "claude": {
+          "type": "object"
+        },
+        "codex": {
+          "type": "object"
+        },
+        "env": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ],
+            "type": "object"
+          },
+          "maxItems": 100,
+          "type": "array",
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
+        "kagent": {
+          "additionalProperties": false,
+          "properties": {
+            "compaction": {
+              "additionalProperties": false,
+              "properties": {
+                "compactionInterval": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "eventRetentionSize": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "overlapSize": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "summarizer": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "modelConfigRef": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "group": {
+                          "maxLength": 253,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "maxLength": 63,
+                          "minLength": 1,
+                          "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                          "type": "string"
+                        },
+                        "name": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                          "type": "string"
+                        },
+                        "namespace": {
+                          "maxLength": 63,
+                          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object",
+                      "x-kubernetes-validations": [
+                        {
+                          "message": "a group other than api.kagent.dev requires its own kind",
+                          "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
+                        }
+                      ]
+                    },
+                    "promptTemplate": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "promptTemplate must contain {conversation_history}",
+                      "rule": "!has(self.promptTemplate) || self.promptTemplate.contains('{conversation_history}')"
+                    }
+                  ]
+                },
+                "tokenThreshold": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "tokenThreshold and eventRetentionSize must be specified together",
+                  "rule": "has(self.tokenThreshold) == has(self.eventRetentionSize)"
+                },
+                {
+                  "message": "overlapSize requires compactionInterval",
+                  "rule": "!has(self.overlapSize) || has(self.compactionInterval)"
+                },
+                {
+                  "message": "at least one of the fields in [compactionInterval tokenThreshold] must be set",
+                  "rule": "has(self.compactionInterval)||has(self.tokenThreshold)"
+                }
+              ]
+            },
+            "memory": {
+              "additionalProperties": false,
+              "properties": {
+                "modelConfigRef": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "group": {
+                      "maxLength": 253,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 253,
+                      "minLength": 1,
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "maxLength": 63,
+                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "a group other than api.kagent.dev requires its own kind",
+                      "rule": "!has(self.group) || self.group == 'api.kagent.dev' || (has(self.kind) && self.kind != 'ModelConfig')"
+                    }
+                  ]
+                },
+                "ttlDays": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "modelConfigRef"
+              ],
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "resources": {
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+              "x-kubernetes-int-or-string": true,
+              "x-kubernetes-validations": [
+                {
+                  "message": "cpu must be positive",
+                  "rule": "quantity(string(self)).isGreaterThan(quantity('0'))"
+                }
+              ]
+            },
+            "memory": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+              "x-kubernetes-int-or-string": true,
+              "x-kubernetes-validations": [
+                {
+                  "message": "memory must be positive",
+                  "rule": "quantity(string(self)).isGreaterThan(quantity('0'))"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "securityContext": {
+          "additionalProperties": false,
+          "properties": {
+            "capabilities": {
+              "additionalProperties": false,
+              "properties": {
+                "add": {
+                  "items": {
+                    "enum": [
+                      "AUDIT_WRITE",
+                      "CHOWN",
+                      "DAC_OVERRIDE",
+                      "FOWNER",
+                      "FSETID",
+                      "KILL",
+                      "NET_BIND_SERVICE",
+                      "SETFCAP",
+                      "SETGID",
+                      "SETPCAP",
+                      "SETUID",
+                      "SYS_CHROOT"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array",
+                  "x-kubernetes-list-type": "set"
+                },
+                "drop": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array",
+                  "x-kubernetes-list-type": "set"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "substrate": {
+          "additionalProperties": false,
+          "properties": {
+            "snapshotPolicy": {
+              "additionalProperties": false,
+              "properties": {
+                "location": {
+                  "pattern": "^[^[:space:]]+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "location"
+              ],
+              "type": "object"
+            },
+            "workerPoolRef": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "maxLength": 253,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                  "type": "string"
+                },
+                "namespace": {
+                  "maxLength": 63,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object",
+              "x-kubernetes-map-type": "atomic"
+            }
+          },
+          "required": [
+            "snapshotPolicy",
+            "workerPoolRef"
+          ],
+          "type": "object"
+        },
+        "workload": {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            },
+            "image": {
+              "pattern": "^[^[:space:]@]+@sha256:[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "substrate"
+      ],
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "the harness type (kagent, codex, claude, or byo) is immutable",
+          "rule": "has(self.kagent) == has(oldSelf.kagent) && has(self.codex) == has(oldSelf.codex) && has(self.claude) == has(oldSelf.claude) && has(self.byo) == has(oldSelf.byo)"
+        },
+        {
+          "message": "BYO harnesses must specify workload.image",
+          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.image))"
+        },
+        {
+          "message": "BYO harnesses must specify workload.command",
+          "rule": "!has(self.byo) || (has(self.workload) && has(self.workload.command))"
+        },
+        {
+          "message": "Claude harnesses do not support workload.command or workload.args",
+          "rule": "!has(self.claude) || !has(self.workload) || (!has(self.workload.command) && !has(self.workload.args))"
+        },
+        {
+          "message": "Codex harnesses do not support workload.command or workload.args",
+          "rule": "!has(self.codex) || !has(self.workload) || (!has(self.workload.command) && !has(self.workload.args))"
+        },
+        {
+          "message": "exactly one of the fields in [kagent codex claude byo] must be set",
+          "rule": "(has(self.kagent)?1:0)+(has(self.codex)?1:0)+(has(self.claude)?1:0)+(has(self.byo)?1:0) == 1"
+        }
+      ]
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}

@@ -227,6 +227,31 @@ patches:
                         - key: storage.platform.devantler.tech/migration-pool
                           operator: In
                           values: [v2]
+  # Make room for the Longhorn update (#8298) on the two tightest permanent workers.
+  # This collector holds no data and runs two copies.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: usage-counts
+      namespace: usage-counts
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: usage-counts
+        namespace: usage-counts
+      spec:
+        template:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values: [prod-worker-2, prod-worker-3]
   # Keep the OpenBao provider off one permanent worker, so that room stays free
   # there for the next Longhorn update (#8298), and prefer a storage server. It can
   # still start on another permanent worker when no storage server has room. A node
