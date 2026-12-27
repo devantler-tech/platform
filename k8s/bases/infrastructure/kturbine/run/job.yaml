@@ -1,6 +1,8 @@
 # The first start: it makes the state directory, and then starts twice without a task. Both starts have to
 # end cleanly. A Job with a task leaves out `create`, so that lost records are noticed and never
 # replaced by empty ones.
+#
+# It has no ttlSecondsAfterFinished: Flux would create a Job that is gone once more, and so run it again.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -16,7 +18,20 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: kturbine
+      annotations:
+        # The backup copies the volumes of a Pod through the Pod, and skips those of a finished one. Left out here,
+        # the records are backed up from a snapshot instead (#8786). The others hold nothing worth keeping.
+        backup.velero.io/backup-volumes-excludes: state,checks,tmp
     spec:
+      # The smaller disks have no room to spare for the files of a check.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: storage.platform.devantler.tech/migration-pool
+                    operator: In
+                    values: [v1]
       restartPolicy: Never
       serviceAccountName: kturbine
       # It starts the Pods of a check.
@@ -51,9 +66,11 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
+              ephemeral-storage: 6Gi
             limits:
               cpu: "1"
               memory: 512Mi
+              ephemeral-storage: 6Gi
           securityContext: &locked
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -100,7 +117,7 @@ spec:
         # The files of a check, apart from the records: a full one must not stop those.
         - name: checks
           emptyDir:
-            sizeLimit: 10Gi
+            sizeLimit: 4Gi
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi

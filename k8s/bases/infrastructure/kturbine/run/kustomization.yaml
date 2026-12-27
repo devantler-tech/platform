@@ -2,7 +2,7 @@
 # left behind, and a task is a Job of its own, added by a pull request (devantler-tech/kturbine#3).
 #
 # To stop it, add a ConfigMap `kturbine-stop` with the key `stop` here: the engine then starts nothing
-# more. A session that already runs goes on until its time is up or its Job is removed.
+# more. A running session ends within a few minutes.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
