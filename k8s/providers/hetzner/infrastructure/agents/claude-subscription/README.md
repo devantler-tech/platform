@@ -68,6 +68,10 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   Two more lines name the effort and, when every figure is known, the tokens of the turn. One Agent can have
   an effort of its own: `LANE_MODEL_EFFORTS` on the harness, for example
   `{"agentic-engineer/some-agent":"low"}`.
+- **End of a run:** a scheduled run of the Engineer that stops while the board still has work it can start
+  goes on with it, `LANE_SEND_BACK` times at most. It does not when it finished nothing since the last time,
+  after two hours, or when the plan is used faster than planned. Its report says how often it went on and why
+  it ended. The Improver and a person's message are never sent on. Without the variable no run is.
 
 ## What cannot be prevented
 
