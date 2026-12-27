@@ -4,7 +4,7 @@
 # Starts a disposable PostgreSQL, seeds fictional events for our own two websites and
 # for the two that must stay out, and runs the manifest's real grant and report scripts
 # under POSIX sh and bash. It pins the totals, the threshold for small counts, what
-# never reaches the log, the column-limited login and the loud failures.
+# never reaches the log or the pod's status, the column-limited login and the loud failures.
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -136,7 +136,9 @@ site=forged"
 run() { # script login outfile shell
   mkdir -p "${work}/credentials"
   cp "${work}/$2.pgpass" "${work}/credentials/pgpass"
-  printf '%s\n' "${1//\/credentials\/pgpass/${work}/credentials/pgpass}" >"${work}/script.sh"
+  : >"${work}/status"
+  sed -e "s|/credentials/pgpass|${work}/credentials/pgpass|g" -e "s|/runtime/totals|${work}/totals|g" \
+    -e "s|/dev/termination-log|${work}/status|g" <<<"$1" >"${work}/script.sh"
   local user=umami_usage_report
   [ "$2" = admin ] && user=postgres
   env -i PATH="$PATH" LC_ALL=C PGHOST=127.0.0.1 PGPORT="$port" PGDATABASE=umami PGUSER="$user" PGSSLMODE=disable \
@@ -145,6 +147,7 @@ run() { # script login outfile shell
 
 if run "$report_script" report "${work}/early.out" sh; then fail 'a report without its grants must fail'; fi
 if grep -q 'uses=\|report done' "${work}/early.out"; then fail 'a failed report must not print totals'; fi
+[ ! -s "${work}/status" ] || fail 'a failed report must leave no status'
 pass 'a report that cannot read the data fails and prints no totals'
 
 run "$grant_script" admin "${work}/grant.out" sh || fail "grant failed: $(cat "${work}/grant.out")"
@@ -170,11 +173,21 @@ site=ksail.devantler.tech days=28 page=(none recorded) uses=0
 site=ksail.devantler.tech days=28 event=(none recorded) uses=0
 E2
 )"
+# Agents in the cluster read only this.
+monday="$(printf "SELECT date_trunc('week', now() AT TIME ZONE 'UTC')::date" | admin)"
+expected_status="note: devantler.tech counts only visitors who said yes to statistics. Anyone can send made-up events.
+period: the 28 days before ${monday} (UTC)
+site=devantler.tech days=28 page: (other)=28, /pricing=11, /=9,
+site=devantler.tech days=28 event: (other)=8, contact-start=5,
+site=ksail.devantler.tech days=28 page: (none recorded)=0,
+site=ksail.devantler.tech days=28 event: (none recorded)=0,"
 for shell in sh bash; do
   run "$report_script" report "${work}/report.out" "$shell" || fail "report [${shell}] failed: $(cat "${work}/report.out")"
   [ "$(grep '^site=' "${work}/report.out")" = "$expected" ] || fail "report [${shell}] is wrong:
 $(diff <(printf '%s\n' "$expected") "${work}/report.out" || true)"
   [ "$(grep -vc '^site=' "${work}/report.out")" = 4 ] || fail "report [${shell}] printed something else: $(cat "${work}/report.out")"
+  [ "$(cat "${work}/status")" = "$expected_status" ] || fail "the status [${shell}] is wrong:
+$(diff <(printf '%s\n' "$expected_status") "${work}/status" || true)"
   grep -Fq 'only visitors who said yes' "${work}/report.out" || fail 'the report must state the limits of its data'
   if grep -Eq 'wedding|client|after|old|secret|forged|ignore|rarely|command' "${work}/report.out"; then fail "report [${shell}] printed what it must not"; fi
 done
@@ -198,4 +211,16 @@ SQL
 run "$report_script" report "${work}/flood.out" sh || fail 'the report failed on many names'
 [ "$(grep -c 'page=/flood-' "${work}/flood.out")" = 250 ] || fail 'names must stop at 250, and hidden ones must not push out others'
 grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=1613' "${work}/flood.out" || fail 'names after the 250th must count under (other)'
+[ "$(grep -o '/flood-' "${work}/status" | wc -l | tr -d ' ')" = 7 ] || fail "the status must hold the 8 most used names: $(cat "${work}/status")"
 pass 'many made-up names cannot flood the log'
+
+admin <<SQL
+INSERT INTO website_event (website_id, created_at, event_type, url_path, event_name)
+SELECT site::uuid, date_trunc('week', now(), 'UTC') - interval '1 day', kind, '/' || repeat('x', 118) || chr(96 + n),
+  CASE kind WHEN 2 THEN repeat('y', 59) || chr(96 + n) END
+FROM unnest(ARRAY['${own_site}', '${docs_site}']) site, generate_series(1, 2) kind, generate_series(1, 9) n, generate_series(1, 1700);
+SQL
+run "$report_script" report "${work}/long.out" sh || fail 'the report failed on long names'
+size="$(wc -c <"${work}/status" | tr -d ' ')"
+{ [ "$size" -gt 3000 ] && [ "$size" -le 4096 ]; } || fail "the longest names must fit in the 4096 bytes of a pod's status, not ${size}"
+pass "the status fits with the longest names (${size} bytes)"

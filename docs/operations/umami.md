@@ -143,6 +143,14 @@ buttons are used without a login to Umami. The totals change every Monday. The j
 kubectl --context oidc@prod -n umami logs -l app=umami-usage-report -c report --tail=-1
 ```
 
+An agent in the cluster cannot read these logs. It reads the eight most used pages and events of
+each website from the status of the finished pod:
+
+```bash
+kubectl -n umami get pods -l app=umami-usage-report \
+  -o jsonpath='{range .items[*]}{.status.containerStatuses[0].state.terminated.message}{"\n"}{end}'
+```
+
 - **What it covers.** devantler.tech and ksail.devantler.tech. The other websites belong to a client
   and to wedding guests, and stay out.
 - **How to read it.** Compare pages and events with each other. The numbers are not visitors:

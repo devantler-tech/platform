@@ -1,6 +1,7 @@
 # Writes how often each page and named event of our own two websites was used to its
-# log (platform#8380). Agents may read logs, so they can judge which
-# features are used without a login to Umami.
+# log (platform#8380), and the most used ones to the status of its finished pod, so
+# agents can judge which features are used without a login to Umami. The agents in the
+# cluster can read every pod's status, but not the logs of this namespace.
 #
 # What it prints: totals per page and per event for the four full weeks before this one, for
 # devantler.tech and ksail.devantler.tech. The other websites in Umami belong to a
@@ -12,7 +13,7 @@
 # its reach. A managed role cannot carry grants, so the `grant` init container applies
 # them with the cluster's superuser login on every run and does nothing else.
 #
-# Anyone on the internet can send Umami a page address or an event name, so the log
+# Anyone on the internet can send Umami a page address or an event name, so the report
 # holds at most 250 names per website and kind, and a name counts under "(other)" when it
 # is used fewer than 5 times, holds unusual characters or looks like a long identifier.
 # A made-up name can still pass, so the totals are a hint and not proof of use. Two
@@ -183,7 +184,7 @@ spec:
                   echo "note: compare pages and events with each other. This is not the number of visitors. Anyone can send made-up events."
                   # The ids are those of configuration/website-*.yaml. event_type 1 is a
                   # page view and 2 a named event.
-                  psql -X --no-password -v ON_ERROR_STOP=1 -At <<'SQL'
+                  psql -X --no-password -v ON_ERROR_STOP=1 -At >/runtime/totals <<'SQL'
                   SELECT format('period: the 28 days before %s (UTC)', date_trunc('week', now() AT TIME ZONE 'UTC')::date);
                   WITH site (id, domain) AS (
                     VALUES
@@ -244,4 +245,20 @@ spec:
                     ON (shown.domain, shown.label) = (site.domain, kind.label)
                   ORDER BY site.domain, kind.type, shown.uses DESC NULLS LAST, shown.name;
                   SQL
+                  cat /runtime/totals
+                  # A pod's status holds 4096 bytes. Eight names per website and kind always fit.
+                  group="" names=0 status="note: devantler.tech counts only visitors who said yes to statistics. Anyone can send made-up events."
+                  while IFS= read -r line; do
+                    case "$line" in site=*) ;; *) status="$status
+                  $line" && continue ;; esac
+                    name="${line% uses=*}"
+                    if [ "${name%=*}" != "$group" ]; then
+                      group="${name%=*}" names=0
+                      status="$status
+                  $group:"
+                    fi
+                    names=$((names + 1))
+                    [ "$names" -gt 8 ] || status="$status ${name##*=}=${line##* uses=},"
+                  done </runtime/totals
+                  printf '%s\n' "$status" >/dev/termination-log
                   echo "usage report done"
