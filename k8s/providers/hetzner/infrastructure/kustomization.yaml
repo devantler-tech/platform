@@ -18,6 +18,8 @@ resources:
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # A closed-off place for KTurbine and its checks. Nothing runs in it yet (#8773).
+  - ../../../bases/infrastructure/kturbine/
   # KHoist itself has its own Flux stage: khoist/ (#6428).
   - ../../../bases/infrastructure/controllers/khoist/namespace/
   - agents/
