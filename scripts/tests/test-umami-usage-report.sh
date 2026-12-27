@@ -137,14 +137,17 @@ run() { # script login outfile shell
   mkdir -p "${work}/credentials"
   cp "${work}/$2.pgpass" "${work}/credentials/pgpass"
   printf '%s\n' "${1//\/credentials\/pgpass/${work}/credentials/pgpass}" >"${work}/script.sh"
+  : >"${work}/status"
   local user=umami_usage_report
   [ "$2" = admin ] && user=postgres
   env -i PATH="$PATH" LC_ALL=C PGHOST=127.0.0.1 PGPORT="$port" PGDATABASE=umami PGUSER="$user" PGSSLMODE=disable \
+    REPORT_FILE="${work}/runtime.report" STATUS_FILE="${work}/status" \
     PGPASSFILE="${work}/runtime.pgpass" "$4" "${work}/script.sh" >"$3" 2>&1
 }
 
 if run "$report_script" report "${work}/early.out" sh; then fail 'a report without its grants must fail'; fi
 if grep -q 'uses=\|report done' "${work}/early.out"; then fail 'a failed report must not print totals'; fi
+[ ! -s "${work}/status" ] || fail 'a failed report must not leave a status'
 pass 'a report that cannot read the data fails and prints no totals'
 
 run "$grant_script" admin "${work}/grant.out" sh || fail "grant failed: $(cat "${work}/grant.out")"
@@ -161,13 +164,25 @@ pass 'the login can read five columns and nothing else'
 
 expected="$(
   cat <<'E2'
-site=devantler.tech days=28 page=(other) uses=28
-site=devantler.tech days=28 page=/pricing uses=11
-site=devantler.tech days=28 page=/ uses=9
-site=devantler.tech days=28 event=(other) uses=8
-site=devantler.tech days=28 event=contact-start uses=5
+site=devantler.tech days=28 page=(other) uses=28 weeks=0,0,0,28
+site=devantler.tech days=28 page=/pricing uses=11 weeks=0,4,0,7
+site=devantler.tech days=28 page=/ uses=9 weeks=0,0,0,9
+site=devantler.tech days=28 event=(other) uses=8 weeks=0,0,0,8
+site=devantler.tech days=28 event=contact-start uses=5 weeks=0,0,0,5
 site=ksail.devantler.tech days=28 page=(none recorded) uses=0
 site=ksail.devantler.tech days=28 event=(none recorded) uses=0
+E2
+)"
+# The status leads with what is not shown by name, then takes one name of each kind in turn.
+expected_status="$(
+  cat <<'E2'
+devantler.tech page=(other) uses=28 weeks=0,0,0,28
+devantler.tech event=(other) uses=8 weeks=0,0,0,8
+devantler.tech page=/pricing uses=11 weeks=0,4,0,7
+devantler.tech event=contact-start uses=5 weeks=0,0,0,5
+ksail.devantler.tech page=(none recorded) uses=0
+ksail.devantler.tech event=(none recorded) uses=0
+devantler.tech page=/ uses=9 weeks=0,0,0,9
 E2
 )"
 for shell in sh bash; do
@@ -175,6 +190,9 @@ for shell in sh bash; do
   [ "$(grep '^site=' "${work}/report.out")" = "$expected" ] || fail "report [${shell}] is wrong:
 $(diff <(printf '%s\n' "$expected") "${work}/report.out" || true)"
   [ "$(grep -vc '^site=' "${work}/report.out")" = 4 ] || fail "report [${shell}] printed something else: $(cat "${work}/report.out")"
+  [ "$(sed 1d "${work}/status")" = "$expected_status" ] || fail "status [${shell}] is wrong: $(cat "${work}/status")"
+  grep -Eqx 'period: the 28 days before [0-9]{4}-[0-9]{2}-[0-9]{2} \(UTC\); weeks are oldest first' <(sed -n 1p "${work}/status") ||
+    fail "status [${shell}] must say which weeks it covers: $(cat "${work}/status")"
   grep -Fq 'only visitors who said yes' "${work}/report.out" || fail 'the report must state the limits of its data'
   if grep -Eq 'wedding|client|after|old|secret|forged|ignore|rarely|command' "${work}/report.out"; then fail "report [${shell}] printed what it must not"; fi
 done
@@ -197,5 +215,9 @@ SELECT '${docs_site}'::uuid, date_trunc('week', now(), 'UTC') - interval '1 day'
 SQL
 run "$report_script" report "${work}/flood.out" sh || fail 'the report failed on many names'
 [ "$(grep -c 'page=/flood-' "${work}/flood.out")" = 250 ] || fail 'names must stop at 250, and hidden ones must not push out others'
-grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=1613' "${work}/flood.out" || fail 'names after the 250th must count under (other)'
-pass 'many made-up names cannot flood the log'
+grep -Fqx 'site=ksail.devantler.tech days=28 page=(other) uses=1613 weeks=0,0,0,1613' "${work}/flood.out" || fail 'names after the 250th must count under (other)'
+status_bytes="$(wc -c <"${work}/status")"
+if [ "$status_bytes" -gt 4096 ] || [ "$status_bytes" -lt 3500 ]; then fail "the status must fill, but fit, the 4096 bytes a pod keeps: ${status_bytes}"; fi
+grep -Fqx 'devantler.tech page=/ uses=9 weeks=0,0,0,9' "${work}/status" || fail 'many names on one website must not push the other out of the status'
+grep -Eqx '[0-9]+ more lines are only in the log' "${work}/status" || fail 'a cut status must say so'
+pass 'many made-up names cannot flood the log or the status'
