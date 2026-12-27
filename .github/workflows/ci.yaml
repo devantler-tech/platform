@@ -344,6 +344,8 @@ jobs:
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
+              - '.github/scripts/retry-signing.sh'
+              - 'scripts/tests/test-retry-signing.sh'
               - '.github/actions/deploy-prod/action.yml'
               # The deploy job runs only for this filter, and a change that repairs a server
               # may do no more than add its line here.
@@ -942,6 +944,7 @@ jobs:
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
               - '.github/scripts/release-asset-download.shlib'
+              - '.github/scripts/retry-signing.sh'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -2445,6 +2448,13 @@ jobs:
         run: |
           shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
+
+      - name: 🔐 Validate the repeated signing attempt
+        if: needs.changes.outputs.k8s == 'true'
+        # One short outage at a signing service once stopped a deployment (#7710).
+        run: |
+          shellcheck .github/scripts/retry-signing.sh scripts/tests/test-retry-signing.sh
+          bash scripts/tests/test-retry-signing.sh
 
       - name: 🔐 Exercise verified supply-chain tools
         if: needs.changes.outputs.k8s == 'true'
