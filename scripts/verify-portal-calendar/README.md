@@ -18,7 +18,7 @@ projects one file containing the enrolled credential, ordinary busy interval
 and two markers. The acceptance command checks all three intervals and the
 workflow verifies removal of the temporary resources.
 
-# Pace renewals in Stripe Test mode
+## Pace renewals in Stripe Test mode
 
 The `verify-company-stripe-pace` confirmation runs the portal's own Pace changes against Stripe: start,
 repeated start, withdrawal and ending, across three renewals on a Stripe test clock. It uses the test key

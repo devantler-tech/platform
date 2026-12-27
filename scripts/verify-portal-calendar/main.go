@@ -490,6 +490,9 @@ func paceFailureMessage(message string) error {
 	if leftover {
 		remains = "; the test clock could not be deleted"
 	}
+	if strings.Contains(verdict, "\n") {
+		return errProviderCheckFailed // More than one verdict: the output is not the verifier's own.
+	}
 	switch verdict {
 	case "credential projection unavailable", "restricted test key rejected",
 		"everything else passed, but Pace cannot start in the month after the order":

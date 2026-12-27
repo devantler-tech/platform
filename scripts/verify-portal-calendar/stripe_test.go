@@ -106,6 +106,7 @@ func TestCompanyStripePaceProbeNamesTheStepAndNothingElse(t *testing.T) {
 		prefix + "cleanup: private fixture text\n":                                                 "cleanup",
 		prefix + firstMonth + "\ncleanup: private fixture text\n":                                  firstMonth + "; the test clock could not be deleted",
 		prefix + "ending: private fixture text\ncleanup: the key is not permitted: private text\n": "ending; the test clock could not be deleted",
+		prefix + "second renewal: private fixture text\nprivate fixture output\n":                  "",
 		prefix + "private fixture step: private fixture text\n":                                    "",
 		"private fixture text: test clock: the key is not permitted\n":                             "",
 	} {
