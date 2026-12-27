@@ -21,7 +21,8 @@ const (
 	// paceLeadVariable is how long before its reset a week is to be used up.
 	paceLeadVariable = "LANE_PACE_LEAD"
 	// paceReserveVariable is the share of the week, in percent, that the paced runs
-	// leave free for other work on the same plan. Without it they may use it all.
+	// leave free for other work on the same plan until the lead before its reset.
+	// Without it they may use it all.
 	paceReserveVariable = "LANE_PACE_RESERVE"
 	// paceFastVariable is how many percent of the week a Codex run must be behind its line
 	// to ask for the model's fast tier, which is quicker and uses more of the plan. Every
@@ -59,9 +60,10 @@ func (l *usageLimits) weekly() (usageWindow, bool) {
 
 // paceOf compares the used share of the week with a straight line that starts
 // at the week's start and reaches everything but the reserve lead before its
-// reset. A run may be ahead of that line by the slack that is left. The reset is
-// the one the provider names now, so one that comes early moves the line. A limit
-// that is missing or cannot be right never holds a run back. room is how far the use is below the line, and zero when that is not known.
+// reset, and everything from then on. A run may be ahead of that line by the slack
+// that is left. The reset is the one the provider names now, so one that comes early
+// moves the line. A limit that is missing or cannot be right never holds a run back.
+// room is how far the use is below the line, and zero when that is not known.
 func paceOf(limits *usageLimits, now time.Time, p pace) (ahead bool, room float64, fact string) {
 	w, ok := limits.weekly()
 	left := w.Resets.Sub(now)
@@ -70,6 +72,9 @@ func paceOf(limits *usageLimits, now time.Time, p pace) (ahead bool, room float6
 	}
 	passed := min(1, float64(week-left)/float64(week-p.lead))
 	line, slack := (100-p.reserve)*passed, p.slack*(1-passed)
+	if left <= p.lead {
+		line = 100 // What the reserve still holds would be lost at the reset.
+	}
 	ahead = w.Used > line+slack || w.Used >= 100
 	decision := "the run works"
 	if ahead {

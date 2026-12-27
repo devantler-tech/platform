@@ -61,8 +61,10 @@ func TestAReserveKeepsAShareForOtherWork(t *testing.T) {
 	}{
 		"halfway, behind the lower line": {used: 44, left: 87 * time.Hour},
 		"halfway, ahead of it":           {used: 46, left: 87 * time.Hour, ahead: true},
-		"the last hours, below it":       {used: 89, left: 3 * time.Hour},
-		"the last hours, in the reserve": {used: 91, left: 3 * time.Hour, ahead: true},
+		"right before the last hours":    {used: 91, left: 6*time.Hour + time.Minute, ahead: true},
+		"right before them, below it":    {used: 89, left: 6*time.Hour + time.Minute},
+		"the last hours begin":           {used: 91, left: 6*time.Hour - time.Minute},
+		"the last hours, nothing left":   {used: 100, left: 3 * time.Hour, ahead: true},
 		"a new week":                     {used: 0, left: week},
 	} {
 		var limits usageLimits
@@ -377,8 +379,8 @@ func TestOnlyARunFarBehindItsPaceIsFast(t *testing.T) {
 		"ahead":                         {answer(60, halfway), "10", "exit 0", false, true, "so the run ends before any work"},
 		"ahead, but something broke":    {answer(60, halfway), "10", "exit 1", false, false, "so the run works after all"},
 		"near the reset, much left":     {answer(50, 3*time.Hour), "10", "exit 0", true, false, fast},
-		"near the reset, nearly used":   {answer(85, 3*time.Hour), "10", "exit 0", false, false, ordinary},
-		"near the reset, only reserve":  {answer(91, 3*time.Hour), "10", "exit 0", false, true, "so the run ends before any work"},
+		"near the reset, nearly used":   {answer(95, 3*time.Hour), "10", "exit 0", false, false, ordinary},
+		"right before it, only reserve": {answer(91, 7*time.Hour), "10", "exit 0", false, true, "so the run ends before any work"},
 		"the reset now comes early":     {answer(40, 20*time.Hour), "10", "exit 0", true, false, fast},
 		"a week that began early":       {answer(0, week-time.Minute), "10", "exit 0", false, false, ordinary},
 		"unreadable":                    {`{}`, "10", "exit 0", false, false, "could not be read, so the run works"},
@@ -458,10 +460,10 @@ func TestTheSlackShrinksToTheEndOfTheLine(t *testing.T) {
 		}
 	}
 	var limits usageLimits
-	used := 91.0
-	limits.add("primary", &used, now.Add(3*time.Hour).Unix(), 10080)
+	used := 92.0
+	limits.add("primary", &used, now.Add(7*time.Hour).Unix(), 10080)
 	if ahead, _, _ := paceOf(&limits, now, pace{lead: 6 * time.Hour, reserve: 10, slack: 15}); !ahead {
-		t.Error("the slack used the reserve at the end of the week")
+		t.Error("the slack used the reserve before the last hours")
 	}
 }
 
