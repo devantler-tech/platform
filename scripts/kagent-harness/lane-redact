@@ -19,9 +19,28 @@
 # A second line names the reasoning level the run was started with. Claude Code
 # lets that variable win over every other setting of the level, and no reply names
 # one. A run without it says "unknown".
+#
+# A third line, right before the event that ends the turn, says how many tokens the
+# turn used, subagents included. Claude Code counts a session from its start, so
+# what was counted before this run (the third argument, four numbers) is taken off.
+# Without all of the figures there is no line: a part of them would mislead.
+#
+# --tokens <id> <session>: how --stream makes that line from the event on its input.
+if [ "${1:-}" = --tokens ]; then
+  exec jq -c --arg id "$2" --arg session "$3" '
+  select(type == "object" and .type == "result" and (.origin | type != "object" or .kind != "task-notification")) |
+  (env.LANE_TOKENS_BEFORE | split(" ") | map(tonumber)) as $before |
+  (.modelUsage | [("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens") as $kind |
+    [.[][$kind]] | if length > 0 and all(type == "number") then add else error("no figure") end]) as $now |
+  [range(4) | $now[.] - $before[.]] | select(($before | length) == 4 and all(. >= 0) and add > 0) |
+  {type: "assistant", message: {id: $id, type: "message", role: "assistant", model: "<synthetic>", content: [{type: "text", text:
+    "\n[lane] this turn used \(.[0]) input, \(.[1]) cached, \(.[2]) written, \(.[3]) output tokens\n"}]},
+    parent_tool_use_id: null, session_id: $session}'
+fi
 stream=0
 note=""
 if [ "${1:-}" = --stream ]; then stream=1; note="${2:-}"; fi
+export LANE_TOKENS_BEFORE="${3:-unknown}" LANE_REDACT="$0"
 exec awk -v stream="${stream}" -v note="${note}" '
   function clean(text) {
     gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]", text)
@@ -42,6 +61,14 @@ exec awk -v stream="${stream}" -v note="${note}" '
     printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", born, said, clean(text), session
     fflush()
   }
+  function used(line,    program) {
+    said++
+    if (!born) { srand(); born = srand() }
+    program = "sh \"$LANE_REDACT\" --tokens lane-tokens-" born "-" said " \"" session "\" 2>/dev/null"
+    fflush()
+    print line | program
+    close(program)
+  }
   function served(model) {
     if (model == "" || model == "<synthetic>" || model == named) return
     named = model
@@ -49,6 +76,7 @@ exec awk -v stream="${stream}" -v note="${note}" '
   }
   stream && /"type" *: *"content_block_delta"/ { next }
   stream && /^\{"type" *: *"(user|result)"/ { served(waiting); waiting = "" }
+  stream && /^\{"type" *: *"result"/ { used($0) }
   stream && /^\{"type" *: *"stream_event"/ && /"type" *: *"message_start"/ && /"parent_tool_use_id" *: *null/ {
     waiting = ""
     served(field($0, "model"))

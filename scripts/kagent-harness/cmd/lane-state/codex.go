@@ -76,9 +76,10 @@ type codexInvocation struct {
 	startID  string
 	// effort is the level this Agent is given, or "" for the harness's own.
 	effort string
-	// models, efforts and turnID are only used by the goroutine that reads the stream.
+	// models, efforts, tokens and turnID are only used by the goroutine that reads the stream.
 	models  codexModels
 	efforts codexEfforts
+	tokens  codexTokens
 	turnID  string
 }
 
@@ -220,7 +221,11 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		if record.droppedChildren != 0 {
 			invocation.readChild(sessions, "")
 		}
-		terminal = append(invocation.note(record.Session), terminal...)
+		tokens := ""
+		if record.droppedChildren == 0 {
+			tokens = invocation.tokens.line(record.Session, invocation.turnID, record.Children)
+		}
+		terminal = append(invocation.note(record.Session, tokens), terminal...)
 	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }
@@ -253,6 +258,8 @@ func (i *codexInvocation) read(frame codexFrame) {
 				i.efforts.add(opened.ReasoningEffort)
 			}
 		}
+	case frame.Method == "thread/tokenUsage/updated":
+		i.tokens.read(frame.Params)
 	case frame.Method == "model/rerouted":
 		var rerouted struct{ ToModel string }
 		if json.Unmarshal(frame.Params, &rerouted) == nil {
@@ -319,12 +326,16 @@ func rolloutTurns(path string) []rolloutTurn {
 }
 
 // note is a message frame with the lines the native harness ends its turns with
-// too (lane/model.go): the models, unless Codex named none, and the reasoning
-// levels. Kagent keeps the text of a run and neither of the two behind it.
-func (i *codexInvocation) note(threadID string) []byte {
+// too (lane/model.go): the models, unless Codex named none, the reasoning
+// levels, and the tokens when they are known. Kagent keeps the text of a run and
+// none of what is behind it.
+func (i *codexInvocation) note(threadID, tokens string) []byte {
 	lines := i.efforts.line()
 	if m := i.models; len(m) != 0 && codexModelName.MatchString(m[0]) {
 		lines = "[lane] this turn was served by " + strings.Join(m, ", ") + "\n" + lines
+	}
+	if tokens != "" {
+		lines += "\n" + tokens
 	}
 	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
 		"threadId": threadID, "turnId": i.turnID, "itemId": "lane-model",

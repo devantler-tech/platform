@@ -1043,6 +1043,34 @@ LANE_MODEL_EFFORTS=wrong call wrong-effort "${sign_in}" -p --model claude-opus-5
 no_effort="$(printf '%s\n' "${init}" | env -u CLAUDE_CODE_EFFORT_LEVEL sh "${context}/lane-redact" --stream)"
 [[ "${no_effort}" == *'this turn ran at unknown effort'* ]] ||
   fail 'a run without a reasoning level does not say so'
+# Right before the event that ends the turn, the transcript says how many tokens the turn used.
+# Claude Code counts the session, so a resumed one starts from its last cost-state line. A count
+# that is not whole leaves the line out, and the end of a background task is not the turn's.
+counts() { printf '{"inputTokens":%d,"cacheReadInputTokens":%d,"cacheCreationInputTokens":%d,"outputTokens":%d}' "$@"; }
+ended="{\"type\":\"result\",\"subtype\":\"success\",\"modelUsage\":{\"a\":$(counts 10 3000000 40 20),\"b\":$(counts 1 3 4 2)}}"
+STUB_STREAM="${init}
+${ended/\"subtype\"/\"origin\":{\"kind\":\"task-notification\"\},\"subtype\"}
+${ended}" call tokens "${sign_in}" -p --model claude-opus-5-5
+eventually "the transcript does not say what the turn used" said tokens 'this turn used 11 input, 3000003 cached, 44 written, 22 output tokens'
+[[ "$(grep -c 'this turn used' "${work}/tokens/out")" == 1 ]] || fail "a background task's end was counted as the turn's"
+used="$(grep -n 'this turn used' "${work}/tokens/out" | cut -d: -f1)"
+[[ "$(sed -n "$((used + 1))p" "${work}/tokens/out")" == "${ended}" ]] || fail "the tokens are not named right before the turn's end"
+mkdir -p "${work}/sessions/projects/one" "${work}/sessions/projects/two"
+session_file="${work}/sessions/projects/one/resumed.jsonl"
+printf '%s\n' "{\"type\":\"cost-state\",\"modelUsage\":{\"a\":$(counts 1 1 1 1)}}" '{"type":"user","text":"\"cost-state\""}' \
+  "{\"type\":\"cost-state\",\"modelUsage\":{\"a\":$(counts 5 1000000 10 5),\"b\":$(counts 1 0 0 1)}}" >"${session_file}"
+CLAUDE_CONFIG_DIR="${work}/sessions" STUB_STREAM="${init}
+${ended}" call tokens-resumed "${sign_in}" -p --model claude-opus-5-5 --resume resumed
+eventually "a resumed session's earlier tokens were counted again" said tokens-resumed 'this turn used 5 input, 2000003 cached, 34 written, 16 output tokens'
+cp "${session_file}" "${work}/sessions/projects/two/resumed.jsonl"
+CLAUDE_CONFIG_DIR="${work}/sessions" STUB_STREAM="${init}
+${ended}" call tokens-unknown "${sign_in}" -p --model claude-opus-5-5 --resume resumed
+eventually 'a run without a starting count did not end' grep -Fxq "${ended}" "${work}/tokens-unknown/out"
+if grep -q 'this turn used' "${work}/tokens-unknown/out"; then fail 'the transcript names tokens although the starting count is unknown'; fi
+partial="${init}
+{\"type\":\"result\",\"modelUsage\":{\"a\":{\"inputTokens\":1}}}"
+[[ "$(printf '%s\n' "${partial}" | sh "${context}/lane-redact" --stream '' '0 0 0 0')" != *'this turn used'* ]] ||
+  fail 'the transcript names tokens although a figure is missing'
 # Nothing is asked when the run already names the fallback, names no model, or has no fallback.
 LANE_FALLBACK_MODEL=claude-opus-5-5 call same "${sign_in}" -p --model claude-opus-5-5
 [[ "${status}" == 0 && ! -e "${work}/same/probe-args" && "$(args same)" == "-p|--model|claude-opus-5-5|--plugin-dir|${plugin}|--strict-mcp-config|--setting-sources|project|" ]] ||
