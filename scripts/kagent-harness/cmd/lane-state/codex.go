@@ -142,7 +142,9 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second
-	command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+	if workspace != "" { // An Agent without a role has no memory.
+		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+	}
 	input, err := command.StdinPipe()
 	if err != nil {
 		return nil, false, err
@@ -314,6 +316,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 			return nil, false, errors.New("invalid app-server frame")
 		}
 		invocation.models.read(frame)
+		if frame.Method == "account/rateLimits/updated" {
+			record.limits.readCodex(frame.Params)
+		}
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
 			var result struct{ Turn codexTurn }

@@ -21,7 +21,7 @@ and saves after it. The Claude subscription and Codex harnesses also leave each
 run's record there, under `runs/<UTC date>/`, once the run has saved and
 released its memory: the run's transcript and its subagents' transcripts, gzipped
 (`transcript-<HHMMSS>.jsonl.gz`, `transcript-<HHMMSS>/agent-<id>.jsonl.gz`), and a
-short report (`report-<HHMMSS>.md`). Records are kept for 14 days and to 768 MiB
+short report (`report-<HHMMSS>.md`). Records are kept for 60 days and to 768 MiB
 a store, oldest days first; a run without room, or one that was stopped, saves
 its report alone. Sign-in tokens, key-shaped strings and the lines of the role's
 private findings are taken out of every record, as written; the same facts put
