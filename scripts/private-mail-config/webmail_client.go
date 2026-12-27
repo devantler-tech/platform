@@ -6,7 +6,7 @@ const webmailClientID = "bulwark"
 
 // webmailLanguages lists the callback locales of the pinned Bulwark release
 // (i18n/routing.ts). Check the list whenever the deployed image changes.
-var webmailLanguages = []string{"ar", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fr", "he", "hu", "it", "ja", "ko", "lv", "mn", "nb", "nl", "nn", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr", "uk", "vi", "zh", "zh-TW"}
+var webmailLanguages = []string{"ar", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fr", "he", "hu", "it", "ja", "ko", "lv", "mn", "nb", "nl", "nn", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "th", "tr", "uk", "vi", "zh", "zh-TW"}
 
 // webmailRegistration registers the webmail with a 1.x server, which refuses a client
 // that it does not know. Its callback carries the language of its pages, which it takes
