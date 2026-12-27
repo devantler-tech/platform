@@ -12,4 +12,4 @@ spec:
   egressPolicyRefs:
     - name: github
     - name: cluster-reader
-    - name: agentic-engineer-lane-store
+    - name: agentic-engineer-openai-lane-store

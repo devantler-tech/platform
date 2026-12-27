@@ -107,7 +107,36 @@ These steps are only for one failed permanent worker, which carries the label
 6. Wait until every node is `Ready` and every attached volume is `healthy` before
    any other maintenance. Check each affected application through its real user
    path, not only its health endpoint.
-7. Release the merge queue.
+7. Check that no database has two members on the same server. The operator only
+   prefers different servers, so a rebuilt member can land beside another one:
+
+   ```bash
+   kubectl get pods -A -l cnpg.io/podRole=instance --no-headers \
+     -o custom-columns='DATABASE:.metadata.labels.cnpg\.io/cluster,SERVER:.spec.nodeName' |
+     sort | uniq -d
+   ```
+
+   No output means that every member has its own server. Run it once without
+   `uniq -d` too, because an empty list there means that nothing was read.
+8. If the portal database stays down, look at its pods:
+
+   ```bash
+   kubectl get pods -n business-site -l cnpg.io/cluster=business-site-portal-db -o wide
+   ```
+
+   If the primary has no pod while another member stays `Pending`, neither can
+   continue. **Release Stuck Database Member** removes only the waiting pod, so the
+   operator brings the primary back from its own disk:
+
+   - Run it from `main` with `observe-stuck-database-member` first, then with
+     `release-stuck-database-member`. It waits for a running production deploy.
+   - Exit 1 means it refused and changed nothing. Exit 3 or a cancelled run means
+     production may have changed: observe again before anything else. Read the
+     reason with `go run ./scripts/read-prod-operation-output <run-id>`.
+   - If the waiting pod is on a server that is down, bring that server back or
+     finish replacing it first. Otherwise the pod stays `Terminating` and the
+     operator keeps waiting.
+9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
 rebuild workflow for a single worker.
@@ -815,11 +844,14 @@ or removing a pool means updating `DECLARED_POOLS` in
 same change.
 
 The same CronJob raises `LonghornDiskSpaceLow` when a Longhorn block disk has less than 40% physical
-free space. Volumes are thin and may reserve three times a disk, and a block disk has no file system
+free space. Volumes are thin and may reserve 3.2 times a disk, and a block disk has no file system
 that another alert could watch. Longhorn places no replica below 25% free, and a disk that fills up
 stops every volume with a replica on it, so free space, move replicas to another disk or add capacity
 before it gets there. Read the disks with
 `kubectl -n longhorn-system get nodes.longhorn.io -o yaml` (`status.diskStatus`).
+
+Below 20% it also raises `LonghornDiskSpaceCritical`, which opens a GitHub issue of its own while the
+first one is still open. The same steps help. Take them at once.
 
 #### Pre-flight — check these before draining anything
 
