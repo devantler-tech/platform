@@ -95,33 +95,14 @@ for role in agentic-engineer agent-improver; do
     and .spec.egressPolicyRefs == [{"name": "openai-sign-in"}, {"name": "github"}, {"name": "cluster-reader"}, {"name": $state}]
   ' --arg state "$(state_store "${role}")"
 done
-# Only the subscription's Agents and KTurbine's name its sign-in, and every policy an Agent names is in the catalog.
+# Only the subscription's Agents name its sign-in, and every policy an Agent names is in the catalog.
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
   jq -se '
     (map(select(.kind == "EgressPolicy") | .metadata.name)) as $policies |
     ([.[] | select(.kind == "Agent" and any(.spec.egressPolicyRefs[]; .name == "openai-sign-in")) | .metadata.name] | sort)
-      == ["agent-improver-openai-subscription", "agentic-engineer-openai-subscription", "kturbine-openai-low", "kturbine-openai-medium"] and
+      == ["agent-improver-openai-subscription", "agentic-engineer-openai-subscription"] and
     all(.[] | select(.kind == "Agent" and (.metadata.name | endswith("-openai-subscription"))); all(.spec.egressPolicyRefs[].name; IN($policies[])))
   ' >/dev/null || fail 'another Agent names the sign-in, or an Agent names a policy the catalog lacks'
-
-# KTurbine's Agents, whole: one model at two reasoning levels, with the sign-in, public repositories and a
-# prompt. The harness gives each its own level and nobody else one, and no schedule starts them.
-for level in low medium; do
-  # shellcheck disable=SC2016 # $level is a jq argument.
-  shared Agent "kturbine-openai-${level}" | holds "KTurbine's Agent at ${level} is not the reviewed one" '
-    .metadata.namespace == "agentic-engineer" and .spec == {"template": {"ref": {"name": "kturbine-openai"}},
-      "harnessRef": {"name": "openai"}, "egressPolicyRefs": [{"name": "openai-sign-in"}, {"name": "github-public"}]}'
-done
-shared AgentTemplate kturbine-openai | holds "KTurbine's template has more than a model and a prompt" \
-  '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "openai-subscription"}'
-shared EgressPolicy github-public | holds "KTurbine's Agents reach more of GitHub than public repositories" \
-  '.spec == {"destinations": [{"origin": "https://github.com"}, {"origin": "https://codeload.github.com"}, {"origin": "https://raw.githubusercontent.com"}]}'
-shared Harness openai | holds 'a reasoning level is not the reviewed one' '
-  [.spec.env[] | select(.name == "LANE_MODEL_EFFORTS").value | fromjson] ==
-    [{"agentic-engineer/kturbine-openai-low": "low", "agentic-engineer/kturbine-openai-medium": "medium"}]'
-if grep -rq 'kturbine-openai' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules"; then
-  fail "a schedule names one of KTurbine's Agents"
-fi
 
 # An OpenAI and a Claude Engineer hold different stores, so neither waits for the other.
 yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer")' "${work}/catalog.yaml" |
@@ -245,9 +226,8 @@ object Deployment openai-sign-in | holds 'the store asks for a credential, serve
   and all(.spec.template.spec.containers[0].args[]; test("htpasswd|--user|--pass") | not)
   and any(.spec.template.spec.volumes[]; .name == "seed" and .secret.secretName == "openai-sign-in" and .secret.optional == true)
   and any(.spec.template.spec.volumes[]; .name == "data" and .persistentVolumeClaim.claimName == "openai-sign-in")'
-# Only the lane, the shared harness, KTurbine's Agents and the OpenBao rule that projects the record name the store.
+# Only the lane, the shared harness and the OpenBao rule that projects the record name the store.
 outside="$(grep -rlF 'openai-sign-in' "${root}/k8s" | grep -v -e "^${lane}/" -e "^${agents}/harness-openai.yaml$" \
-  -e "^${agents}/kturbine/agent-openai-\(low\|medium\).yaml$" \
   -e "^${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml$" || true)"
 [[ -z "${outside}" ]] || fail "something outside the lane names the sign-in store: ${outside}"
 

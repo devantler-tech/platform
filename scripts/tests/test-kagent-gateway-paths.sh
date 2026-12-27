@@ -59,8 +59,8 @@ cat >"${work}/expected.json" <<'EXPECTED'
       "toPorts": [{
         "ports": [{"port": "8083", "protocol": "TCP"}],
         "rules": {"http": [
-          {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-openai-low$"},
-          {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-openai-medium$"}
+          {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-claude-low$"},
+          {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-claude-medium$"}
         ]}
       }]
     },

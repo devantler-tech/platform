@@ -65,9 +65,9 @@ spec:
           rules:
             http:
               - method: "^POST$"
-                path: '^/agents/agentic-engineer/kturbine-openai-low$'
+                path: '^/agents/agentic-engineer/kturbine-claude-low$'
               - method: "^POST$"
-                path: '^/agents/agentic-engineer/kturbine-openai-medium$'
+                path: '^/agents/agentic-engineer/kturbine-claude-medium$'
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cnpg-system

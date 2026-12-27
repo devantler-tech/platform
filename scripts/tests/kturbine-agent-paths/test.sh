@@ -57,9 +57,13 @@ k apply -f "${work}/policies.yaml"
 # New rules need a moment to reach the node.
 sleep 20
 ask ruled kturbine
-[[ "$(grep '^200 ' "${work}/ruled")" == '200 POST /agents/agentic-engineer/kturbine-openai-low
-200 POST /agents/agentic-engineer/kturbine-openai-medium' ]]
-[[ "$(grep -c '^403 ' "${work}/ruled")" == "$((calls - 2))" ]]
+[[ "$(grep '^200 ' "${work}/ruled")" == '200 POST /agents/agentic-engineer/kturbine-claude-low
+200 POST /agents/agentic-engineer/kturbine-claude-medium' ]]
+# Cilium answers a path with an encoded slash with a redirect to the plain one, which it judges again.
+# So that call never arrives either.
+[[ "$(grep '^307 ' "${work}/ruled")" == '307 POST /agents/agentic-engineer/kturbine-claude-low%2F
+307 POST /agents/agentic-engineer%2Fkturbine-claude-low' ]]
+[[ "$(grep -c '^403 ' "${work}/ruled")" == "$((calls - 4))" ]]
 
 # Another Pod of the engine's namespace reaches nothing in kagent.
 ask stranger nobody

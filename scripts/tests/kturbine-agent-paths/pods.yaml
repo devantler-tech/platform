@@ -42,17 +42,17 @@ metadata:
   namespace: kturbine
 data:
   calls: |
-    POST /agents/agentic-engineer/kturbine-openai-low
-    POST /agents/agentic-engineer/kturbine-openai-medium
-    GET /agents/agentic-engineer/kturbine-openai-low
-    POST /agents/agentic-engineer/kturbine-openai-low/
-    POST /agents/agentic-engineer/kturbine-openai-low%2F
-    POST /agents/agentic-engineer%2Fkturbine-openai-low
-    POST /agents/agentic-engineer/kturbine-openai-low/.well-known/agent-card.json
-    POST /agents/agentic-engineer/kturbine-openai-low/../agentic-engineer-openai-subscription
-    POST /agents/agentic-engineer/kturbine-openai-low/%2e%2e/agentic-engineer-openai-subscription
-    POST /agents/agentic-engineer/agentic-engineer-openai-subscription
-    POST /agents/agentic-engineer/agent-improver-openai-subscription
+    POST /agents/agentic-engineer/kturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-medium
+    GET /agents/agentic-engineer/kturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-low/
+    POST /agents/agentic-engineer/kturbine-claude-low%2F
+    POST /agents/agentic-engineer%2Fkturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-low/.well-known/agent-card.json
+    POST /agents/agentic-engineer/kturbine-claude-low/../agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/kturbine-claude-low/%2e%2e/agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/agent-improver-claude-subscription
     POST /kagent.api.v1.SessionService/ListSessions
     POST /kagent.api.v1.ScheduledRunService/ListScheduledRuns
     POST /kagent.runtime.v1.TaskStoreService/GetTask

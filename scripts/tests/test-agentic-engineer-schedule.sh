@@ -127,13 +127,13 @@ jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/de
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
 # Every Agent has a schedule, except KTurbine's two: only the engine starts those.
 catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" |
-  grep -vxE 'kturbine-openai-(low|medium)' | sort)"
+  grep -vxE 'kturbine-claude-(low|medium)' | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
 [[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
   fail "the schedules and the catalog's Agents differ: ${catalog_agents//$'\n'/ }"
 yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
   jq -es '
-    all(.[] | select(.kind == "Agent" and (.metadata.name | IN("kturbine-openai-low", "kturbine-openai-medium") | not));
+    all(.[] | select(.kind == "Agent" and (.metadata.name | IN("kturbine-claude-low", "kturbine-claude-medium") | not));
       ([.spec.egressPolicyRefs[].name | select(IN("github", "github-upstream"))] | sort) == ["github", "github-upstream"]) and
     ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "github") |
       .spec.destinations[] | select(.origin == "https://api.github.com" or .origin == "https://github.com") |
