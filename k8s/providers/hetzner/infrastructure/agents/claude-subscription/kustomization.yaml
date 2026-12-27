@@ -60,14 +60,6 @@ patches:
         value:
           name: LANE_FALLBACK_MODEL
           value: claude-opus-5-5
-      # A scheduled run of the Engineer ends at once while the week is used faster than an
-      # even line that reaches the whole limit this long before the reset
-      # (cmd/lane-state/pace.go).
-      - op: add
-        path: /spec/env/-
-        value:
-          name: LANE_PACE_LEAD
-          value: 6h
       # A scheduled run of the Engineer that stops while the board has work it can start
       # goes on, this many times at most (cmd/lane-state/sendback.go).
       - op: add

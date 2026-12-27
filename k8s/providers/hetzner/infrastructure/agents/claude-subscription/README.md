@@ -5,8 +5,7 @@ Claude Code in kagent, signed in with the subscription and never billed per toke
 Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
 template and one harness and run on their [kagent schedules](../../services/agent-schedules/).
 The Engineer is offered a start every 30 minutes at `:20` and `:50`, except from 19:00 to 21:59. A start
-that finds another run holding the memory ends after ten minutes. It ends at once while
-the week is used too fast (`LANE_PACE_LEAD`). The Improver runs at 06:00 and 18:00
+that finds another run holding the memory ends after ten minutes. The Improver runs at 06:00 and 18:00
 (Europe/Copenhagen).
 
 ## Stop it
