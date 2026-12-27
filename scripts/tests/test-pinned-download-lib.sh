@@ -201,6 +201,10 @@ printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker 
 [ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
 unguarded="$(direct_images "${root_dir}/scripts/tests")"
 [ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
+# The workflow that publishes the mail start-up image builds it outside the tests (#8845).
+cp "${root_dir}/.github/workflows/publish-private-mail-bootstrap.yaml" "${scratch}/images/a.shlib"
+unguarded="$(direct_images "${scratch}/images")"
+[ -z "${unguarded}" ] || fail "use docker_download in publish-private-mail-bootstrap.yaml: ${unguarded}"
 
 # Print the commands in the shell files under $1 that download from the internet
 # without the helper: curl or wget with an https address, an HTTPS-only rule, or
