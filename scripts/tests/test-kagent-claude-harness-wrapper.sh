@@ -1080,7 +1080,7 @@ plain() {
   shift
   LANE_MEMORY_STORE_BINDINGS='[]' LANE_PLUGIN_OCI="${native_image}" GH_TOKEN=x GITHUB_TOKEN=x KUBECONFIG=/x LANE_HELPERS=2 \
     LANE_SWITCH_URL_WITHOUT_ROLE="${plain_switch-http://switch.test/plain}" \
-    LANE_PACE_LEAD=6h LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" \
+    LANE_FALLBACK_MODEL=claude-opus-5-1 LANE_PACE_LEAD=6h LANE_AGENT_ROLE=agentic-engineer LANE_MEMORY_STORE_ORIGIN="${state_origin}" \
     LANE_PORTFOLIO_MEMORY_URL=https://memory.test/mcp KAGENT_SCHEDULED_INVOCATION=x call "${name}" "${sign_in}" "$@"
 }
 STUB_BINDING="- - ${address%/token}" plain plain -p --model claude-opus-5-5 --setting-sources "" --plugin-dir /given --output-format stream-json
@@ -1088,9 +1088,10 @@ STUB_BINDING="- - ${address%/token}" plain plain -p --model claude-opus-5-5 --se
 [[ "$(args plain)" == "-p|--model|claude-opus-5-5|--output-format|stream-json|--disallowedTools|WebSearch,WebFetch|--strict-mcp-config|--setting-sources||" ]] ||
   fail "a run without a role got other arguments: $(args plain)"
 grep -qx "PWD=${work}/data/workspace/task" "${work}/plain/env" || fail 'a run without a role did not start in its own folder'
-if grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_(AGENT_ROLE|HELPER.*|MEMORY_STORE_ORIGIN|PACE.*|PLUGIN_OCI|PORTFOLIO_MEMORY_URL))=' "${work}/plain/env"; then
+if grep -E '^(GH_TOKEN|GITHUB_TOKEN|KUBECONFIG|LANE_(AGENT_ROLE|FALLBACK_MODEL|HELPER.*|MEMORY_STORE_ORIGIN|PACE.*|PLUGIN_OCI|PORTFOLIO_MEMORY_URL))=' "${work}/plain/env"; then
   fail 'a run without a role got something of the lane'
 fi
+[[ ! -e "${work}/plain/probe-args" ]] || fail 'a run without a role asked about its allowance to choose a model'
 [[ ! -e "${work}/plain/state-origin" ]] || fail 'a run without a role went through a state store'
 if grep -q Authorization "${work}/plain/curl-switch"; then fail 'a run without a role asked for the switch with a credential'; fi
 grep -qx http://switch.test/plain "${work}/plain/curl-switch" || fail 'a run without a role read the switch elsewhere'
