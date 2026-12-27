@@ -7,7 +7,12 @@ metadata:
 spec:
   claude: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:34410bdc06ffeb49152b535308d731fef3e744ae2914d8ade5f2ec58de9b1faa
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:15e0ee183e040f7cef983e3e36236f87ac83e2049802e5568f24034176bf451e
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/claude/
   env:
     - name: LANE_PLUGIN_OCI
       value: ""
