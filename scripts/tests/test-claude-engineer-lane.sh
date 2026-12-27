@@ -297,7 +297,7 @@ done
 shared AgentTemplate kturbine-claude | holds "KTurbine's template has more than a model and a prompt" \
   '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "claude-subscription"}'
 shared EgressPolicy public-code | holds "KTurbine's Agents reach more than public code, or with a credential" \
-  '.spec == {"destinations": (["github.com", "codeload.github.com", "raw.githubusercontent.com", "proxy.golang.org", "sum.golang.org"] | map({"origin": ("https://" + .)}))}'
+  '.spec == {"destinations": (["github.com", "codeload.github.com", "raw.githubusercontent.com", "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"] | map({"origin": ("https://" + .)}))}'
 if grep -rq 'kturbine-claude' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules"; then
   fail "a schedule names one of KTurbine's Agents"
 fi
