@@ -15,6 +15,9 @@ starts only while that issue is open, and one under way ends within about a minu
 read, no run starts, and one under way ends only after ten checks, some ten to fifteen minutes: cancel it
 in kagent's UI then. Nothing has to be deployed, and reopening it lets the lane run again.
 
+An Agent bound without a role asks only every five minutes, because it has no GitHub token and GitHub allows
+few questions without one. Its run ends within five to six minutes, or after three checks without an answer.
+
 This stops the agent, unless a run's command stopped the watch first: for a run you suspect, cancel it in
 kagent's UI too. It does not end a copy of the sign-in, nor a process that a run's command started
 apart from the run (*What cannot be prevented*); for those, see *End the sign-in*.
@@ -46,6 +49,11 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   cannot reach the part of it that does (`allow-kagent`). Substrate's credential provider, Flux, External
   Secrets and the other controllers with access to every Secret of the cluster can read it too. Output
   passes through a redactor.
+- **An Agent without a role:** an entry in `LANE_MEMORY_STORE_BINDINGS` with only `agent` and `signIn`, where
+  `signIn` is the address of this lane's sign-in store. Its run gets the sign-in and nothing else of the lane:
+  no plugin, no portfolio checkout, no memory, no record, no GitHub token, no cluster view and no web search.
+  It reads the switch at `LANE_SWITCH_URL_WITHOUT_ROLE`, and does not start without it. That address must
+  answer with the switch and nothing else, so that such an Agent needs no way to GitHub.
 - **Model:** Claude Opus 5.6 (`model-config.yaml`) at `medium` effort, with Claude Opus 5.5 at the
   same effort as its fallback. The effort and the fallback are variables of the harness
   (`kustomization.yaml`). The subscription has an allowance for each model family, and Claude Code
@@ -57,6 +65,9 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   subscription's limit is spent, neither model runs.
   Each turn's transcript says which model serves it: a `[lane]` line where the turn starts, with
   the answer to the one-word question, and another before a reply that comes from another model.
+  Two more lines name the effort and, when every figure is known, the tokens of the turn. One Agent can have
+  an effort of its own: `LANE_MODEL_EFFORTS` on the harness, for example
+  `{"agentic-engineer/some-agent":"low"}`.
 
 ## What cannot be prevented
 

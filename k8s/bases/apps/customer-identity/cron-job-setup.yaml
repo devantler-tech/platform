@@ -958,7 +958,9 @@ spec:
                         customer_idp=$(jq -c '.providerOptions.isLinkingAllowed=false |
                           .providerOptions.autoLinking="AUTO_LINKING_OPTION_UNSPECIFIED"' <<<"$customer_idp")
                       fi
-                      customer_policy=$(policy_from_instance '{}')
+                      # Someone who chose a password from a link has no sign-in to return to. Without
+                      # this address ZITADEL sends them to its own console.
+                      customer_policy=$(policy_from_instance '{"defaultRedirectUri": "https://portal.devantler.tech/"}')
                       ;;
                     off)
                       customer_idps=$(api_org=$customers_org_id api POST /management/v1/idps/templates/_search "$(jq -nc --arg n "$idp_name" \

@@ -1,13 +1,14 @@
 # Off-cluster backups for business-site-portal-db: WAL archiving plus the
-# daily base backup (scheduled-backup-portal-db.yaml), 30 days of point-in-time
-# recovery.
+# daily base backup (scheduled-backup-portal-db.yaml), 21 days of point-in-time
+# recovery, so that copies are gone within the 30 days our privacy text gives
+# (devantler-tech/cloudflare#211).
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
   name: business-site-portal-db
   namespace: business-site
 spec:
-  retentionPolicy: 30d
+  retentionPolicy: 21d
   configuration:
     destinationPath: s3://${r2_bucket}/cnpg/business-site-portal-db
     endpointURL: ${r2_endpoint}
