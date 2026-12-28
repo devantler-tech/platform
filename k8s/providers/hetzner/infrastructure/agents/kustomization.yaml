@@ -8,16 +8,23 @@ resources:
   - claude-subscription/
   # Provision the shared memory backend before attaching it to schedules.
   - portfolio-memory/
-  # One memory store per role, shared by every provider of that role.
+  # The memory stores. The Engineer has one for its Claude providers, one for its
+  # OpenAI providers and one for the second Engineer on each subscription, so that all
+  # four can work at the same time. The Improver has one for all its providers.
   - role-stores/agentic-engineer/
+  - role-stores/agentic-engineer-claude-2/
+  - role-stores/agentic-engineer-openai/
+  - role-stores/agentic-engineer-openai-2/
   - role-stores/agent-improver/
-  # Who may read both stores' recorded runs.
+  # Who may read the stores' recorded runs.
   - role-stores/role-run-reader.yaml
   - role-stores/role-binding-run-reader.yaml
   # The gVisor workers the providers' scheduled runs share.
   - worker-pool.yaml
-  # The Codex harness every OpenAI provider's Agents share.
-  - harness-openai.yaml
+  # The Codex harness the OpenAI providers' Agents share, and the same one for further
+  # Engineers on the subscription.
+  - harness-openai/
+  - harness-openai-2/
   # Retain the former canary's namespace and sign-in claim.
   - codex-subscription/
   - model-proxy/
@@ -40,6 +47,14 @@ replacements:
           - spec.env.[name=LANE_PLUGIN_OCI].value
         options:
           create: true
+      - select:
+          kind: Harness
+          namespace: agentic-engineer
+          name: openai-2
+        fieldPaths:
+          - spec.env.[name=LANE_PLUGIN_OCI].value
+        options:
+          create: true
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
@@ -53,3 +68,11 @@ patches:
         path: /spec/egressPolicyRefs/-
         value:
           name: github-upstream
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: packages
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: public-sites

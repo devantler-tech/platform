@@ -10,3 +10,21 @@ spec:
   clusterAgent:
     podAnnotations:
       cluster-autoscaler.kubernetes.io/safe-to-evict-local-volumes: tmp
+    # Keep this large collector off one permanent worker so that room stays free
+    # there (#5842), and prefer a storage server, which has the most. A node affinity
+    # of its own also switches off the prefer-baseline-nodes policy for this pod.
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: kubernetes.io/hostname
+                  operator: NotIn
+                  values: [prod-worker-1]
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: storage.platform.devantler.tech/migration-pool
+                  operator: In
+                  values: [v1]

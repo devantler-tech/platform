@@ -174,7 +174,7 @@ data:
         homepage:
           loadBalancer:
             servers:
-              - url: "http://homepage.homepage.svc.cluster.local:80"
+              - url: "http://homepage-primary.homepage.svc.cluster.local:80"
         hubble-ui:
           loadBalancer:
             servers:

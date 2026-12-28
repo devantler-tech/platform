@@ -1,4 +1,4 @@
-# The Claude subscription: Agentic Engineer and Agent Improver on one template
+# The Claude subscription: two Agentic Engineers and one Agent Improver on one template
 # and one harness. The sign-in and its store are the subscription's own; each
 # role's memory store (../role-stores/), GitHub egress and the read-only
 # cluster view (../shared/) are shared across providers.
@@ -8,6 +8,7 @@ kind: Kustomization
 resources:
   - ../../../../../bases/infrastructure/agents/claude/
   - agent-agent-improver.yaml
+  - agent-agentic-engineer-2.yaml
   - deployment.yaml
   - service.yaml
   - cilium-network-policy.yaml
@@ -60,6 +61,28 @@ patches:
         value:
           name: LANE_FALLBACK_MODEL
           value: claude-opus-5-5
+      # A scheduled run of the Engineer ends at once while the week is used faster than an
+      # even line that reaches the whole limit this long before the reset
+      # (cmd/lane-state/pace.go).
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_PACE_LEAD
+          value: 6h
+      # It may be this many percent of the week ahead of that line when the week starts, and
+      # evenly less until the line ends, because other work uses the same plan.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_PACE_SLACK
+          value: "15"
+      # A scheduled run of the Engineer that stops while the board has work it can start
+      # goes on, this many times at most (cmd/lane-state/sendback.go).
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_SEND_BACK
+          value: "3"
       - op: add
         path: /spec/env/-
         value:
@@ -83,6 +106,7 @@ patches:
           value: >-
             [
               {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-lane-store.agentic-engineer.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/agentic-engineer-claude-subscription-2","role":"agentic-engineer","origin":"http://agentic-engineer-claude-2-lane-store.agentic-engineer.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"}
             ]
 replacements:

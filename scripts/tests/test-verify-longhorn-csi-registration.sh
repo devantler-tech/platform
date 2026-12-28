@@ -14,10 +14,18 @@ yq -o=json '.runs.steps' "$root/.github/actions/deploy-prod/action.yml" |
     $guard[0].value.if == null and $guard[0].value."continue-on-error" == null
   ' >/dev/null
 
+# The verifier runs after production has moved, so it must accept the tag this
+# checkout deploys, not a tag copied here.
+LONGHORN_IMAGE="$(yq -er '
+  .patches[].patch | from_yaml | select(tag == "!!map") |
+  .spec.values.image.longhorn.manager | .registry + "/" + .repository + ":" + .tag
+' "$root/k8s/bases/components/longhorn-platform-runtime/kustomization.yaml")"
+export LONGHORN_IMAGE
+
 cat >"$work/kubectl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-image='ghcr.io/devantler-tech/platform-longhorn-manager:v1.13.0-platform.32@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+image="$LONGHORN_IMAGE"
 case " $* " in
   *" get helmrelease longhorn "*)
     if [[ "$FIXTURE" == stock ]]; then

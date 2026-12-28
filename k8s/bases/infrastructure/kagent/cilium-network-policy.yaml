@@ -1,6 +1,7 @@
 # kagent's controller, UI and database. The controller serves its APIs on 8083: to
-# runs, through Substrate's egress gateway, only what they need of it, and to the
-# Agentic Engineer's schedule Job. It calls the Substrate API, router and IdP.
+# runs, through Substrate's egress gateway, only what they need of it, to the
+# Agentic Engineer's schedule Job, and to the Crossplane provider, which may only
+# list schedules. It calls the Substrate API, router and IdP.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -35,6 +36,20 @@ spec:
         - ports:
             - port: "8083"
               protocol: TCP
+    # devantler-tech-provider-kagent compares the schedules (platform#8470). It
+    # cannot change them until it takes them over from the schedule Job.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: crossplane-system
+            pkg.crossplane.io/provider: devantler-tech-provider-kagent
+      toPorts:
+        - ports:
+            - port: "8083"
+              protocol: TCP
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRuns$'
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cnpg-system

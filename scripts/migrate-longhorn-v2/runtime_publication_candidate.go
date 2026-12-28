@@ -13,8 +13,8 @@ import (
 )
 
 const runtimePlatformChart = "longhorn-platform"
-const runtimePlatformChartDigest = "sha256:bd0212931f7af4dfd9d94fb040dad3cc56294da18a9f931a4dccf6d2df574c02"
-const runtimePlatformManagerTag = "v1.13.0-platform.35@sha256:2ef74a9ab57091b6ee1b59099be742f3bd9b1e495c65e662b183fdaf312a47e1"
+const runtimePlatformChartDigest = "sha256:9f251923c9c104c7376867f19b1d1312829b7230bd6318e20b7bcc970ae5fa72"
+const runtimePlatformManagerTag = "v1.13.1-platform.50@sha256:98acdcee01a4b543f09049d4699a18ef1c60254713438159925162314d0c0159"
 
 // Inspect the effective controllers render, rather than a patch that might not
 // be included. Unknown indirection holds publication; it is never a stock-image
@@ -225,7 +225,7 @@ func runtimePublicationHelmSource(o object) bool {
 	kind := value(o, "spec", "chart", "kind")
 	return (kind == nil || kind == "HelmChart") &&
 		text(o, "spec", "chart", "spec", "chart") == "longhorn" &&
-		text(o, "spec", "chart", "spec", "version") == "1.13.0" &&
+		text(o, "spec", "chart", "spec", "version") == "1.13.1" &&
 		text(o, "spec", "chart", "spec", "sourceRef", "kind") == "HelmRepository" &&
 		text(o, "spec", "chart", "spec", "sourceRef", "name") == "longhorn"
 }

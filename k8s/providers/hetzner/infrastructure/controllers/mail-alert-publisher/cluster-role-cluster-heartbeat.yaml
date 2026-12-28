@@ -1,0 +1,11 @@
+---
+# Lets the cluster heartbeat (bases/infrastructure/healthchecks/heartbeat/) see
+# whether every server is ready. Read-only: it can list nodes and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-heartbeat
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
