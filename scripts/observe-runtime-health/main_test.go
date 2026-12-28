@@ -23,6 +23,10 @@ func fixtureReader(change func(string, string) string) readFunc {
 			body = `{"context":{"status":{"status":"ok"},"alerts":{}},"data":{"risks":null}}`
 		case strings.Contains(path, "/alerts?"):
 			body = `{"context":{"status":{"status":"ok"},"alerts":{}},"data":{"total":0,"firing":0,"resolved":0,"alerts":[]}}`
+		case path == nightlySchedulePath:
+			body = `{"spec":{"schedule":"17 2 * * *"}}`
+		case path == nightlyBackupsPath:
+			body = `{"items":[]}`
 		case path == rulesPath || path == bindingsPath:
 			body = `{"items":[]}`
 		default:
@@ -45,6 +49,9 @@ func TestObservation(t *testing.T) {
 	}
 	if s.FullAcceptanceVerified {
 		t.Fatal("a scoped API observation claimed full platform acceptance")
+	}
+	if s.NightlyBackupStatus != "MISSING" {
+		t.Fatalf("nightly backup status = %s, want MISSING", s.NightlyBackupStatus)
 	}
 }
 

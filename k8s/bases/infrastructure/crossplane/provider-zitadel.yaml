@@ -25,6 +25,6 @@ kind: Provider
 metadata:
   name: loafoe-provider-zitadel
 spec:
-  package: ghcr.io/loafoe/provider-zitadel:v0.5.4@sha256:3e69a103e88c111563a46c7d9303edc9934408baae3b3f1a8a80679e395a78ce
+  package: ghcr.io/loafoe/provider-zitadel:v0.5.5@sha256:580ba536995d77c86ade553c7f2ba620cc2ead9c6c0db600d325eb55a9eef529
   runtimeConfigRef:
     name: provider-zitadel

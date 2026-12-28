@@ -115,6 +115,7 @@ func TestBusinessSiteSESTokenAdmission(t *testing.T) {
 	}{
 		{name: "unbound", request: &authv1.TokenRequest{Spec: authv1.TokenRequestSpec{Audiences: []string{audience}}}},
 		{name: "different audience", request: tokenRequest("fixture.invalid")},
+		{name: "both services at once", request: tokenRequest(audience, "sts.platform.devantler.tech")},
 		{name: "additional audience", request: tokenRequest(audience, "fixture.invalid")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,8 +124,10 @@ func TestBusinessSiteSESTokenAdmission(t *testing.T) {
 			}
 		})
 	}
-	if result, err := node.CreateToken(ctx, account, tokenRequest(audience), metav1.CreateOptions{}); err != nil || result.Status.Token == "" {
-		t.Fatalf("kubelet-shaped Pod-bound STS request did not receive a fixture token: %v", err)
+	for _, service := range []string{audience, "sts.platform.devantler.tech"} {
+		if result, err := node.CreateToken(ctx, account, tokenRequest(service), metav1.CreateOptions{}); err != nil || result.Status.Token == "" {
+			t.Fatalf("a kubelet could not get the Pod-bound token for %s: %v", service, err)
+		}
 	}
 	ordinary := &authv1.TokenRequest{Spec: authv1.TokenRequestSpec{Audiences: []string{"fixture.invalid"}}}
 	if result, err := accounts.CreateToken(ctx, "ordinary-fixture", ordinary, metav1.CreateOptions{}); err != nil || result.Status.Token == "" {

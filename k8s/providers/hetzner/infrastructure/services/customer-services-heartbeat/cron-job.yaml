@@ -1,0 +1,144 @@
+---
+# Every 5 minutes, loads four public addresses as a customer would and pings the
+# `customer-services` Healthchecks check only when each one answers. An address
+# that stops answering stops the pings, and so does this job when it stops
+# itself. Healthchecks then opens an issue in devantler-tech/platform.
+#
+# An address that does not answer is not a Job failure: the log names it and the
+# ping is left out.
+#
+# The ping URL is the check's capability. The devantler-tech/healthchecks tenant
+# declares the check, and the provider writes the URL to the Check's connection
+# Secret, customer-services-heartbeat-ping, in this namespace. The volume is
+# optional, so until the tenant declares the check the Job loads and pings nothing.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: customer-services-heartbeat
+  namespace: healthchecks
+  annotations:
+    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "*/5 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  # A run that found a fault also ends well, so keep half an hour of logs.
+  successfulJobsHistoryLimit: 6
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Four addresses at 25 seconds each, then the ping and its retries.
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app: customer-services-heartbeat
+        spec:
+          restartPolicy: Never
+          serviceAccountName: customer-services-heartbeat
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          dnsConfig:
+            options:
+              - name: ndots
+                value: "1"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            # Makes the mode-0440 ping URL readable by this pod's group only, as
+            # for the cluster heartbeat.
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: heartbeat
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+
+                  if [ ! -s /etc/customer-services-heartbeat/url ]; then
+                    echo "No ping URL: the customer-services check is not declared yet."
+                    exit 0
+                  fi
+                  url=$(cat /etc/customer-services-heartbeat/url)
+                  # The URL becomes a curl config directive, where a newline would
+                  # start another directive.
+                  if [ "$(printf '%s' "$url" | tr -d '[:cntrl:]')" != "$url" ]; then
+                    echo "ERROR: the ping URL contains control characters" >&2
+                    exit 1
+                  fi
+
+                  # One try: the address must answer 200 itself, not redirect.
+                  # The portal's status page must also say exactly "ok".
+                  # Flux substitutes braced variables in this layer, so none is braced.
+                  answers() {
+                    if [ "$2" = "" ]; then sink=/dev/null; else sink=-; fi
+                    got=$(curl --disable --silent --noproxy '*' --proto '=https' \
+                      --connect-timeout 5 --max-time 10 --max-filesize 5242880 \
+                      --output "$sink" --write-out '|%{http_code}' "$1") || return 1
+                    [ "$got" = "$2|200" ]
+                  }
+                  failed=0
+                  check() { # name address body
+                    if answers "$2" "$3"; then return; fi
+                    sleep 5
+                    if answers "$2" "$3"; then return; fi
+                    echo "$1 did not answer as it should, twice."
+                    failed=1
+                  }
+                  check "The website" https://devantler.tech/ ""
+                  check "The portal" https://portal.devantler.tech/statusz ok
+                  check "The customers' sign-in page" https://login.devantler.tech/healthz ""
+                  check "The accounts service" https://accounts.devantler.tech/debug/ready ""
+                  if [ "$failed" -ne 0 ]; then
+                    echo "No ping."
+                    exit 0
+                  fi
+
+                  # The URL goes in on stdin, never in /proc/<pid>/cmdline.
+                  printf 'url = %s\n' "$url" |
+                    curl --silent --fail --max-time 10 --output /dev/null \
+                      --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
+                      --config - || { echo "All four answered, but the ping failed."; exit 0; }
+                  echo "All four answered: pinged."
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 64Mi
+              volumeMounts:
+                - name: heartbeat-url
+                  mountPath: /etc/customer-services-heartbeat
+                  readOnly: true
+          volumes:
+            # 288 is 0440, written in decimal as for the cluster heartbeat.
+            - name: heartbeat-url
+              secret:
+                secretName: customer-services-heartbeat-ping
+                optional: true
+                defaultMode: 288
+                items:
+                  - key: pingURL
+                    path: url
+                    mode: 288

@@ -1,0 +1,51 @@
+# Gives pods their own user namespace (`hostUsers: false`), in namespaces that
+# opt in. A namespace opts in only after its workloads and volume types have been
+# validated on the real-kernel Hetzner provider. The local Docker provider stays
+# opted out because Talos runs nested there and idmapped-mount support is not
+# guaranteed (#1807).
+#
+# A pod that sets `hostUsers` itself keeps its value here.
+# validate-host-restrictions refuses `hostUsers: true` in the same namespaces.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-user-namespaces
+  annotations:
+    policies.kyverno.io/title: User Namespaces
+    policies.kyverno.io/category: Pod Security, Best Practices
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Gives pods their own user namespace in namespaces that opt in. A pod that
+      sets hostUsers itself keeps its value.
+spec:
+  evaluation:
+    background:
+      enabled: false
+  # The policy matches Pods only, so no copy for their controllers is generated.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        pod-security.devantler.tech/user-namespaces: enabled
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        # CREATE only: a pod's spec cannot change, so touching an update of a pod
+        # from before the policy would make that update fail.
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    # CNPG-managed pods (instances and their initdb/join jobs) stay on host user
+    # namespaces: their Longhorn volumes would need idmapped-mount support, which
+    # is unvalidated. So a namespace with an app and its database can opt in.
+    - name: not-a-cnpg-pod
+      expression: "!('cnpg.io/cluster' in object.metadata.?labels.orValue({}))"
+    - name: no-user-namespace-choice-of-its-own
+      expression: "!has(object.spec.hostUsers)"
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/hostUsers", value: false}]

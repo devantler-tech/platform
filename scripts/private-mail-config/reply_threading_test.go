@@ -14,7 +14,7 @@ import (
 // name the fields alike: v1.2.1's SieveSystemScript (crates/registry/src/schema/
 // structs.rs) has name, description, isActive and contents, and MtaStageData.script.
 func TestReplyThreadingIsDeclaredForSignedInSendersOnly(t *testing.T) {
-	for _, version := range []string{"", "1.2.1"} {
+	for _, version := range []string{"", "1.2.1", "1.3.2"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		plan, err := render(v)

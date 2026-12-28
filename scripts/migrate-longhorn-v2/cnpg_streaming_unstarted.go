@@ -134,8 +134,7 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 	}
 	journal := cnpgStreamingRecoveryJournal{c: c, identity: benchmarkIdentity(cm), record: record}
 	binding, err := readCNPGStreamingRecoverySource(ctx, c, record.Database, source)
-	if err != nil || binding.Cluster != record.Cluster || binding.Member != record.Standby || binding.PV != record.SourcePV ||
-		binding.Volume != record.SourceLH || binding.State.SystemID != record.Barrier.SystemID {
+	if err != nil || !sameUnstartedSource(binding, record) {
 		return errors.Join(err, errCNPGUnstartedRecovery)
 	}
 	for _, asset := range cnpgUnstartedAssets(record) {
@@ -161,7 +160,7 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 			continue
 		}
 		if asset.key == "backup" {
-			if err := journal.verifyUnstartedBackupFence(ctx, binding); err != nil {
+			if err := journal.verifyUnstartedBackupFence(ctx); err != nil {
 				return err
 			}
 		}
@@ -205,27 +204,40 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 	})
 }
 
+// sameUnstartedSource reports whether the live standby still serves from the
+// recorded storage. Its Pod may have been replaced since: every restart does that,
+// and nothing was copied from the original Pod.
+func sameUnstartedSource(binding cnpgStreamSource, record cnpgStreamingRecoveryRecord) bool {
+	return binding.Cluster == record.Cluster && binding.PV == record.SourcePV && binding.Volume == record.SourceLH &&
+		binding.Member.Name == record.Standby.Name && binding.Member.Namespace == record.Standby.Namespace &&
+		binding.State.SystemID == record.Barrier.SystemID
+}
+
 // Keep the exact Pod fence installed until the unbound claim has gone. This
 // prevents a new consumer from appearing between inventory and claim retirement.
-func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Context, binding cnpgStreamSource) error {
+//
+// The fence names the address and the image of the Pod it was made for, so it cannot
+// be rendered again once that Pod was replaced. Kubernetes raises the generation with
+// every change of a spec: the recorded UID at generation 1 is the original fence.
+func (j cnpgStreamingRecoveryJournal) verifyUnstartedBackupFence(ctx context.Context) error {
 	r := j.record
-	executor, err := corootKeeperFenceUser(ctx, j.c)
+	name := r.Resources["admission-policy"].Name
+	policy, err := j.c.get(ctx, "validatingadmissionpolicies.admissionregistration.k8s.io", "", name, false)
 	if err != nil {
 		return err
 	}
-	// The installed replay command pins the original WAL coordinate. The healthy standby has continued replaying since then.
-	binding.State.ReplayLSN = r.Barrier.ReplayLSN
-	assets, err := renderCNPGStreamingRecoveryAssets(binding, r.Run, r.Source, r.Node)
+	binding, err := j.c.get(ctx, "validatingadmissionpolicybindings.admissionregistration.k8s.io", "", name, false)
 	if err != nil {
 		return err
 	}
-	policy, err := cnpgStreamingRecoveryFence(r, assets, executor)
-	if err != nil {
-		return err
+	for _, installed := range []object{policy, binding} {
+		if generation, ok := nativeObservationUint(value(installed, "metadata", "generation")); !ok || generation != 1 {
+			return errCNPGUnstartedRecovery
+		}
 	}
 	receipt := benchmarkFenceReceipt{PolicyUID: r.Resources["admission-policy"].UID, BindingUID: r.Resources["admission-binding"].UID}
-	if _, err := observeBenchmarkReferenceFence(ctx, j.c, policy, receipt); err != nil {
-		return errors.Join(err, errCNPGUnstartedRecovery)
+	if !matchesOwnedBenchmarkFence(policy, binding, policy, receipt) {
+		return errCNPGUnstartedRecovery
 	}
 	return j.verifyUnstartedStorage(ctx)
 }

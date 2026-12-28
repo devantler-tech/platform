@@ -1,0 +1,446 @@
+[
+  {
+    "id": "devantler-tech/bookkeeper#163",
+    "type": "fix",
+    "base": "e891b39f79109a3da5e5e54a66a9704633030b58",
+    "held": {
+      "commit": "6621a3053e077d8af2a44dcbec170a7d19e0bfca",
+      "files": ["stripe_sync_test.go"]
+    },
+    "dir": ".",
+    "check": ["."],
+    "skip": [],
+    "prompt": "When several bank deposits match a Stripe payout, Bookkeeper links the payout to the oldest one. If the deposits are on different bank accounts, that can be the wrong account, and nothing warns the bookkeeper. Fix the function payout in internal/stripesync/sync.go: when all matching deposits are on the same account, keep using the oldest one. When any of them is on another account, draft nothing and leave the payout for review, the way the function already does for a payout it cannot book. When a later run finds only deposits of one account, the payout must be drafted once, as usual. Add a test to stripe_sync_test.go with deposits on two accounts, in both orders, and with three deposits where only the newest is on another account; it must fail without your change. Add one or two sentences on this to the part about payouts in README.md. Change only these three files. Do not add a dependency. Run the tests before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#9288",
+    "type": "fix",
+    "base": "f1bbf7d28f4f2dbd4786e346ead5f3030d82d805",
+    "held": {
+      "commit": "b9738dbd0ecbc53656b8a49d3f9d386d939979c9",
+      "files": ["pkg/client/netretry/netretry_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/client/netretry"],
+    "skip": [],
+    "prompt": "KSail repeats a failed request when the error text holds an HTTP status such as 429 or 503. When a server closes an HTTP/2 connection, Go reports for example \"http2: server sent GOAWAY and closed the connection; LastStreamID=543, ErrCode=NO_ERROR\". KSail takes the 543 for an HTTP status and repeats the request, so an install or upgrade can run twice by chance. The check is IsRetryable in pkg/client/netretry/netretry.go. It already ignores the number in a text like \"stream ID 543\". Make it ignore the number after \"LastStreamID=\" as well, so that the error above is not retryable. A real status beside such a number must still count: \"status 503: GOAWAY; LastStreamID=7\" must stay retryable. Everything else IsRetryable decides must stay the same. Add both cases to TestIsRetryable_IgnoresStreamNumbers in pkg/client/netretry/netretry_test.go; the first must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#9271",
+    "type": "fix",
+    "base": "2869d64160dccba7eecb93a81f5f0c93a258f3a9",
+    "held": {
+      "commit": "3f7553a83288c04d8b265651c07cc7d0511d431d",
+      "files": [
+        "pkg/svc/installer/localpathstorage/export_test.go",
+        "pkg/svc/installer/localpathstorage/installer_manifest_test.go"
+      ]
+    },
+    "dir": ".",
+    "check": ["./pkg/svc/installer/localpathstorage"],
+    "skip": [],
+    "prompt": "`ksail cluster create` downloads the manifest for local storage from GitHub. When GitHub answers 503 for a short time, KSail tries four times within 14 seconds and gives up, so the cluster creation fails. The code is in pkg/svc/installer/localpathstorage/installer.go. Make the download last longer: at most 6 tries, with growing waits between them that add up to 75 seconds, so that an outage of one minute is survived. Images and Install share this download, and both must behave this way. What must stay: an error that will not go away, such as 404, stops after one try; one try still ends after 30 seconds; a timeout set on the installer still covers all tries together; the error texts do not change. Keep the Installer fields manifestURL, transport and retryWait, where retryWait is the wait before the second try, because the tests set them. In pkg/svc/installer/localpathstorage/installer_manifest_test.go, change the tests that expect 4 tries to 6, and allow up to 4 minutes for the server that never answers. Add a test there on a simulated clock (testing/synctest) with the normal waits and a transport that answers 503 for one minute and then a manifest; Images must succeed. It must fail without your change. A helper that sets only the transport may go into export_test.go of that package. Change only these three files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8498",
+    "type": "fix",
+    "base": "c9c57a3cc7c07bcca8c1f75c1ea4b51ef5122b48",
+    "held": {
+      "commit": "fc19bd9e135b35fb0f6061098c4571148f685601",
+      "files": ["scripts/verify-portal-calendar/main_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-portal-calendar"],
+    "skip": ["TestProviderWorkflowUsesSignedMainAfterQueueing"],
+    "prompt": "scripts/verify-portal-calendar/main.go shows an error text of the portal's calendar check only when it is one of the exact texts it knows; anything else becomes a general message, so that no calendar data can leak. The iCloud check has 13 new fixed texts that the tool does not know yet. Add them to the known texts of the iCloud provider, in the same way as \"availability response invalid\": \"calendar listing empty or invalid\", \"entry status unexpected\", \"entry address unexpected\", \"entry version unexpected\", \"event set mismatch\", \"event recurrence not expanded\", \"event timing missing or repeated\", \"event timing unreadable\", \"event component unexpected\", \"event field unexpected\", \"event time not usable as UTC\", \"event start or end unusable\", \"calendar changed during the check\". Any other text, also one of these with something added, must stay hidden as before. Do not change an image. Add the 13 texts to the test for exact iCloud texts in scripts/verify-portal-calendar/main_test.go; it must fail without your change. Change only these two files. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/provider-healthchecks#48",
+    "type": "fix",
+    "base": "b2139068905a498ff85ce12fb47ff5ed74d54e13",
+    "held": {
+      "commit": "87cb73d365cc384c34649dcc0f98c7e73ed66cb9",
+      "files": ["internal/controller/check/check_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/controller/check"],
+    "skip": [],
+    "prompt": "docs/reference.md says that the provider copies a check's current values into unset fields of the spec only when the managementPolicies include LateInitialize. It does so with other policies too, when it first sees an existing check. With [Observe] the values appear in a spec that should only be watched, and with [Observe, Create, Update] the provider then manages them. Fix Observe in internal/controller/check/check.go: fill in unset fields, and report ResourceLateInitialized, only when the policies are unset or contain * or LateInitialize. In the other cases the spec must stay exactly as it was, and everything else Observe reports must stay the same. Observe has to do this itself, because the reconciler saves the whole object when it adds its finalizer. Add a test with these policies to internal/controller/check/check_test.go; the cases [Observe] and [Observe, Create, Update] must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#9202",
+    "type": "fix",
+    "base": "f5dea18a8067a80a808cb785048e4bfc7e0c28e1",
+    "held": {
+      "commit": "69dbd20034c715fc9df4fd37e9965fb4fb9e77f4",
+      "files": ["pkg/client/helm/chart_location_registry_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/client/helm"],
+    "skip": [
+      "TestRealHelmUninstallPreservesResourcesWhenHookFailsOrNeverCompletes",
+      "TestRealHelmUninstallRunsPreDeleteHookBeforeDeletion"
+    ],
+    "prompt": "The index of an HTTP Helm repository can point to an oci:// address for a chart. Bitnami's repository does that. KSail cannot follow such an address: locating the chart fails with \"missing registry client\", and `ksail workload validate` skips the chart with a warning. Charts that are given as oci:// directly work. The code is in pkg/client/helm/chart_location.go, where locateChartFromRepo handles HTTP repositories and locateOCIChart handles direct addresses. Make a chart from an HTTP repository work when its index points to an oci:// address, for both install and upgrade clients. Retries, timeouts, the options for the repository and its credentials, and the wording of the existing errors must stay as they are. Add a test in a new file, pkg/client/helm/chart_location_registry_test.go, that needs no internet: a local HTTP server returns an index whose chart demo 1.0.0 has the address oci://<host>/charts/demo:1.0.0, and that host is a local TLS server whose certificate is not trusted. Call TemplateChart on a client from helm.NewTemplateOnlyClient with RepoURL set to the HTTP server. The call must return an error, because of the certificate, but the error must not contain \"missing registry client\", and the TLS server must have received at least one connection. The test must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/provider-stalwart#58",
+    "type": "fix",
+    "base": "b6ef494815378f405361fbc458cae0f80afa2823",
+    "held": {
+      "commit": "bf5070205db0a88be13321b82b4c9ad16f10000a",
+      "files": ["internal/controller/reconciler/finalizer_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/controller/reconciler"],
+    "skip": [],
+    "prompt": "When the provider first sees a resource that already exists in Stalwart, it reads it, sets the status, and then saves its finalizer. The API server's answer to that save holds the old, empty status and replaces the new one before it is stored, so the resource can stay without a Ready condition until the next poll. Fix this in internal/controller/reconciler/reconciler.go: add a function newFinalizer(kube client.Client) resource.Finalizer that wraps crossplane-runtime's API finalizer for managed.FinalizerName. Its AddFinalizer must save the finalizer without changing the status of the object it was given, and must leave that object with the saved finalizers and resource version, so that a status update right after it does not conflict. Use it in Setup for every managed resource. Add a test in internal/controller/reconciler/finalizer_test.go with controller-runtime's fake client: set the Ready condition on a Setting, add the finalizer, update the status, read it again, and expect both. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/provider-healthchecks#42",
+    "type": "fix",
+    "base": "0035f5995907e0fcbbe7b723cddaa397a65746ad",
+    "held": {
+      "commit": "41a37b0c5f1437b4c0d32a2cdd8afd5ac7c4ce07",
+      "files": ["internal/clients/healthchecks/client_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/clients/healthchecks"],
+    "skip": [],
+    "prompt": "A proxy in front of Healthchecks can answer HTTP 404 while Healthchecks restarts. The client takes every 404 to mean that a check is gone, so the provider could create a second check or let go of one that still exists. Healthchecks' own 404 is a plain web page, so the answer alone cannot tell the two apart. Fix GetCheck and DeleteCheck in internal/clients/healthchecks/checks.go: after a 404 for a check, the project's own list of checks (GET /api/v3/checks/) decides. Only when that list can be read and does not hold the check is it gone. Then GetCheck returns an error that matches ErrNotFound, and DeleteCheck succeeds, both as today. When the list still holds the check, or cannot be read, both must return an error that does not match ErrNotFound; this also holds when the list itself is answered with 404. An answer without a list of checks, such as {}, counts as a list that cannot be read, so ListChecks must return an error for it; {\"checks\":[]} is a valid empty list. Compare UUIDs without regard to upper and lower case. Errors must not contain the address of the check. Other errors stay as they are. Add a test to internal/clients/healthchecks/client_test.go with a server that answers 404 for the check and, for the list, an empty list, a list with the check, a 404 and {}; test GetCheck and DeleteCheck with each. It must fail without your change. Change only these two files. Do not add a dependency. Run all tests of the repository before you answer."
+  },
+  {
+    "id": "devantler-tech/provider-umami#40",
+    "type": "fix",
+    "base": "5d8bfc7041885f120489bbb4895ebf910768538f",
+    "held": {
+      "commit": "95fd4439c98ef446ed7b95df6b1a653c10b53871",
+      "files": ["internal/clients/umami/client_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/clients/umami"],
+    "skip": [],
+    "prompt": "A proxy in front of Umami can answer HTTP 404 while Umami restarts. The client in internal/clients/umami/client.go takes every 404 to mean that the object is gone, so the provider could create a second team or let go of one that still exists. Only a 404 that Umami itself wrote may match ErrNotFound. Umami's own answer is JSON of this form: {\"error\":{\"message\":\"Team not found.\",\"code\":\"not-found\",\"status\":404}}. A 404 with an empty body, a web page, plain text, or JSON without that code must be an error that does not match ErrNotFound. A gateway may send a number as the code, such as {\"error\":{\"code\":404,\"message\":\"no route\"}}; that must not break reading the message. The test server in internal/clients/umami/umamitest/server.go does not send the code yet, so let its 404 answers carry it. Deleting an object that Umami says is gone must still succeed, and deleting on any other 404 must fail. Add a test with these answers to internal/clients/umami/client_test.go; it must fail without your change. Change only these three files. Do not add a dependency. Run all tests of the repository before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8481",
+    "type": "fix",
+    "base": "f10b90f592971a58641f19dce2493b7b8fb2b518",
+    "held": {
+      "commit": "ca70fa34a9e5fe117133deaefaac03de3187c777",
+      "files": [
+        "scripts/verify-portal-db-restore/paired_fixture_journal_session_test.go"
+      ]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-portal-db-restore"],
+    "skip": [],
+    "prompt": "The portal's restore rehearsal uses two storage credentials, one that writes and one that reads. They are checked in the method valid of pairedFixtureJournalCustody in scripts/verify-portal-db-restore/paired_fixture_journal_prepare.go. When both are temporary sessions, Cloudflare can give both the same access key ID, and the check then refuses them. Accept two temporary sessions that share the access key ID, as long as their secrets differ and their session tokens differ. Two permanent keys must still have different access key IDs and different secrets. All other conditions stay as they are. Change the tests in scripts/verify-portal-db-restore/paired_fixture_journal_session_test.go to match: sessions with the same key ID are accepted, and sessions with the same secret or the same token are refused. The first must fail without your change. Change only these two files. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#9108",
+    "type": "fix",
+    "base": "c7efcefb3d632e4b052294501602a119b7f797c9",
+    "held": {
+      "commit": "9a9b77b9e9cf1671f0a6027a04b1be6f1904add9",
+      "files": ["pkg/svc/reconcilediag/report_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/svc/reconcilediag"],
+    "skip": [],
+    "prompt": "When a deployment fails, `ksail workload reconcile` cuts the reason of a failed resource off after 100 characters. Errors wrap their cause, which comes last, so the real cause goes missing. Fix the text that FailingResource.String returns, in pkg/svc/reconcilediag/report.go. A resource that failed on its own must show its whole message on one line, in the form it has now: \"<name>: <Reason> · <message>\". Lists in square brackets must stay as they are and not become a count: the message `error validating data: [ValidationError(Deployment.spec): unknown field \"foo\", missing \"bar\"]` must appear unchanged. When the message is longer than 1,000 characters, show its first 500 and its last 500 characters with \" … \" between them. The full line must then stay under 1,100 bytes for a short resource name. Resources that are still in progress (a reason such as Progressing), blocked resources and warning events must keep their short lines as they are now. Add a test to pkg/svc/reconcilediag/report_test.go with a failed resource whose message is longer than 100 characters and ends with the cause, the same message with the reason Progressing (the cause must not appear), the message with the list, and a message of more than 5,000 characters whose start and end must both appear. It must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#9062",
+    "type": "fix",
+    "base": "a23438cbf70f233bb9da817a73c9116cd5967856",
+    "held": {
+      "commit": "271c0599a45a4bdc8c1a651d737435dfba501d40",
+      "files": [
+        "pkg/client/kubeconform/schema_outage_test.go",
+        "pkg/client/netretry/netretry_test.go"
+      ]
+    },
+    "dir": ".",
+    "check": ["./pkg/client/kubeconform", "./pkg/client/netretry"],
+    "skip": [
+      "TestValidateBytesStopsBetweenDocumentsWhenContextCancelled",
+      "TestValidateBytes_MultiDocument",
+      "TestValidateBytes_NamesFailingResource",
+      "TestValidateBytes_NilOptions",
+      "TestValidateBytes_SchemaLocation_AbsentMeansKindIgnored",
+      "TestValidateBytes_SchemaLocation_ValidatesCatalogAbsentCRD",
+      "TestValidateBytes_ValidYAML",
+      "TestValidateFile_NilOptions",
+      "TestValidateFile_ValidManifest",
+      "TestValidateManifests_NilOptions",
+      "TestValidateManifests_ValidYAML"
+    ],
+    "prompt": "`ksail workload validate` downloads schemas. When the schema server answers every request with 429 or 5xx, the HTTP library gives up after its own three tries, and its error names no status: \"GET https://example.com/a.json giving up after 3 attempt(s)\". KSail does not see that as temporary and fails at once, although it is meant to wait and try again. Fix IsRetryable in pkg/client/netretry/netretry.go: an error with \"giving up after <number> attempt(s)\" and no cause after it must be retryable. When a colon and a cause follow, as in \"giving up after 1 attempt(s): tls: failed to verify certificate\", these words alone must not make it retryable; the cause decides as it does today, so this example is not retried. All other decisions stay the same. Add both cases to the table in pkg/client/netretry/netretry_test.go. Add a test in a new file, pkg/client/kubeconform/schema_outage_test.go, with a local server that answers the first three requests with 429 (and, in a second case, 503) and then with the schema {\"type\":\"object\"}. ValidateBytes for a ConfigMap, with only that server as schema location, must succeed after exactly four requests; newFastRetryClient in that package's tests gives a client with short waits. The new tests must fail without your change. Change only these three files. Do not add a dependency. Run the tests of both packages before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8402",
+    "type": "fix",
+    "base": "62327e973ae433f46259ede27b57f343b4432189",
+    "held": {
+      "commit": "03d4c1738ae5cbf1b36860d97f9f935169b1f6f0",
+      "files": ["scripts/prove-backup-unpacks/main_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/prove-backup-unpacks"],
+    "skip": [],
+    "prompt": "scripts/prove-backup-unpacks/main.go checks a nightly Velero backup with a restore that should match nothing, and fails when Velero reports any restored object. But Velero counts the backup's own volume copy records (DataUpload) as restored in every restore, without creating them. So a good backup with four such records fails the check. Before the proof restore is created, count the DataUploads of the backup: resource datauploads, API velero.io/v2alpha1, in the namespace velero, listed with the label selector velero.io/backup-name=<name of the backup>. If they cannot be counted, create no restore and return an error that starts with \"count the volume copy records\". After the restore, judge in this order. More restored objects than records: the existing error \"the proof restore restored an object\". Phase not Completed, or any error or warning: the existing error \"the backup did not unpack cleanly; the Velero log names the cause\". Fewer restored objects than records: \"the backup does not hold all of its volume copy records\". Exactly as many as records, also zero: the check passes. Also print the number of records in the line about the restore. The checks before the restore and the cleanup after it stay as they are. Extend TestProve in scripts/prove-backup-unpacks/main_test.go: its test server must answer the new list request, and there must be cases for 4 records with 4, 5 and 3 restored objects, for a failed unpack with records, and for a list that fails. The case with 4 and 4 must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8131",
+    "type": "fix",
+    "base": "e62a984f2eb31bddae8bb41d0c864aa27783f8a7",
+    "held": {
+      "commit": "0f6083844eeaaabd52ae0064680e7da72656dfcb",
+      "files": ["scripts/observe-historical-velero/download_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/observe-historical-velero"],
+    "skip": [],
+    "prompt": "scripts/observe-historical-velero/download.go downloads a file of an old Velero backup from object storage. The function readArtifact refuses three different answers with the same error, \"approved archive returned an unexpected response\", so nobody can tell why it stopped. Give each its own exact error, where <kind> is the kind of file that was asked for, such as BackupContents. Status other than 200: \"<kind> archive returned HTTP <status>\", for example \"BackupContents archive returned HTTP 403\"; a redirect is still not followed and gives \"BackupContents archive returned HTTP 302\". Content length over the limit: \"<kind> archive content length exceeds the transfer limit\". Content encoding other than none or identity: \"<kind> archive returned an unsupported content encoding\". Check them in this order. The errors must never contain the signed address, a value of a response header or the body of the answer. The limits, the check while reading and the removal of the download request stay as they are, and nothing may be added to these errors when that removal succeeds. Extend TestProtectedDownloadLifecycle in scripts/observe-historical-velero/download_test.go with cases for a redirect, status 403 with a private body, a content length of 67108865 and an unknown encoding, and compare the full error text. They must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8033",
+    "type": "fix",
+    "base": "bcc366150cd9030963dfd848f5f4a67825e01a56",
+    "held": {
+      "commit": "72a7d321a91167d38076691c658de6994e05595d",
+      "files": ["scripts/migrate-longhorn-v2/elastic_evacuation_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/migrate-longhorn-v2"],
+    "skip": [
+      "TestCNPGProofStorageUsesNativeReclaimAdmission",
+      "TestFioPublisherSelectsTheTestedLinuxAMD64Manifest",
+      "TestNativeRestoreJournalThroughKubectl",
+      "TestNativeRestoreReclaimProtectsBothKubernetesReferences",
+      "TestNativeRetirementFenceDecisions",
+      "TestNativeSeedJournalThroughKubectl",
+      "TestRuntimePublicationDeclaredProducer"
+    ],
+    "prompt": "Before a worker is emptied, scripts/migrate-longhorn-v2 checks that each Service on it has a ready replacement on another worker. Kubernetes can return \"endpoints\": null in the EndpointSlice of a Service without ready Pods. The check refuses that as invalid data, so one unrelated empty Service stops the whole evacuation. Fix readElasticServiceRoutes in scripts/migrate-longhorn-v2/elastic_service_endpoints.go: an endpoints field that is present and null must count as an empty list, which gives no route that is affected and no route that is ready. A slice without the endpoints field, or with a value that is not a list, such as an object, must still be refused with the same error as now. A Service that was recorded for the worker must still block the evacuation when its only remaining slice has null endpoints, because it has no ready replacement. All other checks stay as they are. Add these four cases to TestElasticEvacuationKeepsAReadyEndpointForServicesOnTheTarget in scripts/migrate-longhorn-v2/elastic_evacuation_test.go: an unrelated idle Service with null endpoints is accepted; a recorded Service with null endpoints, a missing endpoints field and a malformed one are refused. The first must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#8029",
+    "type": "fix",
+    "base": "3caa08826e5e958389a5ff437013541ae48d761b",
+    "held": {
+      "commit": "fe11837e1e1374a77ff5629e1fc57f1049b0bba0",
+      "files": [
+        "scripts/verify-portal-db-restore/paired_fixture_identity_start_test.go"
+      ]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-portal-db-restore"],
+    "skip": [],
+    "prompt": "The portal's restore rehearsal in scripts/verify-portal-db-restore starts a test identity service and stops with a refusal that names a phase. Two situations give a misleading phase. First, waitForHeldFixtureDeployment in paired_fixture_workload.go: when the time runs out or the context is cancelled during one of its reads, the failed read is reported as a changed fixture (\"ready-hold\" or \"ready-state\"). An ended context must always give the existing \"readiness\" refusal instead, for the identity service \"fixture-identity-readiness\", whether it ends during the check of the binding or during the read of the deployment. A binding that really changed while the context is still active must still give \"fixture-identity-ready-hold\". Second, startPairedFixtureIdentity in paired_fixture_identity_start.go: its last check, after the pod and the policies were verified, reports three different changes as \"fixture-identity-ready-hold\". Give each its own phase, checked in this order: \"fixture-identity-post-ready-binding\" for the restore binding, \"fixture-identity-post-ready-route\" for the guard route and \"fixture-identity-post-ready-transport\" for the guard transport. The error must be a plain refusal value with that phase, not wrapped. The timeout, all checks and the order of the writes stay the same. Extend TestRestoredFixtureIdentityStartsOnlyUnderTheExactBoundHold in paired_fixture_identity_start_test.go: cancel the context during the binding read and during the deployment read, change the guard service after the pod was seen, and check the exact phases, also for a changed guard trust and a changed hold. It must fail without your change. Change only these three files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7765",
+    "type": "fix",
+    "base": "bb57d1d5c9826d2003a76f774ec1199255da4f58",
+    "held": {
+      "commit": "6f75f5a996ea331f0c71604825bd226f0bd42469",
+      "files": ["scripts/verify-bookkeeper-stripe-sandbox/main_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-bookkeeper-stripe-sandbox"],
+    "skip": [],
+    "prompt": "scripts/verify-bookkeeper-stripe-sandbox/main.go builds a small Docker image with a scanner and runs it as the user 65532. The workflow runs with umask 077, so the files copied into the image can be used only by their owner, and the scanner cannot start. Move the part of buildImage that prepares the build folder into a new function with the signature writeScannerContext(build string, ca []byte) error. The folder build already holds the program, in the file bookkeeper. The function must write ca to ca-certificates.crt and write the same Dockerfile as now. Afterwards the permissions must be exactly 0555 for bookkeeper and 0444 for ca-certificates.crt, whatever the umask and the earlier permissions are. Also prove that the scanner starts before the sandbox credential is read: after the image is built, run it once with the arguments sync-stripe-fees --help, without networking, without input and with the same restrictions as the real run. If that fails, stop with the error \"could not launch the sandbox scanner before credential access\". Containers of both runs and the image must be removed at the end, also when a step fails. The real run keeps its arguments and restrictions. Add a test for writeScannerContext to scripts/verify-bookkeeper-stripe-sandbox/main_test.go that starts with a bookkeeper file of mode 0700 in a temporary folder and checks both permissions; it must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/business-site#1369",
+    "type": "fix",
+    "base": "03d7b461c59474c5f1e3a9c63140da9b265592d3",
+    "held": {
+      "commit": "74ff8e5685682488a7394f3ebd4f4609fe5543ff",
+      "files": ["server/internal/mail/review_invitation_test.go"]
+    },
+    "dir": "server",
+    "check": ["./internal/mail"],
+    "skip": [],
+    "prompt": "The Go module is in the folder server. The portal asks Trustpilot to invite a customer to write a review. It does so with an email to a Trustpilot inbox that holds a small JSON payload. The payload names the language of the review page in \"locale\", but not the email template, so Trustpilot can send the invitation in the account's default language instead of the customer's. Fix the method SendReviewInvitation of Sender in server/internal/mail/review_invitation.go: the payload must also have the string field \"templateId\", with the ID of Trustpilot's standard service template for that language. For da-DK it is 59ce4b6c47b6c302701f7070, for en-GB it is 59b5216816d43907c47445e2. The payload must hold exactly four fields: recipientEmail, referenceId, locale and templateId. Any other language, such as fr-FR, must still give an error and send no email. The signature of the method, the recipient, the headers, the message ID and the script tag around the payload must stay as they are. Change the test in server/internal/mail/review_invitation_test.go so that it sends one invitation in each language and compares the whole payload, and so that it checks that fr-FR is refused; it must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7726",
+    "type": "fix",
+    "base": "91662277e125812485b2b7edf70c3467212b4c74",
+    "held": {
+      "commit": "156dcb07fe8edc26445dee41d3e5fc3be587a21b",
+      "files": ["scripts/verify-bookkeeper-stripe-sandbox/main_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-bookkeeper-stripe-sandbox"],
+    "skip": [],
+    "prompt": "The tool in scripts/verify-bookkeeper-stripe-sandbox/main.go runs a scanner in a container. When the scanner fails, verify always reports \"sandbox scanner exited unsuccessfully\", so nobody can tell why. Add the function scannerFailure(output []byte, runErr error) error and let verify return its result when that run fails. It may only return fixed texts, because the output can hold private data.\nWhen runErr is an exit with code 125, 126 or 127, return \"could not start the sandbox scanner container\".\nOtherwise, whatever runErr is (also io.EOF), read the output as one JSON object with level, msg and error. The level must be ERROR.\nIf msg is \"stripe sync refused: use a restricted Stripe key for the selected mode\", return \"sandbox scanner could not use the projected test key\".\nIf msg is \"stripe sync stopped\", the exact text in error decides:\n- \"could not read the Stripe balance ledger: HTTP 401\" or the same with HTTP 403: \"sandbox balance ledger request received a Stripe refusal\"\n- the same with HTTP 429: \"sandbox balance ledger request reached the Stripe rate limit\"\n- \"could not read the Stripe balance ledger\": \"sandbox scanner could not reach the Stripe balance ledger\"\n- \"invalid page from the Stripe balance ledger\": \"sandbox balance ledger page from Stripe was invalid\"\n- \"too many stripe transactions; use a shorter reporting window\": \"sandbox balance ledger exceeded the verifier's limit\"\nIn every other case return the old text: unknown texts, broken JSON, and output of more than 1024 bytes, even if the rest is only spaces.\nAdd a test for these cases to scripts/verify-bookkeeper-stripe-sandbox/main_test.go; it must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7527",
+    "type": "fix",
+    "base": "e0c5c0470eac4975b64b5f3b83684fb2201909ad",
+    "held": {
+      "commit": "ec33cccf8508cc02aa6bd077c55a3bb0f079f731",
+      "files": [
+        "scripts/migrate-longhorn-v2/coroot_clickhouse_serving_peer_test.go"
+      ]
+    },
+    "dir": ".",
+    "check": ["./scripts/migrate-longhorn-v2"],
+    "skip": [
+      "TestCNPGProofStorageUsesNativeReclaimAdmission",
+      "TestFioPublisherSelectsTheTestedLinuxAMD64Manifest",
+      "TestNativeRestoreJournalThroughKubectl",
+      "TestNativeRestoreReclaimProtectsBothKubernetesReferences",
+      "TestNativeRetirementFenceDecisions",
+      "TestNativeSeedJournalThroughKubectl",
+      "TestRuntimePublicationDeclaredProducer"
+    ],
+    "prompt": "The storage migration in scripts/migrate-longhorn-v2 stops when the serving ClickHouse replica has a short, normal replication fetch in its queue. The expansion step already copes with this: waitForCorootClickHouseExpansionPeer in coroot_clickhouse_expansion.go gives one young, healthy fetch up to 45 seconds to finish. Make readVerifiedServingPeer in coroot_clickhouse_serving_peer.go do the same, with that wait shared by both.\nWhen the only thing wrong with the replicas is queued work that can be checked again (hasKeeperWorkToRecheck of a replica row), wait for the fetch with the same rules. Then call readCorootClickHouseReplicas once more and judge its result by all the same rules. Accept the peer only if it passes now. Wait at most once per call. Every other problem of any replica must be refused at once, without reading the task queue.\nStop at the first read of the task queue when it shows a failed fetch, a postponed merge or anything else that is not one young fetch. When the queue is empty at the first read but the replica state still reports queued work, refuse as well. The check that the peer is the same before and after must still come last, so a restart during the wait is refused. Do not read the table catalog a second time, and make no other extra queries: the tests count them. A peer without queued work must need the same queries as today. The expansion step must behave as before, and its errors must still match errCorootClickHouseExpansion.\nAdd these cases to TestClickHouseRecoveryRequiresStablePeerReadbackAcrossSQL in coroot_clickhouse_serving_peer_test.go, with a short readinessPoll: a young fetch that is gone at the second queue read is accepted, the others are refused. The first must fail without your change. Change only these three files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7507",
+    "type": "fix",
+    "base": "5f589d3a8ed35409cfd9b7ade71fb60788395465",
+    "held": {
+      "commit": "c6feb62e6dc25918de66a266c477e52e9702019b",
+      "files": ["scripts/verify-portal-calendar/main_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/verify-portal-calendar"],
+    "skip": ["TestCalendarWorkflowUsesSignedMainAfterQueueing"],
+    "prompt": "The calendar check in scripts/verify-portal-calendar/main.go runs a verifier as a Kubernetes Job. When the Job fails, probeFailure looks for the reason in the pod's log. If that does not work, it only says \"calendar check failed\", so nobody can tell what went wrong. Make probeFailure add a fixed text that says which step failed. The full error texts must be:\n- \"calendar check failed: verifier pod could not be found\" when the pods cannot be listed or there is not exactly one\n- \"calendar check failed: verifier pod ownership could not be established\" when the pod does not belong to this Job\n- \"calendar check failed: verifier output could not be read\" when the log cannot be read or is longer than probeLogLimit\n- \"calendar check failed: no recognized verifier verdict\" when the log is not exactly one of the known texts\nEvery one of these errors must still match errCalendarCheckFailed with errors.Is. The texts for known verdicts, such as \"calendar check failed: availability query failed\", stay the same. calendarFailureMessage itself must keep returning errCalendarCheckFailed for an unknown text. Never put the log, an error from the cluster or a credential into the message. The requests to the cluster, their order and the clean-up afterwards must not change; the log is not read when the pod is not found or belongs to something else.\nExtend testProbeResources in scripts/verify-portal-calendar/main_test.go: change the expected texts for mixed output and for an unrelated pod, and add cases for a pod list that answers 503, a log that answers 503, and a log that is one byte too long. They must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7494",
+    "type": "fix",
+    "base": "3be6187027bfdd121bb1bc81d1ed4abb9c1b5ded",
+    "held": {
+      "commit": "1fb354ea545764e0e6b91e7c4df6009592970433",
+      "files": ["scripts/migrate-longhorn-v2/rustfs_stage_test.go"]
+    },
+    "dir": ".",
+    "check": ["./scripts/migrate-longhorn-v2"],
+    "skip": [
+      "TestCNPGProofStorageUsesNativeReclaimAdmission",
+      "TestFioPublisherSelectsTheTestedLinuxAMD64Manifest",
+      "TestNativeRestoreJournalThroughKubectl",
+      "TestNativeRestoreReclaimProtectsBothKubernetesReferences",
+      "TestNativeRetirementFenceDecisions",
+      "TestNativeSeedJournalThroughKubectl",
+      "TestRuntimePublicationDeclaredProducer"
+    ],
+    "prompt": "The RustFS storage migration (scripts/migrate-longhorn-v2) stops before reserving its V2 volume: the staging record refuses the elastic storage workers that provide the enrolled capacity.\n1) In rustfs_stage_record.go, a record's Node may be a permanent worker as today or an elastic storage worker whose name matches the existing pattern inventoryTemporaryNode. Such a record must be written and read back exactly. An empty name, control-plane nodes, other autoscaled pools and malformed names stay refused.\n2) In rustfs_stage.go, when staging advances and the recorded worker is no longer among the enrolled disks' workers, stop with an error wrapping errRustFSStage, leaving the original as it is.\n3) Make refusals there say which step failed, all still matching errRustFSStage. In verifyRustFSStageAdmission, when the dry-run Pod differs in its shape, the error must contain \"admission changed \" followed by the field that storageCopyVolumePodShapeMismatch returns (for example \"admission changed spec.volumes\").\nDo not loosen any check. Add tests to rustfs_stage_test.go; they must fail without your change. Change only these three files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/platform#7462",
+    "type": "fix",
+    "base": "4968adb8e0d785b652c7d32fe30aa7c64bda4f12",
+    "held": {
+      "commit": "0445727ab7bc5a6a87c3d3b66f041dce61d70fd2",
+      "files": ["internal/namespaceinventory/credentials_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/namespaceinventory"],
+    "skip": [],
+    "prompt": "The guarded ClickHouse storage cutover stops before moving data: LoadBenchmarkAdmissionClient in internal/namespaceinventory/credentials.go rejects its operations, so it cannot do its server-side dry runs. Allow two values of LONGHORN_V2_OPERATION, under the same first-attempt, protected-workflow and exact-input rules as the similar migrate-coroot-keeper-v2 one (empty originalRun, node and database):\n- migrate-coroot-clickhouse-v2, with LONGHORN_V2_CONFIRM \"migrate-coroot-clickhouse-v2:<member>:<digest>\"\n- resume-coroot-clickhouse-v2, with \"resume-coroot-clickhouse-v2:<member>:<digest>:<earlier run>\"\n<member> is 0 or 1 (without leading zeros), <digest> is 64 lowercase hex characters, and <earlier run> is 1 to 19 digits, not starting with 0, and differs from GITHUB_RUN_ID. Rollback stays refused.\nAdd a directCreateScope constant named directClickHouseCreate for both. It permits dry-run creation only on the Pod and PersistentVolumeClaim collections of the namespace observability; persisted changes stay refused. Add tests to credentials_test.go, including the two operations in the list of TestAdmissionLoaderBuildsConfirmedClientsFromPrivateMemoryCredentials; they must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/business-site#1052",
+    "type": "fix",
+    "base": "3c1e872b0175d3508da9ff6822cf9fe3316d7f57",
+    "held": {
+      "commit": "7b7b1913eb5e51b8ecc6b9bbc9825e9d60782a85",
+      "files": ["server/internal/mail/mail_test.go"]
+    },
+    "dir": "server",
+    "check": ["./internal/mail"],
+    "skip": [],
+    "prompt": "The Go module is in the folder server. Send in server/internal/mail/mail.go submits one email over SMTP. A mail server can accept a message just before the connection drops. Today Send then reports \"mail: message refused\", as for a real refusal, so a caller that tries again can send the message twice. Tell the two cases apart. Add the exported error ErrDeliveryUnconfirmed with the text \"mail: delivery unconfirmed\". Send must return it when the whole message was handed over but the final answer of the server never settled what happened, for example because the connection closed without an answer. When the server answered with a refusal, temporary (4xx) or permanent (5xx), Send must still return an error with exactly the text \"mail: message refused\", and that error must not match ErrDeliveryUnconfirmed. No error may contain the text of the server. Everything before the final answer, such as a server without STARTTLS or a wrong password, stays as it is. Say in the comment of Send what the new error means. Add a test to server/internal/mail/mail_test.go whose test server closes the connection, answers 451 and answers 554 after the message; it must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#8705",
+    "type": "fix",
+    "base": "5026b53807ab0198ce74466d626ea678076ccbd3",
+    "held": {
+      "commit": "31c31a7cd395491ad56bb332d1d22b8bb0533c19",
+      "files": ["pkg/k8s/kubeconfig_path_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/k8s"],
+    "skip": [],
+    "prompt": "When KUBECONFIG starts with an empty entry, such as \":/home/me/.kube/extra\" (left by `export KUBECONFIG=\"$KUBECONFIG:...\"` when it was empty), KSail reads ~/.kube/config instead of the file named. kubectl and KSail's kind provisioner skip empty entries, so a cluster KSail just created is missing from `ksail cluster list`. Fix this where KSail resolves the path, firstKubeconfigEnvPath in pkg/k8s/rest_config.go: the first non-empty entry of KUBECONFIG counts, wherever the empty ones are (leading, trailing or doubled separators). When KUBECONFIG is unset or holds only separators, the default path is used as today. An explicit path given by the caller still wins. Update the comments to match. The test TestResolveKubeconfigPath_LeadingSeparatorFallsBack in pkg/k8s/kubeconfig_path_test.go pins the old behaviour: change it so that it expects the second entry, and add a case for only separators. The changed test must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/business-site#943",
+    "type": "fix",
+    "base": "ea877d48d3caa844fd1116be534fd3417a8be2d3",
+    "held": {
+      "commit": "7ba695ba96b0f96a548c436b0cba5c0f5b0fe5d9",
+      "files": [
+        "server/internal/journal/r2_test.go",
+        "server/internal/journal/replay_test.go"
+      ]
+    },
+    "dir": "server",
+    "check": ["./internal/journal"],
+    "skip": [],
+    "prompt": "The Go module is in the folder server. After a restore, ReplayConfirmed in server/internal/journal/recovery.go removes the accounts again that were deleted before. Sign-in must stay closed (the \"restore hold\") all that time, but the function never checks it. Give it a new parameter restoreHeld func() bool, directly before the parameter replay, which says whether the hold is still active. A nil restoreHeld is refused. ReplayConfirmed must ask it before it reads the records of deletions for the first time, again before each single removal, and once more after the final comparison of the records, before it reports success. When the answer is false at any of these points, it must return ErrUnconfirmed and do nothing further: without a hold at the start it reads no records, and when the hold is lost during the first reading it removes nothing. A context that is cancelled before the start, or while restoreHeld is being asked at the end, must also give ErrUnconfirmed. The number of times the records are read stays the same, and so do all other checks. Update the callers in the tests, and add a test to server/internal/journal/replay_test.go in which the hold is missing at the start, is lost during the first reading, and is lost during the last one; it must fail without your change. Change only files in server/internal/journal. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#8672",
+    "type": "fix",
+    "base": "17596998fe3dc94970634d773241f18c8e734604",
+    "held": {
+      "commit": "1fee93e1e92f90d19e8d7d280e03ac3f5cac49ca",
+      "files": ["pkg/notify/helpers_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/notify"],
+    "skip": [],
+    "prompt": "In a terminal, the progress output of `ksail workload reconcile` shortens long task names so that a status line never wraps. A completed line can still be too wide. In fitName in pkg/notify/progress.go, a fixed number of columns is reserved for the \" [<duration>]\" that follows the completed label when a timer is set. Real durations are not rounded and print longer, for example \"1m23.456789012s\". With a terminal width of 60, an 80-character task name and that duration, the completed line is wider than 60. Make the completed line always fit the terminal width, whatever the length of the recorded duration. The duration must still be printed in full; the name is what gets shortened (with \"…\"). When no timer is set or no duration was recorded, no suffix is appended, so none needs room. Add a test with the case above to pkg/notify/helpers_test.go (export_test.go there already offers what you need); it must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/ksail#8670",
+    "type": "fix",
+    "base": "d73d802f6aeb367300dcbb9cd6fa93b81ff95df6",
+    "held": {
+      "commit": "fcfc18fcd81e6d35acc10f96ff3bc1f0cd69c150",
+      "files": ["pkg/client/oci/verifier_pages_test.go"]
+    },
+    "dir": ".",
+    "check": ["./pkg/client/oci"],
+    "skip": [],
+    "prompt": "Creating a cluster against a registry repository with thousands of tags can fail with \"context deadline exceeded\". The access check, VerifyAccess in pkg/client/oci/verifier.go, lists every tag and follows every page of the tag list. It only needs to know that the registry is reachable and accepts the credentials, and the first page of the tag list already shows that. Make VerifyAccess request only the first tag page, even when the answer links to a next page. What a failed first page returns must stay the same: for example, HTTP 401 still gives an error matching oci.ErrRegistryAuthRequired and HTTP 403 one matching oci.ErrRegistryPermissionDenied. The other options, such as credentials, insecure registries and the context's deadline, must keep working. Add a test in a new file, pkg/client/oci/verifier_pages_test.go, with a local HTTP server whose tag list always links to another page; exactly one page must be read, and the test must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/bookkeeper#57",
+    "type": "fix",
+    "base": "b0b864f16956155d0d963cb14699d0d52c1324c5",
+    "held": {
+      "commit": "acf40a653de620287e37d41759e63f35a08800ab",
+      "files": ["internal/numina/client_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/numina"],
+    "skip": [],
+    "prompt": "In internal/numina/client.go, retryAfter promises that a Retry-After longer than one run honours stops the upload instead of retrying early (it returns 0 and false). Very large delay-seconds values break this promise. \"10000000000\" overflows time.Duration, so the wait turns negative and the upload is retried at once. \"99999999999999999999\" does not fit an integer, counts as unreadable and gets the default wait with a retry. Fix parseRetryAfter so that any delay-seconds number too large to honour stops the upload: RetryAfter must return 0, false for both values above. Everything else stays: small numbers, HTTP dates, and an empty, unreadable or negative value, which keeps the default wait and retries (this includes a negative number too large for an integer). Add both cases to TestRetryAfterKeepsTheServerDelay in internal/numina/client_test.go; they must fail without your change. Change only these two files. Do not add a dependency. Run the tests of that package before you answer."
+  },
+  {
+    "id": "devantler-tech/bookkeeper#55",
+    "type": "fix",
+    "base": "be6b611291cf9e3d8e5eed4b7bc438c2c3baaa12",
+    "held": {
+      "commit": "2e0f6db25c16397788080daa40de94b46f13d54a",
+      "files": ["internal/vouchers/collect_test.go"]
+    },
+    "dir": ".",
+    "check": ["./internal/vouchers"],
+    "skip": [],
+    "prompt": "Some mailers send every attachment as application/octet-stream. Bookkeeper judges a voucher by the declared type alone, so a real PDF invoice sent this way is not uploaded, the mail is marked $bk-not-an-invoice, and it is never tried again. Fix voucherType in internal/vouchers/collect.go: an attachment typed application/octet-stream (also with parameters after a semicolon) takes its type from its file name's extension: .pdf, .png, .jpg or .jpeg, in any letter case. Any other extension, or no name, is still not a voucher. Other declared types must not be judged by the name: a text/plain file named .pdf is still skipped. Everything else stays: the check that the bytes match the type before an upload, the size and logo limits, and the names of uploaded files. A generic file named .pdf whose bytes are not a PDF is not uploaded, and its mail is marked as not an invoice. Add a sentence about this to README.md. Add tests to internal/vouchers/collect_test.go, including one where such a PDF is uploaded as application/pdf; it must fail without your change. Change only these three files. Do not add a dependency. Run the tests of that package before you answer."
+  }
+]

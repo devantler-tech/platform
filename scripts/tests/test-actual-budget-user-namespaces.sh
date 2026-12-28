@@ -219,11 +219,9 @@ allowed_methods="$(server_setting ACTUAL_ALLOWED_LOGIN_METHODS)"
 
 # Ask the deployed server itself, with a password stored before OpenID.
 image="$(server_setting image)"
-for attempt in 1 2 3; do
-  docker pull --quiet "${image}" >/dev/null && break
-  [[ "${attempt}" != 3 ]] || fail "${image} was not downloaded in 3 attempts"
-  sleep 5
-done
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
 # Start the server on the same data with the given docker options.
 start_server() {
   local try

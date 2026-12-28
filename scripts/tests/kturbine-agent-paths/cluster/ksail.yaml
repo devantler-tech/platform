@@ -1,0 +1,13 @@
+---
+apiVersion: ksail.io/v1alpha1
+kind: Cluster
+metadata:
+  name: kturbine-paths
+spec:
+  cluster:
+    connection:
+      kubeconfig: ./kubeconfig
+      context: kind-kturbine-paths
+    cni: Cilium
+    loadBalancer: Disabled
+    metricsServer: Disabled

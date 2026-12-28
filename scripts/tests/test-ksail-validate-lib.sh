@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# One refused schema download must not fail an authorization test; downloads that
+# One refused schema download must not fail a test; downloads that
 # keep failing must, and a real rejection is never tried again (#5012). The stub
 # below stands in for ksail.
 set -euo pipefail
@@ -49,8 +49,8 @@ expect 3 "${refused}" 7 "${refused}" 3
 expect 1 'rule "restrict-example" refused the object' 7 'rule "restrict-example" refused the object' 1
 expect 1 'could not find schema for Example' 7 'could not find schema for Example' 1
 
-# The authorization tests validate through the helper, never with a bare ksail call.
-for name in isolated-chart-namespace-rules production-authorization-rules; do
+# These tests validate through the helper, never with a bare ksail call.
+for name in crossplane-egress-policy isolated-chart-namespace-rules production-authorization-rules; do
   path="${root_dir}/scripts/tests/test-${name}.sh"
   grep -qE '^[^#]*ksail_validate ' "${path}" || fail "${name} must validate with ksail_validate"
   if grep -nE '^[^#]*ksail (--config .* )?workload validate' "${path}"; then
