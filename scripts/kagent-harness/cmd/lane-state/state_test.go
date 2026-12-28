@@ -500,13 +500,16 @@ type testStore struct {
 	// failVoid refuses that many attempts to void the copy.
 	failVoid int
 	// failCopyReads refuses that many attempts to read the copy.
-	failCopyReads          int
-	corruptStaging         bool
-	owner                  string
-	token                  string
-	locked                 bool
-	endless                bool
-	failWrite              bool
+	failCopyReads  int
+	corruptStaging bool
+	owner          string
+	token          string
+	locked         bool
+	endless        bool
+	failWrite      bool
+	// timedWrites also takes a write under a lease that ends by itself, as the save
+	// of a renewed sign-in in the middle of a run. A run's last save never needs it.
+	timedWrites            bool
 	partialWriteBytes      int64
 	afterSavedBeforeUnlock func()
 	// timeouts lists the Timeout of each LOCK the store accepts, in order.
@@ -596,7 +599,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(archive)
 	case http.MethodPut:
-		if !s.endless || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
+		if !s.locked || (!s.endless && !s.timedWrites) || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}
