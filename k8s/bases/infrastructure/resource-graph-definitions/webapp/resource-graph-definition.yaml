@@ -132,10 +132,6 @@ spec:
           p.items.exists(i, i.key == 'stripe-webhook-secret' && i.path == 'stripe-webhook-secret'))))) &&
           (p.secretName != 'business-site-runtime' || size(p.items) == 13 ||
           !p.items.exists(i, i.key == 'stripe-api-key' || i.key == 'stripe-webhook-secret')))"
-      # Gives the pods a short-lived proof of their service account in
-      # /run/webapp-identity/token. Only our GitHub token broker takes it, and only from
-      # the apps it lists (github-credentials/runtime/broker).
-      brokerIdentity: boolean | default=false
   resources:
     - id: deployment
       # The instance is Ready only once the rollout has finished with every
@@ -199,7 +195,7 @@ spec:
                 seccompProfile:
                   type: RuntimeDefault
               volumes: >-
-                ${schema.spec.secretProjections.map(p, {"name": "webapp-inputs", "secret": {"secretName": p.secretName, "defaultMode": 288, "optional": false, "items": p.items.map(i, {"key": i.key, "path": i.path})}}) + (schema.spec.brokerIdentity ? [{"name": "webapp-identity", "projected": {"defaultMode": 288, "sources": [{"serviceAccountToken": {"audience": "sts.platform.devantler.tech", "expirationSeconds": 600, "path": "token"}}]}}] : [])}
+                ${schema.spec.secretProjections.map(p, {"name": "webapp-inputs", "secret": {"secretName": p.secretName, "defaultMode": 288, "optional": false, "items": p.items.map(i, {"key": i.key, "path": i.path})}})}
               # Spread replicas across nodes (soft) so a single node failure can't
               # take out the whole app; ScheduleAnyway keeps single-node local/CI
               # clusters schedulable — matches both pilots + the operator tier.
@@ -215,7 +211,7 @@ spec:
                   image: ${schema.spec.image}
                   args: ${schema.spec.args}
                   volumeMounts: >-
-                    ${schema.spec.secretProjections.map(p, {"name": "webapp-inputs", "mountPath": "/run/webapp-inputs", "readOnly": true}) + (schema.spec.brokerIdentity ? [{"name": "webapp-identity", "mountPath": "/run/webapp-identity", "readOnly": true}] : [])}
+                    ${schema.spec.secretProjections.map(p, {"name": "webapp-inputs", "mountPath": "/run/webapp-inputs", "readOnly": true})}
                   ports:
                     - containerPort: ${schema.spec.port}
                       protocol: TCP

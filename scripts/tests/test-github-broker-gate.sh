@@ -55,8 +55,8 @@ readonly crossplane=system:serviceaccount:github-config:github-token-refresher
 # The Claude lane's read-only token is retired: its refresher is no caller any more.
 readonly retired_claude=system:serviceaccount:claude-credentials:github-token-refresher
 readonly publisher=system:serviceaccount:observability:github-token-refresher
-# The customer portal's web pods. The other pods in their namespace get no token for the broker (#8877).
-readonly portal=system:serviceaccount:business-site:default
+# The customer portal's web pods, by the account that only they can use (#8877).
+readonly portal=system:serviceaccount:business-site:business-site-ses
 
 # --- 1. Static wiring -------------------------------------------------------
 
