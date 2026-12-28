@@ -96,6 +96,8 @@ iam.aws.m.upbound.io/v1beta1|Role|aws|customer-identity-ses fa317bc805e6fac89b3b
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|eks-ci 234b4374d4f57ad5332aa537fc5608ecca339c2b0d971a74af025d79197aeea2
 
+iam.aws.m.upbound.io/v1beta1|Role|aws|mail-sender-mail-check cdc7b04f842e37ec3ad6caa5ced7d0abd577a5ce348d70b28179a2a081679832
+
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-iam-canary faa3f9b1030f163f44710b0f48050b7ccd4280ddace4152bca74096c448866b6
 
 iam.aws.m.upbound.io/v1beta1|Role|aws|platform-workload-identity-ses-canary e638b5d9b485ef5ae9ad6134dacc0f742171c2cd806be086ba431d39c6f5128c
