@@ -9,7 +9,7 @@ on their [kagent schedules](../../services/agent-schedules/). The maintainer cho
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, all
+The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, except from 18:00 to 21:59 each
 day. Each has a memory of its own, so both can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
 plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
 (`LANE_PACE_RESERVE`). For now both are set so that every run works at full speed until the week is used up,
