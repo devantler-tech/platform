@@ -7,13 +7,15 @@
 # The Cluster opts in via spec.plugins (cluster.yaml); the daily base
 # backup is driven by db-scheduled-backup.yaml. r2_* are Flux-substituted from
 # variables-base (umami is prod-only). Egress to R2 is opened in networkpolicy.yaml.
+# The 21-day window makes sure that copies are gone within the 30 days our privacy
+# text gives (devantler-tech/cloudflare#211).
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
   name: umami-db
   namespace: umami
 spec:
-  retentionPolicy: 30d
+  retentionPolicy: 21d
   configuration:
     destinationPath: s3://${r2_bucket}/cnpg/umami-db
     endpointURL: ${r2_endpoint}

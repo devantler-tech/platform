@@ -39,6 +39,14 @@ jobs:
         # The daemon tries Google's Docker Hub cache first and falls back to
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -344,6 +352,8 @@ jobs:
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
+              - '.github/scripts/retry-signing.sh'
+              - 'scripts/tests/test-retry-signing.sh'
               - '.github/actions/deploy-prod/action.yml'
               # The deploy job runs only for this filter, and a change that repairs a server
               # may do no more than add its line here.
@@ -456,6 +466,8 @@ jobs:
               - 'tests/**'
               - 'scripts/tests/test-restrict-tenant-network-policies.sh'
               - 'scripts/tests/test-add-default-deny-shape.sh'
+              - 'scripts/tests/test-namespace-defaults.sh'
+              - 'scripts/tests/namespace-defaults/**'
               - 'scripts/tests/test-add-baseline-context.sh'
               - 'scripts/tests/test-longhorn-ui-baseline-context.sh'
               - 'scripts/tests/test-longhorn-client-placement.sh'
@@ -527,6 +539,7 @@ jobs:
               - 'scripts/tests/test-kyverno-umami-mutation-rbac.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
+              - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
@@ -578,8 +591,8 @@ jobs:
               - 'scripts/tests/test-coroot-node-agent-hotfix.sh'
               - '.github/workflows/publish-coroot-node-agent-hotfix.yaml'
               - 'k8s/bases/infrastructure/coroot/CorootNodeAgent.Dockerfile'
-              - 'k8s/bases/infrastructure/coroot/node-agent-v1.38.1-alert-remediation.patch'
-              - 'k8s/bases/infrastructure/coroot/cluster-agent-v1.11.8-otel-log-api.patch'
+              - 'k8s/bases/infrastructure/coroot/node-agent-alert-remediation.patch'
+              - 'k8s/bases/infrastructure/coroot/cluster-agent-otel-log-api.patch'
               - 'scripts/tests/test-kubescape-node-agent-hotfix.sh'
               - '.github/workflows/publish-kubescape-node-agent-hotfix.yaml'
               - 'scripts/kubescape-backlog-bridge/**'
@@ -758,6 +771,7 @@ jobs:
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
+              - 'scripts/tests/test-customer-retention-login.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -942,6 +956,7 @@ jobs:
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
               - '.github/scripts/release-asset-download.shlib'
+              - '.github/scripts/retry-signing.sh'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -964,7 +979,7 @@ jobs:
     permissions: {}
     steps:
       - name: "\U0001F6E1️ Harden runner"
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: "\U0001F4D1 Download immutable recovery source"
@@ -1098,7 +1113,7 @@ jobs:
         env:
           # Only the offline comparison uses this version.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_PREVIEW_VERSION: "7.217.0"
+          KSAIL_PREVIEW_VERSION: "7.219.2"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
 
@@ -1266,6 +1281,13 @@ jobs:
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+
+      - name: 🔎 Validate the website discovery report
+        # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
+        # are never zero, no other website or visitor comes out, and it fits the status of a pod (#8849).
+        run: |
+          shellcheck scripts/report-website-visits.sh scripts/tests/test-report-website-visits.sh
+          bash scripts/tests/test-report-website-visits.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
@@ -2100,6 +2122,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'placement'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
+
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2154,6 +2186,8 @@ jobs:
           bash scripts/tests/test-restrict-tenant-network-policies.sh
           shellcheck scripts/tests/test-add-default-deny-shape.sh
           bash scripts/tests/test-add-default-deny-shape.sh
+          shellcheck scripts/tests/test-namespace-defaults.sh
+          bash scripts/tests/test-namespace-defaults.sh
           shellcheck scripts/tests/test-restrict-homepage-service-groups.sh
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
@@ -2258,6 +2292,8 @@ jobs:
           bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
           shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
           bash scripts/tests/test-kyverno-github-team-report-rbac.sh
+          shellcheck scripts/tests/test-kyverno-background-watch-versions.sh
+          bash scripts/tests/test-kyverno-background-watch-versions.sh
           shellcheck scripts/tests/test-cilium-hubble-baseline-context.sh
           bash scripts/tests/test-cilium-hubble-baseline-context.sh
           shellcheck scripts/guard-coroot-baseline-context.sh scripts/tests/test-guard-coroot-baseline-context.sh
@@ -2445,6 +2481,13 @@ jobs:
         run: |
           shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
+
+      - name: 🔐 Validate the repeated signing attempt
+        if: needs.changes.outputs.k8s == 'true'
+        # One short outage at a signing service once stopped a deployment (#7710).
+        run: |
+          shellcheck .github/scripts/retry-signing.sh scripts/tests/test-retry-signing.sh
+          bash scripts/tests/test-retry-signing.sh
 
       - name: 🔐 Exercise verified supply-chain tools
         if: needs.changes.outputs.k8s == 'true'
@@ -3135,6 +3178,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-umami-usage-report.sh
           bash scripts/tests/test-umami-usage-report.sh
+
+      - name: 🔐 Validate the login of the check of closed customer sign-ins
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the manifest's real grant script against a disposable PostgreSQL with
+        # fictional tables: the login reads exactly the columns that check needs and
+        # can write nothing (#8761).
+        background: true
+        run: |
+          shellcheck scripts/tests/test-customer-retention-login.sh
+          bash scripts/tests/test-customer-retention-login.sh
 
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'
@@ -3957,6 +4010,15 @@ jobs:
         # pinned digests unchanged.
         if: matrix.suite != 'contracts'
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'native-mail'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -4164,7 +4226,7 @@ jobs:
       contents: read # checkout repository
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -4175,7 +4237,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+        uses: devantler-tech/.github/actions/validate-naming@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
 
       - name: Confirm naming validation completed
         env:
@@ -5101,13 +5163,16 @@ jobs:
           # This job holds the production lock, so no other deploy can be running. One that
           # GitHub still lists as running, with a runner, has just ended: read again. A deploy
           # that waits for the lock has no runner and no steps yet.
+          # A job without a name, or a deploy that ended without a result, is an incomplete
+          # answer, unless another job shows that the change has deployed.
           for run_id in ${run_ids}; do
             for attempt in 1 2 3; do
               deployed="$(read_api '
                 select(length > 0 and all(.[]; (.jobs | type) == "array"))
                 | select(([.[].jobs[]] | length) == .[0].total_count)
-                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
-                | if any(.[]; .conclusion == "success") then "yes"
+                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod" or (.name | type) != "string" or .name == "")]
+                | if any(.[]; .name == "🚀 Deploy to Prod" and .conclusion == "success") then "yes"
+                  elif any(.[]; .name != "🚀 Deploy to Prod" or ((.conclusion | type) != "string" and (.status | IN("in_progress", "pending", "queued", "requested", "waiting") | not))) then empty
                   elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
                   else "no" end' --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
                 unknown "The jobs of #${number} could not be read, or the answer was incomplete"
@@ -5416,7 +5481,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+        uses: devantler-tech/.github/actions/aggregate-job-checks@2b9c0ed7b7cf71bed1090b3902d317caed8524c0 # v28.3.2
         with:
           check-workflow-startup: "true"
           job-results: >-

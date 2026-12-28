@@ -49,6 +49,13 @@ jobs:
             migrate: 1.0.8@sha256:fa4ed9864bd9c1ee2da858c3db556d713d2c964b92a743f952f7a71da54d80e7
             spam_rules: 3.0.5@sha256:206c77a5092ea887d27dee286d9c32029ef128594fe84e342e9b197644b03032
             image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
+          # The next version. Production moves to it in a change of its own.
+          - runtime: "1.3.2"
+            server: v1.3.2@sha256:387e8b7a1ff8b51356c67b7f9df2e4832d6f9015ed17237324a5d0207619028a
+            cli: 2.0.2@sha256:93ff3e9728aceea26862931ff073457a2252594633ae7a57d5583baab20e2a98
+            migrate: 1.0.8@sha256:fa4ed9864bd9c1ee2da858c3db556d713d2c964b92a743f952f7a71da54d80e7
+            spam_rules: 3.0.5@sha256:206c77a5092ea887d27dee286d9c32029ef128594fe84e342e9b197644b03032
+            image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate
     env: &build_inputs
       STALWART_RUNTIME: ${{ matrix.runtime }}
       STALWART_SERVER_PIN: ${{ matrix.server }}
@@ -61,7 +68,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed source
@@ -97,7 +104,7 @@ jobs:
               cli_count++
               next
             }
-            /^USER 0$/ && runtime == "1.2.1" && server_count == 1 {
+            /^USER 0$/ && runtime != "0.16.27" && server_count == 1 {
               print
               print "RUN setcap -r /usr/local/bin/stalwart && capability=\"$(getcap /usr/local/bin/stalwart)\" && test -z \"$capability\""
               print "COPY --from=ghcr.io/stalwartlabs/stalwart-migrate:" migrate " --chmod=0755 /usr/local/bin/stalwart-migrate /usr/local/bin/stalwart-migrate"
@@ -115,7 +122,7 @@ jobs:
             }
             { print }
             END {
-              if (server_count != 1 || cli_count != 1 || rules_count != 2 || (runtime == "1.2.1" && (capability_count != 1 || migrate == ""))) exit 1
+              if (server_count != 1 || cli_count != 1 || rules_count != 2 || (runtime != "0.16.27" && (capability_count != 1 || migrate == ""))) exit 1
             }
           ' "${dockerfile}" > "${build_dir}/Dockerfile"
           if [[ "${STALWART_RUNTIME}" == '0.16.27' ]]; then
@@ -123,12 +130,15 @@ jobs:
           fi
           bash scripts/private-mail-config/stage-webui.sh "${build_dir}" "${STALWART_RUNTIME}"
       - name: Build the selected image locally
-        run: docker buildx build --platform linux/amd64 --load --tag email-bootstrap-verify "${RUNNER_TEMP}/private-mail-build"
+        run: |
+          # shellcheck source=/dev/null
+          source scripts/tests/lib/pinned-download.shlib
+          docker_download buildx build --platform linux/amd64 --load --tag email-bootstrap-verify "${RUNNER_TEMP}/private-mail-build"
       - name: Prove the candidate image on its own server
-        if: matrix.runtime == '1.2.1'
+        if: matrix.runtime != '0.16.27'
         run: |
           shellcheck scripts/tests/test-private-mail-candidate.sh
-          bash scripts/tests/test-private-mail-candidate.sh email-bootstrap-verify
+          bash scripts/tests/test-private-mail-candidate.sh email-bootstrap-verify "${STALWART_RUNTIME}"
 
   publish:
     name: Publish and sign immutable bootstrap
@@ -144,7 +154,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed source
@@ -162,6 +172,13 @@ jobs:
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
         with:
           driver: docker-container
+      # The action below does not try again when GitHub loses a download. This build does, and
+      # leaves the files in the builder that the action uses.
+      - name: Fetch the pinned files
+        run: |
+          # shellcheck source=/dev/null
+          source scripts/tests/lib/pinned-download.shlib
+          docker_download buildx build --platform linux/amd64 "${RUNNER_TEMP}/private-mail-build"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

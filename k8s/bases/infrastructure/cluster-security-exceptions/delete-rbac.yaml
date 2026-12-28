@@ -109,3 +109,6 @@ spec:
       - apiGroup: rbac.authorization.k8s.io
         kind: RoleBinding
         name: wedding-app                                # tenant deployer SA (edit)
+      - apiGroup: rbac.authorization.k8s.io
+        kind: RoleBinding
+        name: kturbine-checks                            # KTurbine removes its own check Pods

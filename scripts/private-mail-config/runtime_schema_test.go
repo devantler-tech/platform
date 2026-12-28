@@ -11,7 +11,7 @@ import (
 
 // TestSelectedRuntimeEmitsItsNativeSchema protects policy and asset selection across both APIs.
 func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.2.1"} {
+	for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 		t.Run(version, func(t *testing.T) {
 			settings := strings.Replace(aliasesSettings, "{", `{"runtimeVersion":"`+version+`",`, 1)
 			inventory := receivingInventory(nil, nil)
@@ -59,6 +59,9 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 					if version != "0.16.27" {
 						digest = "67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70"
 					}
+					if version == "1.3.2" {
+						digest = "1a9ea0607c6124d70b11db1783df87ea459b7dd6a5ef68d2b0a0cee868978a31"
+					}
 					if a["resourceUrl"] != "file:///usr/local/share/stalwart/webui-"+digest+".zip" {
 						t.Fatal("runtime and administration asset mismatch")
 					}
@@ -81,11 +84,18 @@ func TestSelectedRuntimeEmitsItsNativeSchema(t *testing.T) {
 						host, foreign = "host", "address"
 					}
 					r := op.Value["ses"].(map[string]any)
-					secret := r["authSecret"].(map[string]any)
-					if op.Type != "upsert" || len(op.Value) != 1 || len(r) != 9 || r["@type"] != "Relay" || r["name"] != "ses" ||
+					username, secret, properties := r["authUsername"], r["authSecret"], 9
+					if version == "1.3.2" {
+						auth := r["auth"].(map[string]any)
+						if len(auth) != 3 || auth["@type"] != "Basic" {
+							t.Fatal("relay sign-in is no longer a user name and a password")
+						}
+						username, secret, properties = auth["username"], auth["secret"], 8
+					}
+					if op.Type != "upsert" || len(op.Value) != 1 || len(r) != properties || r["@type"] != "Relay" || r["name"] != "ses" ||
 						r[host] != "email-smtp.eu-central-1.amazonaws.com" || r[foreign] != nil || r["port"] != float64(587) ||
 						r["protocol"] != "smtp" || r["implicitTls"] != false || r["allowInvalidCerts"] != false ||
-						r["authUsername"] != "AKIAEXAMPLE000000000" || len(secret) != 2 || secret["@type"] != "File" || secret["filePath"] != "/etc/private-mail-relay/password" {
+						username != "AKIAEXAMPLE000000000" || !reflect.DeepEqual(secret, map[string]any{"@type": "File", "filePath": "/etc/private-mail-relay/password"}) {
 						t.Fatal("relay route schema, endpoint or credential changed")
 					}
 					found["route"] = true
@@ -152,7 +162,7 @@ func TestRuntimeVersionRefusesUnknownOrAmbiguousInputs(t *testing.T) {
 
 // TestSchemaSelectionRefusesForeignOrMixedListenerFields rejects cross-version TLS declarations.
 func TestSchemaSelectionRefusesForeignOrMixedListenerFields(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.2.1"} {
+	for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 		for _, mixed := range []bool{false, true} {
 			inventory := receivingInventory(nil, nil)
 			l := inventoryListener(inventory)
@@ -175,7 +185,7 @@ func TestSchemaSelectionRefusesForeignOrMixedListenerFields(t *testing.T) {
 
 // TestSchemaSelectionRefusesForeignNullFields prevents null values from hiding mixed schemas.
 func TestSchemaSelectionRefusesForeignNullFields(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.2.1"} {
+	for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 		for _, family := range []string{"listener", "application"} {
 			app := applicationInventoryFixture()
 			inventory := withApplicationInventory(inventoryFixture(), app)
@@ -254,7 +264,7 @@ func TestNewRuntimeReceivingAliasesStayWithTheirOwner(t *testing.T) {
 
 // TestNativeInventoryAndClientIdentityFollowTheSelectedSchema preserves explicit identity trust.
 func TestNativeInventoryAndClientIdentityFollowTheSelectedSchema(t *testing.T) {
-	for _, version := range []string{"0.16.27", "1.2.1"} {
+	for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 		request, err := inventoryRequestFor(version)
 		if err != nil {
 			t.Fatal(err)
@@ -325,6 +335,41 @@ func TestNewRuntimeAcceptsItsNativeFactoryInterface(t *testing.T) {
 	}
 }
 
+// TestTheNextVersionDeclaresTheDeployedPolicy changes what 1.3.2 takes otherwise in the
+// plan of 1.2.1: the relay's sign-in and the interface. So nothing else can differ.
+func TestTheNextVersionDeclaresTheDeployedPolicy(t *testing.T) {
+	v := productionFixture()
+	v.webHostname = "web." + v.Domain
+	plans := map[string][]operation{}
+	for _, version := range []string{"1.2.1", "1.3.2"} {
+		v.RuntimeVersion = version
+		plan, err := render(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plans[version], err = planOperations(plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := 0
+	for _, op := range plans["1.2.1"] {
+		switch op.Object {
+		case "MtaRoute":
+			route := op.Value["ses"].(map[string]any)
+			route["auth"] = map[string]any{"@type": "Basic", "username": route["authUsername"], "secret": route["authSecret"]}
+			delete(route, "authUsername")
+			delete(route, "authSecret")
+			changed++
+		case "Application":
+			op.Value["webadmin"].(map[string]any)["resourceUrl"] = "file://" + applicationAssetPath("1a9ea0607c6124d70b11db1783df87ea459b7dd6a5ef68d2b0a0cee868978a31")
+			changed++
+		}
+	}
+	if changed != 2 || !reflect.DeepEqual(plans["1.2.1"], plans["1.3.2"]) {
+		t.Fatal("1.3.2 declares another policy than 1.2.1")
+	}
+}
+
 // TestTheCandidateDeclaresTheDeployedPolicy renames what 1.2.1 calls otherwise in the
 // deployed plan. The result is the candidate's plan, so it can drop or weaken nothing.
 func TestTheCandidateDeclaresTheDeployedPolicy(t *testing.T) {
@@ -335,7 +380,7 @@ func TestTheCandidateDeclaresTheDeployedPolicy(t *testing.T) {
 	replay.accountIDs = map[string]string{replay.Maintainer: "c", replay.Agent: "d", replay.Administrator: "e"}
 	for _, v := range []inputs{first, replay} {
 		plans := map[string][]operation{}
-		for _, version := range []string{"0.16.27", "1.2.1"} {
+		for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 			v.RuntimeVersion = version
 			plan, err := render(v)
 			if err != nil {

@@ -1,0 +1,144 @@
+# Lets the login of the daily check of closed customer sign-ins (platform#8761) read
+# exactly what the check needs in the portal database, and nothing else.
+#
+# The login is `portal_customer_retention`, a CloudNativePG managed role
+# (cluster-portal-db.yaml). A managed role cannot carry table grants, so this job
+# applies them as `portal_migrator`, which owns the tables. It takes back every other
+# table right first, in the same transaction. The columns are the ones the check
+# accepts (business-site server/internal/identity/customer_retention_role.go): with
+# one more or one fewer, the check refuses the login and reports `incomplete`.
+#
+# It runs every day, 10 minutes before the check, so the grants return after a table is
+# created again or the database is restored. It is not part of a release: until the
+# website's migration has created the tables, only this job fails.
+#
+# Its pods carry the migration job's label, so the network policies of that job apply:
+# the portal database and DNS, nothing else.
+#
+# Flux must not substitute the shell variables in the script below.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: business-site-customer-retention-grants
+  namespace: business-site
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "7 5 * * *"
+  timeZone: Europe/Copenhagen
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # Retry through a database failover.
+      backoffLimit: 3
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: business-site-portal-migration
+            app.kubernetes.io/component: customer-retention-grants
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: grant
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PGHOST
+                  value: business-site-portal-db-rw.business-site.svc
+                - name: PGDATABASE
+                  value: portal
+                - name: PGUSER
+                  value: portal_migrator
+                - name: PGPASSFILE
+                  value: /runtime/pgpass
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /credentials/ca.crt
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                - name: PGOPTIONS
+                  value: -c lock_timeout=10s -c statement_timeout=60s
+              volumeMounts:
+                - name: credentials
+                  mountPath: /credentials
+                  readOnly: true
+                - name: runtime
+                  mountPath: /runtime
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  umask 077
+                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  # The generated password holds only letters and digits, so it needs no escaping.
+                  printf '*:*:*:*:%s\n' "$(cat /credentials/password)" >"$PGPASSFILE"
+                  psql -X --no-password --single-transaction -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+                  SELECT format('REVOKE ALL ON %s FROM portal_customer_retention', oid::regclass)
+                    FROM pg_class
+                    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm')
+                      AND relowner = current_user::regrole \gexec
+                  GRANT USAGE ON SCHEMA public TO portal_customer_retention;
+                  GRANT SELECT (version, checksum)
+                    ON TABLE portal_schema_version TO portal_customer_retention;
+                  GRANT SELECT (issuer, subject, confirmed_at)
+                    ON TABLE portal_customer_deletions TO portal_customer_retention;
+                  GRANT SELECT (issuer, subject)
+                    ON TABLE portal_memberships TO portal_customer_retention;
+                  GRANT SELECT (issuer, subject, role, client_id, expires_at, revoked)
+                    ON TABLE portal_invitations TO portal_customer_retention;
+                  GRANT SELECT (issuer, subject, role, client_id, kind, incarnation, recorded_at)
+                    ON TABLE portal_membership_transitions TO portal_customer_retention;
+                  GRANT SELECT (membership_event, remove_by)
+                    ON TABLE portal_customer_account_closures TO portal_customer_retention;
+                  SQL
+                  echo "the check's login can read what it needs"
+          volumes:
+            # libpq insists on a private password file, so the script writes one into the
+            # in-memory runtime volume.
+            - name: credentials
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: business-site-portal-db-migrator
+                      items:
+                        - key: password
+                          path: password
+                  - secret:
+                      name: business-site-portal-db-migration
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+            - name: runtime
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi

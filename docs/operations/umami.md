@@ -185,7 +185,7 @@ promises deletion after 12 months. The `umami-retention` CronJob
   `session` row while those events stay: Umami rotates a visitor's session identity monthly, so
   that window is about a month wide.
 - **Backups keep deleted rows for a while.** Deletion is from the live database. The rows stay in
-  the CloudNativePG base backups and WAL on R2 for their 30-day retention (and in any Velero
+  the CloudNativePG base backups and WAL on R2 for their 21-day retention (and in any Velero
   copies of the volume until they expire), so the real upper bound on how long a visitor row
   exists anywhere is about 13 months. A restore from a backup older than a run brings deleted rows
   back until the next run removes them again.

@@ -38,7 +38,7 @@ resources:
   - http-route-zitadel.yaml
   # The declarative setup: ZITADEL's system API user's key, the CronJob that
   # reconciles the customer Dex client, the SES login and ZITADEL's branding
-  # (with the logo files it uploads), and the one Secret it writes.
+  # (with the logo files it uploads), and the Secrets it writes.
   - issuer.yaml
   - certificate-setup-key.yaml
   - service-account.yaml
@@ -47,8 +47,10 @@ resources:
   - secret-dex-zitadel-client.yaml
   - secret-portal-zitadel-token.yaml
   - secret-crossplane-zitadel-token.yaml
+  - secret-customer-retention-zitadel-token.yaml
   - config-map-zitadel-branding.yaml
   - config-map-zitadel-mail-texts.yaml
   - push-secret-portal-zitadel-token.yaml
+  - push-secret-customer-retention-zitadel-token.yaml
   - cron-job-setup.yaml
   - provider-config-zitadel.yaml

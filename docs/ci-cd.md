@@ -157,3 +157,7 @@ a version-only Renovate update fails verification. Do not replace this path with
 Run `bash scripts/tests/test-setup-supply-chain-tools.sh` and `go test ./scripts/validate-dr-signing`
 when changing the installer or publication action. CI also runs the verified tools and generates a
 CycloneDX SBOM without production credentials.
+
+The action signs through `.github/scripts/retry-signing.sh`, which repeats the command up to three
+times when a signing service answers with a server error or not at all. Any other failure stops the
+deployment at once, and the evidence is still verified before anything is promoted.

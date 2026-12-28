@@ -51,6 +51,13 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["teams", "teammemberships", "teamrepositories"]
+      # The same objects with the version named: Kyverno 1.19 cannot look up a kind
+      # for "*", so without this rule they get background reports only while another
+      # policy names the version (#4929).
+      - apiGroups: ["team.github.m.upbound.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["teams", "teammemberships", "teamrepositories"]
   matchConditions:
     - name: in-github-config
       expression: "object.metadata.?namespace.orValue('') == 'github-config'"
