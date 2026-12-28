@@ -10,3 +10,4 @@ resources:
   - persistent-volume-claim.yaml
   - config-map.yaml
   - job.yaml
+  - compare/

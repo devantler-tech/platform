@@ -1,4 +1,4 @@
-# A stand-in for kagent's controller, which answers every path with 200, and the callers.
+# Stand-ins for kagent's controller and for the engine, which answer every path with 200, and what KTurbine asks.
 # A caller asks once for each line of its list and prints the answers.
 ---
 apiVersion: v1
@@ -35,6 +35,39 @@ metadata:
 spec:
   selector: { app: controller }
   ports: [{ port: 8083 }]
+---
+# The engine's two ports: the files of a check, and the code for a closed agent.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: engine
+  namespace: kturbine
+  labels: { app.kubernetes.io/name: kturbine }
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: files
+      image: registry.k8s.io/e2e-test-images/agnhost:2.61@sha256:101f3357d1ad890c3090e78ea6c6a47dc5137cbe19836796e13d5dcb2b84d2e6
+      args: [netexec, --http-port=8090, --udp-port=-1]
+      readinessProbe: { httpGet: { path: /, port: 8090 } }
+      resources: &small
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { cpu: 500m, memory: 128Mi }
+      securityContext: &locked
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+    - name: code
+      image: registry.k8s.io/e2e-test-images/agnhost:2.61@sha256:101f3357d1ad890c3090e78ea6c6a47dc5137cbe19836796e13d5dcb2b84d2e6
+      args: [netexec, --http-port=8093, --udp-port=-1]
+      readinessProbe: { httpGet: { path: /, port: 8093 } }
+      resources: *small
+      securityContext: *locked
 ---
 apiVersion: v1
 kind: ConfigMap

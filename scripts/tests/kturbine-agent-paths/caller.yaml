@@ -1,11 +1,11 @@
-# test.sh fills in NAME and LABEL.
+# test.sh fills in NAME, SPACE and LABEL.
 ---
 apiVersion: v1
 kind: Pod
 metadata:
   name: NAME
-  namespace: kturbine
-  labels: { app.kubernetes.io/name: LABEL }
+  namespace: SPACE
+  labels: { LABEL }
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false

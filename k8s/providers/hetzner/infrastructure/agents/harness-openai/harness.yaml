@@ -23,7 +23,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:d03cde1f71f61dd43de6ab448fab9a180cc62928f0101c08f9bdca5052614f5a
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:dbd7ef3bf7b8704bdcec953a63fcae8f71145d23f99e6577dffae5adb64f5b1b
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -38,21 +38,20 @@ spec:
     # than an even line (cmd/lane-state/pace.go). The line reaches the whole limit, less
     # the share in percent that code reviews on the same plan need, this long before the
     # reset. The start script drops the pace for an Agent that pays per token.
-    # For now every run works at full speed until the week is used up, because what a week
-    # leaves unused is lost. A lead of nearly the whole week puts the line at the full
-    # limit from the first hours on, so every run is behind it. The normal values are 6h, 5, 5 and 10 (devantler-tech/monorepo#5687).
+    # The plan's weeks often end early, so the line ends after four days, not seven
+    # (openai-subscription/README.md).
     - name: LANE_PACE_LEAD
-      value: 167h
+      value: 72h
     - name: LANE_PACE_RESERVE
       value: "5"
     # How many percent of the week a run may be ahead of the line when the week starts. It
     # shrinks evenly to nothing where the line ends.
     - name: LANE_PACE_SLACK
-      value: "95"
+      value: "15"
     # A run this many percent of the week behind the line asks for the model's fast tier.
     # Every other run gets the ordinary one.
     - name: LANE_PACE_FAST
-      value: "1"
+      value: "5"
     # A run whose sign-in lasts longer than this works with a copy of it, so the plan's
     # Agents can work at the same time (cmd/lane-state/signin.go). It is longer than a
     # run's four hours and its waiting.
