@@ -3,7 +3,7 @@
 # The digest is the one in the test that uses the file; change both together.
 80c7c6e5c8de0764cc83acd4de5c74bea8e51186085304d22cecc5f2eb35500e https://raw.githubusercontent.com/fluxcd/source-controller/v1.9.6/config/crd/bases/source.toolkit.fluxcd.io_ocirepositories.yaml
 da23ca0e6b4c80d3d26a91583137491e147ef4ef1e2208aece0d0af4ef851974 https://raw.githubusercontent.com/fluxcd/kustomize-controller/v1.9.6/config/crd/bases/kustomize.toolkit.fluxcd.io_kustomizations.yaml
-cbde8a1443d958c8a8c3fa76db1a72182440311ba0a3c40d2e07dcb5e78ce1f7 https://raw.githubusercontent.com/external-secrets/external-secrets/v2.15.0/deploy/crds/bundle.yaml
+006bc6feedb21c95b75e83f5548f9977d4db7f9537a50945c2d9ac429944697b https://raw.githubusercontent.com/external-secrets/external-secrets/v3.0.0/deploy/crds/bundle.yaml
 5e99f4eef3d6f9d4dd063730299f708c98da8801f2f14d8fc762cb354f30c332 https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/envtest-v1.36.2-linux-amd64.tar.gz
 d5eebb129f149a68f8b7bbd7b4c8e51a19f280b3bda1743c94de27f82da78d2e https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/envtest-v1.36.2-linux-arm64.tar.gz
 aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
