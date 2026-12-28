@@ -1227,7 +1227,8 @@ limit() { printf '{"type":"rate_limit_event","rate_limit_info":%s}' "$1"; }
   "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1799021457}')")" == "the plan's week is 41.3% used and ends 2027-01-04T00:10:57Z" ]] ||
   fail "the transcript does not name the plan's week once"
 [[ -z "$(week)$(week "$(limit '{"rateLimitType":"seven_day","status":"allowed","resetsAt":1799021457}')")$(
-  week "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day_opus":{"utilization":0.4,"resetsAt":1799021457}}}')")" ]] ||
+  week "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day_opus":{"utilization":0.4,"resetsAt":1799021457}}}')"
+)" ]] ||
   fail "the transcript names a week the provider did not"
 # An Agent bound without a role gets the sign-in and nothing else of the lane: no plugin, checkout, role,
 # state store, GitHub token, cluster view, helpers or pace. It reads the switch without a credential.
