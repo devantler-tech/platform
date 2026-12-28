@@ -9,3 +9,4 @@ resources:
   - cluster-role-binding.yaml
   - deployment.yaml
   - cron-job.yaml
+  - cron-job-image-scan-results.yaml
