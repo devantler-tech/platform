@@ -129,11 +129,12 @@ How each source is judged:
 **Finding out what it was.** An issue doesn't name the resource, because the
 tracker is public. The check prints it to its Job log. Kubernetes deletes that
 log within minutes for a check that runs often, but Coroot keeps a copy for two
-days, also when the alert has already ended. Search it for the minutes before the
-issue opened: `not synced` for `crossplane-sync-alerter`, and `ALERT_STATE=firing`
-for most of the detectors, with the findings right before it. Then write the cause in the issue, without private details, and
-close it when the cause is gone. If many resources of one kind failed at once,
-look first at the service they all belong to.
+days, also when the alert has already ended. Search it for the minutes before
+the issue opened: `not synced` for `crossplane-sync-alerter`, and
+`ALERT_STATE=firing` for most of the detectors, with the findings right before
+it. Then write the cause in the issue, without private details, and close it
+when the cause is gone. If many resources of one kind failed at once, look first
+at the service they all belong to.
 
 The platform reader fails soft: if it breaks, it writes `unknown` for every
 platform route it did not read and lets the publisher run, so the mail route
