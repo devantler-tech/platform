@@ -83,7 +83,7 @@ func removeFolder(folder string) error {
 	if os.RemoveAll(folder) == nil {
 		return nil
 	}
-	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, _ error) error {
 		if entry != nil && entry.IsDir() {
 			_ = os.Chmod(path, 0700) // #nosec G302 -- a folder needs the x bit
 		}
