@@ -11,6 +11,21 @@ spec:
   enableDefaultDeny:
     egress: false
   egress:
+    # Cilium only knows the addresses behind the names below when it reads the lookups itself, and the
+    # generated allow-dns policy doesn't make it do that. This opens nothing new.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
     - toFQDNs:
         - matchName: sts.eu-central-1.amazonaws.com
         - matchName: email.eu-central-1.amazonaws.com

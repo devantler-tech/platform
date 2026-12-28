@@ -208,6 +208,17 @@ func TestMailSenderKeepsProjectsApart(t *testing.T) {
 				selector["io.cilium.k8s.policy.serviceaccount"] != "mail-sender" {
 				t.Errorf("the network rule opens for %v", selector)
 			}
+			// Without a DNS rule, Cilium never learns Amazon's addresses and blocks every send.
+			egress, _, _ := unstructured.NestedSlice(network.Object, "spec", "egress")
+			if !slices.ContainsFunc(egress, func(rule any) bool {
+				ports, _, _ := unstructured.NestedSlice(rule.(map[string]any), "toPorts")
+				return slices.ContainsFunc(ports, func(port any) bool {
+					dns, _, _ := unstructured.NestedSlice(port.(map[string]any), "rules", "dns")
+					return len(dns) > 0
+				})
+			}) {
+				t.Error("the network rule doesn't let Cilium read the lookups")
+			}
 			if len(objects) != 4 {
 				t.Errorf("a sender is four objects, not %d", len(objects))
 			}
