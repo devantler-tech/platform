@@ -161,7 +161,7 @@ func TestBothPublicationPathsStageTheAdministrationArtifacts(t *testing.T) {
 				t.Fatalf("publication must cover the way back, the deployed and the next version, got %d profiles", len(profiles))
 			}
 			for i, runtime := range []struct{ version, cli, rulesPath, rulesDigest, asset, image string }{
-				{"0.16.27", "1.0.13", spamRulesPath, spamRulesSHA256, "verified admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap"},
+				{"0.16.27", "1.0.14", spamRulesPath, spamRulesSHA256, "verified admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap"},
 				{"1.2.1", "2.0.1", spamRulesV1Path, spamRulesV1SHA256, "verified 1.0 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
 				{"1.3.2", "2.0.2", spamRulesV1Path, spamRulesV1SHA256, "verified 1.3 admin asset fixture\n", "ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate"},
 			} {

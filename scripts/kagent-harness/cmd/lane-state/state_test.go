@@ -520,6 +520,7 @@ type testStore struct {
 	runsServer http.Handler
 	recorded   []string
 	failRecord bool
+	failReport bool // Refuse report uploads while accepting rows.
 	badListing bool
 	mu         sync.Mutex
 	// delay holds a method's answer back; a request its client gave up on

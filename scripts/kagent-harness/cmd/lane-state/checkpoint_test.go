@@ -207,3 +207,37 @@ func TestACopyThatCouldNotBeReadDoesNotComeBack(t *testing.T) {
 	}
 	finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = old`)
 }
+
+func TestCheckpointPrefixDoesNotChangeTheArchiveDigest(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "notes"), []byte("a checkpoint"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	plain := filepath.Join(output, "plain.tar")
+	digest, err := writeArchive(workspace, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := filepath.Join(output, "checkpoint.tar")
+	prefix := []byte("checkpoint base\n")
+	checkpointDigest, err := writeArchiveWithPrefix(workspace, checkpoint, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checkpointDigest != digest {
+		t.Fatal("checkpoint envelope changed the archive digest")
+	}
+	canonical, err := os.ReadFile(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tar, ok := bytes.CutPrefix(saved, prefix)
+	if !ok || !bytes.Equal(tar, canonical) {
+		t.Fatal("checkpoint does not preserve the envelope and the archive")
+	}
+}
