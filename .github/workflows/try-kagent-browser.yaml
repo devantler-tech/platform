@@ -1,0 +1,112 @@
+---
+name: Try Chromium in the Codex harness
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/try-kagent-browser.yaml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  browser:
+    name: Measure Chromium on a synthetic page
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check out the harness source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build a temporary derivative
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load --target codex \
+            --tag kagent-codex:baseline scripts/kagent-harness
+          docker build --tag kagent-codex:browser - <<'DOCKERFILE'
+          FROM kagent-codex:baseline
+          USER 0
+          RUN apk add --no-cache chromium font-dejavu
+          USER 65532:65532
+          DOCKERFILE
+          baseline=$(docker image inspect --format '{{.Size}}' kagent-codex:baseline)
+          candidate=$(docker image inspect --format '{{.Size}}' kagent-codex:browser)
+          printf 'Image growth: %d bytes (%d → %d)\n' \
+            "$((candidate - baseline))" "$baseline" "$candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Render at phone and desktop widths
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/browser-trial"
+          container=$(docker create -i --network none --cap-drop ALL \
+            --security-opt no-new-privileges --memory 1g --memory-swap 1g \
+            --entrypoint /bin/sh kagent-codex:browser -es)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker start -ai "$container" <<'TRIAL' | tee -a "$GITHUB_STEP_SUMMARY"
+          set -eu
+          test "$(id -u)" = 65532
+          export HOME
+          HOME=$(mktemp -d)
+          mkdir -p /tmp/browser-trial
+          node -e '
+            const http = require("node:http");
+            http.createServer((_request, response) => {
+              response.writeHead(200, {"Content-Type": "text/html"});
+              response.end("<!doctype html><meta name=viewport content=\"width=device-width\">" +
+                "<title>Portfolio browser trial</title><style>body{font:18px sans-serif;padding:24px}" +
+                "@media(min-width:700px){body{padding:64px}}</style><h1>Portfolio browser trial</h1>");
+            }).listen(8080, "127.0.0.1");
+          ' &
+          server=$!
+          started=$(date +%s%3N)
+          finish() {
+            result=$?
+            kill "$server" 2>/dev/null || true
+            peak=$(cat /sys/fs/cgroup/memory.peak) || exit 1
+            printf 'Browser trial: %s ms, %s bytes peak container memory\n' \
+              "$(($(date +%s%3N) - started))" "$peak"
+            exit "$result"
+          }
+          trap finish EXIT
+          url=http://127.0.0.1:8080/
+          curl -fsS --retry 5 --retry-connrefused --retry-max-time 10 "$url" >/dev/null
+          chromium_run() {
+            # Use the packaged binary so launcher settings cannot change the trial.
+            timeout 30 /usr/lib/chromium/chromium --headless --disable-background-networking \
+              --no-first-run --disable-dev-shm-usage --user-data-dir="$HOME/profile" "$@"
+          }
+          chromium_run --dump-dom "$url" > /tmp/browser-trial/rendered.html
+          grep -Fq '<h1>Portfolio browser trial</h1>' /tmp/browser-trial/rendered.html
+          for size in 390,844 1440,900; do
+            chromium_run --window-size="$size" --force-device-scale-factor=1 \
+              --screenshot="/tmp/browser-trial/$size.png" "$url"
+            node -e '
+              const fs = require("node:fs");
+              const png = fs.readFileSync(process.argv[1]);
+              const [width, height] = process.argv[2].split(",").map(Number);
+              if (png.length < 33 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+                  png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+                throw new Error("Missing screenshot or unexpected dimensions");
+              }
+            ' "/tmp/browser-trial/$size.png" "$size"
+          done
+          TRIAL
+          docker cp "$container:/tmp/browser-trial/." "$RUNNER_TEMP/browser-trial"
+
+      - name: Keep the two screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kagent-browser-trial
+          path: ${{ runner.temp }}/browser-trial/*.png
+          if-no-files-found: error
+          retention-days: 7
