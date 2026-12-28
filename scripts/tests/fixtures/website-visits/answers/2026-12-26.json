@@ -1,0 +1,68 @@
+{
+  "data": {
+    "viewer": {
+      "zones": [
+        {
+          "httpRequestsAdaptiveGroups": [
+            {
+              "count": 20,
+              "sum": {
+                "visits": 8
+              },
+              "dimensions": {
+                "date": "2026-12-26",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 14,
+              "sum": {
+                "visits": 6
+              },
+              "dimensions": {
+                "date": "2026-12-26",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "search.example"
+              }
+            },
+            {
+              "count": 7,
+              "sum": {
+                "visits": 2
+              },
+              "dimensions": {
+                "date": "2026-12-26",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "news.example"
+              }
+            },
+            {
+              "count": 10,
+              "sum": {
+                "visits": 4
+              },
+              "dimensions": {
+                "date": "2026-12-26",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 5,
+              "sum": {
+                "visits": 2
+              },
+              "dimensions": {
+                "date": "2026-12-26",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "devantler.tech"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

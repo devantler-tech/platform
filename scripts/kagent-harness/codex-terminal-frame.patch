@@ -1,5 +1,12 @@
 --- a/go/harness/codex/internal/driver/process.go
 +++ b/go/harness/codex/internal/driver/process.go
+@@ -122,0 +123,6 @@
++	// The lane paces only a turn the schedule asked for, never a person's. The
++	// last value wins in os/exec, so nothing inherited says it for this turn.
++	command.Env = append(command.Env, "LANE_TURN_SCHEDULED=")
++	if strings.HasPrefix(turn.Prompt, "Scheduled run of the devantler-tech ") {
++		command.Env = append(command.Env, "LANE_TURN_SCHEDULED=1")
++	}
 @@ -256,5 +255,0 @@
 -		case waitErr := <-wait:
 -			if waitErr != nil {

@@ -23,9 +23,11 @@
 #
 # It also reports a Longhorn block disk with less than DISK_FREE_PERCENT physical
 # free space. A V2 disk has no file system, so no file-system alert sees it fill,
-# and Longhorn's thin volumes may reserve three times a disk (the Longhorn
+# and Longhorn's thin volumes may reserve 3.2 times a disk (the Longhorn
 # HelmRelease's storageOverProvisioningPercentage). Longhorn places no replica
-# below 25% free, so the alert fires before that floor is reached.
+# below 25% free, so the alert fires before that floor is reached. An open issue is not
+# written again while the space keeps falling, so a second alert with its own issue
+# fires below DISK_CRITICAL_PERCENT (#8777).
 #
 # It also reports a workload that has waited 15 minutes to download an image
 # (#8667). The clock and the alert belong to the workload, not to one pod, so
@@ -116,6 +118,8 @@ spec:
                 # replicas below 25% free.
                 - name: DISK_FREE_PERCENT
                   value: "40"
+                - name: DISK_CRITICAL_PERCENT
+                  value: "20"
                 # How long a workload may wait for an image before it is reported.
                 - name: IMAGE_WAIT_SECONDS
                   value: "900"
@@ -213,7 +217,7 @@ spec:
                   # Every configured block disk must report a capacity, a free size and Ready.
                   # A disk that does not, including one without a status, is named and
                   # fails the Job. Usable disks elsewhere are still checked.
-                  elif ! disk_state=$(jq -ce --argjson floor "$DISK_FREE_PERCENT" --arg e "$ENDS" '
+                  elif ! disk_state=$(jq -ce --argjson floor "$DISK_FREE_PERCENT" --argjson critical "$DISK_CRITICAL_PERCENT" --arg e "$ENDS" '
                       if .kind != "NodeList" or (.metadata.continue // "") != "" then error("unexpected list") else . end
                       | [ .items[] as $node | ($node.spec.disks // {}) | to_entries[] | select(.value.diskType == "block")
                           | {node: $node.metadata.name, disk: .key, status: (($node.status.diskStatus // {})[.key])} ] as $disks
@@ -225,12 +229,14 @@ spec:
                       { bad: [ $disks[] | select(usable | not) | "\(.node)/\(.disk)" ],
                         low: [ $disks[] | select(usable)
                           | (.status.storageAvailable * 100 / .status.storageMaximum | floor) as $free
-                          | select($free < $floor)
-                          | { labels: { alertname: "LonghornDiskSpaceLow", severity: "warning", node: .node, disk: .disk },
+                          | ( { name: "LonghornDiskSpaceLow", severity: "warning", limit: $floor },
+                              { name: "LonghornDiskSpaceCritical", severity: "critical", limit: $critical } ) as $step
+                          | select($free < $step.limit)
+                          | { labels: { alertname: $step.name, severity: $step.severity, node: .node, disk: .disk },
                               annotations: {
                                 summary: "Longhorn disk \(.disk) on \(.node) has \($free)% free space",
-                                description: "Physical free space on this thin-provisioned disk is below \($floor)%. At 25% Longhorn places no more replicas on it; a full disk stops every volume that has a replica there. Free space, move replicas or add capacity.",
-                                runbook: "docs/dr/runbook.md: LonghornDiskSpaceLow, under Stranded autoscaler nodes on a LIVE cluster."
+                                description: "Physical free space on this thin-provisioned disk is below \($step.limit)%. At 25% Longhorn places no more replicas on it; a full disk stops every volume that has a replica there. Free space, move replicas or add capacity.",
+                                runbook: "docs/dr/runbook.md: \($step.name), under Stranded autoscaler nodes on a LIVE cluster."
                               },
                               endsAt: $e } ] }' "$DISKS" 2>/dev/null); then
                     disk_error="unexpected Longhorn disk data"

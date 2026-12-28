@@ -488,13 +488,19 @@ func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 }
 
 type testStore struct {
-	url                    string
-	folder                 string
-	object                 string
-	name                   string
-	log                    *eventLog
-	archive                []byte
-	stagedArchive          []byte
+	url           string
+	folder        string
+	object        string
+	name          string
+	log           *eventLog
+	archive       []byte
+	stagedArchive []byte
+	// checkpoint is the copy a run keeps while it works (checkpoint.go).
+	checkpoint []byte
+	// failVoid refuses that many attempts to void the copy.
+	failVoid int
+	// failCopyReads refuses that many attempts to read the copy.
+	failCopyReads          int
 	corruptStaging         bool
 	owner                  string
 	token                  string
@@ -548,6 +554,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, runsFolder) {
 		s.serveRuns(w, r)
+		return
+	}
+	if s.object == stateObject && r.URL.Path == checkpointObject {
+		s.serveCheckpoint(w, r)
 		return
 	}
 	staging := s.object == stateObject && r.URL.Path == stagedSnapshotObject
@@ -626,6 +636,35 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *testStore) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case !s.locked:
+		w.WriteHeader(http.StatusForbidden)
+	case r.Method == http.MethodGet && s.failCopyReads > 0:
+		s.failCopyReads--
+		w.WriteHeader(http.StatusInternalServerError)
+	case r.Method == http.MethodGet && s.checkpoint == nil:
+		w.WriteHeader(http.StatusNotFound)
+	case r.Method == http.MethodGet:
+		_, _ = w.Write(s.checkpoint)
+	case r.Method == http.MethodPut && r.Header.Get("If") == "("+s.token+")":
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if string(data) == voidCheckpoint && s.failVoid > 0 {
+			s.failVoid--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		s.checkpoint = data
+		w.WriteHeader(http.StatusCreated)
+	default:
+		w.WriteHeader(http.StatusLocked)
 	}
 }
 
