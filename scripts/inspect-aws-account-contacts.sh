@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Only fixed verdicts reach the workflow logs.
+# Only fixed verdicts and reasons reach the workflow logs. A reason never says which contact it is
+# about, and what AWS answered is never printed.
 set -euo pipefail
 
 refuse() {
@@ -7,8 +8,10 @@ refuse() {
   exit 2
 }
 
+# IDENTITY: not signed in as the expected role. NOT_SET: AWS has no such contact. DENIED: the role may
+# not read it. FAILED: another error. UNREADABLE: an answer that this script does not understand.
 unverified() {
-  printf '%s\n' 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' >&2
+  printf 'AWS_ACCOUNT_CONTACTS=UNVERIFIED reason=%s\n' "$1" >&2
   exit 2
 }
 
@@ -40,14 +43,25 @@ aws sts get-caller-identity "${aws_options[@]}" 2>/dev/null |
   jq -se --arg account "$account_id" --arg session "account-contact-inspect-$GITHUB_RUN_ID" '
     length == 1 and (.[0] | .Account == $account and
     .Arn == ("arn:aws:sts::" + $account + ":assumed-role/account-contact-inspection/" + $session))
-  ' >/dev/null 2>&1 || unverified
+  ' >/dev/null 2>&1 || unverified IDENTITY
 
+errors=$(mktemp)
+trap 'rm -f -- "$errors"' EXIT
+
+# Sets contact to business, subdomain or outside.
 classify_contact() {
-  local kind=$1
-  aws account get-alternate-contact --alternate-contact-type "$kind" "${aws_options[@]}" 2>/dev/null |
-    jq -rse --arg kind "$kind" '
+  local kind=$1 answer
+  if ! answer=$(aws account get-alternate-contact --alternate-contact-type "$kind" "${aws_options[@]}" 2>"$errors"); then
+    case $(<"$errors") in
+      *'(ResourceNotFoundException)'*) unverified NOT_SET ;;
+      *'(AccessDeniedException)'*) unverified DENIED ;;
+      *) unverified FAILED ;;
+    esac
+  fi
+  contact=$(
+    printf '%s' "$answer" | jq -rse --arg kind "$kind" '
       select(length == 1) | .[0].AlternateContact |
-      select(.AlternateContactType == $kind) | .EmailAddress |
+      select((.AlternateContactType | ascii_upcase) == $kind) | .EmailAddress |
       select(type == "string" and length <= 254) |
       capture("^[^@\\s]+@(?<domain>[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,})$").domain |
       ascii_downcase |
@@ -57,10 +71,13 @@ classify_contact() {
       else "outside"
       end
     ' 2>/dev/null
+  ) || unverified UNREADABLE
 }
 
-billing=$(classify_contact BILLING) || unverified
-security=$(classify_contact SECURITY) || unverified
+classify_contact BILLING
+billing=$contact
+classify_contact SECURITY
+security=$contact
 if [[ $billing == business && $security == outside ]]; then
   printf '%s\n' 'AWS_ACCOUNT_CONTACTS=MATCH'
 else

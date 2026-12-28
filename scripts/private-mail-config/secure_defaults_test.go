@@ -85,7 +85,7 @@ var signingSettings = map[string][]string{
 // MtaStageData instead of SenderAuth: the 1.2.1 server stores and returns
 // every field there, and each schema refuses the other's place for it (#6791).
 func TestTheServerSignsNothingItSends(t *testing.T) {
-	for _, version := range []string{"", "1.2.1"} {
+	for _, version := range []string{"", "1.2.1", "1.3.2"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		objects := planObjectsFor(t, v)
@@ -158,7 +158,7 @@ func TestSecureDefaultsAreDeclared(t *testing.T) {
 // every schema. Only the interpreter of people's filters is limited: the server's own
 // script needs no redirect, and a limit there would not reach a person's filter.
 func TestFiltersRedirectNothing(t *testing.T) {
-	for _, version := range []string{"", "1.2.1"} {
+	for _, version := range []string{"", "1.2.1", "1.3.2"} {
 		v := productionFixture()
 		v.RuntimeVersion = version
 		objects := planObjectsFor(t, v)
@@ -320,7 +320,7 @@ func TestSenderChecksNeedTheRealClientAddress(t *testing.T) {
 		"arcVerify": inboundOnly("relaxed", "disable"), "dkimStrict": true,
 		"spfEhloVerify": off, "spfFromVerify": off, "reverseIpVerify": off,
 	}
-	for _, version := range []string{"", "1.2.1"} {
+	for _, version := range []string{"", "1.2.1", "1.3.2"} {
 		v := fixture()
 		v.RuntimeVersion = version
 		expected := map[string]any{}

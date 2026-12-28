@@ -1039,6 +1039,11 @@ spec:
               path "secret/data/apps/business-site/portal-zitadel" {
                 capabilities = ["create", "update", "read"]
               }
+              # The read-only logins of the website's daily check of closed customer
+              # sign-ins, copied here for that check's own Secret. Exact key only.
+              path "secret/data/apps/business-site/customer-retention" {
+                capabilities = ["create", "update", "read"]
+              }
               path "secret/data/apps/actual-budget/*" {
                 capabilities = ["create", "update", "read"]
               }
@@ -1106,6 +1111,9 @@ spec:
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/business-site/portal-zitadel" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/metadata/apps/business-site/customer-retention" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/actual-budget/*" {

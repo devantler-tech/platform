@@ -18,3 +18,13 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    # A customer's finished code: a read-only GitHub token from our own broker, then the
+    # archive from GitHub (business-site#901).
+    - toFQDNs:
+        - matchName: sts.platform.devantler.tech
+        - matchName: api.github.com
+        - matchName: codeload.github.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

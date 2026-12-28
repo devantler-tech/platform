@@ -34,15 +34,21 @@ case "$operation" in
     ;;
   'account get-alternate-contact')
     if [[ ${AWS_CONTACT_TEST_FAILURE:-} == "$contact" ]]; then
-      printf 'private-control@fixture.invalid: rejected\n' >&2
-      exit 1
+      printf '\nAn error occurred (%s) when calling the GetAlternateContact operation: private-control@fixture.invalid\n' \
+        "${AWS_CONTACT_TEST_ERROR:-InternalServerException}" >&2
+      exit 254
     fi
+    # A warning beside a good answer changes nothing.
+    printf 'private-control@fixture.invalid: warning\n' >&2
     case "$contact" in
       BILLING) email="${AWS_CONTACT_TEST_BILLING:-billing@devantler.tech}" ;;
       SECURITY) email="${AWS_CONTACT_TEST_SECURITY:-security@fixture.invalid}" ;;
       *) exit 44 ;;
     esac
-    jq -cn --arg email "$email" --arg kind "${AWS_CONTACT_TEST_RETURNED_TYPE:-$contact}" \
+    kind=${AWS_CONTACT_TEST_RETURNED_TYPE:-$contact}
+    # AWS's own example names the type as Security, its list of values as SECURITY.
+    [[ ${AWS_CONTACT_TEST_MIXED_CASE:-} != 1 ]] || kind=${kind:0:1}$(tr '[:upper:]' '[:lower:]' <<<"${kind:1}")
+    jq -cn --arg email "$email" --arg kind "$kind" \
       '{AlternateContact:{AlternateContactType:$kind,EmailAddress:$email,Name:"Private fixture record"}}'
     ;;
   *) exit 44 ;;
@@ -72,6 +78,7 @@ check() {
   fi
 }
 
+unverified='AWS_ACCOUNT_CONTACTS=UNVERIFIED reason'
 sts_call='sts get-caller-identity'
 billing_calls=$'sts get-caller-identity\naccount get-alternate-contact BILLING'
 both_calls=$'sts get-caller-identity\naccount get-alternate-contact BILLING\naccount get-alternate-contact SECURITY'
@@ -88,15 +95,19 @@ for bad in '.action="wrong"' '.sender.id=123' '.repository.default_branch="other
   jq "$bad" "$GITHUB_EVENT_PATH" >"$work/wrong.json"
   check 2 'AWS_ACCOUNT_CONTACTS=REFUSED' '' --verify GITHUB_EVENT_PATH="$work/wrong.json"
 done
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_RETURNED_TYPE=OPERATIONS
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$billing_calls" --verify AWS_CONTACT_TEST_BILLING=malformed@@fixture.invalid
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid..example
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid-.example
-check 2 'AWS_ACCOUNT_CONTACTS=UNVERIFIED' "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY
+check 2 "$unverified=IDENTITY" "$sts_call" --verify AWS_CONTACT_TEST_ROLE=wrong-role
+check 2 "$unverified=UNREADABLE" "$billing_calls" --verify AWS_CONTACT_TEST_RETURNED_TYPE=OPERATIONS
+check 2 "$unverified=UNREADABLE" "$billing_calls" --verify AWS_CONTACT_TEST_BILLING=malformed@@fixture.invalid
+check 2 "$unverified=UNREADABLE" "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid..example
+check 2 "$unverified=UNREADABLE" "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@invalid-.example
+check 2 "$unverified=FAILED" "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY
+check 2 "$unverified=NOT_SET" "$billing_calls" --verify AWS_CONTACT_TEST_FAILURE=BILLING AWS_CONTACT_TEST_ERROR=ResourceNotFoundException
+check 2 "$unverified=NOT_SET" "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY AWS_CONTACT_TEST_ERROR=ResourceNotFoundException
+check 2 "$unverified=DENIED" "$both_calls" --verify AWS_CONTACT_TEST_FAILURE=SECURITY AWS_CONTACT_TEST_ERROR=AccessDeniedException
 check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=billing@devantler.tech.fixture.invalid
 check 1 'AWS_ACCOUNT_CONTACTS=REVIEW_REQUIRED' "$both_calls" --verify AWS_CONTACT_TEST_SECURITY=security@recovery.devantler.tech
 check 0 'AWS_ACCOUNT_CONTACTS=MATCH' "$both_calls" --verify AWS_CONTACT_TEST_BILLING=Billing@Devantler.Tech
+check 0 'AWS_ACCOUNT_CONTACTS=MATCH' "$both_calls" --verify AWS_CONTACT_TEST_MIXED_CASE=1
 
 # The trust policy must match this workflow and the original repository even
 # if a different repository takes over the same name.

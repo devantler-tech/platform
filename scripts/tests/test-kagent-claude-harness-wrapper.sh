@@ -1467,8 +1467,8 @@ codex_call() {
   fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
 [[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|-c|service_tier=\"priority\"|app-server|--stdio|" ]] ||
-  fail 'a plan binding did not run app-server with its sign-in store and the fast tier'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store'
 # An Agent without a role gets its sign-in and nothing of a role: no store, plugin or checkout, and
 # not the placeholder of a GitHub token. A role's run keeps them, so the check can fail.
 without_role_leaks() {

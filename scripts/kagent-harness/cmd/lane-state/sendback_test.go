@@ -197,3 +197,17 @@ func TestARunWithoutTheSettingIsNeverSentBack(t *testing.T) {
 		t.Fatalf("the hook of such a run said %q, %v", answer.String(), err)
 	}
 }
+
+// A run that reads the board's limits as a reason to stop has to be told of the exception.
+func TestASentBackRunIsToldWhenTheBoardsLimitsLetItStart(t *testing.T) {
+	b := &sendBack{limit: 3, checkout: readyCheckout(t, readyList), record: &runRecord{Session: "s", started: time.Now()}}
+	reason := b.decide(t.Context(), stopQuestion{Session: "s"}, time.Now())
+	for _, want := range []string{"*One more when nothing can move*", "Claims, reviews and the limit on new drafts stay"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("the agent is not told %q: %q", want, reason)
+		}
+	}
+	if strings.Contains(reason, "All rules and limits") {
+		t.Errorf("the agent can read this as a reason to stop: %q", reason)
+	}
+}
