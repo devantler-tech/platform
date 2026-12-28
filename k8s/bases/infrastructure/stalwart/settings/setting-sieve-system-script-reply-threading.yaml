@@ -1,5 +1,5 @@
-# Observed by devantler-tech-provider-stalwart, never written: the startup apply
-# still sets this value (monorepo#5328). Kept equal to it by
+# Managed by devantler-tech-provider-stalwart. The startup apply still sets the
+# same value (monorepo#5328). Kept equal to it by
 # scripts/private-mail-config/observed_settings_test.go.
 # The script has its own ${...}, so Flux fills in nothing here.
 apiVersion: stalwart.m.crossplane.io/v1alpha1
@@ -29,3 +29,5 @@ spec:
       isActive: true
   managementPolicies:
     - Observe
+    - Create
+    - Update

@@ -26,6 +26,8 @@ func TestStoreGenerationIsDecidedBeforeTheServerStarts(t *testing.T) {
 		{name: "1.x on an unmarked store", version: "1.2.1", store: true},
 		{name: "1.x on an unmarked linked store", version: "1.2.1", storeLink: "missing"},
 		{name: "1.x on a marked store", version: "1.2.1", store: true, marker: "1\n", starts: true, markerAfter: "1\n"},
+		{name: "1.3 on the store of 1.2", version: "1.3.2", store: true, marker: "1\n", starts: true, markerAfter: "1\n"},
+		{name: "1.3 on an unmarked store", version: "1.3.2", store: true},
 		{name: "1.x with an unknown marker", version: "1.2.1", store: true, marker: "2\n", markerAfter: "2\n"},
 		{name: "1.x with an unfinished marker", version: "1.2.1", store: true, marker: "1", markerAfter: "1"},
 		{name: "0.16 on an unfinished migration", version: "0.16.27", store: true, marker: storeGenerationUnfinished, markerAfter: storeGenerationUnfinished},
@@ -97,7 +99,7 @@ func TestStoreGenerationRefusesWhatItCannotReadOrWrite(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"0.16.27", "1.2.1"} {
+	for _, version := range []string{"0.16.27", "1.2.1", "1.3.2"} {
 		profile, err := schemaFor(version)
 		if err != nil {
 			t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 )
@@ -393,6 +394,11 @@ func render(v inputs) ([]byte, error) {
 	if v.domainID != "" {
 		operations = append(operations, signingKeyRemoval(v.domainID))
 	}
+	relayRoute := map[string]any{
+		"@type": "Relay", "name": "ses", profile.relayHostField: relayHost, "port": 587, "protocol": "smtp",
+		"implicitTls": false, "allowInvalidCerts": false,
+	}
+	maps.Copy(relayRoute, profile.relaySignIn(v.relayUsername))
 	webAdmin := map[string]any{
 		"description": "Stalwart Web Interface", profile.applicationEnabled: true,
 		"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
@@ -493,14 +499,7 @@ func render(v inputs) ([]byte, error) {
 		upsert("MtaTlsStrategy", []string{"name"}, map[string]any{"ses-tls": map[string]any{
 			"name": "ses-tls", "startTls": "require", "allowInvalidCerts": false, "dane": "disable", "mtaSts": "disable",
 		}}),
-		upsert("MtaRoute", []string{"name"}, map[string]any{"ses": map[string]any{
-			"@type": "Relay", "name": "ses", profile.relayHostField: relayHost, "port": 587, "protocol": "smtp",
-			"implicitTls": false, "allowInvalidCerts": false, "authUsername": v.relayUsername,
-			// The server sends without AUTH when the file is missing, so its pod
-			// requires the Secret. The setup refuses a malformed password before
-			// the server starts.
-			"authSecret": map[string]any{"@type": "File", "filePath": relayPasswordPath},
-		}}),
+		upsert("MtaRoute", []string{"name"}, map[string]any{"ses": relayRoute}),
 		update("MtaOutboundStrategy", map[string]any{
 			"route": map[string]any{"match": map[string]any{"0": map[string]any{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'ses'"},
 			"tls":   expression("'ses-tls'"),
