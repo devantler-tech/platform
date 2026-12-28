@@ -507,6 +507,9 @@ type testStore struct {
 	locked         bool
 	endless        bool
 	failWrite      bool
+	// timedWrites also takes a write under a lease that ends by itself, as the save
+	// of a renewed sign-in in the middle of a run. A run's last save never needs it.
+	timedWrites bool
 	// failRenewals leaves that many renewals without an answer.
 	failRenewals           int
 	partialWriteBytes      int64
@@ -599,7 +602,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(archive)
 	case http.MethodPut:
-		if !s.endless || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
+		if !s.locked || (!s.endless && !s.timedWrites) || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}

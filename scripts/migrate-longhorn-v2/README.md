@@ -379,6 +379,9 @@ Compute the lowercase SHA-256 digest privately from the journal's
 added newline. Pass only the digest as the final field. The operation
 recomputes it from the live journal before it checks for an unused
 scratch claim and removes the recorded recovery assets.
+The standby's Pod may have been replaced since the failed run. Its cluster, name,
+volume and database system must be the recorded ones, and the Pod fence must be the
+recorded object at generation 1, which means nobody has changed it.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
