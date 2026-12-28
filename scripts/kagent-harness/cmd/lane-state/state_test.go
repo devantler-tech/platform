@@ -227,9 +227,9 @@ func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
 // lease it waits for: a role's long run must not let its later firings take
 // every worker (platform#6903). The wait still spans a few retries, so a run
 // that is saving as this one starts is not refused.
-func TestTheWaitIsShortAndTheLeaseIsNot(t *testing.T) {
-	if leaseTime != "Second-14400" {
-		t.Fatalf("leaseTime=%s, want four hours", leaseTime)
+func TestTheWaitAndTheLeaseAreShort(t *testing.T) {
+	if leaseTime != "Second-1800" || leaseLength < 6*leaseRenewal {
+		t.Fatalf("leaseTime=%s leaseRenewal=%s, want half an hour of several renewals", leaseTime, leaseRenewal)
 	}
 	if leaseWait != 10*time.Minute || leaseWait < 3*leaseRetry {
 		t.Fatalf("leaseWait=%s leaseRetry=%s, want a ten-minute wait of several retries", leaseWait, leaseRetry)
@@ -500,13 +500,15 @@ type testStore struct {
 	// failVoid refuses that many attempts to void the copy.
 	failVoid int
 	// failCopyReads refuses that many attempts to read the copy.
-	failCopyReads          int
-	corruptStaging         bool
-	owner                  string
-	token                  string
-	locked                 bool
-	endless                bool
-	failWrite              bool
+	failCopyReads  int
+	corruptStaging bool
+	owner          string
+	token          string
+	locked         bool
+	endless        bool
+	failWrite      bool
+	// failRenewals leaves that many renewals without an answer.
+	failRenewals           int
 	partialWriteBytes      int64
 	afterSavedBeforeUnlock func()
 	// timeouts lists the Timeout of each LOCK the store accepts, in order.
@@ -676,6 +678,11 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 	if precondition := r.Header.Get("If"); precondition != "" {
 		if !s.locked || precondition != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		if s.failRenewals > 0 {
+			s.failRenewals--
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 	} else {
