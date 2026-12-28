@@ -58,7 +58,7 @@ var hostDatabases = map[string]struct {
 	"wedding-app/wedding-db":                     {instances: 3, sinceVersion: 1},
 	"ate-system/substrate-db":                    {instances: 2, sinceVersion: 2},
 	"kagent/kagent-db":                           {instances: 2, sinceVersion: 2},
-	"customer-identity/customer-identity-db":     {instances: 2, sinceVersion: 3},
+	"customer-identity/customer-identity-db":     {instances: 3, sinceVersion: 3},
 	"business-site/business-site-portal-db":      {instances: 2, sinceVersion: 3},
 	previewCNPGNamespace + "/" + previewCNPGName: {instances: 1, sinceVersion: 4},
 	"testkube/testkube-db":                       {instances: 2, sinceVersion: 5},

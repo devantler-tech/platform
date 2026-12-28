@@ -38,6 +38,8 @@ spec:
   # optimistic-lock PolicyError. Apply generated resources through SSA so the
   # two field managers converge without a resourceVersion update race.
   useServerSideApply: true
+  # Every rule sets orphanDownstreamOnPolicyDelete: deleting this policy must never
+  # delete the network policies it generated (#4999).
   rules:
     - name: generate-default-deny
       match:
@@ -58,6 +60,7 @@ spec:
         kind: CiliumNetworkPolicy
         name: default-deny
         synchronize: true
+        orphanDownstreamOnPolicyDelete: true
         namespace: "{{request.object.metadata.name}}"
         data:
           spec:
@@ -100,6 +103,7 @@ spec:
         kind: CiliumNetworkPolicy
         name: allow-dns
         synchronize: true
+        orphanDownstreamOnPolicyDelete: true
         namespace: "{{request.object.metadata.name}}"
         data:
           spec:
@@ -145,6 +149,7 @@ spec:
         kind: CiliumNetworkPolicy
         name: allow-cnpg-operator
         synchronize: true
+        orphanDownstreamOnPolicyDelete: true
         namespace: "{{request.object.metadata.name}}"
         data:
           spec:
@@ -188,6 +193,7 @@ spec:
         kind: NetworkPolicy
         name: default-deny
         synchronize: true
+        orphanDownstreamOnPolicyDelete: true
         namespace: "{{request.object.metadata.name}}"
         data:
           spec:

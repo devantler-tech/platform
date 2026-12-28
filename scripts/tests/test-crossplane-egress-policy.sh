@@ -462,6 +462,7 @@ assert_generated_policy_contract() {
         .generate.name, .generate.namespace,
         (.generate.generateExisting | tostring),
         (.generate.synchronize | tostring),
+        (.generate.orphanDownstreamOnPolicyDelete | tostring),
         (.match.any[0].resources.kinds | @json),
         (.exclude.any[0].resources.names | @json),
         (.generate.data.spec | @json)] |
@@ -470,10 +471,10 @@ assert_generated_policy_contract() {
   )"
   expected_contract="$(
     printf '%s\n' \
-      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
-      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
-      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
-      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
+      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
+      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
+      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
+      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
   )"
   [ "${actual_contract}" = "${expected_contract}" ] ||
     fail 'Kyverno generated Crossplane policies must remain the exact default-deny and DNS-only contract'
@@ -1301,7 +1302,7 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
+                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
@@ -1310,7 +1311,7 @@ spec:
                           string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
                            string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "2Gi"
                       })
                     }
                   ]
@@ -1492,11 +1493,13 @@ assert_reviewed_generation_variant_rejected \
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
 # They keep one memory ceiling, except that the Deployment policy lowers it for
-# Crossplane and its three AWS providers (#7922), and the StatefulSet policy caps the
-# request and leaves the limit alone for the Coroot server and its database.
+# Crossplane and its three AWS providers (#7922) and leaves the limit alone for FleetDM
+# (#8675), and the StatefulSet policy caps the request and leaves the limit alone for the
+# Coroot server and its database.
 auto_vpa_catalog_ceiling_fixture="$(sed \
-  -e '/"memory": string/,/"6Gi"$/d' \
-  -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
+  -e '/"memory": string/,/"2Gi"$/d' \
+  -e 's/"cpu": "3",$/"cpu": "3", "memory": "2Gi"/' \
+  -e 's/"controlledValues": dyn(.*),$/"controlledValues": dyn("RequestsAndLimits"),/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \
   'auto-vpa-generating-policy-without-provider-ceiling' \
@@ -1515,7 +1518,7 @@ assert_reviewed_generation_variant_rejected \
 auto_vpa_fixed_limit_condition='string(object.metadata.namespace) == "observability" \&\& (string(object.metadata.name) == "coroot-coroot" || string(object.metadata.name) == "coroot-clickhouse-shard-0")'
 auto_vpa_statefulset_fixture="$(sed \
   -e "s#dyn(\"RequestsAndLimits\")#dyn(${auto_vpa_fixed_limit_condition} ? \"RequestsOnly\" : \"RequestsAndLimits\")#" \
-  -e "s#\"memory\": \"6Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"6Gi\"#" \
+  -e "s#\"memory\": \"2Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"2Gi\"#" \
   <<<"${auto_vpa_statefulset_fixture}")"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
@@ -1527,7 +1530,7 @@ auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"-deployment\"/\"-daem
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture//\"kind\": \"Deployment\"/\"kind\": \"DaemonSet\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\[\"cpu\", \"memory\"\]/[\"cpu\"]}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"25m\", \"memory\": \"64Mi\"/\"cpu\": \"25m\"}"
-auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"6Gi\"/\"cpu\": \"1\"}"
+auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"2Gi\"/\"cpu\": \"1\"}"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-daemonset' \
   "${auto_vpa_daemonset_fixture}" \
