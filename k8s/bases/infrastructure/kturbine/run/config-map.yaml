@@ -8,7 +8,7 @@
 # can compare the options. `written` is the price for a cache of one hour.
 #
 # repeat compares the levels on merged changes, today's choice first. A closed lane is one whose agent can
-# look nothing up (#8829).
+# look nothing up (#8829). It may run as often a day as the list has tasks, so that one start can get through it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -66,14 +66,14 @@ data:
         },
         "closed-low": {
           "agent": "agentic-engineer/kturbine-claude-closed-low",
-          "runsPerDay": 10,
+          "runsPerDay": 30,
           "runsPerTask": 3,
           "subAgents": "off",
           "closed": true
         },
         "closed-medium": {
           "agent": "agentic-engineer/kturbine-claude-closed-medium",
-          "runsPerDay": 10,
+          "runsPerDay": 30,
           "runsPerTask": 3,
           "subAgents": "off",
           "closed": true
