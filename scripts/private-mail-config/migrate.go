@@ -77,8 +77,8 @@ type migrationDisk struct {
 
 var realDisk = migrationDisk{writeStoreGeneration, syncTree, syncDirectory}
 
-// migrateCommand copies a 0.16.27 store on a read-only volume to a 1.2.1 store on an
-// empty one. It reads no credential, and its output names only the failed step.
+// migrateCommand copies a 0.16.27 store on a read-only volume to a 1.x store on an
+// empty one, made for the server in its own image. It reads no credential, and its output names only the failed step.
 func migrateCommand(args []string, log io.Writer) int {
 	f := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -165,8 +165,7 @@ func migrationResult(claimed, discarded bool, err error) (string, int) {
 // volume. After that only the last step makes the target usable.
 func migrateStore(ctx context.Context, m migration) (claimed bool, result error) {
 	failed := func(step string) (bool, error) { return claimed, errors.New(step) }
-	profile, err := schemaFor("1.2.1")
-	if err != nil || verifyRuntimeTools(ctx, m.runtime, profile) != nil || verifyToolVersion(ctx, m.tool, migrationToolVersion) != nil {
+	if !verifyV1Tools(ctx, m.runtime) || verifyToolVersion(ctx, m.tool, migrationToolVersion) != nil {
 		return failed("tool versions")
 	}
 	if !m.sourceAtRest() {

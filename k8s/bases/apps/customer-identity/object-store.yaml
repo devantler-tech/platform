@@ -1,13 +1,14 @@
 # Off-cluster backups for customer-identity-db: continuous WAL archiving plus the
 # daily base backup in scheduled-backup.yaml, so customer accounts can be
-# restored to any point in the last 30 days. Same R2 bucket and layout as umami-db.
+# restored to any point in the last 21 days, so that copies are gone within the 30
+# days our privacy text gives (devantler-tech/cloudflare#211). Same R2 bucket and layout as umami-db.
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
   name: customer-identity-db
   namespace: customer-identity
 spec:
-  retentionPolicy: 30d
+  retentionPolicy: 21d
   configuration:
     destinationPath: s3://${r2_bucket}/cnpg/customer-identity-db
     endpointURL: ${r2_endpoint}

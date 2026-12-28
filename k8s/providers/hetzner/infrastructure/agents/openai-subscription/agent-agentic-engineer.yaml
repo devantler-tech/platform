@@ -13,4 +13,4 @@ spec:
     - name: openai-sign-in
     - name: github
     - name: cluster-reader
-    - name: agentic-engineer-lane-store
+    - name: agentic-engineer-openai-lane-store

@@ -1,0 +1,303 @@
+---
+# The plain shape an operator writes: no securityContext anywhere. Both fields
+# must land in the pod template.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operator-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: operator-deploy
+  template:
+    metadata:
+      labels:
+        app: operator-deploy
+    spec:
+      initContainers:
+        - name: init
+          image: ghcr.io/coroot/coroot-operator:1.9.5
+      containers:
+        - name: operator
+          image: ghcr.io/coroot/coroot-operator:1.9.5
+---
+# A StatefulSet with no initContainers: the policy must cope with the absent field.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: server-sts
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  serviceName: server-sts
+  selector:
+    matchLabels:
+      app: server-sts
+  template:
+    metadata:
+      labels:
+        app: server-sts
+    spec:
+      containers:
+        - name: server
+          image: ghcr.io/coroot/coroot:1.22.2
+---
+# A privileged DaemonSet, the shape of Coroot's node agent. Privilege is untouched; only the two fields are supplied.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: manager-ds
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: manager-ds
+  template:
+    metadata:
+      labels:
+        app: manager-ds
+    spec:
+      containers:
+        - name: manager
+          image: longhornio/longhorn-manager:v1.9.0
+          securityContext:
+            privileged: true
+---
+# Neither label: untouched.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unlabelled-deploy
+  namespace: flux-system
+spec:
+  selector:
+    matchLabels:
+      app: unlabelled-deploy
+  template:
+    metadata:
+      labels:
+        app: unlabelled-deploy
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+# Anchor preservation: a controller that already sets both fields to
+# non-default values keeps them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preset-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: preset-deploy
+  template:
+    metadata:
+      labels:
+        app: preset-deploy
+    spec:
+      securityContext:
+        fsGroupChangePolicy: Always
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions:
+              level: s9
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions:
+              level: s9
+---
+# A complete pod-level SELinux object with containers carrying none: the
+# containers must stay as they are, because an object of their own would replace
+# the pod's as a whole. fsGroupChangePolicy still lands.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podlevel-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+          level: s9
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+---
+# Partial pod options on a Deployment remain inherited without a fixed level.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podlevel-partial-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-partial-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-partial-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+---
+# Operator-generated, but the namespace carries only the label of the pod rules
+# (`baseline-context`): untouched, or the separate rollout gate is not a gate.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podlabel-only-deploy
+  namespace: kubescape
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlabel-only-deploy
+  template:
+    metadata:
+      labels:
+        app: podlabel-only-deploy
+    spec:
+      containers:
+        - name: app
+          image: quay.io/kubescape/operator:v0.2.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-override-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: empty-override-deploy
+  template:
+    metadata:
+      labels:
+        app: empty-override-deploy
+    spec:
+      securityContext:
+        seLinuxOptions:
+          user: system_u
+          level: s9
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions: {}
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+          securityContext:
+            seLinuxOptions: {}
+        - name: plain
+          image: velero/velero:v1.16.0
+---
+# Runtime default and inheritance regression.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-pod-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: podlevel-deploy
+  template:
+    metadata:
+      labels:
+        app: podlevel-deploy
+    spec:
+      securityContext:
+        seLinuxOptions: {}
+      initContainers:
+        - name: init
+          image: velero/velero:v1.16.0
+      containers:
+        - name: velero
+          image: velero/velero:v1.16.0
+---
+# Same namespace, NOT generated by the operator (a Git-managed exporter, as
+# crossplane-sync-exporter is in prod): the Coroot scope must not reach it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coroot-other-deploy
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: coroot
+spec:
+  selector:
+    matchLabels:
+      app: coroot-other-deploy
+  template:
+    metadata:
+      labels:
+        app: coroot-other-deploy
+    spec:
+      containers:
+        - name: exporter
+          image: ghcr.io/devantler-tech/crossplane-sync-exporter:1.0.0
+---
+# Operator-generated, but in a namespace WITHOUT the scope label: untouched.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coroot-unscoped-deploy
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+spec:
+  selector:
+    matchLabels:
+      app: coroot-unscoped-deploy
+  template:
+    metadata:
+      labels:
+        app: coroot-unscoped-deploy
+    spec:
+      containers:
+        - name: coroot
+          image: ghcr.io/coroot/coroot:1.13.0

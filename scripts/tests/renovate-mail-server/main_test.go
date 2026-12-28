@@ -1,7 +1,7 @@
 // Package renovatemailserver checks that Renovate offers no update of the mail
 // server, or of its command line tool, to the next generation. The Dockerfile builds
 // 0.16.27, which is the way back from the 1.2.1 that production runs. The publisher
-// pins 1.2.1, and no rule of Renovate reads that pin.
+// pins 1.2.1 and the next version, and no rule of Renovate reads that pin.
 package renovatemailserver
 
 import (
@@ -172,8 +172,11 @@ func TestTheBoundsAreOfTheGenerationThatIsBuilt(t *testing.T) {
 // A comment or a manager that reads them would offer a server that no setup accepts.
 func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
 	publisher := string(readFile(t, ".github/workflows/publish-private-mail-bootstrap.yaml"))
-	for _, pin := range []string{"server: v1.2.1@sha256:", "cli: 2.0.1@sha256:", "migrate: 1.0.8@sha256:", "spam_rules: 3.0.5@sha256:"} {
-		if strings.Count(publisher, pin) != 1 {
+	for pin, times := range map[string]int{
+		"server: v1.2.1@sha256:": 1, "cli: 2.0.1@sha256:": 1, "server: v1.3.2@sha256:": 1, "cli: 2.0.2@sha256:": 1,
+		"migrate: 1.0.8@sha256:": 2, "spam_rules: 3.0.5@sha256:": 2,
+	} {
+		if strings.Count(publisher, pin) != times {
 			t.Errorf("the publisher pins %q %d times", pin, strings.Count(publisher, pin))
 		}
 	}
@@ -197,12 +200,13 @@ func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
 // marked comments read every workflow, and the publisher has no such comment.
 func readsThePins(t *testing.T, manager map[string]any) string {
 	t.Helper()
+	notice := isMailReleaseNotice(manager)
 	text, err := json.Marshal(manager)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, word := range []string{"stalwart", "spam_rules", "spam-filter", "migrate:", "publish-private-mail-bootstrap", "private-mail-config"} {
-		if strings.Contains(strings.ToLower(string(text)), word) {
+		if !notice && strings.Contains(strings.ToLower(string(text)), word) {
 			return "a manager reads the mail server's pins: " + word
 		}
 	}

@@ -24,14 +24,19 @@ controls, and both normal KSail validation commands for the actual manifests.
 The runtime-rule chart regression also checks that this file is reproducible.
 A chart-pin change requires auditing and regenerating the correction.
 
-## kagent Agent v1alpha3
+## Kinds the public catalogue does not have
 
-The upstream catalogue does not provide `api.kagent.dev/agent_v1alpha3.json`.
-The local file comes from the served Agent CRD in the pinned `kagent-crds` chart
-1.0.1, from [kagent v1.0.1](https://github.com/kagent-dev/kagent/tree/v1.0.1).
-The upstream Apache-2.0 license is in [`api.kagent.dev/LICENSE`](api.kagent.dev/LICENSE).
-Both KSail configurations consult the local schema directory before the catalogue.
+KSail asks this folder first and the public catalogue second. A kind that neither has is not
+checked, and every run asks the catalogue for it again. When that request fails, so does the
+check (#5012). `bash scripts/generate-crd-schemas.sh` therefore writes a schema for each such
+kind in `k8s/`. It takes them from the resource definitions that the pinned providers and charts
+ship. Do not edit the files directly.
 
-Run `bash scripts/generate-kagent-agent-schema.sh --check` to verify the chart
-pin, archive checksum and generated file. When the deployed CRD chart changes,
-review the new Agent schema and regenerate the file with `--write`.
+An object accepts only the fields its definition lists, so a misspelt field fails the check.
+
+Run the script again when a manifest uses a field that a newer provider or chart added. Updating
+a version does not require it: until then, the check uses the older definition. To cover another
+kind, add it to the script.
+
+The definitions from Upbound, kagent, Kubescape, Tetragon and the Zitadel provider are under the
+Apache License 2.0; [`api.kagent.dev/LICENSE`](api.kagent.dev/LICENSE) has its text.

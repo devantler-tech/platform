@@ -67,7 +67,7 @@ spec:
         - args:
             - -conf
             - /etc/coredns/Corefile
-          image: registry.k8s.io/coredns/coredns:v1.14.3@sha256:884b72dd6d2f7d367902af420605e0288dffedb0516ce29330423ae3f8f5c6fa
+          image: registry.k8s.io/coredns/coredns:v1.15.0@sha256:3429e3bbffb1e839470c4a3541d4d78aca84a1394c75a539d0200c58c63196ac
           imagePullPolicy: IfNotPresent
           livenessProbe:
             failureThreshold: 5

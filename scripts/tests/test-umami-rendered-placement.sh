@@ -25,6 +25,18 @@ for tool in helm jq kubectl yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
+# A comment inside a patch is part of the release, so editing one starts an upgrade (#8521).
+patches="$(yq -r '.spec.postRenderers[].kustomize.patches[].patch' "${release}")"
+if grep -qE '^[[:space:]]*#' <<<"${patches}"; then
+  fail 'comments in the Umami release must stay outside the patch text'
+fi
+
+# In-cluster callers use the Service Flagger owns. Helm rewrites umami-umami on every
+# upgrade, and it then refuses connections until Flagger puts it back (#8521).
+if grep -rnE '//(umami-umami\.umami|homepage\.homepage)([./:"]|$)' "${root_dir}/k8s" >&2; then
+  fail 'in-cluster callers must use the -primary Service of a canary that Helm installs'
+fi
+
 chart="$(yq -r '.spec.chart.spec.chart' "${release}")"
 version="$(yq -r '.spec.chart.spec.version' "${release}")"
 url="$(yq -r '.spec.url' "${repository}")"
@@ -45,6 +57,7 @@ done
 
 yq ea -o=json '[.]' "${scratch}/resources.yaml" | jq -e '
   [.[] | select(.kind == "Deployment" and .metadata.name == "umami-umami") | (
+    (.spec | has("replicas") | not) and
     .spec.strategy.type == "RollingUpdate" and
     .spec.strategy.rollingUpdate.maxSurge == 0 and
     .spec.strategy.rollingUpdate.maxUnavailable == 1 and
@@ -62,7 +75,7 @@ yq ea -o=json '[.]' "${scratch}/resources.yaml" | jq -e '
     (.spec.template.spec.topologySpreadConstraints | length) == 1 and
     ([.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[]?] | length) == 0
   )] == [true]
-' >/dev/null || fail 'rendered Umami source must spread every primary revision across the nodes it can use without blocking scale-out'
+' >/dev/null || fail 'rendered Umami source must leave the replica count to KEDA and spread every primary revision across the nodes it can use without blocking scale-out'
 
 # The API server rejects a pod template whose spread constraints repeat a
 # {topologyKey, whenUnsatisfiable} pair, so check every rendered pod template.

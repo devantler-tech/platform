@@ -12,7 +12,7 @@ func TestRuntimePublicationRequiresFreshCompleteOverlapBeforeFirstSelection(t *t
 		name, image, want string
 		change            func(*runtimeInventoryReceipt)
 	}{
-		{"ordinary stock publication", "docker.io/longhornio/longhorn-instance-manager:v1.13.0", "NOT_REQUESTED", nil},
+		{"ordinary stock publication", "docker.io/longhornio/longhorn-instance-manager:v1.13.1", "NOT_REQUESTED", nil},
 		{"first reviewed selection", runtimeRetirementImage, "FIT", nil},
 		{"already selected", runtimeRetirementImage, "ALREADY_SELECTED", func(r *runtimeInventoryReceipt) {
 			r.Default, r.DeclaredOverlap, r.OverlapNodes = "reviewed", "UNVERIFIED", 0

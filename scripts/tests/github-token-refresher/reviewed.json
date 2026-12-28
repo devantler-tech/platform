@@ -1784,6 +1784,11 @@
           {
             "apiVersion": "pkg.crossplane.io/v1",
             "kind": "Provider",
+            "name": "devantler-tech-provider-kagent"
+          },
+          {
+            "apiVersion": "pkg.crossplane.io/v1",
+            "kind": "Provider",
             "name": "devantler-tech-provider-stalwart"
           },
           {

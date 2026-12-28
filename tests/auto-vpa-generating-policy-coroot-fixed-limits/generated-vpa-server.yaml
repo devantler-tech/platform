@@ -1,0 +1,31 @@
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: coroot-coroot-statefulset
+  namespace: observability
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      name: coroot-coroot
+      uid: 00000000-0000-4000-8000-000000000002
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: coroot-coroot
+  updatePolicy:
+    updateMode: Initial
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledResources:
+          - cpu
+          - memory
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 25m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "3"
+          memory: 1920Mi

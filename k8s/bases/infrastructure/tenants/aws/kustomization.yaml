@@ -22,6 +22,7 @@ resources:
   - access-key-business-site-smtp.yaml
   - service-account-business-site-smtp-seed.yaml
   - role-ses-account-setup.yaml
+  - role-account-contact-inspection.yaml
   - dns-endpoint.yaml
   - external-secret.yaml
   - oci-repository.yaml
