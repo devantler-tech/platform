@@ -80,7 +80,8 @@ shared Harness openai | holds 'the Codex harness must receive the shared OCI plu
 ' --arg plugin "${plugin_oci}"
 shared Harness openai | holds 'the subscription is not paced against its week' '
   [.spec.env[] | select(.name | startswith("LANE_PACE_"))] ==
-    [{name: "LANE_PACE_LEAD", value: "6h"}, {name: "LANE_PACE_RESERVE", value: "5"}]
+    [{name: "LANE_PACE_LEAD", value: "6h"}, {name: "LANE_PACE_RESERVE", value: "5"},
+     {name: "LANE_PACE_SLACK", value: "5"}, {name: "LANE_PACE_FAST", value: "10"}]
 '
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
