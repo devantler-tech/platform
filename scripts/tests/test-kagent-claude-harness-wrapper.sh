@@ -1023,7 +1023,7 @@ for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: per
 done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled Engineer run has any, never on a Fable model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
@@ -1034,19 +1034,13 @@ for case in \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
-  'second|agentic-engineer|proof|1|claude-opus-5-6||' \
-  'unnamed|agentic-engineer|proof|1|claude-opus-5-6||' \
   'person|agentic-engineer||1|claude-opus-5-6||'; do
   IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
   mkdir -p "${work}/helpers-${name}"
   printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
   # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
   [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
-  agent=agentic-engineer-one allowed=lanes/agentic-engineer-one
-  [[ "${name}" != second ]] || agent=agentic-engineer-one-2
-  [[ "${name}" != unnamed ]] || allowed=""
-  OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
-    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+  LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
