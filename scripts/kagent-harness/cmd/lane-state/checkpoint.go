@@ -43,7 +43,7 @@ const (
 type checkpoint struct {
 	lease *stateLease
 	base  [sha256.Size]byte // the memory the store holds
-	saved bool              // the store may hold a copy made for that memory
+	saved bool              // the store may hold a copy that is not void
 }
 
 // resume replaces the restored memory in workspace with the copy of a run that did not
@@ -58,6 +58,9 @@ func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Wri
 		c.saved = true // It may be there, and a later run could read it.
 		return false, ctx.Err()
 	}
+	// A copy that is left out here could fit again if the memory ever has the same bytes as
+	// before, so the end of this run makes that one void too.
+	c.saved = len(data) > 0 && string(data) != voidCheckpoint
 	archive, ours := bytes.CutPrefix(data, fmt.Appendf(nil, "%x\n", c.base))
 	if !ours {
 		return false, nil
@@ -74,7 +77,6 @@ func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Wri
 	if err := errors.Join(os.RemoveAll(workspace), os.Rename(copied, workspace)); err != nil {
 		return false, err
 	}
-	c.saved = true
 	return true, nil
 }
 

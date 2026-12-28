@@ -106,6 +106,9 @@ func TestACopyThatIsNotWholeOrIsOldIsLeftOut(t *testing.T) {
 			cutOff(t, store, "half a thought")
 			spoil(store)
 			finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = old; test "$(ls "$LANE_MEMORY_DIR")" = notes`)
+			if len(store.checkpoint) > 0 && string(store.checkpoint) != voidCheckpoint {
+				t.Error("a later run could still take the copy")
+			}
 		})
 	}
 }
