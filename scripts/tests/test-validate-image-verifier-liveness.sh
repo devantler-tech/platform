@@ -195,6 +195,7 @@ readonly healthchecks_provider_pattern='ghcr.io/devantler-tech/provider-healthch
 readonly anthropic_provider_pattern='ghcr.io/devantler-tech/provider-anthropic'
 readonly cloudflare_provider_pattern='ghcr.io/devantler-tech/provider-cloudflare'
 readonly stalwart_provider_pattern='ghcr.io/devantler-tech/provider-stalwart'
+readonly kagent_provider_pattern='ghcr.io/devantler-tech/provider-kagent'
 readonly app_pattern='ghcr.io/devantler-tech/*'
 fixture_rules_json="$(yq -o=json '.rules' "${root_dir}/talos/cluster/verify-first-party-images.yaml" | jq '
   map({imagePattern: .image, skip: (.skip // false), deny: (.deny // false),
@@ -272,7 +273,8 @@ write_healthy_rules() {
     resource_obj 0026 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${anthropic_provider_pattern}"
     resource_obj 0027 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${cloudflare_provider_pattern}"
     resource_obj 0028 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${stalwart_provider_pattern}"
-    resource_obj 0029 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
+    resource_obj 0029 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${kagent_provider_pattern}"
+    resource_obj 0030 running "${rules_owner}" 'ImageVerificationRules.security.talos.dev' "${app_pattern}"
   } | write_rules "${node}"
 }
 
@@ -381,7 +383,7 @@ output="$(run_script TALOS_NODES=analysis-signer-drift 2>&1)" || status=$?
 app_verifier=$(jq -c --arg pattern "${app_pattern}" \
   '.[] | select(.imagePattern == $pattern) | .keylessVerifier' <<<"${fixture_rules_json}")
 for pattern in "${mail_pattern}" "${mail_candidate_pattern}" "${alert_publisher_pattern}" "${identity_relay_pattern}" "${umami_provider_pattern}" \
-  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${stalwart_provider_pattern}" \
+  "${healthchecks_provider_pattern}" "${anthropic_provider_pattern}" "${cloudflare_provider_pattern}" "${stalwart_provider_pattern}" "${kagent_provider_pattern}" \
   "${kagent_memory_pattern}"; do
   healthy_node old-mail-policy
   mail_rules="${fixtures}/old-mail-policy/resources/${rules_type}"

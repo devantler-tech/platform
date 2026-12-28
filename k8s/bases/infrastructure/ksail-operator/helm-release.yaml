@@ -101,6 +101,9 @@ spec:
               kind: Deployment
               metadata:
                 name: ksail-operator
+                annotations:
+                  # The operator reads its Dex client secret at startup only.
+                  secret.reloader.stakater.com/reload: ksail-operator-oidc
               spec:
                 template:
                   spec:

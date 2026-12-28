@@ -8,10 +8,15 @@ resources:
   - claude-subscription/
   # Provision the shared memory backend before attaching it to schedules.
   - portfolio-memory/
-  # One memory store per role, shared by every provider of that role.
+  # The memory stores. The Engineer has one for its Claude providers, one for the
+  # second Engineer on the Claude subscription and one for its OpenAI providers, so
+  # that all three can work at the same time. The Improver has one for all its
+  # providers.
   - role-stores/agentic-engineer/
+  - role-stores/agentic-engineer-claude-2/
+  - role-stores/agentic-engineer-openai/
   - role-stores/agent-improver/
-  # Who may read both stores' recorded runs.
+  # Who may read the stores' recorded runs.
   - role-stores/role-run-reader.yaml
   - role-stores/role-binding-run-reader.yaml
   # The gVisor workers the providers' scheduled runs share.
@@ -53,3 +58,11 @@ patches:
         path: /spec/egressPolicyRefs/-
         value:
           name: github-upstream
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: packages
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: public-sites

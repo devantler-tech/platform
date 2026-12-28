@@ -136,7 +136,7 @@ index 00000000..a9e23b0b
 +	}
 +}
 diff --git a/pkg/sbommanager/v1/sbom_manager.go b/pkg/sbommanager/v1/sbom_manager.go
-index 2961fde6..43fbe18a 100644
+index 2961fde6..02d5fd42 100644
 --- a/pkg/sbommanager/v1/sbom_manager.go
 +++ b/pkg/sbommanager/v1/sbom_manager.go
 @@ -57,6 +57,19 @@ import (
@@ -159,7 +159,54 @@ index 2961fde6..43fbe18a 100644
  const (
  	digestDelim                   = "@"
  	NodeNameMetadataKey           = "kubescape.io/node-name"
-@@ -606,12 +619,21 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+@@ -124,6 +137,9 @@ type SbomManager struct {
+ 	// (retaining notif/mounts/imageStatus) until the timeout (#850).
+ 	waitCancels   map[string]context.CancelFunc
+ 	waitCancelsMu sync.Mutex
++	// reservedHere holds the SBOMs this process reserved. A reservation under this node's name
++	// that is missing here is from an earlier agent, which this image may have killed.
++	reservedHere sync.Map
+ }
+ 
+ var _ sbommanager.SbomManagerClient = (*SbomManager)(nil)
+@@ -431,7 +447,7 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+ 				return
+ 			}
+ 			// continue to create SBOM
+-		case wipSbom.Annotations[NodeNameMetadataKey] != s.cfg.NodeName:
++		case wipSbom.Annotations[NodeNameMetadataKey] != s.cfg.NodeName && !reservationReleased(wipSbom):
+ 			logger.L().Debug("SbomManager - SBOM is already being processed by another node, skipping",
+ 				helpers.String("namespace", notif.Container.K8s.Namespace),
+ 				helpers.String("pod", notif.Container.K8s.PodName),
+@@ -452,6 +468,19 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+ 				helpers.String("pod", notif.Container.K8s.PodName),
+ 				helpers.String("container", notif.Container.K8s.ContainerName),
+ 				helpers.String("sbomName", sbomName))
++			if reservationReleased(wipSbom) {
++				// Another node gave this image up. Reserve it before scanning: the update
++				// carries the resource version, so only one node gets it.
++				wipSbom.Annotations[NodeNameMetadataKey] = s.cfg.NodeName
++				wipSbom.Annotations[helpersv1.ToolVersionMetadataKey] = s.version
++				s.reservedHere.Store(sbomName, true)
++				if wipSbom, err = s.storageClient.ReplaceSBOM(wipSbom); err != nil {
++					logger.L().Ctx(s.ctx).Warning("SbomManager - could not reserve the SBOM another node gave up, skipping",
++						helpers.Error(err),
++						helpers.String("sbomName", sbomName))
++					return
++				}
++			}
+ 			// continue to create SBOM
+ 		}
+ 	case err != nil:
+@@ -468,6 +497,7 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+ 			helpers.String("pod", notif.Container.K8s.PodName),
+ 			helpers.String("container", notif.Container.K8s.ContainerName),
+ 			helpers.String("sbomName", sbomName))
++		s.reservedHere.Store(sbomName, true)
+ 		// continue to create SBOM
+ 	}
+ 	// track SBOM as processing in internal state to prevent concurrent processing
+@@ -606,12 +636,25 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
  		}
  		syftSBOM, syftErr := syft.CreateSBOM(context.Background(), src, sbomCfg)
  		if syftErr != nil {
@@ -169,7 +216,7 @@ index 2961fde6..43fbe18a 100644
 -				helpers.String("pod", notif.Container.K8s.PodName),
 -				helpers.String("container", notif.Container.K8s.ContainerName),
 -				helpers.String("sbomName", sbomName))
-+			if shouldLogSBOMGenerationError(syftErr) {
++			if shouldLogSBOMGenerationError(syftErr) || s.containerRunning(notif) {
 +				logger.L().Ctx(s.ctx).Error("SbomManager - failed to generate SBOM",
 +					helpers.Error(syftErr),
 +					helpers.String("namespace", notif.Container.K8s.Namespace),
@@ -183,11 +230,15 @@ index 2961fde6..43fbe18a 100644
 +					helpers.String("pod", notif.Container.K8s.PodName),
 +					helpers.String("container", notif.Container.K8s.ContainerName),
 +					helpers.String("sbomName", sbomName))
++				// The container ended, which says nothing about the image: do not count it
++				// towards Incomplete, and let a node that still runs the image scan it.
++				s.releaseReservation(sbomName, wipSbom)
++				return
 +			}
  			s.handleGenericFailure(sbomName)
  			s.reportFailure(notif, imageTag, imageID, scanfailure.ReasonSBOMGenerationFailed, syftErr)
  			return
-@@ -649,12 +671,21 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
+@@ -649,15 +692,25 @@ func (s *SbomManager) processContainerWithMetadata(notif containercollection.Pub
  	// save the SBOM
  	_, err = s.storageClient.ReplaceSBOM(wipSbom)
  	if err != nil {
@@ -215,21 +266,70 @@ index 2961fde6..43fbe18a 100644
  		s.reportFailure(notif, imageTag, imageID, scanfailure.ReasonSBOMStorageFailed, err)
  		return
  	}
++	s.reservedHere.Delete(sbomName)
+ 	logger.L().Debug("SbomManager - saved SBOM after successful processing",
+ 		helpers.String("namespace", notif.Container.K8s.Namespace),
+ 		helpers.String("pod", notif.Container.K8s.PodName),
+@@ -778,6 +831,37 @@ func (s *SbomManager) markSBOMStatus(sbomName, status string, extraAnnotations m
+ 	}
+ }
+ 
++// reservationReleased reports whether a node gave this image up before it was scanned. A
++// record in any other state may hold a finished SBOM, which a new reservation would erase.
++func reservationReleased(sbom *v1beta1.SBOMSyft) bool {
++	return sbom.Annotations[NodeNameMetadataKey] == "" &&
++		sbom.Annotations[helpersv1.StatusMetadataKey] == helpersv1.Initializing
++}
++
++// containerRunning reports whether the container's process still exists. A running container
++// can also miss files, for example when its layers were mounted from a temporary directory.
++func (s *SbomManager) containerRunning(notif containercollection.PubSubEvent) bool {
++	_, err := os.Stat(filepath.Join(s.procDir, strconv.FormatUint(uint64(notif.Container.ContainerPid()), 10)))
++	return err == nil
++}
++
++// releaseReservation lets another node scan the image, if this process reserved it. The update
++// carries the resource version, so it cannot release what another node reserved meanwhile. A
++// failed release is tried again when the next container of this image ends early.
++func (s *SbomManager) releaseReservation(sbomName string, sbom *v1beta1.SBOMSyft) {
++	if _, ok := s.reservedHere.Load(sbomName); !ok || sbom.Annotations[helpersv1.StatusMetadataKey] != helpersv1.Initializing {
++		return
++	}
++	delete(sbom.Annotations, NodeNameMetadataKey)
++	if _, err := s.storageClient.ReplaceSBOM(sbom); err != nil {
++		logger.L().Ctx(s.ctx).Warning("SbomManager - failed to release the SBOM reservation",
++			helpers.Error(err),
++			helpers.String("sbomName", sbomName))
++		return
++	}
++	s.reservedHere.Delete(sbomName)
++}
++
+ // shouldRetryAtCurrentVersion checks a status-gated SBOM's recorded tool version against the
+ // running version. If they match, it logs skipMsg and returns false (the caller should skip
+ // reprocessing). Otherwise it logs retryMsg, updates the tool-version annotation, and returns
 diff --git a/pkg/sbommanager/v1/sbom_manager_alerts_test.go b/pkg/sbommanager/v1/sbom_manager_alerts_test.go
 new file mode 100644
-index 00000000..26678b77
+index 00000000..8dbec993
 --- /dev/null
 +++ b/pkg/sbommanager/v1/sbom_manager_alerts_test.go
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,222 @@
 +package v1
 +
 +import (
 +	"errors"
 +	"fmt"
 +	"os"
++	"path/filepath"
 +	"testing"
++	"time"
 +
++	helpersv1 "github.com/kubescape/k8s-interface/instanceidhandler/v1/helpers"
++	"github.com/kubescape/k8s-interface/names"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
++	"github.com/stretchr/testify/require"
 +	apierrors "k8s.io/apimachinery/pkg/api/errors"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 +	"k8s.io/apimachinery/pkg/runtime/schema"
 +)
 +
@@ -270,4 +370,169 @@ index 00000000..26678b77
 +			}
 +		})
 +	}
++}
++
++// conflictingSbomClient refuses every update, as storage does when another node was first.
++type conflictingSbomClient struct{ *fakeSbomClient }
++
++func (c conflictingSbomClient) ReplaceSBOM(sbom *v1beta1.SBOMSyft) (*v1beta1.SBOMSyft, error) {
++	return nil, apierrors.NewConflict(schema.GroupResource{Resource: "sbomsyfts"}, sbom.Name, errors.New("stale resource version"))
++}
++
++// Only an image that its node gave up may be scanned by another node. The age of a
++// reservation proves nothing: the agent may have been killed by this very image.
++func TestOnlyReleasedReservationIsTakenOver(t *testing.T) {
++	notif, imageStatus, imageTag, imageID := testNotifAndImageStatus()
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	for name, tt := range map[string]struct {
++		node, status string
++		conflict     bool
++		scans        bool
++	}{
++		"released":                         {status: helpersv1.Initializing, scans: true},
++		"released, another node was first": {status: helpersv1.Initializing, conflict: true},
++		"reserved by another node":         {node: "node-2", status: helpersv1.Initializing},
++		"no owner, finished":               {status: helpersv1.Learning},
++		"no owner, unknown state":          {status: "something-else"},
++	} {
++		t.Run(name, func(t *testing.T) {
++			annotations := map[string]string{
++				helpersv1.StatusMetadataKey:      tt.status,
++				helpersv1.ToolVersionMetadataKey: "v1.0.0",
++			}
++			if tt.node != "" {
++				annotations[NodeNameMetadataKey] = tt.node
++			}
++			fake := newFakeSbomClient()
++			fake.sboms[sbomName] = &v1beta1.SBOMSyft{ObjectMeta: metav1.ObjectMeta{
++				Name:              sbomName,
++				CreationTimestamp: metav1.NewTime(time.Now().Add(-24 * time.Hour)),
++				Annotations:       annotations,
++			}}
++			mgr := newTestManager(fake, "v1.0.0")
++			if tt.conflict {
++				mgr.storageClient = conflictingSbomClient{fake}
++			}
++			mgr.processContainerWithMetadata(notif, nil, imageStatus, imageTag, imageID)
++			// The scanner fake always fails, so a counted failure means it was asked.
++			_, scanned := mgr.failureRetries.Get(sbomName)
++			require.Equal(t, tt.scans, scanned)
++			wantNode := tt.node
++			if tt.scans {
++				wantNode = "node-1"
++			}
++			require.Equal(t, wantNode, fake.get(sbomName).Annotations[NodeNameMetadataKey])
++		})
++	}
++}
++
++// A container that ends before its scan must not use up the image's retries, and must
++// not keep the image reserved for a node that may never run it again.
++func TestVanishedFilesystemReleasesTheImage(t *testing.T) {
++	notif, _, imageTag, imageID := testNotifAndImageStatus()
++	imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++	require.NoError(t, os.RemoveAll(mounts[0]))
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	fake := newFakeSbomClient()
++	mgr := newTestManagerInProcess(fake, "v1.0.0", 1<<30)
++	for range maxScanRetries {
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++	}
++	annotations := fake.get(sbomName).Annotations
++	require.Equal(t, helpersv1.Initializing, annotations[helpersv1.StatusMetadataKey], "a vanished container must not mark the image Incomplete")
++	require.NotContains(t, annotations, NodeNameMetadataKey, "the image is still reserved")
++}
++
++// An agent that was killed during a scan finds its own reservation after the restart. The
++// image may be what killed it, so a container that ends early must not pass it on.
++func TestInheritedReservationIsKept(t *testing.T) {
++	notif, _, imageTag, imageID := testNotifAndImageStatus()
++	imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++	require.NoError(t, os.RemoveAll(mounts[0]))
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	fake := newFakeSbomClient()
++	fake.sboms[sbomName] = &v1beta1.SBOMSyft{ObjectMeta: metav1.ObjectMeta{
++		Name: sbomName,
++		Annotations: map[string]string{
++			helpersv1.StatusMetadataKey:      helpersv1.Initializing,
++			helpersv1.ToolVersionMetadataKey: "v1.0.0",
++			NodeNameMetadataKey:              "node-1",
++		},
++	}}
++	mgr := newTestManagerInProcess(fake, "v1.0.0", 1<<30)
++	mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++	require.Equal(t, "node-1", fake.get(sbomName).Annotations[NodeNameMetadataKey])
++}
++
++// brokenUpdateClient fails the given number of updates, as a storage outage does.
++type brokenUpdateClient struct {
++	*fakeSbomClient
++	failures int
++}
++
++func (c *brokenUpdateClient) ReplaceSBOM(sbom *v1beta1.SBOMSyft) (*v1beta1.SBOMSyft, error) {
++	if c.failures > 0 {
++		c.failures--
++		return nil, errors.New("storage unavailable")
++	}
++	return c.fakeSbomClient.ReplaceSBOM(sbom)
++}
++
++// This process made the reservation, so it can still give the image up later: after a release
++// that failed, and after an ordinary failure.
++func TestOwnReservationIsReleasedLater(t *testing.T) {
++	notif, _, imageTag, imageID := testNotifAndImageStatus()
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	t.Run("failed release", func(t *testing.T) {
++		imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++		require.NoError(t, os.RemoveAll(mounts[0]))
++		fake := newFakeSbomClient()
++		mgr := newTestManagerInProcess(fake, "v1.0.0", 1<<30)
++		mgr.storageClient = &brokenUpdateClient{fakeSbomClient: fake, failures: 1}
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++		require.Equal(t, "node-1", fake.get(sbomName).Annotations[NodeNameMetadataKey])
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++		require.NotContains(t, fake.get(sbomName).Annotations, NodeNameMetadataKey)
++	})
++
++	t.Run("ordinary failure", func(t *testing.T) {
++		fake := newFakeSbomClient()
++		mgr := newTestManager(fake, "v1.0.0")
++		_, imageStatus, _, _ := testNotifAndImageStatus()
++		mgr.processContainerWithMetadata(notif, nil, imageStatus, imageTag, imageID)
++		require.Equal(t, "node-1", fake.get(sbomName).Annotations[NodeNameMetadataKey])
++		imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++		require.NoError(t, os.RemoveAll(mounts[0]))
++		mgr.scannerClient = nil
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++		require.NotContains(t, fake.get(sbomName).Annotations, NodeNameMetadataKey)
++	})
++}
++
++// A running container can miss files as well. That is a failed scan: it must be counted, or the
++// image would be tried forever without anyone being told.
++func TestMissingFilesOfRunningContainerCountAsFailure(t *testing.T) {
++	notif, _, imageTag, imageID := testNotifAndImageStatus()
++	notif.Container.Runtime.ContainerPID = 7
++	imageStatus, mounts := testImageStatusWithLayer(t, imageTag)
++	require.NoError(t, os.RemoveAll(mounts[0]))
++	sbomName, err := names.ImageInfoToSlug(imageTag, imageID)
++	require.NoError(t, err)
++
++	fake := newFakeSbomClient()
++	mgr := newTestManagerInProcess(fake, "v1.0.0", 1<<30)
++	mgr.procDir = t.TempDir()
++	require.NoError(t, os.Mkdir(filepath.Join(mgr.procDir, "7"), 0o755))
++	for range maxScanRetries {
++		mgr.processContainerWithMetadata(notif, mounts, imageStatus, imageTag, imageID)
++	}
++	require.Equal(t, helpersv1.Incomplete, fake.get(sbomName).Annotations[helpersv1.StatusMetadataKey])
 +}

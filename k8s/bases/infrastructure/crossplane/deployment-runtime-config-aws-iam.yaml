@@ -32,6 +32,34 @@ spec:
             runAsGroup: 2000
             seccompProfile:
               type: RuntimeDefault
+          # Run on the control planes, which have the memory the workers lack
+          # (#7922). Required, not preferred: two control planes hold everything
+          # while the third is updated, and the room this frees on the workers
+          # stays free. The three AWS providers prefer separate control planes.
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: Exists
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchExpressions:
+                        - key: pkg.crossplane.io/provider
+                          operator: In
+                          values:
+                            - provider-aws-iam
+                            - upbound-provider-aws-sesv2
+                            - upbound-provider-family-aws
           containers:
             - name: package-runtime
               # IAM is global, but the provider validates credentials through
@@ -62,12 +90,18 @@ spec:
                 seccompProfile:
                   type: RuntimeDefault
                 seLinuxOptions: {}
+              # The limit protects the API server on the same control plane. All
+              # three providers and one Crossplane pod at their limits need 6528Mi;
+              # a control plane had at least 7294Mi free in the week from 18
+              # December 2026. The extra pods of a rollout are not counted.
+              # auto-vpa keeps this ratio and caps the request at 640Mi
+              # (auto-vpa-deployment.yaml).
               resources:
                 requests:
                   cpu: 10m
-                  memory: 256Mi
+                  memory: 640Mi
                 limits:
-                  memory: 1Gi
+                  memory: 1536Mi
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp

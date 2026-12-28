@@ -43,6 +43,8 @@ if [ "${1:-}" = pull ]; then
   }
   # A range resolves to its lowest version, because a chart is packaged at one version.
   version="${version#>=}"
+  # One fixed archive: packaging a chart again changes its digest.
+  if [ -n "${HELM_SHIM_ARCHIVE:-}" ]; then exec cp "$HELM_SHIM_ARCHIVE" "$destination/"; fi
   if [ -n "$version" ]; then
     exec "$HELM_SHIM_REAL" package "$HELM_SHIM_CHARTS/$name" --version "$version" --destination "$destination"
   fi

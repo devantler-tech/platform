@@ -1,4 +1,4 @@
-FROM ghcr.io/kagent-dev/kagent/controller:1.0.1@sha256:5d1c898971de419384144894c5406faaf88bcb34fdfd7698d071e9a757136318
+FROM ghcr.io/kagent-dev/kagent/controller:1.1.1@sha256:3da84fec87b638a48eb85ca42486f39420285f1db09f47f02ddc347983428e17
 
 COPY --chmod=0755 app /app
 COPY --chmod=0644 LICENSE IMAGE-NOTICE /usr/share/licenses/kagent/

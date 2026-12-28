@@ -6,6 +6,7 @@ var platformStorageProviders = []string{
 	"devantler-tech-provider-anthropic",
 	"devantler-tech-provider-cloudflare",
 	"devantler-tech-provider-healthchecks",
+	"devantler-tech-provider-kagent",
 	"devantler-tech-provider-stalwart",
 	"devantler-tech-provider-umami",
 	"loafoe-provider-zitadel",
