@@ -1,0 +1,15 @@
+# Public repositories and the Go modules their tests need, read without a credential. The module proxy
+# redirects large archives to its storage.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: public-code
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: https://github.com
+    - origin: https://codeload.github.com
+    - origin: https://raw.githubusercontent.com
+    - origin: https://proxy.golang.org
+    - origin: https://sum.golang.org
+    - origin: https://storage.googleapis.com

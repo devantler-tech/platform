@@ -47,6 +47,15 @@ ResourceQuota/kturbine-checks/kturbine-checks:
       limits.memory: 12Gi
       persistentvolumeclaims: "0"
       services: "0"
+Service/kturbine/kturbine-code:
+  spec:
+    selector:
+      app.kubernetes.io/name: kturbine
+    ports:
+      - name: code
+        port: 8093
+        targetPort: 8093
+        protocol: TCP
 CiliumNetworkPolicy/kturbine/allow-kturbine:
   spec:
     endpointSelector:
@@ -68,6 +77,14 @@ CiliumNetworkPolicy/kturbine/allow-kturbine:
         toPorts:
           - ports:
               - port: "8090"
+                protocol: TCP
+      - fromEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: ate-system
+              app: atenet-egress
+        toPorts:
+          - ports:
+              - port: "8093"
                 protocol: TCP
     egress:
       - toEntities:
@@ -150,3 +167,19 @@ CiliumNetworkPolicy/kturbine-checks/allow-check:
           - host
           - remote-node
           - kube-apiserver
+# The agents may read what the engine writes to its log, and nothing else here.
+RoleBinding/kturbine/agentic-engineer-log-reader:
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: agentic-engineer-log-reader
+  subjects:
+    - kind: ServiceAccount
+      name: cluster-reader
+      namespace: agentic-engineer
+# Only that they are there: what they say is in the manifests, and the second test compares the settings with the Agents.
+ConfigMap/kturbine/kturbine-settings: null
+Job/kturbine/kturbine-first-start: null
+ConfigMap/kturbine/kturbine-compare: null
+Job/kturbine/kturbine-compare: null
+PersistentVolumeClaim/kturbine/kturbine-state: null

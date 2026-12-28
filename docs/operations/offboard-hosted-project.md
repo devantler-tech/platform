@@ -118,7 +118,7 @@ deliberate deletion of what production protects from pruning.
      and an evicted candidate has still deleted the data. Treat the queue as the point of no
      return and make sure step 2 is done.
 - **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
-     releases or databases (item 5), so they keep running after the merge until you delete them.
+     releases or databases (item 6), so they keep running after the merge until you delete them.
 
 1. Delete `k8s/bases/apps/tenants/<tenant>/` and its line in
    `k8s/bases/apps/tenants/kustomization.yaml`. Delete the tenant's directory under
@@ -136,23 +136,28 @@ deliberate deletion of what production protects from pruning.
    ([TENANTS.md, section 3](../TENANTS.md#3-secrets)).
    Remove the project's own names from the job as well: the policy it writes, and the policy in the
    list of the `external-secrets` role.
-3. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
+3. Remove the project from the restore lists: `scripts/restored-databases.yaml`,
+   `scripts/restored-volumes.yaml`, `scripts/restored-volumes-left-out.yaml` and
+   `scripts/check-restored-projects/projects-without-files.yaml`. CI refuses most entries of a project
+   that is gone, but not one left in `charts` in `scripts/tests/test-restored-volumes-list.sh`. Remove
+   that one too.
+4. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
    bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other reference
    and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
-4. Open the pull request as a draft, run the repository checks, and merge it through the normal
+5. Open the pull request as a draft, run the repository checks, and merge it through the normal
    lane. A merge-queue candidate is deployed before it merges, so an evicted candidate that
    removes a tenant has already acted on production
    ([production lane](../production-lane.md)); keep the pull request to this removal only.
-5. **Hand-copied tenants only: production does not prune the protected objects.** Production
+6. **Hand-copied tenants only: production does not prune the protected objects.** Production
    disables pruning on every
    PersistentVolumeClaim, HelmRelease and Namespace, and a few hand-written annotations add
    CloudNativePG Clusters ([storage retention](../adr/storage-retention.md);
    [production lane](../production-lane.md), "Persistence retirement is always two-stage").
    After the pull request has merged and deployed, the tenant's workloads, namespace, database
    Cluster and claims can still be running. Step 4 deletes them.
-6. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
+7. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
    "prune-protected-orphan-check-$(date +%s)"`. This is a **partial check only**: the job skips
    objects with an owner reference or marked adopted, and objects whose Kustomization is not Ready,
    so it will not see a leftover kro-generated namespace. Rely on the list in
@@ -257,7 +262,7 @@ an assumption.
 | Everything else is settled | [the list](#everything-that-belongs-to-a-project) | each line is deleted, handed over or kept with a reason |
 | No DNS | each hostname, on public DNS | no record to the platform |
 | Database backups expire | step 5 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
-| Orphan alert (partial) | the optional Job in step 3.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
+| Orphan alert (partial) | the optional Job in step 3.7 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
 | Velero | step 6 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 
 `D` is the date that **delete** printed. Write it in the ticket with the time of the last readback. It is the

@@ -97,6 +97,10 @@ type runRecord struct {
 	// fast is a Codex run that asks for the model's fast tier.
 	fast bool
 
+	// models, efforts and tokens are for the run's row (row.go).
+	models, efforts []string
+	tokens          *runTokens
+
 	started, ended time.Time
 	outcome        string
 	leaseLost      bool
@@ -406,10 +410,15 @@ func saveRunRecord(ctx context.Context, store *stateStore, record *runRecord, ru
 	if ctx.Err() != nil {
 		budget, reportOnly = stoppedRecordTime, true
 	}
+	var recordErrors []error
 	if err := store.saveRecord(ctx, record, budget, reportOnly, notice); err != nil {
-		return fmt.Errorf("record the run: %w", err)
+		recordErrors = append(recordErrors, fmt.Errorf("record the run: %w", err))
 	}
-	return nil
+	// The summary is useful even if a report or transcript could not be uploaded.
+	if err := store.saveRow(ctx, record); err != nil {
+		recordErrors = append(recordErrors, fmt.Errorf("record the run's row: %w", err))
+	}
+	return errors.Join(recordErrors...)
 }
 
 // recordFile is a redacted, compressed copy of one transcript, ready to upload.

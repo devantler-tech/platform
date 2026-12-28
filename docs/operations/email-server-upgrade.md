@@ -14,7 +14,7 @@ moves to a new claim in one start (#5387), and the old claim is kept. The overla
 
 ## Release notices
 
-Stalwart release to review: `v1.3.2`
+Stalwart release to review: `v1.4.0`
 
 Renovate proposes an update to this line when a newer stable 1.x release appears.
 Use the proposal to review the release notes and confirm the candidate's publisher

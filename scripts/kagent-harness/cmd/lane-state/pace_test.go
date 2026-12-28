@@ -506,3 +506,25 @@ func TestUrgentWorkThatCanStartLetsARunWork(t *testing.T) {
 		})
 	}
 }
+
+// A week that is to be used up days before its reset still leaves the reserve free until
+// the last hours.
+func TestALongLeadKeepsTheReserve(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		left  time.Duration
+		used  float64
+		ahead bool
+	}{
+		{71 * time.Hour, 94, false},
+		{71 * time.Hour, 96, true},
+		{7 * time.Hour, 96, true},
+		{5 * time.Hour, 96, false},
+		{5 * time.Hour, 100, true},
+	} {
+		limits := usageLimits{windows: map[string]usageWindow{"seven_day": {Name: "seven_day", Used: tc.used, Resets: now.Add(tc.left)}}}
+		if ahead, _, fact := paceOf(&limits, now, pace{lead: 72 * time.Hour, reserve: 5, slack: 15}); ahead != tc.ahead {
+			t.Errorf("%s before the reset with %.0f%% used: ahead=%t, want %t: %s", tc.left, tc.used, ahead, tc.ahead, fact)
+		}
+	}
+}

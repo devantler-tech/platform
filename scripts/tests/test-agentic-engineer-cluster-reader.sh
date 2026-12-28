@@ -90,7 +90,7 @@ rules() { jq -cS '[.rules[] | {apiGroups: (.apiGroups | sort), resources: (.reso
   fail "the flux-system role grants more than reading Deployments and logs: $(rules "${role}")"
 # Logs of our own programs: one role that reads logs and nothing else, bound in exactly these
 # namespaces. Adding one here means its logs hold no personal data and no credentials.
-want_logs='arc-systems cnpg-system flagger-system keda kro-system ksail-operator kyverno longhorn-system reloader velero vertical-pod-autoscaler'
+want_logs='arc-systems cnpg-system flagger-system keda kro-system ksail-operator kturbine kyverno longhorn-system reloader velero vertical-pod-autoscaler'
 log_role="$(doc agents.yaml ClusterRole agentic-engineer-log-reader)"
 [[ -n "${log_role}" ]] || fail 'the log reader role is not rendered'
 [[ "$(rules "${log_role}")" == '[{"apiGroups":[""],"resources":["pods/log"],"verbs":["get"]}]' ]] ||
@@ -125,9 +125,9 @@ expect_ns "${run_role}" Role
 expect_ns "${run_binding}" RoleBinding
 run_grant="$(q "${run_role}" '[.rules[] | (.apiGroups | join(",")) + "|" + (.resources | join(",")) + "|" +
   (.resourceNames // [] | sort | join(",")) + "|" + (.verbs | join(","))] | join(";")')"
-[[ "${run_grant}" == '|services/proxy|agent-improver-lane-store-reader,agentic-engineer-lane-store-reader,agentic-engineer-openai-lane-store-reader|get' ]] ||
+[[ "${run_grant}" == '|services/proxy|agent-improver-lane-store-reader,agentic-engineer-claude-2-lane-store-reader,agentic-engineer-lane-store-reader,agentic-engineer-openai-2-lane-store-reader,agentic-engineer-openai-lane-store-reader|get' ]] ||
   fail "the run reader grants more than get on the role stores' run readers: ${run_grant}"
-for reader in agent-improver-lane-store-reader agentic-engineer-lane-store-reader agentic-engineer-openai-lane-store-reader; do
+for reader in agent-improver-lane-store-reader agentic-engineer-claude-2-lane-store-reader agentic-engineer-lane-store-reader agentic-engineer-openai-2-lane-store-reader agentic-engineer-openai-lane-store-reader; do
   [[ -n "$(doc agents.yaml Service "${reader}")" ]] || fail "the run reader names ${reader}, which is not rendered"
 done
 run_holders="$(q "${run_binding}" '.roleRef.kind + "/" + .roleRef.name + "|" +

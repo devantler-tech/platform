@@ -71,24 +71,28 @@ spec:
             # a run that took more than half of it.
             - name: EXECUTION_TIMEOUT
               value: 14400s
-            # name|Agent|schedule|paused. The two subscriptions' Engineers are
+            # name|Agent|schedule|paused. The subscriptions' Engineers are
             # offered a start every 30 minutes, to use each plan's week before it
             # resets (maintainer direction, 2026-12-26 and 2026-12-27;
-            # devantler-tech/monorepo#5687). An OpenAI run
-            # reads its weekly limit first and ends at once while the week is used too
-            # fast (LANE_PACE_LEAD). A limit it cannot read lets it work. Neither Engineer
-            # starts from 08:00 to 11:59. In the evening, Claude's does not start
-            # from 19:00 to 21:59 and OpenAI's not from 20:00 to 21:59. That keeps
-            # both times quiet for planned work on the services that runs use.
-            # Take both gaps out once #8738 and #8860 are live and checked.
-            # The Engineer has one memory for its Claude providers and one for its
-            # OpenAI providers, so one run of each can work at the same time. A run
+            # devantler-tech/monorepo#5687). A run reads its
+            # weekly limit first and ends at once while the week is used too
+            # fast (LANE_PACE_LEAD). A limit it cannot read lets it work. Claude's
+            # Engineers do not start from 08:00 to 11:59 or from 19:00 to 21:59. That
+            # keeps both times quiet for planned work on the services that runs use.
+            # OpenAI's start all day. Take Claude's gaps out once #8738 and #8860 are live and checked.
+            # The Engineer has one memory for its Claude providers, one for its
+            # OpenAI providers and one for the second Engineer on each subscription,
+            # so all four can work at the same time. Their starts are at least five
+            # minutes apart. A run
             # waits up to ten minutes while another holds its memory, then ends
             # without running (platform#6903), so an offer during a run costs
-            # nothing. Both Agents of the OpenAI subscription hold the plan's one
-            # sign-in for a whole run and wait for it in the same way. That is why
-            # its Engineer starts at :10 and :40, five minutes after its Improver.
-            # The OpenAI API runs often to use the included credit. The Claude API's
+            # nothing. The OpenAI subscription's Agents each work with a copy of the plan's one
+            # sign-in (LANE_SIGN_IN_SHARE). Near the sign-in's end one run holds it to
+            # renew it, and the others wait in the same way.
+            # Both APIs' credit has to last a whole month. The OpenAI API's was used up
+            # on 23 December at about 22 Engineer and four Improver runs a day, so its
+            # Engineer now runs every two hours and its Improver twice a day
+            # (devantler-tech/monorepo#5582). The Claude API's
             # credit ran out early in December at two runs a day, so its Engineer
             # runs once a day and its Improver once a week, halfway between the
             # subscription's. No schedule is paused: while the Anthropic workspace's
@@ -103,10 +107,12 @@ spec:
                 agentic-engineer-claude-api|agentic-engineer-claude-api|5 0 * * *|false
                 agent-improver-claude-api|agent-improver-claude-api|0 12 * * 1|false
                 agentic-engineer-claude-subscription|agentic-engineer-claude-subscription|20,50 0-7,12-18,22,23 * * *|false
+                agentic-engineer-claude-subscription-2|agentic-engineer-claude-subscription-2|0,30 0-7,12-18,22,23 * * *|false
                 agent-improver-claude-subscription|agent-improver-claude-subscription|0 6,18 * * *|false
-                agentic-engineer-openai-api|agentic-engineer-openai-api|20 * * * *|false
-                agent-improver-openai-api|agent-improver-openai-api|0 1,7,13,19 * * *|false
-                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|10,40 0-7,12-19,22,23 * * *|false
+                agentic-engineer-openai-api|agentic-engineer-openai-api|20 */2 * * *|false
+                agent-improver-openai-api|agent-improver-openai-api|0 1,13 * * *|false
+                agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|10,40 * * * *|false
+                agentic-engineer-openai-subscription-2|agentic-engineer-openai-subscription-2|25,55 * * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
             # Agent|session, one per line, of a scheduled run that holds a worker
             # and that kagent cannot end. The Job deletes each session with

@@ -9,6 +9,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +36,42 @@ func certificate(t *testing.T, left time.Duration) string {
 	}
 
 	return base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func TestCheckClaudeSignIn(t *testing.T) {
+	issued := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := issued.AddDate(1, 0, 0)
+
+	for _, tt := range []struct {
+		name, issuedOn, want string
+		today                time.Time
+		status               int
+	}{
+		{"61 days", "2026-12-01\n", "OK, 61 days left", end.AddDate(0, 0, -61), 0},
+		{"60 days", "2026-12-01\n", "RENEW NOW, 60 days left", end.AddDate(0, 0, -60).Add(23 * time.Hour), 1},
+		{"expired", "2026-12-01\n", "RENEW NOW, sign-in expired", end, 1},
+		{"missing", "", "UNKNOWN", end, 1},
+		{"invalid", "invalid-date", "UNKNOWN", end, 1},
+		{"future", "2028-01-01", "UNKNOWN", end, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "issued-on.txt")
+			if tt.issuedOn != "" {
+				if err := os.WriteFile(path, []byte(tt.issuedOn), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var out strings.Builder
+			status := checkClaudeSignIn(tt.today, path, &out)
+			if status != tt.status || !strings.Contains(out.String(), tt.want) {
+				t.Errorf("status %d, output %q", status, out.String())
+			}
+			if tt.issuedOn != "" && strings.Contains(out.String(), strings.TrimSpace(tt.issuedOn)) {
+				t.Errorf("output includes the issue date: %q", out.String())
+			}
+		})
+	}
 }
 
 func kubeConfig(ca, client string) string {

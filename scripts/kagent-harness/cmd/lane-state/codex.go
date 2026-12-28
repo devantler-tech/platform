@@ -233,11 +233,11 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		if record.droppedChildren != 0 {
 			invocation.readChild(sessions, "")
 		}
-		tokens := ""
 		if record.droppedChildren == 0 {
-			tokens = invocation.tokens.line(record.Session, invocation.turnID, record.Children)
+			record.tokens = invocation.tokens.sum(record.Session, invocation.turnID, record.Children)
 		}
-		terminal = append(invocation.note(record.Session, tokens), terminal...)
+		record.models, record.efforts = invocation.models, invocation.efforts
+		terminal = append(invocation.note(record.Session, record.limits.line(), record.tokens.line()), terminal...)
 	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }
@@ -339,15 +339,17 @@ func rolloutTurns(path string) []rolloutTurn {
 
 // note is a message frame with the lines the native harness ends its turns with
 // too (lane/model.go): the models, unless Codex named none, the reasoning
-// levels, and the tokens when they are known. Kagent keeps the text of a run and
+// levels, and the plan's week and the tokens when they are known. Kagent keeps the text of a run and
 // none of what is behind it.
-func (i *codexInvocation) note(threadID, tokens string) []byte {
+func (i *codexInvocation) note(threadID string, known ...string) []byte {
 	lines := i.efforts.line()
 	if m := i.models; len(m) != 0 && codexModelName.MatchString(m[0]) {
 		lines = "[lane] this turn was served by " + strings.Join(m, ", ") + "\n" + lines
 	}
-	if tokens != "" {
-		lines += "\n" + tokens
+	for _, line := range known {
+		if line != "" {
+			lines += "\n" + line
+		}
 	}
 	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
 		"threadId": threadID, "turnId": i.turnID, "itemId": "lane-model",

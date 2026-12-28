@@ -152,3 +152,13 @@ func oneLine(text string, most int) string {
 	}
 	return text
 }
+
+// line is the transcript's line on the plan's week, or "" when it is not known. A
+// program that picks the next model reads it (devantler-tech/kturbine).
+func (l *usageLimits) line() string {
+	w, ok := l.weekly()
+	if !ok || w.Used > 100 {
+		return ""
+	}
+	return fmt.Sprintf("[lane] the plan's week is %.1f%% used and ends %s", w.Used, w.Resets.Format(time.RFC3339))
+}

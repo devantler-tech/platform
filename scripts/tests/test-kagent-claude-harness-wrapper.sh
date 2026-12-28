@@ -1023,7 +1023,7 @@ for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: per
 done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled Engineer run has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
@@ -1034,13 +1034,19 @@ for case in \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
+  'second|agentic-engineer|proof|1|claude-opus-5-6||' \
+  'unnamed|agentic-engineer|proof|1|claude-opus-5-6||' \
   'person|agentic-engineer||1|claude-opus-5-6||'; do
   IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
   mkdir -p "${work}/helpers-${name}"
   printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
   # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
   [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
-  LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+  agent=agentic-engineer-one allowed=lanes/agentic-engineer-one
+  [[ "${name}" != second ]] || agent=agentic-engineer-one-2
+  [[ "${name}" != unnamed ]] || allowed=""
+  OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
+    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
@@ -1211,6 +1217,19 @@ partial="${init}
 {\"type\":\"result\",\"modelUsage\":{\"a\":{\"inputTokens\":1}}}"
 [[ "$(printf '%s\n' "${partial}" | sh "${context}/lane-redact" --stream '' '0 0 0 0')" != *'this turn used'* ]] ||
   fail 'the transcript names tokens although a figure is missing'
+# The plan's week is named once, right before the tokens, from the last event that names it. Only a whole
+# figure of the whole week counts.
+week() { printf '%s\n' "${init}" "$@" "${ended/\"subtype\"/\"origin\":{\"kind\":\"task-notification\"\},\"subtype\"}" "${ended}" |
+  sh "${context}/lane-redact" --stream '' '0 0 0 0' | grep -o "the plan's week is [^\\\\]*" || :; }
+limit() { printf '{"type":"rate_limit_event","rate_limit_info":%s}' "$1"; }
+[[ "$(week "$(limit '{"rateLimitType":"seven_day","utilization":0.4,"resetsAt":1799021457}')" \
+  "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day":{"utilization":0.4125,"resetsAt":1799021457}}}')" \
+  "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1799021457}')")" == "the plan's week is 41.3% used and ends 2027-01-04T00:10:57Z" ]] ||
+  fail "the transcript does not name the plan's week once"
+[[ -z "$(week)$(week "$(limit '{"rateLimitType":"seven_day","status":"allowed","resetsAt":1799021457}')")$(
+  week "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day_opus":{"utilization":0.4,"resetsAt":1799021457}}}')"
+)" ]] ||
+  fail "the transcript names a week the provider did not"
 # An Agent bound without a role gets the sign-in and nothing else of the lane: no plugin, checkout, role,
 # state store, GitHub token, cluster view, helpers or pace. It reads the switch without a credential.
 plain() {

@@ -10,6 +10,7 @@ resources:
   - role-binding-keda.yaml
   - role-binding-kro-system.yaml
   - role-binding-ksail-operator.yaml
+  - role-binding-kturbine.yaml
   - role-binding-kyverno.yaml
   - role-binding-longhorn-system.yaml
   - role-binding-reloader.yaml
