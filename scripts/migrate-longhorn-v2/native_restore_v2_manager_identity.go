@@ -13,8 +13,8 @@ type nativeRestoreV2ManagerIdentity struct {
 	StartedAt                                  time.Time
 }
 
-// The staging clients expose the Docker Hub v1.13.0 index digest as their image ID.
-const nativeRestoreStockImageID = runtimeStockRepository + "@sha256:fc9e1c15e81988b04c146866ce7010b6df3a70f88302809bf53e19b27d1658a3"
+// The staging clients expose the Docker Hub v1.13.1 index digest as their image ID.
+const nativeRestoreStockImageID = runtimeStockRepository + "@sha256:3525ad5b64c8de32d8d2f72a0660884140c4ea21adc0a6913f910cb7ae0475ce"
 
 // Bind only the native ownership and serving-process identity. This is not a
 // runtime or capacity clearance: the caller must also qualify the complete
@@ -91,9 +91,12 @@ func qualifyNativeRestoreV2ManagerIdentity(target nativeRestoreTarget, storage, 
 	}
 	container, _ := containers[0].(object)
 	process, _ := statuses[0].(object)
+	// The live engine upgrade replaces the image in place, which restarts the
+	// container once. The container ID and start time bind the serving process.
+	_, restartsKnown := nativeObservationUint(value(process, "restartCount"))
 	if text(container, "name") != "instance-manager" || !nativeRestoreStockImage(text(container, "image")) || value(container, "securityContext", "privileged") != true ||
 		!nativeRestoreV2EmptyList(value(container, "command")) || text(process, "name") != "instance-manager" ||
-		value(process, "ready") != true || value(process, "started") != true || value(process, "restartCount") != float64(0) ||
+		value(process, "ready") != true || value(process, "started") != true || !restartsKnown ||
 		strings.TrimPrefix(text(process, "imageID"), "docker-pullable://") != nativeRestoreStockImageID ||
 		!benchmarkContainerID.MatchString(text(process, "containerID")) || value(process, "state", "waiting") != nil || value(process, "state", "terminated") != nil {
 		return fail()

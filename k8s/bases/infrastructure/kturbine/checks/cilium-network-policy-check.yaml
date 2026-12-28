@@ -1,0 +1,33 @@
+# Runs what a model has written. It reaches the engine's file server only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-check
+  namespace: kturbine-checks
+spec:
+  endpointSelector:
+    matchLabels:
+      kturbine/step: check
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kturbine
+            app.kubernetes.io/name: kturbine
+      toPorts:
+        - ports:
+            - port: "8090"
+              protocol: TCP
+  # Every namespace gets a rule that allows DNS (cluster policy add-default-deny), and a
+  # question for a name can carry data out. Only a deny outranks it.
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+    - toEntities:
+        - world
+        - host
+        - remote-node
+        - kube-apiserver

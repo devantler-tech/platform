@@ -84,7 +84,7 @@ func TestACodexTurnRecordsItsUsageLimit(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":8,"windowDurationMins":10080,"resetsAt":1798700400}}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}` + "\n"
 	record := &runRecord{}
-	if _, _, err := readCodex(strings.NewReader(frames), io.Discard, &codexInvocation{threadID: "root", startID: "3"}, func() {}, record); err != nil {
+	if _, _, err := readCodex(strings.NewReader(frames), io.Discard, &codexInvocation{threadID: "root", startID: "3"}, io.Discard, func() {}, record, nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"Usage limit primary of 10080 minutes: 8.0% used, resets 2026-12-31T07:00:00Z"}; !slices.Equal(record.limits.facts(), want) {
