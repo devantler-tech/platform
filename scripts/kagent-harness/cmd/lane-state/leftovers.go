@@ -28,6 +28,21 @@ var keptFolders = map[string]bool{"workspace": true, "kagent": true, "claude": t
 // hold settings, so they stay.
 var cacheFolders = map[string]bool{".cache": true, ".npm": true}
 
+// scratchFolder makes a folder for the turn's temporary files on that disk, and returns the
+// variable that points tools to it. The sandbox keeps /tmp in the run's memory, so a clone
+// or a Go build there counts towards the run's limit, and a run that passes it is ended at
+// once (devantler-tech/platform#8900). clearLeftovers removes the folder with the others.
+func scratchFolder() []string {
+	if _, err := os.Stat(dataFolder); err != nil {
+		return nil
+	}
+	folder := filepath.Join(dataFolder, "work", "tmp")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		return nil // The turn can work without it.
+	}
+	return []string{"TMPDIR=" + folder}
+}
+
 // folderNames is what dataFolder holds before a turn. It is nil where there is none.
 func folderNames() map[string]bool {
 	entries, err := os.ReadDir(dataFolder)

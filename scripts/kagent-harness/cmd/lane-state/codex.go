@@ -165,6 +165,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	command.WaitDelay = time.Second
 	if workspace != "" { // An Agent without a role has no memory.
 		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+		command.Env = append(command.Env, scratchFolder()...)
 	}
 	var back *sendBack
 	if workspace != "" {

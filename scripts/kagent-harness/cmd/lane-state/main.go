@@ -371,6 +371,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		"LANE_MEMORY_DIR="+workspace,
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)
+	command.Env = append(command.Env, scratchFolder()...)
 	command.Stdin = stdin
 	back, closeBack := openSendBack(ctx, record)
 	defer closeBack()
