@@ -12,8 +12,7 @@ for private automation.
 The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, all
 day. Each has a memory of its own, so both can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
 plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
-(`LANE_PACE_RESERVE`). For now both are set so that every run works at full speed until the week is used up,
-and reviews have no share of their own ([harness.yaml](../harness-openai/harness.yaml)). While the plan's limits are spent, the plan refuses
+(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
@@ -34,8 +33,12 @@ lane too.
   [harness.yaml](../harness-openai/harness.yaml)). Every other run gets the ordinary tier, also when the week
   cannot be read or the setting is missing. The API lane never asks for it.
 - **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
-  (`LANE_PACE_RESERVE`) until the last hours before the reset (`LANE_PACE_LEAD`). From then on runs may use
-  that too, because the reset would take it away.
+  (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
+- **A week planned as four days:** the line ends 72 hours before the reset, a run may be up to 15 points ahead of
+  it when the week starts, and one 5 points behind it asks for the fast tier. OpenAI often starts a new week early:
+  of 25 weeks since September, 16 were cut short, most after one to four days, and what such a week leaves unused
+  is lost. Using a week early loses nothing. It only leaves less at the end of a week that does last seven days.
+  The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
 
 ## What keeps it in
 
