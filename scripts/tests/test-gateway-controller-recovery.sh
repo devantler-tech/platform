@@ -104,8 +104,9 @@ check 'an unreadable log fails the job and does not hide the other pod' 1 'opera
 check 'no running operator fails the job' 1 ''
 
 # The job may read and evict pods in kube-system, and nothing else.
+# kubectl logs needs `get` on the pod itself as well as on its log.
 yq -o=json '.rules' "${source_dir}/role.yaml" | jq -e '. == [
-  {apiGroups: [""], resources: ["pods"], verbs: ["list"]},
+  {apiGroups: [""], resources: ["pods"], verbs: ["get", "list"]},
   {apiGroups: [""], resources: ["pods/log"], verbs: ["get"]},
   {apiGroups: [""], resources: ["pods/eviction"], verbs: ["create"]}
 ]' >/dev/null || fail 'the Role grants something else than reading and evicting pods'

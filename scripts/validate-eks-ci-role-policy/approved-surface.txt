@@ -412,9 +412,9 @@ rbac.authorization.k8s.io/v1|Role|github-config|github-token-writer 9d4665b745e6
 
 rbac.authorization.k8s.io/v1|Role|healthchecks|healthchecks-managed-resources e907b2f70e6f7c94281d21a35cdb52c71e48cf798da76eddcc80eb73178bd83f
 
-rbac.authorization.k8s.io/v1|Role|kube-system|gateway-controller-recovery 630ead204616dbbf624102b1bf33ed2a4c964ea525dbd5ac9c34a1afe4a942da
-
 rbac.authorization.k8s.io/v1|Role|kturbine-checks|kturbine-checks 5347b46162fc6d4ba6f54513af87c8c0ab7d0872051d164cd3e0e486055d4abd
+
+rbac.authorization.k8s.io/v1|Role|kube-system|gateway-controller-recovery 68373dba1894a7639417695b3ce340b0d74a4798740b603887ae254ff5654ef8
 
 rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:kubelet-serving-cert-approver 4f500e3ea4dde8c161b1d79af15e74314080ebfa9044c7487ccc6657763f7c28
 
