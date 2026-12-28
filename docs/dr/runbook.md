@@ -780,7 +780,11 @@ Common causes:
 ### Orphaned autoscaler nodes after cluster delete
 
 `ksail cluster delete` may not remove servers created by the Cluster
-Autoscaler. Clean up manually:
+Autoscaler. Clean up manually.
+
+⚠️ Only after the whole cluster was deleted on purpose. On a live cluster this list
+also contains the storage servers of the `autoscale-longhorn-*` pools, which hold
+every copy of the Longhorn V2 volumes.
 
 ```bash
 hcloud server list --selector hcloud/node-group
