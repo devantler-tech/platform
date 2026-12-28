@@ -291,6 +291,7 @@ jobs:
               - 'k8s/providers/hetzner/apps/openbao/**'
               - 'scripts/tests/customer-agent/**'
             k8s:
+              - '.github/workflows/ci.yaml'
               - 'k8s/**'
               # The k8s-gated database monitoring gate, so a change to the
               # test alone still runs it.
@@ -4011,6 +4012,7 @@ jobs:
         if: matrix.suite != 'contracts'
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: 📦 Restore the kept test downloads
+        id: native-mail-downloads
         # With these, an outage of the addresses does not fail the check (#8781).
         if: matrix.suite == 'native-mail'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -4126,7 +4128,34 @@ jobs:
       - name: ✉️ Prove native mail accounts and recipient restrictions
         if: matrix.suite == 'native-mail'
         timeout-minutes: 10
+        env:
+          EXACT_CACHE_HIT: ${{ steps.native-mail-downloads.outputs.cache-hit }}
         run: |
+          test "${EXACT_CACHE_HIT}" = true
+          proof_dir="$(mktemp -d "${RUNNER_TEMP}/pinned-mail-outage.XXXXXX")"
+          ln -s "$(command -v curl)" "${proof_dir}/curl-real"
+          awk '!/^#/ && NF == 2 { print $2 }' scripts/tests/pinned-downloads.txt > "${proof_dir}/addresses"
+          test -s "${proof_dir}/addresses"
+          cat > "${proof_dir}/curl" <<'WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          proof_dir=${0%/*}
+          for arg in "$@"; do
+            if [[ "${arg}" == https://* ]] && grep -Fxq -- "${arg}" "${proof_dir}/addresses"; then
+              printf 'Simulated pinned download outage: %s\n' "${arg}" >&2
+              exit 7
+            fi
+          done
+          exec "${proof_dir}/curl-real" "$@"
+          WRAPPER
+          chmod +x "${proof_dir}/curl"
+          while IFS= read -r address; do
+            status=0
+            "${proof_dir}/curl" "${address}" || status=$?
+            test "${status}" -eq 7
+          done < "${proof_dir}/addresses"
+          export PATH="${proof_dir}:${PATH}"
+          curl --version >/dev/null
           shellcheck scripts/tests/test-private-mail-configuration.sh
           bash scripts/tests/test-private-mail-configuration.sh
 
