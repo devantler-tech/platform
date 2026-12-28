@@ -40,6 +40,7 @@ jobs:
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: 📦 Restore the kept test downloads
+        id: restore-pinned-downloads
         # With these, an outage of the addresses does not fail the check (#8781).
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -47,6 +48,13 @@ jobs:
           key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
           restore-keys: |
             pinned-downloads-v1-
+      - name: Prove the restored copies work during an outage
+        if: github.event_name == 'pull_request'
+        env:
+          EXACT_CACHE_HIT: ${{ steps.restore-pinned-downloads.outputs.cache-hit }}
+        run: |
+          test "${EXACT_CACHE_HIT}" = true
+          bash scripts/tests/prove-pinned-download-outage.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2121,6 +2129,7 @@ jobs:
           persist-credentials: false
 
       - name: 📦 Restore the kept test downloads
+        id: restore-pinned-downloads
         # With these, an outage of the addresses does not fail the check (#8781).
         if: matrix.suite == 'placement'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2129,6 +2138,13 @@ jobs:
           key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
           restore-keys: |
             pinned-downloads-v1-
+      - name: Prove the restored copies work during an outage
+        if: matrix.suite == 'placement'
+        env:
+          EXACT_CACHE_HIT: ${{ steps.restore-pinned-downloads.outputs.cache-hit }}
+        run: |
+          test "${EXACT_CACHE_HIT}" = true
+          bash scripts/tests/prove-pinned-download-outage.sh
 
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -4007,6 +4023,7 @@ jobs:
         if: matrix.suite != 'contracts'
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
       - name: 📦 Restore the kept test downloads
+        id: restore-pinned-downloads
         # With these, an outage of the addresses does not fail the check (#8781).
         if: matrix.suite == 'native-mail'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -4015,6 +4032,13 @@ jobs:
           key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
           restore-keys: |
             pinned-downloads-v1-
+      - name: Prove the restored copies work during an outage
+        if: matrix.suite == 'native-mail'
+        env:
+          EXACT_CACHE_HIT: ${{ steps.restore-pinned-downloads.outputs.cache-hit }}
+        run: |
+          test "${EXACT_CACHE_HIT}" = true
+          bash scripts/tests/prove-pinned-download-outage.sh
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
