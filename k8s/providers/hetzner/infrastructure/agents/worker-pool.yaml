@@ -72,9 +72,13 @@ spec:
               - key: storage.platform.devantler.tech/migration-pool
                 operator: NotIn
                 values: [v2]
+    # The CPU request decides a worker's share when its server is busy. With 250m a
+    # run waited behind the other services, and checks that start many small programs
+    # took so long that they were cut off (monorepo#5721). With 500m all workers and
+    # one more still fit on the three servers.
     resources:
       requests:
-        cpu: 250m
+        cpu: 500m
         memory: 512Mi
       limits:
         cpu: "3"
