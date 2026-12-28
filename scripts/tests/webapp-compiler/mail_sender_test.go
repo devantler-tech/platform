@@ -222,8 +222,14 @@ func TestMailSenderKeepsProjectsApart(t *testing.T) {
 					t.Errorf("%s links %q to tenant %q", name, resource, tenant)
 				}
 			}
-			if _, found := objects["ConfigurationSet/aws/mail-sender-"+project]; !found {
+			configuration, found := objects["ConfigurationSet/aws/mail-sender-"+project]
+			if !found {
 				t.Error("the project has no configuration set")
+			}
+			// The provider fails on a configuration set that leaves this out, and never creates it.
+			reasons, _, _ := unstructured.NestedStringSlice(configuration.Object, "spec", "forProvider", "suppressionOptions", "suppressedReasons")
+			if !slices.Equal(reasons, []string{"BOUNCE", "COMPLAINT"}) {
+				t.Errorf("the configuration set stops writing to an address after %q", reasons)
 			}
 			network := objects["CiliumClusterwideNetworkPolicy//mail-sender-"+project]
 			selector, _, _ := unstructured.NestedStringMap(network.Object, "spec", "endpointSelector", "matchLabels")

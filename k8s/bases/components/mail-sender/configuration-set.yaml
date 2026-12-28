@@ -10,6 +10,12 @@ metadata:
 spec:
   forProvider:
     region: eu-central-1
+    # Amazon stops writing to an address that bounced or complained. The provider needs this written
+    # out: without it, it reads an empty value, fails and never creates the set.
+    suppressionOptions:
+      suppressedReasons:
+        - BOUNCE
+        - COMPLAINT
   providerConfigRef:
     kind: ProviderConfig
     name: default
