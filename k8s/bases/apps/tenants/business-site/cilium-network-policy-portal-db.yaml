@@ -2,10 +2,10 @@
 # Dex is cilium-network-policy-portal-egress.yaml. Platform-applied and additive
 # to the tenant's own policies.
 #
-# Database pods: the portal's web pods, the migration job, the other instance
-# and the CNPG operator may connect; they reach the API server (CNPG instance
-# manager), R2 for backups and DNS. Coroot's cluster-agent has its own policy
-# (cilium-network-policy-portal-db-coroot.yaml).
+# Database pods: the portal's web pods, the migration job, the daily check of closed
+# customer sign-ins, the other instance and the CNPG operator may connect; they reach
+# the API server (CNPG instance manager), R2 for backups and DNS. Coroot's
+# cluster-agent has its own policy (cilium-network-policy-portal-db-coroot.yaml).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -21,6 +21,8 @@ spec:
             app.kubernetes.io/name: business-site
         - matchLabels:
             app.kubernetes.io/name: business-site-portal-migration
+        - matchLabels:
+            app.kubernetes.io/name: business-site-customer-retention
       toPorts:
         - ports:
             - port: "5432"

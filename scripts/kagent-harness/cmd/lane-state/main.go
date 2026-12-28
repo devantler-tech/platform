@@ -27,6 +27,13 @@ func main() {
 		fmt.Println(resolvedBinding(binding))
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--stop-hook" {
+		// Exit code 2 would send the run back too, so a failure is only told.
+		if err := askStop(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state: the stop hook could not ask:", err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--resolve-effort" {
 		effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
 		if err != nil {
@@ -155,6 +162,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return nil, err
 		}
+		record.Facts = append(record.Facts, signIn.fact)
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
@@ -320,6 +328,9 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)
 	command.Stdin = stdin
+	back, closeBack := openSendBack(ctx, record)
+	defer closeBack()
+	command.Env = append(command.Env, back.environment()...)
 	// Let os/exec own both output pipes so WaitDelay covers inherited
 	// descriptors after an ordinary exit as well as after cancellation.
 	stream, writer := io.Pipe()
@@ -336,8 +347,9 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readTurn(stream, stdout, record)
+	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
+	claudeUsage(record, terminal, slices.Contains(args, "--resume"))
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()
@@ -350,7 +362,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
-func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bool, error) {
+func readTurn(stream io.Reader, stdout io.Writer, record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var terminal []byte
 	var success bool
 	lines := bufio.NewScanner(stream)
@@ -371,11 +383,12 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 		parsed := json.Unmarshal(line, &result) == nil
 		// Every frame names the session; the first that does names it for the record.
 		if parsed && record.Session == "" {
-			record.Session = result.Session
+			back.guard(func() { record.Session = result.Session })
 		}
 		if parsed && result.Type == "rate_limit_event" {
-			record.limits.readClaude(result.Limits)
+			back.guard(func() { record.limits.readClaude(result.Limits) })
 		}
+		back.sawClaude(line)
 		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
 				return nil, false, errors.New("more than one terminal Claude result")

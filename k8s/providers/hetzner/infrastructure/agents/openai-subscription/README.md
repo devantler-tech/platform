@@ -8,7 +8,9 @@ the public repositories too (6 December 2026), although OpenAI's guide for unatt
 for private automation.
 
 The Engineer is offered a start every 30 minutes at `:10` and `:40`, except from 20:00 to 21:59, and
-the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+the Improver at 03:05 and 15:05 (Europe/Copenhagen). The Engineer ends at once while the
+plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
+(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
@@ -17,6 +19,20 @@ Set both schedules' `paused` to `true` in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
+
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a paced Engineer run asks for the model's fast tier, which is quicker and uses more of the plan,
+  only while the week is far enough behind its pace (`LANE_PACE_FAST` in
+  [harness-openai.yaml](../harness-openai.yaml)). Every other run gets the ordinary tier, also when the week
+  cannot be read or the setting is missing. The API lane never asks for it.
+- **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
+  (`LANE_PACE_RESERVE`) until the last hours before the reset (`LANE_PACE_LEAD`). From then on runs may use
+  that too, because the reset would take it away.
 
 ## What keeps it in
 
@@ -33,11 +49,22 @@ lane too.
   Improver never use one sign-in at once. Codex refreshes the sign-in in place, and the refresh token it
   replaces can never be used again, so the run saves the refreshed one back under its lease on every outcome,
   and removes it from the run's files.
+- **A copy for runs at the same time:** with `LANE_SIGN_IN_SHARE`, such as `5h`, a run whose sign-in still
+  lasts longer than that gets a copy without its refresh token and gives the lease back at once. Nothing
+  changes the stored one, and no copy can renew it. A run that finds less time left holds the sign-in for the
+  whole run, as above, and Codex renews it. The value has to be longer than a run and its waiting. No Agent
+  sets it yet. Each run's report says until when the sign-in lasts and how the run used it.
 - **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
   records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
   spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
+
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness-openai.yaml](../harness-openai.yaml)). The API's Agents share the harness, but their runs are never sent on.
 
 ## What cannot be prevented
 
@@ -48,6 +75,9 @@ lane too.
   sign-in (*Give it its sign-in*).
 - A store restart while a run is under way releases that run's lease, and the run cannot save its refreshed
   sign-in. Restart it only for a new sign-in.
+- If OpenAI ends an access token before its time, a run with a copy stops and says that it cannot renew the
+  sign-in. So does every later run until the token is close to its end. Remove `LANE_SIGN_IN_SHARE`, and the
+  next run renews the sign-in.
 - GitHub is a listed host, and the plan's service can fetch addresses for a run, so what a run knows could
   leave that way, as with every provider.
 

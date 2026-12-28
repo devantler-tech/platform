@@ -21,8 +21,17 @@ const (
 	// paceLeadVariable is how long before its reset a week is to be used up.
 	paceLeadVariable = "LANE_PACE_LEAD"
 	// paceReserveVariable is the share of the week, in percent, that the paced runs
-	// leave free for other work on the same plan. Without it they may use it all.
+	// leave free for other work on the same plan until the lead before its reset.
+	// Without it they may use it all.
 	paceReserveVariable = "LANE_PACE_RESERVE"
+	// paceFastVariable is how many percent of the week a Codex run must be behind its line
+	// to ask for the model's fast tier, which is quicker and uses more of the plan. Every
+	// other run, also one whose limit cannot be read, gets the ordinary tier.
+	paceFastVariable = "LANE_PACE_FAST"
+	// paceSlackVariable is how many percent of the week a run may be ahead of its line at
+	// the week's start and still work. It shrinks evenly to nothing at the line's end, so
+	// the week still cannot run out early. Without it no run may be ahead.
+	paceSlackVariable = "LANE_PACE_SLACK"
 	// paceLimitsVariable is what Claude Code said about the plan's limits right
 	// before the run: one rate_limit_info on each line.
 	paceLimitsVariable = "LANE_PACE_LIMITS"
@@ -51,37 +60,64 @@ func (l *usageLimits) weekly() (usageWindow, bool) {
 
 // paceOf compares the used share of the week with a straight line that starts
 // at the week's start and reaches everything but the reserve lead before its
-// reset. The reset is the one the provider names now, so one that comes early
-// moves the line. A limit that is missing or cannot be right never holds a run
-// back.
-func paceOf(limits *usageLimits, now time.Time, lead time.Duration, reserve float64) (ahead bool, fact string) {
+// reset, and everything from then on. A run may be ahead of that line by the slack
+// that is left. The reset is the one the provider names now, so one that comes early
+// moves the line. A limit that is missing or cannot be right never holds a run back.
+// room is how far the use is below the line, and zero when that is not known.
+func paceOf(limits *usageLimits, now time.Time, p pace) (ahead bool, room float64, fact string) {
 	w, ok := limits.weekly()
 	left := w.Resets.Sub(now)
 	if !ok || left <= 0 || left > week || w.Used > 100 {
-		return false, "Pace: the week's limit could not be read, so the run works"
+		return false, 0, "Pace: the week's limit could not be read, so the run works"
 	}
-	line := (100 - reserve) * min(1, float64(week-left)/float64(week-lead))
-	ahead = w.Used > line || w.Used >= 100
+	passed := min(1, float64(week-left)/float64(week-p.lead))
+	line, slack := (100-p.reserve)*passed, p.slack*(1-passed)
+	if left <= p.lead {
+		line = 100 // What the reserve still holds would be lost at the reset.
+	}
+	ahead = w.Used > line+slack || w.Used >= 100
 	decision := "the run works"
 	if ahead {
 		decision = "the run ends before any work"
 	}
-	return ahead, fmt.Sprintf("Pace: %.1f%% of the week's limit used, %.1f%% planned by now, so %s", w.Used, line, decision)
+	return ahead, line - w.Used, fmt.Sprintf("Pace: %.1f%% of the week's limit used, %.1f%% planned by now and %.1f points of slack, so %s", w.Used, line, slack, decision)
+}
+
+// pace is how a lane spreads its week.
+type pace struct {
+	lead           time.Duration
+	reserve, slack float64
+}
+
+// paceSetting reads the lane's pace. A lane without one gives an error too.
+func paceSetting() (p pace, err error) {
+	if p.lead, err = time.ParseDuration(os.Getenv(paceLeadVariable)); err != nil {
+		return pace{}, err
+	}
+	for variable, value := range map[string]*float64{paceReserveVariable: &p.reserve, paceSlackVariable: &p.slack} {
+		if share := os.Getenv(variable); share != "" {
+			if *value, err = strconv.ParseFloat(share, 64); err != nil {
+				return pace{}, err
+			}
+		}
+		if !(*value >= 0 && *value < 100) {
+			return pace{}, errors.New("the lane's pace is not valid")
+		}
+	}
+	if p.lead < 0 || p.lead >= week {
+		return pace{}, errors.New("the lane's pace is not valid")
+	}
+	return p, nil
 }
 
 // checkPace decides whether this run ends early, before it takes its role's
 // memory or a model turn. It ends only when nothing is broken either.
 func checkPace(ctx context.Context, codex bool, args []string, record *runRecord) bool {
-	setting := os.Getenv(paceLeadVariable)
-	if setting == "" {
+	if os.Getenv(paceLeadVariable) == "" {
 		return false
 	}
-	lead, err := time.ParseDuration(setting)
-	reserve, reserveErr := 0.0, error(nil)
-	if share := os.Getenv(paceReserveVariable); share != "" {
-		reserve, reserveErr = strconv.ParseFloat(share, 64)
-	}
-	if err != nil || lead < 0 || lead >= week || reserveErr != nil || !(reserve >= 0 && reserve < 100) {
+	setting, err := paceSetting()
+	if err != nil {
 		record.Facts = append(record.Facts, "Pace: the lane's setting is not valid, so the run works")
 		return false
 	}
@@ -92,9 +128,12 @@ func checkPace(ctx context.Context, codex bool, args []string, record *runRecord
 			record.limits.readClaude(json.RawMessage(info))
 		}
 	}
-	ahead, fact := paceOf(&record.limits, time.Now(), lead, reserve)
+	ahead, room, fact := paceOf(&record.limits, time.Now(), setting)
 	record.Facts = append(record.Facts, fact)
 	if !ahead {
+		if codex {
+			record.chooseTier(room)
+		}
 		return false
 	}
 	if trouble := findTrouble(ctx, os.Getenv("LANE_CODEX_CHECKOUT")); trouble != "" {
@@ -104,6 +143,32 @@ func checkPace(ctx context.Context, codex bool, args []string, record *runRecord
 	return true
 }
 
+// chooseTier takes the fast tier for a run that is far enough behind its line.
+func (r *runRecord) chooseTier(room float64) {
+	setting := os.Getenv(paceFastVariable)
+	if setting == "" {
+		return
+	}
+	least, err := strconv.ParseFloat(setting, 64)
+	if err != nil || !(least > 0 && least < 100) {
+		r.Facts = append(r.Facts, "Speed: the ordinary tier, because the lane's setting is not valid")
+		return
+	}
+	r.fast = room >= least
+	if r.fast {
+		r.Facts = append(r.Facts, "Speed: the fast tier, because the week is far enough behind its pace")
+	} else {
+		r.Facts = append(r.Facts, "Speed: the ordinary tier")
+	}
+}
+
+// endWithChildren makes a check's cancellation end the programs it started too.
+func endWithChildren(command *exec.Cmd) {
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+	command.WaitDelay = 5 * time.Second
+}
+
 // healthTime bounds the checks below. Reading every repository takes about a
 // minute.
 var healthTime = 5 * time.Minute
@@ -111,7 +176,8 @@ var healthTime = 5 * time.Minute
 // findTrouble says why a run that is ahead of its pace must work all the same,
 // or nothing when both checks prove that nothing is broken. They are the
 // portfolio's own, from its checkout, which is the working directory unless
-// one is named. The checks also fail when they cannot tell.
+// one is named. The checks also fail when they cannot tell. Urgent work that can
+// start counts like something broken.
 func findTrouble(ctx context.Context, checkout string) string {
 	ctx, cancel := context.WithTimeout(ctx, healthTime)
 	defer cancel()
@@ -125,13 +191,12 @@ func findTrouble(ctx context.Context, checkout string) string {
 		go func() {
 			command := exec.CommandContext(ctx, ".claude/scripts/"+check.script, strings.Fields(check.args)...)
 			command.Dir = checkout
-			// The scripts start programs of their own, which must end with them.
-			command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
-			command.WaitDelay = 5 * time.Second
+			endWithChildren(command)
 			results[i] <- command.Run()
 		}()
 	}
+	pressing := make(chan bool, 1)
+	go func() { pressing <- urgentReady(ctx, checkout) }()
 	var trouble []string
 	for i, check := range checks {
 		err := <-results[i]
@@ -140,6 +205,9 @@ func findTrouble(ctx context.Context, checkout string) string {
 		} else if err != nil {
 			trouble = append(trouble, "the check of "+check.subject+" could not tell")
 		}
+	}
+	if <-pressing {
+		trouble = append(trouble, "urgent work can start")
 	}
 	return strings.Join(trouble, " and ")
 }
