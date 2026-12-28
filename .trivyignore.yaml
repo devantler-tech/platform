@@ -348,13 +348,6 @@ misconfigurations:
     statement: *khoist_deploy
   - id: KSV-0113
     paths:
-      - k8s/bases/infrastructure/kturbine/github-token/role.yaml
-    statement: >-
-      This is a namespaced Role in the kturbine namespace, bound to the ServiceAccount that keeps
-      KTurbine's GitHub token fresh. Its one rule grants patch alone, on the one Secret it fills. So the
-      identity cannot get, list, watch, create or delete any Secret, nor change another one.
-  - id: KSV-0113
-    paths:
       - k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml
     statement: >-
       This is a namespaced Role in the agentic-engineer namespace, bound to the

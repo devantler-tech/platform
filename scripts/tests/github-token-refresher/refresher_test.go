@@ -88,11 +88,6 @@ var workloads = []workload{
 			return map[string]string{"credentials": b64(`{"token":"` + t + `","owner":"devantler-tech"}`)}
 		},
 	},
-	{
-		leaf + "/kturbine", k8s + "bases/infrastructure/kturbine/github-token", "kturbine", "kturbine", "kturbine",
-		"brokered-kturbine-token", `{token: .token}`,
-		func(t string) map[string]string { return map[string]string{"token": b64(t)} },
-	},
 }
 
 // build renders one directory as Flux does.
@@ -580,8 +575,6 @@ func TestTokensOutliveTheirUse(t *testing.T) {
 		"agentic-engineer": 300, // the gateway keeps a credential for five minutes (agentgateway v1.7.0)
 		// provider-upjet-github v0.24.0 keeps a client for 30 minutes (tfSetupCacheTTL).
 		"crossplane-github": 1800,
-		// The engine reads the mounted file before every call, and the kubelet renews that within two minutes.
-		"kturbine": 600,
 	}
 	for _, w := range workloads {
 		if use, known := use[w.identity]; !known || staleAfter+use >= lifetime || interval+300 > staleAfter {
@@ -806,12 +799,7 @@ func TestManifests(t *testing.T) {
 	// is a ProviderConfig of devantler-tech/.github.
 	for _, w := range workloads {
 		allowed := map[string]int{filepath.Clean(w.destination): 2, filepath.Clean(w.refresher): 1}
-		switch w.identity {
-		case "kturbine":
-			// The engine's own Pods mount it.
-			allowed[filepath.Clean(k8s+"bases/infrastructure/kturbine/run")] = 1
-			allowed[filepath.Clean(k8s+"bases/infrastructure/kturbine/run/compare")] = 1
-		case "agentic-engineer":
+		if w.identity != "crossplane-github" {
 			allowed[filepath.Join(filepath.Dir(w.destination), "egress-policy-github.yaml")] = 1
 		}
 		named := map[string]int{}

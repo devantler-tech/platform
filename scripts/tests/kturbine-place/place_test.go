@@ -21,12 +21,6 @@ type object = map[string]any
 
 var ours = []string{"kturbine", "kturbine-checks"}
 
-// refresher is what keeps the engine's GitHub token fresh. scripts/tests/github-token-refresher pins all of it.
-var refresher = []string{
-	"CiliumNetworkPolicy/kturbine/allow-github-token-refresher", "ConfigMap/kturbine/github-token-refresher",
-	"Deployment/kturbine/github-token-refresher", "ServiceAccount/kturbine/github-token-refresher",
-}
-
 // at walks through maps and returns nil where the way ends.
 func at(v any, path ...string) any {
 	for _, key := range path {
@@ -111,9 +105,6 @@ func problems(docs []object, want map[string]object) []string {
 	seen := map[string]int{}
 	for _, doc := range docs {
 		key, kind := name(doc), text(doc, "kind")
-		if slices.Contains(refresher, key) {
-			continue
-		}
 		if slices.Contains(ours, text(doc, "metadata", "namespace")) || kind == "Namespace" && slices.Contains(ours, text(doc, "metadata", "name")) {
 			seen[key]++
 			got := object{}
@@ -365,6 +356,9 @@ func TestTheEnginesTokenIsShortLived(t *testing.T) {
 		}
 		tokens := 0
 		for _, volume := range list(pod, "volumes") {
+			if at(volume, "secret") != nil {
+				t.Errorf("%s mounts a Secret, but the engine needs none", name(doc))
+			}
 			for _, source := range list(volume, "projected", "sources") {
 				if token := at(source, "serviceAccountToken"); token != nil {
 					tokens++
