@@ -23,7 +23,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:dbd7ef3bf7b8704bdcec953a63fcae8f71145d23f99e6577dffae5adb64f5b1b
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:d03cde1f71f61dd43de6ab448fab9a180cc62928f0101c08f9bdca5052614f5a
   substrate:
     workerPoolRef:
       name: agent-workers
