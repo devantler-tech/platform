@@ -82,6 +82,7 @@ func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Wri
 // the look at which the sandbox used the most memory, or nil.
 func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256.Size]byte, record runRecord, notice io.Writer) (most *memoryUse) {
 	archive := filepath.Join(filepath.Dir(workspace), "checkpoint.tar")
+	header := fmt.Appendf(nil, "%x\n", c.base)
 	seen, kept := current, current
 	look := time.NewTicker(checkpointEvery)
 	defer look.Stop()
@@ -91,7 +92,7 @@ func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256
 			return most
 		case <-look.C:
 		}
-		digest, err := writeArchive(workspace, archive)
+		digest, err := writeArchiveWithPrefix(workspace, archive, header)
 		if err == nil && digest == seen && digest != kept {
 			if err = c.save(ctx, archive); err == nil {
 				kept = digest
@@ -113,22 +114,22 @@ func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256
 	}
 }
 
-func (c *checkpoint) save(ctx context.Context, archive string) error {
-	info, err := os.Stat(archive)
+func (c *checkpoint) save(ctx context.Context, archive string) (err error) {
+	file, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
-	header := fmt.Appendf(nil, "%x\n", c.base)
-	if size := int64(len(header)) + info.Size(); size > checkpointLimit {
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > checkpointLimit {
 		return fmt.Errorf("the memory is larger than the %d bytes a copy may have", checkpointLimit)
-	}
-	data, err := os.ReadFile(archive)
-	if err != nil {
-		return err
 	}
 	// The store may hold the copy even when the answer is lost.
 	c.saved = true
-	return c.put(ctx, append(header, data...))
+	return c.put(ctx, io.NewSectionReader(file, 0, info.Size()))
 }
 
 // void makes sure no later run takes the copy of a run that ended well.
@@ -138,21 +139,22 @@ func (c *checkpoint) void(ctx context.Context) error {
 	}
 	var err error
 	for range 3 {
-		if err = c.put(ctx, []byte(voidCheckpoint)); err == nil || ctx.Err() != nil {
+		void := strings.NewReader(voidCheckpoint)
+		if err = c.put(ctx, io.NewSectionReader(void, 0, void.Size())); err == nil || ctx.Err() != nil {
 			break
 		}
 	}
 	return err
 }
 
-func (c *checkpoint) put(ctx context.Context, data []byte) error {
+func (c *checkpoint) put(ctx context.Context, body *io.SectionReader) error {
 	ctx, cancel := context.WithTimeout(ctx, checkpointTime)
 	defer cancel()
 	target := *c.lease.store
 	target.object = checkpointObject
 	lease := *c.lease
 	lease.store = &target
-	return lease.put(ctx, io.NewSectionReader(bytes.NewReader(data), 0, int64(len(data))), "application/octet-stream")
+	return lease.put(ctx, body, "application/octet-stream")
 }
 
 // saveUnfinished saves the report of a run that is still going, which its own report
