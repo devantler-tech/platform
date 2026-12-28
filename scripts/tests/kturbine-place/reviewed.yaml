@@ -186,7 +186,7 @@ PersistentVolumeClaim/kturbine/kturbine-state: null
 # The daily look at the public list of models. It reads one address, and nothing may call it.
 ServiceAccount/kturbine/kturbine-market:
   automountServiceAccountToken: false
-CiliumNetworkPolicy/kturbine/allow-kturbine-market:
+CiliumNetworkPolicy/kturbine/kturbine-market:
   spec:
     endpointSelector:
       matchLabels:

@@ -2,7 +2,7 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: allow-kturbine-market
+  name: kturbine-market
   namespace: kturbine
 spec:
   endpointSelector:
