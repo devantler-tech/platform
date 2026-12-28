@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,31 +67,11 @@ func helperTurn(t *testing.T, program, helpers string) *helperTurnResult {
 	writeTestFile(t, filepath.Join(checkout, ".claude", "agents", "lane-helper.md"),
 		"---\nname: lane-helper\ndescription: Works on one task.\ntools: Read, Grep, Glob, Edit, Write\nmodel: inherit\n---\n\nYou help.\n")
 
-	use := func(name string, input map[string]any) string {
-		data, _ := json.Marshal(input)
-		partial, _ := json.Marshal(string(data))
-		return fmt.Sprintf(`{"type":"tool_use","id":"toolu_%d","name":%q,"input":{}}|{"type":"input_json_delta","partial_json":%s}`, time.Now().UnixNano(), name, partial)
-	}
-	say := func(text string) string {
-		return fmt.Sprintf(`{"type":"text","text":""}|{"type":"text_delta","text":%q}`, text)
-	}
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/messages") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		var request struct {
-			Messages []struct{ Content json.RawMessage }
-			Tools    []struct{ Name string }
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		said := ""
-		for _, message := range request.Messages {
-			said += string(message.Content) + "\n"
-		}
+	model := claudeModel(t, func(request claudeRequest, said string) string {
 		results := strings.Count(said, `"tool_result"`)
-		block := say("done")
+		block := claudeSays("done")
 		seen.mu.Lock()
+		defer seen.mu.Unlock()
 		if len(request.Messages) > 0 && strings.Contains(string(request.Messages[0].Content), "the helper's task") {
 			seen.helper++
 			seen.told, seen.tools = said, nil
@@ -103,52 +80,30 @@ func helperTurn(t *testing.T, program, helpers string) *helperTurnResult {
 			}
 			switch results {
 			case 0:
-				block = use("Write", map[string]any{"file_path": seen.outside, "content": "refused"})
+				block = claudeUses("Write", map[string]any{"file_path": seen.outside, "content": "refused"})
 			case 1:
-				block = use("Write", map[string]any{"file_path": seen.inside, "content": "allowed"})
+				block = claudeUses("Write", map[string]any{"file_path": seen.inside, "content": "allowed"})
 			}
 		} else {
 			seen.main = said
 			if results == 0 {
-				block = use("Agent", map[string]any{"description": "one task", "prompt": "the helper's task",
+				block = claudeUses("Agent", map[string]any{"description": "one task", "prompt": "the helper's task",
 					"subagent_type": "lane-helper", "run_in_background": false})
 			}
 		}
-		seen.mu.Unlock()
-		start, delta, _ := strings.Cut(block, "|")
-		reason := "end_turn"
-		if strings.Contains(start, "tool_use") {
-			reason = "tool_use"
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, event := range []string{
-			fmt.Sprintf(`{"type":"message_start","message":{"id":"m%d","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}}`, time.Now().UnixNano()),
-			`{"type":"content_block_start","index":0,"content_block":` + start + `}`,
-			`{"type":"content_block_delta","index":0,"delta":` + delta + `}`,
-			`{"type":"content_block_stop","index":0}`,
-			`{"type":"message_delta","delta":{"stop_reason":"` + reason + `","stop_sequence":null},"usage":{"output_tokens":2}}`,
-			`{"type":"message_stop"}`,
-		} {
-			var kind struct{ Type string }
-			_ = json.Unmarshal([]byte(event), &kind)
-			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, event)
-		}
-	}))
-	t.Cleanup(model.Close)
+		return block
+	})
 
 	t.Chdir(checkout)
 	for name, value := range map[string]string{
-		"HOME": home, "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": "none", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		"HOME": home, "ANTHROPIC_BASE_URL": model, "ANTHROPIC_API_KEY": "none", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
 		// What the start script sets for a run that may have helpers.
 		"LANE_HELPERS": helpers, "LANE_HELPER_ROOT": root, "LANE_RUN_STARTED": fmt.Sprint(time.Now().Unix()),
 	} {
 		t.Setenv(name, value)
 	}
-	args := []string{program, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--model", "claude-opus-5-6", "--strict-mcp-config", "--dangerously-skip-permissions", "--setting-sources", "project"}
-	prompt := strings.NewReader(`{"type":"user","message":{"role":"user","content":"hello"}}` + "\n")
 	var stream strings.Builder
-	_, success, err := runClaude(t.Context(), args, prompt, io.MultiWriter(&stream), os.Stderr, t.TempDir(), &runRecord{started: time.Now()})
+	_, success, err := runClaude(t.Context(), claudeArgs(program, "project"), strings.NewReader(claudePrompt), io.MultiWriter(&stream), os.Stderr, t.TempDir(), &runRecord{started: time.Now()})
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("Claude Code said:\n%s", stream.String())
