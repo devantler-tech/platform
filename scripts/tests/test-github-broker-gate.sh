@@ -55,6 +55,8 @@ readonly crossplane=system:serviceaccount:github-config:github-token-refresher
 # The Claude lane's read-only token is retired: its refresher is no caller any more.
 readonly retired_claude=system:serviceaccount:claude-credentials:github-token-refresher
 readonly publisher=system:serviceaccount:observability:github-token-refresher
+# The customer portal's web pods, by the account that only they can use (#8877).
+readonly portal=system:serviceaccount:business-site:business-site-ses
 # The engine's token refresher, not the engine itself (#8773).
 readonly kturbine=system:serviceaccount:kturbine:github-token-refresher
 
@@ -130,14 +132,14 @@ rbac="${filters}[] | select(.name == \"envoy.filters.http.rbac\") | .typed_confi
 # Pin every matcher, issuer and exact subject.
 allowed="$(yq -o=json -I=0 "[$rbac | .policies | to_entries[] | {\"policy\": .key, \"principals\": .value.principals}]" "$work/shipped.yaml" | jq -cS .)"
 expected="$(jq -cnS --arg org "$org_id" --arg agent "$workload" \
-  --arg crossplane "$crossplane" --arg publisher "$publisher" --arg kturbine "$kturbine" '
+  --arg crossplane "$crossplane" --arg publisher "$publisher" --arg portal "$portal" --arg kturbine "$kturbine" '
   def principal($issuer; $claim; $exact): {sourced_metadata:{
     metadata_source:"DYNAMIC",metadata_matcher:{
       filter:"envoy.filters.http.jwt_authn",path:[{key:$issuer},{key:$claim}],value:{string_match:{exact:$exact}}
     }
   }};
   [{policy:"devantler-tech-workflows",principals:[principal("github_actions";"repository_owner_id";$org)]},
-   {policy:"platform-workloads",principals:([$agent,$crossplane,$publisher,$kturbine] | map(principal("platform";"sub";.)))}]
+   {policy:"platform-workloads",principals:([$agent,$crossplane,$publisher,$portal,$kturbine] | map(principal("platform";"sub";.)))}]
 ')"
 [[ "$allowed" == "$expected" ]] || fail "the allowed callers changed: $allowed"
 
@@ -421,6 +423,8 @@ expect 400 '' 'an escaped slash' '/sts%2Fexchange' -H "$(bearer .)"
 
 # Platform workloads: only the named subject, only with the cluster's own key.
 expect 200 admitted "the alert publisher's dedicated refresher" "$exchange" -H "$(workload_bearer ".sub = \"$publisher\"")"
+expect 200 admitted "the customer portal's pods" "$exchange" -H "$(workload_bearer ".sub = \"$portal\"")"
+expect 403 'RBAC: access denied' "the account that releases the portal" "$exchange" -H "$(workload_bearer '.sub = "system:serviceaccount:business-site:business-site"')"
 expect 200 admitted "KTurbine's token refresher" "$exchange" -H "$(workload_bearer ".sub = \"$kturbine\"")"
 expect 403 'RBAC: access denied' "KTurbine's engine" "$exchange" -H "$(workload_bearer '.sub = "system:serviceaccount:kturbine:kturbine"')"
 expect 403 'RBAC: access denied' "the mail alert detector's service account" "$exchange" -H "$(workload_bearer '.sub = "system:serviceaccount:observability:cronjob-failure-alert"')"

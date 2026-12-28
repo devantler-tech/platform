@@ -13,6 +13,8 @@ func TestCNPGProofRetirementRequiresAnUnexpiredRecoveryWindow(t *testing.T) {
 	}{
 		{"30d", "2026-11-28T00:46:52Z", true},
 		{"30d", "2026-11-01T23:59:59Z", false},
+		{"21d", "2026-11-28T00:46:52Z", true},
+		{"21d", "2026-11-13T23:59:59Z", false},
 		{"30d", "2026-12-05T00:00:01Z", false},
 		{"30d", "", false},
 		{"1d", "2026-11-28T00:46:52Z", false},

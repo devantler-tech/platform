@@ -108,7 +108,9 @@ docker network create --internal "$network" >/dev/null
 mkdir "$scratch/build"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" build -trimpath -ldflags='-s -w' -o "$scratch/build/private-mail-bootstrap" ./scripts/private-mail-config
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/email-recovery-native.test" ./scripts/verify-email-data-recovery
-cp "$root/scripts/private-mail-config/Dockerfile" "$scratch/build/Dockerfile"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/native-mail-assets.shlib"
+stage_native_mail_assets "$root/scripts/private-mail-config/Dockerfile" "$scratch/build" >"$scratch/build/Dockerfile"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/build"
 docker_download build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log"
 mkdir "$scratch/reader-proof"

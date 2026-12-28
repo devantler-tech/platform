@@ -25,7 +25,7 @@ func TestResolveAnAgentWithoutARole(t *testing.T) {
 		}
 		return strings.Join(all, ",")
 	}
-	fourRoles := four(`{"agent":"agents/engineer-%d","role":"agentic-engineer","origin":"` + store + `"}`)
+	fourRoles := four(`{"agent":"agents/engineer%d","role":"agentic-engineer","origin":"` + store + `"}`)
 	fourPlain := four(`{"agent":"agents/plain-%d","signIn":"` + signIn + `"}`)
 	for name, test := range map[string]struct{ agent, bindings, want string }{
 		"without a role":                {"plain", role + "," + plain, "- - " + signIn},

@@ -290,7 +290,7 @@ func TestV2ClientsAcceptTheEquivalentStockImageReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const unqualified = "longhornio/longhorn-instance-manager:v1.13.0"
+	const unqualified = "longhornio/longhorn-instance-manager:v1.13.1"
 	for _, images := range []struct{ manager, pod string }{
 		{unqualified, unqualified},
 		{v2ManagerImage, unqualified},

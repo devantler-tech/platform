@@ -1,6 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "TEMPORARY (platform#8298): automatic merging is off everywhere in this file, so that no update deploys in the middle of the Longhorn upgrade. Updates still open as pull requests and wait. Revert this change once #8736 is live and checked. Until then the rules below that say automerge is on do not apply.",
   "extends": ["config:recommended"],
   "dependencyDashboard": false,
   "assigneesFromCodeOwners": true,
@@ -20,6 +19,18 @@
     "enabled": false
   },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Propose review of a stable Stalwart 1.x release by updating the release notice in the operations guide.",
+      "managerFilePatterns": ["/^docs/operations/email-server-upgrade\\.md$/"],
+      "matchStrings": [
+        "(?:^|\\n)Stalwart release to review: `v(?<currentValue>1\\.[0-9]+\\.[0-9]+)`(?:\\n|$)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "stalwartlabs/stalwart",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
     {
       "customType": "regex",
       "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
@@ -224,16 +235,16 @@
     }
   ],
   "minor": {
-    "automerge": false
+    "automerge": true
   },
   "patch": {
-    "automerge": false
+    "automerge": true
   },
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security", "priority/high"],
     "minimumReleaseAge": "0 days",
-    "automerge": false
+    "automerge": true
   },
   "packageRules": [
     {
@@ -350,7 +361,7 @@
         "/^velero$/",
         "/^reloader$/"
       ],
-      "automerge": false,
+      "automerge": true,
       "labels": ["security/review-required"]
     },
     {
@@ -361,13 +372,13 @@
         "ksail.prod.yaml",
         "ksail.yaml"
       ],
-      "automerge": false,
+      "automerge": true,
       "labels": ["security/review-required"]
     },
     {
       "description": "Major versions — automerged. CI (full system-test, kubescape NSA scan, manifest validation) is the trust gate.",
       "matchUpdateTypes": ["major"],
-      "automerge": false
+      "automerge": true
     },
     {
       "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
@@ -544,17 +555,6 @@
       "automerge": false
     },
     {
-      "description": "Temporary hold for the move to kagent 1.1 (#8407). These images are now built from kagent 1.1.1, and production's controller is still 1.0.1. The change that deploys the 1.1.1 controller pins their digests and removes this rule.",
-      "matchPackageNames": [
-        "ghcr.io/devantler-tech/platform-kagent-agentic-engineering-plugin",
-        "ghcr.io/devantler-tech/platform-kagent-claude-harness",
-        "ghcr.io/devantler-tech/platform-kagent-codex-harness",
-        "ghcr.io/devantler-tech/platform-kagent-native-harness",
-        "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
-      ],
-      "enabled": false
-    },
-    {
       "description": "Keep Fleet's chart/server and database-preparation image together. Independent publication timing can still produce a one-sided group; the native Fleet Deployment image check must pass before merge.",
       "matchPackageNames": ["fleet", "fleetdm/fleet"],
       "groupName": "fleet",
@@ -665,7 +665,7 @@
       "automerge": false
     },
     {
-      "description": "Hold the Dockerfile's mail server in the 0.16 generation. Production runs 1.2.1, which the publisher pins by version and digest with its CLI, rules and migration tool, and Renovate manages none of those: each is bound to a reviewed schema, so a new one is a change of its own. The Dockerfile builds 0.16.27, the way back, and an update of it to 1.x would publish that under the old name. When the 0.16 profile is retired the 1.x pins move to the Dockerfile, and the bounds become <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
+      "description": "Hold the Dockerfile's mail server in the 0.16 generation. The publisher pins the 1.x server, CLI, rules and migration tool by version and digest to match their reviewed schemas. The Dockerfile builds 0.16.27 for recovery. When the 0.16 profile is retired, move the 1.x pins to the Dockerfile and set the bounds to <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/stalwart"],
       "allowedVersions": "<1.0.0"
     },
@@ -673,6 +673,17 @@
       "description": "Hold the command line tool in the same generation as the mail server above, for the same reason and until the same change.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/cli"],
       "allowedVersions": "<1.1.0"
+    },
+    {
+      "description": "Show each stable Stalwart 1.x release promptly for manual review of its schema and publisher pins.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["stalwartlabs/stalwart"],
+      "matchFileNames": ["docs/operations/email-server-upgrade.md"],
+      "allowedVersions": "/^v?1\\.[0-9]+\\.[0-9]+$/",
+      "minimumReleaseAge": "0 days",
+      "dependencyDashboardApproval": false,
+      "automerge": false
     }
   ],
   "ignorePaths": [
