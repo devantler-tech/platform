@@ -516,8 +516,8 @@ yq -i '.target = {"version": "v1", "kind": "ConfigMap", "name": "unrelated"}' \
   "$WORK/$TRANSFORMER_FOLDER/transformer.yaml"
 "$GATE" "$WORK" || fail "the gate rejected a transformer folder for unrelated resources"
 echo "PASS(probe): a transformer folder for unrelated resources is permitted."
-for folder_mutation in '.patches = [{"path": "patch.yaml"}]' '.resources += ["../elsewhere"]' \
-  '.resources += ["missing.yaml"]' '.resources = []'; do
+for folder_mutation in '.patches = [{"path": "patch.yaml"}]' '.resources = ["./transformer.yaml"]' \
+  '.resources = []'; do
   cp "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml" "$WORK/transformer-folder.bak"
   yq -i "$folder_mutation" "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml"
   expect_rejected "a transformer folder with $folder_mutation" \

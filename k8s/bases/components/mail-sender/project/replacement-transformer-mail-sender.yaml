@@ -6,7 +6,7 @@ metadata:
   name: mail-sender-project
 replacements:
   - source:
-      kind: ConfigMap
+      kind: MailSender
       fieldPath: metadata.name
     targets:
       - select:
@@ -44,8 +44,8 @@ replacements:
         fieldPaths:
           - spec.endpointSelector.matchLabels.[k8s:io.kubernetes.pod.namespace]
   - source:
-      kind: ConfigMap
-      fieldPath: data.recipient
+      kind: MailSender
+      fieldPath: spec.recipient
     targets:
       - select:
           group: iam.aws.m.upbound.io
@@ -55,7 +55,7 @@ replacements:
           - spec.forProvider.tags.recipient
   # The names come last, because the entries above select by them.
   - source:
-      kind: ConfigMap
+      kind: MailSender
       fieldPath: metadata.name
     targets:
       - select:

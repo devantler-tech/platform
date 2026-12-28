@@ -608,13 +608,13 @@ Create `k8s/providers/hetzner/apps/mail-senders/<project>/` with two files, and 
 
 ```yaml
 # mail-sender.yaml
-apiVersion: v1
-kind: ConfigMap
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
 metadata:
   name: <project>
   annotations:
     config.kubernetes.io/local-config: "true"
-data:
+spec:
   recipient: <the customer's mailbox>
 ```
 
