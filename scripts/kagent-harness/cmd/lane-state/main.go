@@ -348,6 +348,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}()
 	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
+	claudeUsage(record, terminal, slices.Contains(args, "--resume"))
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()

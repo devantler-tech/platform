@@ -45,7 +45,7 @@ func (s *testStore) serveRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	s.runsServer.ServeHTTP(answer, r)
-	if r.Method == http.MethodPut && answer.status == http.StatusCreated {
+	if r.Method == http.MethodPut && answer.status == http.StatusCreated && !strings.HasPrefix(r.URL.Path, rowsFolder) {
 		s.recorded = append(s.recorded, r.URL.Path)
 		s.record("record " + r.URL.Path)
 	}
