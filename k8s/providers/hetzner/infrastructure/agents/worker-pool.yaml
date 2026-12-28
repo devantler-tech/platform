@@ -41,13 +41,23 @@ spec:
     # Leave the memory of these two servers to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several
     # gigabytes, far more than a worker requests, so no server should get most of
-    # them. A pod with a node affinity of its own does not get the preference of the
-    # prefer-baseline-nodes policy, which put four of five workers on one server.
-    # Without it, the scheduler's default spread weighs more than its wish to fill
-    # busy servers (talos/cluster/pack-pods-onto-busy-nodes.yaml) and divides them
-    # evenly. The storage pools have a fixed size, so the autoscaler takes none of
+    # them. The storage pools have a fixed size, so the autoscaler takes none of
     # these servers away.
+    #
+    # The preference below fits every server on purpose, and must stay. The
+    # prefer-baseline-nodes policy put its own preference into the Deployment when
+    # that was created, and the operator never removes a field it did not set. That
+    # preference put all seven workers on one server. Setting the field replaces it.
+    # The scheduler's default spread then weighs more than its wish to fill busy
+    # servers (talos/cluster/pack-pods-onto-busy-nodes.yaml) and divides the workers.
     nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: kubernetes.io/os
+                operator: In
+                values: [linux]
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
           - matchExpressions:
