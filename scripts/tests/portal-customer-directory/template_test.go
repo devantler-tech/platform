@@ -184,6 +184,7 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 // come only with a stored key. Card billing still requires a separate decision.
 // Project progress is on because the terms say customers can follow their project
 // (business-site#1713). An agent decided it under the maintainer's standing direction.
+// The code download is on because the terms promise customers their code (business-site#901).
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -195,7 +196,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	decided := []string{
 		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_HOSTING_NOTICES_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG", "PORTAL_DELIVERY_WINDOW_FLAG", "PORTAL_UPDATE_TERMS_FLAG", "PORTAL_PACE_PURCHASES_FLAG",
-		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG", "PORTAL_PROJECT_PROGRESS_FLAG",
+		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG", "PORTAL_PROJECT_PROGRESS_FLAG", "PORTAL_PROJECT_CODE_FLAG",
 		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",
 	}
 	for _, tc := range []struct {

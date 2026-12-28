@@ -53,7 +53,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: grant
-              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c3c5892ccc22ed7767e3ba27dedfe6befe460d4b2a8aaa4b0371c1041b2dc701
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:0da7b865df2a9fdc1f62db9c919c9ba3598aa817e76f45d4eff7b5f457e6bb61
               imagePullPolicy: IfNotPresent
               securityContext:
                 runAsNonRoot: true

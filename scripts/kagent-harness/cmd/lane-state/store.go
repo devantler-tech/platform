@@ -21,7 +21,7 @@ const (
 	stateObject  = stateFolder + "state.tar"
 	signInFolder = "/sign-in/"
 	signInObject = signInFolder + "auth.json"
-	leaseLength  = 4 * time.Hour
+	leaseLength  = 30 * time.Minute
 )
 
 var leaseTime = fmt.Sprintf("Second-%d", leaseLength/time.Second)
@@ -40,8 +40,8 @@ var pendingTime = fmt.Sprintf("Second-%d", (tokenWaitLimit+2*time.Minute)/time.S
 // Every provider's Agent of one role shares the role's store. A run that finds
 // another run's lease waits for it, checking every leaseRetry, for leaseWait,
 // and then fails without starting its agent. The store cannot say why it is
-// still busy: a live run may outlast the lease, since it renews it every two
-// hours (keepLease); live runs may have taken it one after another (a waiter
+// still busy: a live run may outlast the lease, since it keeps renewing
+// it (keepLease); live runs may have taken it one after another (a waiter
 // has no turn); an interrupted save may have left it endless, or a holder may
 // have died after renewing, since a lease lasts its length from the last
 // renewal. Failing keeps two runs from writing at once whatever the cause.
@@ -56,8 +56,11 @@ var pendingTime = fmt.Sprintf("Second-%d", (tokenWaitLimit+2*time.Minute)/time.S
 var (
 	leaseRetry = time.Minute
 	leaseWait  = 10 * time.Minute
-	// A held lease is renewed at half its length.
-	leaseRenewal = leaseLength / 2
+	// A killed run cannot give its lease back, and until it lapses the role's next
+	// runs fail (platform#8900). So the lease is short and renewed often: a store that
+	// does not answer for less than twenty minutes costs no run its lease.
+	leaseRenewal = 5 * time.Minute
+	leaseLasts   = leaseLength
 )
 
 // A store holds one object in one folder, and its lease is on the folder: the
@@ -251,8 +254,15 @@ func (l *stateLease) awaitSafeToken(ctx context.Context, number int64, clock tim
 	return nil
 }
 
+// errLeaseGone is an answer that the lease is not this run's, unlike a store that
+// gives no answer.
+var errLeaseGone = errors.New("the lease is gone")
+
 func (l *stateLease) validate(response *http.Response, timeout string) (err error) {
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
+	if status := response.StatusCode; status >= 400 && status < 500 {
+		return fmt.Errorf("WebDAV returned HTTP %d: %w", status, errLeaseGone)
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("WebDAV returned HTTP %d", response.StatusCode)
 	}
@@ -266,7 +276,7 @@ func (l *stateLease) validate(response *http.Response, timeout string) (err erro
 		return err
 	}
 	if len(lockDiscovery.Active) != 1 || lockDiscovery.Active[0].Owner != l.owner {
-		return errors.New("the store did not confirm the requested lease")
+		return fmt.Errorf("the store did not confirm the requested lease: %w", errLeaseGone)
 	}
 	// The pinned rclone reports an infinite WebDAV lock as Second-0.
 	reported := lockDiscovery.Active[0].Timeout
@@ -277,7 +287,7 @@ func (l *stateLease) validate(response *http.Response, timeout string) (err erro
 		return errors.New("the store returned a different lease duration")
 	}
 	if token := response.Header.Get("Lock-Token"); token != "" && token != l.token {
-		return errors.New("the store returned a different lease token")
+		return fmt.Errorf("the store returned a different lease token: %w", errLeaseGone)
 	}
 	return nil
 }
