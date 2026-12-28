@@ -95,7 +95,7 @@ func TestCNPGObservationCoversEveryInstanceOfSmallerSources(t *testing.T) {
 	}{
 		{"ate-system", "substrate-db", 2},
 		{"kagent", "kagent-db", 2},
-		{"customer-identity", "customer-identity-db", 2},
+		{"customer-identity", "customer-identity-db", 3},
 		{"business-site", "business-site-portal-db", 2},
 		{"business-site-dev", "portal-preview-db", 1},
 	} {

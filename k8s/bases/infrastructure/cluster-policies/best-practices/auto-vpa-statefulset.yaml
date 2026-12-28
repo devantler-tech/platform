@@ -5,7 +5,8 @@
 # Keep this consumer's existing <name>-statefulset naming and namespace exclusion.
 # The upstream required-UID expression is inlined so the existing closed producer
 # contract still permits no CEL variables. Update modes are unchanged.
-# The one sizing change is for the Coroot server and its ClickHouse database. Under
+# Memory is capped at 2Gi, not the 6Gi of the catalog (see auto-vpa-deployment.yaml).
+# The other sizing change is for the Coroot server and its ClickHouse database. Under
 # RequestsAndLimits the memory limit follows the request, and theirs grew larger than
 # a server. With RequestsOnly the limit stays as authored in the Coroot resource, and
 # the request stops at 1920Mi, so both still fit beside each other on one server.
@@ -87,7 +88,7 @@ spec:
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({"cpu": "3", "memory": string(object.metadata.namespace) == "observability" &&
                         (string(object.metadata.name) == "coroot-coroot" ||
-                         string(object.metadata.name) == "coroot-clickhouse-shard-0") ? "1920Mi" : "6Gi"})
+                         string(object.metadata.name) == "coroot-clickhouse-shard-0") ? "1920Mi" : "2Gi"})
                     }
                   ]
                 })

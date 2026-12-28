@@ -119,25 +119,41 @@ func (k client) startPairedFixturePortal(run string, input pairedFixturePortalIn
 }
 
 func (k client) matchesFixturePortalBroker(broker pairedFixtureBrokerStart) bool {
+	return k.checkFixturePortalBroker(broker) == nil
+}
+
+func (k client) checkFixturePortalBroker(broker pairedFixtureBrokerStart) error {
 	binding := broker.Binding
 	namespace := pairedRestoreNamespace + binding.Run
 	live, err := k.get(namespace, "deployments.apps", pairedFixtureDexServiceName)
 	if err != nil || broker.Deployment.Generation != 1 ||
 		!pairedFixtureDeploymentMatches(live, pairedFixtureBrokerDeployment(binding.Run, namespace), binding, broker.Deployment) ||
-		!fixtureDeploymentAvailable(live, broker.Deployment) || !k.matchHeldBrokerService(binding, broker.Service) {
-		return false
+		!fixtureDeploymentAvailable(live, broker.Deployment) {
+		return refuseObject("fixture-broker-deployment", err)
+	}
+	if err := k.checkHeldBrokerService(binding, broker.Service); err != nil {
+		return err
 	}
 	spec, _ := value(live, "spec", "template", "spec").(object)
 	podUID, err := k.verifyHeldFixturePod(binding, pairedBrokerWorkload, broker.Deployment, spec)
-	if err != nil || podUID != broker.PodUID {
-		return false
+	if err != nil {
+		return err
+	}
+	if podUID != broker.PodUID {
+		return refusal{"fixture-broker-pod-changed"}
 	}
 	secret, err := k.get(namespace, "secrets", pairedFixturePortalOIDCSecret)
+	if err != nil {
+		return refuseObject("fixture-broker-portal-secret", err)
+	}
 	trust, client := decodedFixtureSecret(secret, "ca.crt"), decodedFixtureSecret(secret, "client-secret")
 	decodedClient, clientErr := base64.RawURLEncoding.DecodeString(client)
-	return err == nil && clientErr == nil && len(decodedClient) == 32 && x509.NewCertPool().AppendCertsFromPEM([]byte(trust)) &&
-		matchesFixtureSecret(pairedFixtureSecret(binding, namespace, pairedFixturePortalOIDCSecret, "Opaque",
-			map[string]string{"ca.crt": trust, "client-secret": client}), secret, binding, namespace, broker.PortalSecretUID)
+	if clientErr != nil || len(decodedClient) != 32 || !x509.NewCertPool().AppendCertsFromPEM([]byte(trust)) ||
+		!matchesFixtureSecret(pairedFixtureSecret(binding, namespace, pairedFixturePortalOIDCSecret, "Opaque",
+			map[string]string{"ca.crt": trust, "client-secret": client}), secret, binding, namespace, broker.PortalSecretUID) {
+		return refusal{"fixture-broker-portal-secret"}
+	}
+	return nil
 }
 
 func (k client) fixturePortalDatabaseInputs(binding pairedRestoreBinding) (string, object, error) {

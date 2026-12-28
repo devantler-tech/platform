@@ -1142,7 +1142,7 @@ func TestPublicationActionRejectsEachAblation(t *testing.T) {
 		},
 		{
 			name:    "without signing the promoted bytes are unverifiable",
-			old:     `cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			old:     `.github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			new:     `echo skip-signing`,
 			wantErr: "without signing",
 		},
@@ -1821,21 +1821,27 @@ func TestPublicationActionIgnoresNonExecutableText(t *testing.T) {
 		},
 		{
 			name: "a signing command quoted in a comment signs nothing",
-			old:  `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			old:  `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			new: "        echo skip-signing\n" +
-				`        # cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+				`        # .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			wantErr: "without signing",
 		},
 		{
 			name:    "a signing command in an inline comment signs nothing",
-			old:     `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
-			new:     `        : # cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			old:     `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			new:     `        : # .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			wantErr: "sign the resolved staging digest",
 		},
 		{
 			name:    "an echoed signing command signs nothing",
-			old:     `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
-			new:     `        echo 'cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"'`,
+			old:     `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			new:     `        echo '.github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"'`,
+			wantErr: "sign the resolved staging digest",
+		},
+		{
+			name:    "a single attempt lets one short outage stop the deployment",
+			old:     `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			new:     `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			wantErr: "sign the resolved staging digest",
 		},
 		{
@@ -1858,8 +1864,8 @@ func TestPublicationActionIgnoresNonExecutableText(t *testing.T) {
 		},
 		{
 			name:    "a signing command printed by a heredoc signs nothing",
-			old:     `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
-			new:     "        cat <<'EOF'\n" + `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"` + "\n        EOF",
+			old:     `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			new:     "        cat <<'EOF'\n" + `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"` + "\n        EOF",
 			wantErr: "sign the resolved staging digest",
 		},
 		{
@@ -1870,8 +1876,8 @@ func TestPublicationActionIgnoresNonExecutableText(t *testing.T) {
 		},
 		{
 			name:    "an early exit prevents signing",
-			old:     `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
-			new:     "        exit 0\n" + `        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			old:     `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+			new:     "        exit 0\n" + `        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 			wantErr: "sign the resolved staging digest",
 		},
 		{
