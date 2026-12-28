@@ -162,6 +162,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return nil, err
 		}
+		record.Facts = append(record.Facts, signIn.fact)
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
@@ -225,6 +226,16 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 	if err != nil {
 		return nil, fmt.Errorf("read restored state: %w", err)
 	}
+	copies := &checkpoint{lease: lease, base: original}
+	current := original
+	if resumed, err := copies.resume(ctx, workspace, stderr); err != nil {
+		return nil, fmt.Errorf("restore the unfinished run's state: %w", err)
+	} else if resumed {
+		record.Facts = append(record.Facts, "Memory: goes on from the notes of a run that did not finish")
+		if current, err = writeArchive(workspace, archive); err != nil {
+			return nil, fmt.Errorf("read the unfinished run's state: %w", err)
+		}
+	}
 	// The record leaves out the private findings the run began and ended with.
 	restoredPrivate := privateLines(workspace)
 
@@ -238,10 +249,22 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		}
 	}()
 	record.started = time.Now().UTC()
+	unfinished := runRecord{Harness: harnessClaude, Facts: slices.Clone(record.Facts), started: record.started}
+	switch {
+	case codex:
+		unfinished.Harness = harnessCodex
+	case session:
+		unfinished.Harness = harnessNative
+	}
+	kept := make(chan *memoryUse, 1)
+	go func() { kept <- copies.keep(keepCtx, workspace, current, unfinished, stderr) }()
 	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace, record)
 	record.ended = time.Now().UTC()
 	record.turnFailed = !success
 	stopKeeping()
+	if most := <-kept; most != nil {
+		record.Facts = append(record.Facts, most.fact("Most memory"))
+	}
 	leaseErr := <-leaseResult
 	record.private = append(restoredPrivate, privateLines(workspace)...)
 	record.secrets = append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
@@ -274,6 +297,14 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if err := lease.save(ctx, archive); err != nil {
 			return nil, fmt.Errorf("save state: %w", err)
 		}
+	}
+	if err := copies.void(ctx); err != nil {
+		if original == updated {
+			// The copy still fits this memory, so the next run would take notes this one
+			// gave up. Newer memory makes the copy void by itself.
+			return nil, fmt.Errorf("void the copy of the run's state: %w", err)
+		}
+		_, _ = fmt.Fprintf(stderr, "lane-state: the copy of this run's state was not voided: %v\n", err)
 	}
 
 	release = false
@@ -348,6 +379,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}()
 	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
+	claudeUsage(record, terminal, slices.Contains(args, "--resume"))
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()

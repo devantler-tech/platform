@@ -78,7 +78,7 @@ first="$(yq -r 'select(.metadata.name == "lane-store" or .metadata.name == "lane
 # volume is runs/, read-only, so memory/ is not there to serve; it mounts no credential and shares
 # no scratch space with the store. Who may read it is checked with the cluster reader
 # (test-agentic-engineer-cluster-reader.sh).
-for role in agentic-engineer agentic-engineer-openai agent-improver; do
+for role in agentic-engineer agentic-engineer-claude-2 agentic-engineer-openai agentic-engineer-openai-2 agent-improver; do
   store="${role}-lane-store"
   role_deployment="$(doc lane.yaml Deployment "${store}")"
   role_reader_service="$(doc lane.yaml Service "${store}-reader")"

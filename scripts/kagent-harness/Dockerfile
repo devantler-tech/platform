@@ -54,9 +54,9 @@ FROM go-toolchain AS go
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go ./lane-state/effort.go \
-    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/sendback.go \
-    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go
+    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/checkpoint.go ./lane-state/codex.go ./lane-state/effort.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/row.go ./lane-state/sendback.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go ./lane-state/usage.go
 
 FROM go AS kagent-source
 
@@ -131,7 +131,7 @@ FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f6670674
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=e6ae59ed15ec44698b620b2f6f4ed70fa0004563
+ARG AGENT_PLUGINS_COMMIT=30e83f104e627b47663c3b43a70c210adceb4a54
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -291,6 +291,8 @@ COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # Claude Code always loads this file, and no other settings can switch its hook off.
+# Its folder comes first here too: unreadable, it would leave every run without the guard.
+RUN install -d -m 0755 /etc/claude-code
 COPY --chmod=0755 lane-helper-guard /usr/local/bin/lane-helper-guard
 COPY --chmod=0644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.

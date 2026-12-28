@@ -4,11 +4,13 @@
 # template and ModelConfig, and what a run can reach from the Agent's egress
 # policies, so the providers need no harness of their own. The wrapper finds each
 # run's Agent in the identity kagent stamps on it, and from
-# LANE_MEMORY_STORE_BINDINGS that Agent's role and its store (role-stores/). Both
-# OpenAI Engineers share one, apart from the Claude Engineers', so an OpenAI and a
-# Claude Engineer can work at the same time. The Improvers of every provider share
-# one. A subscription Agent's entry also names its sign-in store: the run holds
-# that sign-in for the whole run and uses it in place of the API's provider
+# LANE_MEMORY_STORE_BINDINGS that Agent's role and its store (role-stores/). The
+# first subscription Engineer and the API's share one. The table takes four Agents with
+# a role, so further Engineers use the harness `openai-2` (../harness-openai-2/), which
+# differs from this one only in its table. They and the Claude Engineers have stores of
+# their own, so all of them can work at the same time. The Improvers of every provider share one. A subscription
+# Agent's entry also names its sign-in store: the run uses that sign-in, or a copy
+# of it (LANE_SIGN_IN_SHARE), in place of the API's provider
 # (openai-subscription/).
 #
 # GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
@@ -21,7 +23,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:9e627e088b33634d22df67174b5c33aea6c5fe49bc84e4fa5442778caed9c139
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:8f10ce89c21c4552db736135e887af5456b9a68a6daa01158a17c252ab22a814
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -32,6 +34,30 @@ spec:
       value: kagent-credential-injected
     - name: KUBECONFIG
       value: /opt/kagent-lane/kubeconfig
+    # A scheduled run of the Engineer ends at once while the plan's week is used faster
+    # than an even line (cmd/lane-state/pace.go). The line reaches the whole limit, less
+    # the share in percent that code reviews on the same plan need, this long before the
+    # reset. The start script drops the pace for an Agent that pays per token.
+    # For now every run works at full speed until the week is used up, because what a week
+    # leaves unused is lost. A lead of nearly the whole week puts the line at the full
+    # limit from the first hours on, so every run is behind it. The normal values are 6h, 5, 5 and 10 (devantler-tech/monorepo#5687).
+    - name: LANE_PACE_LEAD
+      value: 167h
+    - name: LANE_PACE_RESERVE
+      value: "5"
+    # How many percent of the week a run may be ahead of the line when the week starts. It
+    # shrinks evenly to nothing where the line ends.
+    - name: LANE_PACE_SLACK
+      value: "95"
+    # A run this many percent of the week behind the line asks for the model's fast tier.
+    # Every other run gets the ordinary one.
+    - name: LANE_PACE_FAST
+      value: "1"
+    # A run whose sign-in lasts longer than this works with a copy of it, so the plan's
+    # Agents can work at the same time (cmd/lane-state/signin.go). It is longer than a
+    # run's four hours and its waiting.
+    - name: LANE_SIGN_IN_SHARE
+      value: 5h
     # A scheduled run of the Engineer that stops while the board has work it can start
     # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
     # drops this for an Agent that pays per token.

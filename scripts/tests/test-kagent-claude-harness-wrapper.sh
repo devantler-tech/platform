@@ -1023,7 +1023,7 @@ for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: per
 done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled Engineer run has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
@@ -1034,13 +1034,19 @@ for case in \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
+  'second|agentic-engineer|proof|1|claude-opus-5-6||' \
+  'unnamed|agentic-engineer|proof|1|claude-opus-5-6||' \
   'person|agentic-engineer||1|claude-opus-5-6||'; do
   IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
   mkdir -p "${work}/helpers-${name}"
   printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
   # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
   [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
-  LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+  agent=agentic-engineer-one allowed=lanes/agentic-engineer-one
+  [[ "${name}" != second ]] || agent=agentic-engineer-one-2
+  [[ "${name}" != unnamed ]] || allowed=""
+  OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
+    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
@@ -1467,8 +1473,8 @@ codex_call() {
   fail 'a bound Codex run did not prepare a complete portfolio checkout before app-server'
 [[ "$(readlink "${codex_plugin}")" == "${native_plugin}" ]] ||
   fail 'a bound Codex run did not expose the reviewed plugin from its immutable OCI mount'
-[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|-c|service_tier=\"priority\"|app-server|--stdio|" ]] ||
-  fail 'a plan binding did not run app-server with its sign-in store and the fast tier'
+[[ "$(LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="agent-improver ${role_store} ${sign_in_store}" codex_call app-server --stdio)" == "lane-state|${role_store}|--codex-stdio|--sign-in|${sign_in_store}|${work}/codex-real|app-server|--stdio|" ]] ||
+  fail 'a plan binding did not run app-server with its sign-in store'
 # An Agent without a role gets its sign-in and nothing of a role: no store, plugin or checkout, and
 # not the placeholder of a GitHub token. A role's run keeps them, so the check can fail.
 without_role_leaks() {

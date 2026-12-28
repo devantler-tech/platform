@@ -195,6 +195,15 @@ jobs:
             120 /lane-state.test -test.run '^TestTheImagesProgramIsSentBack$' -test.v | tee "${RUNNER_TEMP}/sent-back"
           grep -q '^--- PASS: TestTheImagesProgramIsSentBack' "${RUNNER_TEMP}/sent-back"
 
+      # A helper's limits hold only while Claude Code loads the guard and obeys its refusal.
+      - name: Refuse what a helper may not do
+        if: matrix.target == 'claude'
+        run: |
+          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/libexec/claude-code/claude \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            120 /lane-state.test -test.run '^TestTheImagesClaudeObeysTheHelperGuard$' -test.v | tee "${RUNNER_TEMP}/helper-guard"
+          grep -q '^--- PASS: TestTheImagesClaudeObeysTheHelperGuard' "${RUNNER_TEMP}/helper-guard"
+
       # Codex runs a model it does not know on general settings, and says so only in its log.
       - name: Check that the image's Codex knows the Agents' models
         if: matrix.target == 'codex'
@@ -207,6 +216,15 @@ jobs:
               120 /lane-state.test -test.run '^TestTheImagesCodexKnowsTheModel$' -test.v | tee "${RUNNER_TEMP}/known-model"
             grep -q '^--- PASS: TestTheImagesCodexKnowsTheModel' "${RUNNER_TEMP}/known-model"
           done
+
+      # Two Engineers can only run at once when a copy of the sign-in that cannot renew it is enough.
+      - name: Check that the image's Codex works with a copy of the sign-in
+        if: matrix.target == 'codex'
+        run: |
+          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/bin/codex \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            240 /lane-state.test -test.run '^TestTheImagesCodexWorksWithACopyOfTheSignIn$' -test.v | tee "${RUNNER_TEMP}/shared-sign-in"
+          grep -q '^--- PASS: TestTheImagesCodexWorksWithACopyOfTheSignIn' "${RUNNER_TEMP}/shared-sign-in"
 
       - name: Run the pre-flight scripts in the harness
         if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
