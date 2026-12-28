@@ -1113,7 +1113,7 @@ jobs:
         env:
           # Only the offline comparison uses this version.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_PREVIEW_VERSION: "7.217.0"
+          KSAIL_PREVIEW_VERSION: "7.219.1"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
 
