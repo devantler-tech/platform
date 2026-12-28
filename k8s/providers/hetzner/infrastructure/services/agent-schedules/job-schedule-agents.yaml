@@ -65,12 +65,11 @@ spec:
             # kagent cancels a run that passes this deadline. That is also what frees
             # a run whose actor lost the task store: with no deadline such a run held
             # its worker for good, and after two control-plane outages on 18 December
-            # all five workers were held (platform#7977). Four hours is about three
-            # times the longest run recorded by then (81 minutes). Raise it before
-            # runs get close: `kagent-lane-runs.sh liveness` in the monorepo reports
-            # a run that took more than half of it.
+            # all five workers were held (platform#7977). Seven hours gives a
+            # run just over twice the longest duration recently observed, while
+            # retaining a deadline for recovery.
             - name: EXECUTION_TIMEOUT
-              value: 14400s
+              value: 25200s
             # name|Agent|schedule|paused. The two subscriptions' Engineers are
             # offered a start every 30 minutes, to use each plan's week before it
             # resets (maintainer direction, 2026-12-26 and 2026-12-27;
