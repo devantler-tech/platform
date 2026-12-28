@@ -3,11 +3,17 @@
 # write to GitHub, and no schedule starts them. ../claude-subscription/ gives each its
 # sign-in and its level, and kagent's own network policy lets only the engine call them
 # (k8s/bases/infrastructure/kagent/cilium-network-policy.yaml).
+#
+# The closed ones repeat merged changes to compare the levels, and can look nothing up (#8829).
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - agent-template.yaml
+  - agent-template-closed.yaml
   - agent-claude-low.yaml
   - agent-claude-medium.yaml
+  - agent-claude-closed-low.yaml
+  - agent-claude-closed-medium.yaml
   - egress-policy-public-code.yaml
+  - egress-policy-code.yaml

@@ -6,3 +6,4 @@ resources:
   - service-account.yaml
   - network-policy.yaml
   - cilium-network-policy.yaml
+  - service.yaml

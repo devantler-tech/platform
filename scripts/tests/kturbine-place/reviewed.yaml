@@ -47,6 +47,15 @@ ResourceQuota/kturbine-checks/kturbine-checks:
       limits.memory: 12Gi
       persistentvolumeclaims: "0"
       services: "0"
+Service/kturbine/kturbine-code:
+  spec:
+    selector:
+      app.kubernetes.io/name: kturbine
+    ports:
+      - name: code
+        port: 8093
+        targetPort: 8093
+        protocol: TCP
 CiliumNetworkPolicy/kturbine/allow-kturbine:
   spec:
     endpointSelector:
@@ -68,6 +77,14 @@ CiliumNetworkPolicy/kturbine/allow-kturbine:
         toPorts:
           - ports:
               - port: "8090"
+                protocol: TCP
+      - fromEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: ate-system
+              app: atenet-egress
+        toPorts:
+          - ports:
+              - port: "8093"
                 protocol: TCP
     egress:
       - toEntities:

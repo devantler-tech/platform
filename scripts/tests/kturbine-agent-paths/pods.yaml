@@ -45,6 +45,8 @@ data:
   calls: |
     POST /agents/agentic-engineer/kturbine-claude-low
     POST /agents/agentic-engineer/kturbine-claude-medium
+    POST /agents/agentic-engineer/kturbine-claude-closed-low
+    POST /agents/agentic-engineer/kturbine-claude-closed-medium
     GET /agents/agentic-engineer/kturbine-claude-low
     POST /agents/agentic-engineer/kturbine-claude-low/
     POST /agents/agentic-engineer/kturbine-claude-low%2F

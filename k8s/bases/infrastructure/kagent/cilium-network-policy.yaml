@@ -68,6 +68,10 @@ spec:
                 path: '^/agents/agentic-engineer/kturbine-claude-low$'
               - method: "^POST$"
                 path: '^/agents/agentic-engineer/kturbine-claude-medium$'
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-closed-low$'
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-closed-medium$'
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cnpg-system

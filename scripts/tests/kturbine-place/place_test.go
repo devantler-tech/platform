@@ -258,23 +258,27 @@ func TestTheSettingsNameTheAgentsModelAndLevel(t *testing.T) {
 		}
 		return doc
 	}
+	type options []struct {
+		Steps []struct{ Lane, Model, Effort string }
+	}
 	var settings struct {
-		Workflows map[string]struct {
-			Options []struct {
-				Steps []struct{ Lane, Model, Effort string }
-			}
+		Workflows map[string]struct{ Options options }
+		Repeat    struct {
+			Listen, URL string
+			Options     map[string]options
 		}
 		Lanes map[string]struct {
 			Agent, SubAgents string
 			Paid             any
+			Closed           bool
 		}
 	}
 	raw := text(objects["ConfigMap/kturbine/kturbine-settings"], "data", "settings.json")
 	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings.Lanes) == 0 || len(settings.Workflows) == 0 {
-		t.Fatal("no lanes or no workflows")
+	if len(settings.Lanes) == 0 || len(settings.Workflows) == 0 || len(settings.Repeat.Options) == 0 {
+		t.Fatal("no lanes, no workflows or no repeated tasks")
 	}
 	for lane, l := range settings.Lanes {
 		agent, ok := strings.CutPrefix(l.Agent, "agentic-engineer/kturbine-")
@@ -282,10 +286,39 @@ func TestTheSettingsNameTheAgentsModelAndLevel(t *testing.T) {
 			t.Errorf("%s does not run on an Agent of KTurbine's own, alone and without a price per call", lane)
 			continue
 		}
-		get("Agent", "kturbine-"+agent)
+		// The answer to a repeated task is on GitHub. A closed lane is one whose Agent has no way there.
+		want := []string{"claude-sign-in", "lane-switch", "public-code"}
+		if l.Closed {
+			want[2] = "kturbine-code"
+		}
+		var ways []string
+		for _, ref := range list(get("Agent", "kturbine-"+agent), "spec", "egressPolicyRefs") {
+			ways = append(ways, text(ref, "name"))
+		}
+		if !slices.Equal(ways, want) {
+			t.Errorf("%s reaches %v, not %v", lane, ways, want)
+		}
 	}
+	code := list(get("EgressPolicy", "kturbine-code"), "spec", "destinations")
+	if at := settings.Repeat; len(code) != 1 || text(code[0], "origin") != at.URL || !strings.HasSuffix(at.URL, at.Listen) {
+		t.Errorf("the engine hands out the code at %s, but the closed Agents reach %v", at.URL, code)
+	}
+	all := map[string]options{}
 	for kind, workflow := range settings.Workflows {
-		for _, option := range workflow.Options {
+		all[kind] = workflow.Options
+	}
+	for kind, repeated := range settings.Repeat.Options {
+		all["repeated "+kind] = repeated
+		for _, option := range repeated {
+			for _, step := range option.Steps {
+				if !settings.Lanes[step.Lane].Closed {
+					t.Errorf("%s is repeated on %s, whose Agent can look the answer up", kind, step.Lane)
+				}
+			}
+		}
+	}
+	for kind, some := range all {
+		for _, option := range some {
 			for _, step := range option.Steps {
 				key := settings.Lanes[step.Lane].Agent
 				spec := at(get("Agent", strings.TrimPrefix(key, "agentic-engineer/")), "spec")

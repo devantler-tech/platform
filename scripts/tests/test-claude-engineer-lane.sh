@@ -63,7 +63,9 @@ bindings='[
   {"agent":"agentic-engineer/agent-improver-claude-subscription","role":"agent-improver",
    "origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
   {"agent":"agentic-engineer/kturbine-claude-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
-  {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
+  {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
+  {"agent":"agentic-engineer/kturbine-claude-closed-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
+  {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
 ]'
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
@@ -90,7 +92,8 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MEMORY_STORE_BINDINGS": $bindings,
-    "LANE_MODEL_EFFORTS": {"agentic-engineer/kturbine-claude-low": "low", "agentic-engineer/kturbine-claude-medium": "medium"}
+    "LANE_MODEL_EFFORTS": {"agentic-engineer/kturbine-claude-low": "low", "agentic-engineer/kturbine-claude-medium": "medium",
+      "agentic-engineer/kturbine-claude-closed-low": "low", "agentic-engineer/kturbine-claude-closed-medium": "medium"}
   }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
 object ModelConfig claude-subscription | holds 'the model is not the approved one on its own address, with a key that is none' \
   '.spec == {"provider": "Anthropic", "model": "claude-opus-5-6", "apiKeySecret": "model-placeholder", "apiKeySecretKey": "api-key"}'
@@ -119,8 +122,8 @@ yq -N -o=json -I=0 '
     (.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness" or .kind == "ModelConfig"))
 ' "${work}/catalog.yaml" |
   jq -se '
-    map(select((.kind == "Agent" and (.metadata.name | IN("kturbine-claude-low", "kturbine-claude-medium")) or
-      (.kind == "AgentTemplate" and .metadata.name == "kturbine-claude")) | not)) |
+    map(select((.kind == "Agent" and (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$")) or
+      (.kind == "AgentTemplate" and (.metadata.name | IN("kturbine-claude", "kturbine-claude-closed")))) | not)) |
     def harness: if startswith("openai-") then "openai" else . end;
     (map(select(.kind == "AgentTemplate") | .metadata.name) | sort) as $providers |
     ($providers | length) > 0 and
@@ -296,14 +299,22 @@ for role in agentic-engineer agent-improver; do
     ' >/dev/null || fail "${role} is reachable outside the gateway's dedicated route and the API server's view of its runs"
 done
 # KTurbine's Agents, whole: one model at two reasoning levels, with the sign-in, the lane's switch, public code and a prompt.
+# The closed ones repeat merged changes, so they get the code from the engine instead and can look nothing up.
 # The harness test above gives each its own level and nobody else one, and no schedule starts them.
 for level in low medium; do
   shared Agent "kturbine-claude-${level}" | holds "KTurbine's Agent at ${level} is not the reviewed one" '
     .metadata.namespace == "agentic-engineer" and .spec == {"template": {"ref": {"name": "kturbine-claude"}},
       "harnessRef": {"name": "claude-subscription"}, "egressPolicyRefs": [{"name": "claude-sign-in"}, {"name": "lane-switch"}, {"name": "public-code"}]}'
+  shared Agent "kturbine-claude-closed-${level}" | holds "KTurbine's closed Agent at ${level} is not the reviewed one, or can look something up" '
+    .metadata.namespace == "agentic-engineer" and .spec == {"template": {"ref": {"name": "kturbine-claude-closed"}},
+      "harnessRef": {"name": "claude-subscription"}, "egressPolicyRefs": [{"name": "claude-sign-in"}, {"name": "lane-switch"}, {"name": "kturbine-code"}]}'
 done
-shared AgentTemplate kturbine-claude | holds "KTurbine's template has more than a model and a prompt" \
-  '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "claude-subscription"}'
+for template in kturbine-claude kturbine-claude-closed; do
+  shared AgentTemplate "${template}" | holds "KTurbine's template ${template} has more than a model and a prompt" \
+    '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "claude-subscription"}'
+done
+shared EgressPolicy kturbine-code | holds "KTurbine's closed Agents reach more than the engine's code, or with a credential" \
+  '.spec == {"destinations": [{"origin": "http://kturbine-code.kturbine.svc.cluster.local:8093"}]}'
 shared EgressPolicy public-code | holds "KTurbine's Agents reach more than public code, or with a credential" \
   '.spec == {"destinations": (["github.com", "codeload.github.com", "raw.githubusercontent.com", "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"] | map({"origin": ("https://" + .)}))}'
 if grep -rq 'kturbine-claude' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules"; then
@@ -387,14 +398,15 @@ POLICY
   fail 'the OpenBao kagent policy must grant read access to exactly the three active records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
-# lane and KTurbine's two Agents, which run on it, may reference the sign-in store itself.
+# lane and KTurbine's Agents, which run on it, may reference the sign-in store itself.
 policy_rule="${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml:      path \"secret/data/apps/kagent/claude-sign-in\" {"
 kturbine_agent="${root}/k8s/providers/hetzner/infrastructure/agents/kturbine/agent-claude-"
 outside_lane_references="$(
   grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
     awk -v lane="${lane}/" -v policy_rule="${policy_rule}" -v agent="${kturbine_agent}" '
       index($0, lane) != 1 && $0 != policy_rule &&
-      $0 != agent "low.yaml:    - name: claude-sign-in" && $0 != agent "medium.yaml:    - name: claude-sign-in"'
+      $0 != agent "low.yaml:    - name: claude-sign-in" && $0 != agent "medium.yaml:    - name: claude-sign-in" &&
+      $0 != agent "closed-low.yaml:    - name: claude-sign-in" && $0 != agent "closed-medium.yaml:    - name: claude-sign-in"'
 )" || fail 'could not check sign-in store references'
 [[ -z "${outside_lane_references}" ]] || fail 'something outside the lane names the sign-in store'
 # Nothing runs on its own. The sign-in comes from the one place it was stored in, to the namespace kagent may

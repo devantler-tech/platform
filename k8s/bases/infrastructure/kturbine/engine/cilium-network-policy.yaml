@@ -25,6 +25,16 @@ spec:
         - ports:
             - port: "8090"
               protocol: TCP
+    # The code of a repeated task. The gateway carries a request only for an agent whose egress policy
+    # names this address (providers/hetzner/infrastructure/agents/kturbine/).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8093"
+              protocol: TCP
   egress:
     - toEntities:
         - kube-apiserver

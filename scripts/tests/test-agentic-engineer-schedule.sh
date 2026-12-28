@@ -127,9 +127,9 @@ jq -es '
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
 # KTurbine's agents are not Engineers: only its engine starts them, and what they may reach is a short list of
-# their own (test-claude-engineer-lane.sh). So no rule below looks at them.
+# their own (test-claude-engineer-lane.sh and kturbine-place). So no rule below looks at them.
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
-  yq 'select(.kind != "Agent" or (.metadata.name | test("^kturbine-claude-(low|medium)$") | not))')"
+  yq 'select(.kind != "Agent" or (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not))')"
 catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
 [[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
