@@ -15,7 +15,8 @@ data:
     #
     # The answers are public, so an agent that can look them up would make every result worthless. So first each
     # agent of the comparison tries GitHub, the module proxy, the web and a web search. Only if all of that
-    # fails does the engine start. Each agent also has to run a small Go test, because its tasks need that.
+    # fails does the engine start. Each agent also has to run a small Go test, because its tasks need that, and
+    # its session has to say how many tokens it used, because without that no option can be the cheaper one.
     # What the agent's shell printed decides, not what the agent says about it.
     #
     # Usage: compare.sh <settings> <list> <directory for the marks of earlier starts>, with START set to a number
@@ -133,6 +134,10 @@ data:
       got="$(awk -v mark="$mark" '$1 == mark && $2 == "GOTEST" && NF == 3 { print $3 }' "$work/printed")"
       [[ "$got" == ok ]] || refuse "$1: the agent could not run a Go test: ${got:-no answer}"
       say "$1: ran a Go test itself"
+      got="$(jq -r '.[].text // empty' "$work/parts" |
+        grep -cE '^\[lane\] this turn used [0-9]+ input, [0-9]+ cached, [0-9]+ written, [0-9]+ output tokens$')" || true
+      [[ "$got" == 1 ]] || refuse "$1: the session says $got times how many tokens it used, and has to say it once"
+      say "$1: says how many tokens it used"
       tools="$(jq -r '[.[].data | objects | .name // empty] | unique | map(select(. != "Bash" and . != "ToolSearch")) | join(" ")' "$work/parts")"
       [[ -z "$tools" ]] || refuse "$1: the agent used $tools"
       grep -q 'NO WEB TOOL' <<<"$(jq -r '.[].text // empty' "$work/parts")" || refuse "$1: the agent did not say that it has no web tool"

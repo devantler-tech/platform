@@ -6,9 +6,9 @@
 #
 #     kubectl -n kturbine logs job/kturbine-compare
 #
-# 1. Each closed agent tries GitHub, the module proxy, the web and a web search, and runs a small Go test.
-#    `PROVEN CLOSED` stands there once for each. If anything answers, or the test doesn't run, the log says
-#    `NOT STARTED` and why, and no task has run.
+# 1. Each closed agent tries GitHub, the module proxy, the web and a web search, runs a small Go test and says
+#    how many tokens it used. `PROVEN CLOSED` stands there once for each. If anything answers, or the test or
+#    the tokens are missing, the log says `NOT STARTED` and why, and no task has run.
 # 2. The engine works through the list, one check at a time. It ends when the lanes have used up their runs
 #    for the day, or at a run that nobody could judge.
 # 3. The table at the end shows where the comparison stands. The figures stay in that log: only the

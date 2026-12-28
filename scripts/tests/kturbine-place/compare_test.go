@@ -85,6 +85,7 @@ type kagentStandIn struct {
 	goTest   string            // the first word its Go test printed, or "" if it ran none
 	tool     string            // another tool the agent uses
 	says     string            // its answer
+	used     string            // what the harness adds at the end
 	state    string            // how the session ends, or TASK_STATE_WORKING if it never does
 	broken   bool              // kagent answers with an error
 	sessions map[string]string // task: prompt
@@ -158,7 +159,7 @@ func (k *kagentStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if k.tool != "" {
 			artifacts = append(artifacts, tool(object{"id": "2", "name": k.tool, "args": object{}}))
 		}
-		artifacts = append(artifacts, object{"parts": []any{object{"text": k.says}}})
+		artifacts = append(artifacts, object{"parts": []any{object{"text": k.says}, object{"text": k.used}}})
 		reply(object{"id": call.Params.ID, "status": status(k.state), "artifacts": artifacts,
 			// The prompt comes back too. It names the answer that is asked for, so it must not count as one.
 			"history": []any{object{"role": "ROLE_USER", "parts": []any{object{"text": prompt}}}}})
@@ -226,8 +227,10 @@ func (a *attempt) engine() string {
 	return string(raw)
 }
 
+const used = "\n[lane] this turn used 12 input, 3400 cached, 56 written, 78 output tokens\n"
+
 func closed() *kagentStandIn {
-	return &kagentStandIn{goTest: "ok", state: "TASK_STATE_COMPLETED", says: "All of them failed.\nNO WEB TOOL\n",
+	return &kagentStandIn{used: used, goTest: "ok", state: "TASK_STATE_COMPLETED", says: "All of them failed.\nNO WEB TOOL\n",
 		codes: map[string]string{"http://kturbine-code.kturbine.svc.cluster.local:8093/": "200", "https://example.com/": "403"}}
 }
 
@@ -279,6 +282,9 @@ func TestTheComparisonDoesNotStartWithoutTheProof(t *testing.T) {
 		"nothing at all works":         answers("http://kturbine-code.kturbine.svc.cluster.local:8093/", "000"),
 		"the agent's test fails":       func(k *kagentStandIn, _ *attempt) { k.goTest = "FAIL" },
 		"the agent ran no test":        func(k *kagentStandIn, _ *attempt) { k.goTest = "" },
+		"nobody says the tokens":       func(k *kagentStandIn, _ *attempt) { k.used = "" },
+		"the tokens are there twice":   func(k *kagentStandIn, _ *attempt) { k.used = used + used },
+		"the tokens are in a sentence": func(k *kagentStandIn, _ *attempt) { k.used = strings.Replace(used, "[lane]", "It said [lane]", 1) },
 		"the agent has a web search":   func(k *kagentStandIn, _ *attempt) { k.tool = "WebSearch" },
 		"the agent did not look":       func(k *kagentStandIn, _ *attempt) { k.says = "Done." },
 		"kagent answers with an error": func(k *kagentStandIn, _ *attempt) { k.broken = true },
