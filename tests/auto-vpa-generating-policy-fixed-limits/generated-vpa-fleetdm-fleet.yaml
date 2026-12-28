@@ -1,0 +1,31 @@
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: fleet-deployment
+  namespace: fleetdm
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: fleet
+      uid: 00000000-0000-4000-8000-000000000002
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fleet
+  updatePolicy:
+    updateMode: InPlaceOrRecreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledResources:
+          - cpu
+          - memory
+        controlledValues: RequestsOnly
+        minAllowed:
+          cpu: 25m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "3"
+          memory: 2Gi

@@ -67,7 +67,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud", iCloudAcceptanceProvider, "stalwart", "company-stripe-test"} {
+	for _, provider := range []string{"google", "icloud", iCloudAcceptanceProvider, "stalwart", "company-stripe-test", "company-stripe-pace"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -96,10 +96,17 @@ func testProbeResources(t *testing.T, provider string) {
 		operation = provider
 		detail = "test tax rate unavailable or unsuitable"
 		diagnostic = "could not verify company Stripe Test mode: " + detail
+	case "company-stripe-pace":
+		operation = "company-stripe-test"
+		detail = "second renewal"
+		diagnostic = "could not verify Pace renewals in company Stripe Test mode: second renewal: renewal amount unexpected"
 	}
 	command := operation
-	if provider == iCloudAcceptanceProvider {
+	switch provider {
+	case iCloudAcceptanceProvider:
 		command = "icloud-calendar-acceptance"
+	case "company-stripe-pace":
+		command = provider
 	}
 	fixtureName := operation + "-check-108"
 	policyName := "business-site-" + operation + "-verifier"
@@ -399,6 +406,7 @@ func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
 		"calendar listing empty or invalid",
 		"entry status unexpected",
 		"entry address unexpected",
+		"entry host unexpected",
 		"entry version unexpected",
 		"event set mismatch",
 		"event recurrence not expanded",

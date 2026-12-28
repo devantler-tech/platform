@@ -309,12 +309,23 @@ misconfigurations:
     statement: >-
       This is a namespaced Role in the customer-identity namespace, bound to the
       customer-identity/customer-identity-setup ServiceAccount of the ZITADEL setup CronJob. Its one
-      rule grants get and patch alone, scoped by resourceNames to the three Secrets the CronJob fills
+      rule grants get and patch alone, scoped by resourceNames to the four Secrets the CronJob fills
       with credentials ZITADEL issues: customer-dex-zitadel-client (the customer Dex's client),
-      business-portal-zitadel-token (the portal service account's token) and crossplane-zitadel-token
-      (Crossplane's ZITADEL token, platform#7306). So the identity cannot
+      business-portal-zitadel-token (the portal service account's token), crossplane-zitadel-token
+      (Crossplane's ZITADEL token, platform#7306) and customer-retention-zitadel-token (the read-only
+      token of the website's check of closed sign-ins, platform#8761). So the identity cannot
       list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
       delete one.
+  # KTurbine's checks. scripts/tests/kturbine-place compares the role and its binding with a reviewed list
+  # over everything production applies.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/kturbine/checks/role.yaml
+    statement: >-
+      This is a namespaced Role in the kturbine-checks namespace, bound only to the engine's own
+      ServiceAccount (kturbine/kturbine). The engine tests each change in a Pod of its own there, so it
+      has to start and remove Pods. It has no exec, no attach, no Secret and no other workload kind, and
+      the namespace holds nothing but these Pods, under a quota and without a way out.
   - id: KSV-0048
     paths:
       - k8s/bases/infrastructure/controllers/khoist/role.yaml

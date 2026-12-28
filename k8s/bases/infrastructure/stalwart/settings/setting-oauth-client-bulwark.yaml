@@ -47,6 +47,7 @@ spec:
         https://mail.${domain}/ro/auth/callback: true
         https://mail.${domain}/ru/auth/callback: true
         https://mail.${domain}/sk/auth/callback: true
+        https://mail.${domain}/sl/auth/callback: true
         https://mail.${domain}/sv/auth/callback: true
         https://mail.${domain}/th/auth/callback: true
         https://mail.${domain}/tr/auth/callback: true

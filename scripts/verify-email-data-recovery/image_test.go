@@ -68,6 +68,10 @@ func TestImageFactAcceptsTheV1ImageOfTheProvenServer(t *testing.T) {
 	if err != nil || image != fixtureV1Image || !storeV1(image) || storeV1(fixtureImage) {
 		t.Fatal("the reviewed 1.x image was refused or taken for the other generation")
 	}
+	next := both + ", " + strings.Replace(publisherV1Row, "v1.2.1@", "v1.3.2@", 1)
+	if _, err := read(declaration(recoveryV1Repository), publisherFixture(next, next)); err != nil {
+		t.Fatal("the proven image was refused because the next one is built beside it")
+	}
 	for _, newName := range []string{recoveryV1Repository + "-other", "other.example/foreign", recoveryRuntimeRepository + "/candidate"} {
 		if _, err := read(declaration(newName), publisherFixture(both, both)); err == nil {
 			t.Fatalf("the image %s was accepted", newName)

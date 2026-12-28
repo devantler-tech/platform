@@ -1,0 +1,10 @@
+---
+# A second member lets the first one move off its server (#8632). Change the count
+# together with hostDatabases in scripts/migrate-longhorn-v2/host_reboot.go.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: testkube-db
+  namespace: testkube
+spec:
+  instances: 2
