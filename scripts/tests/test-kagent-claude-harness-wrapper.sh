@@ -1201,6 +1201,23 @@ eventually "the transcript does not say what the turn used" said tokens 'this tu
 [[ "$(grep -c 'this turn used' "${work}/tokens/out")" == 1 ]] || fail "a background task's end was counted as the turn's"
 used="$(grep -n 'this turn used' "${work}/tokens/out" | cut -d: -f1)"
 [[ "$(sed -n "$((used + 1))p" "${work}/tokens/out")" == "${ended}" ]] || fail "the tokens are not named right before the turn's end"
+# Claude Code does not always write an event's type first, and a background task that ends later wakes it
+# again. kagent fails a run that says anything after its end, so the end comes last, with what the later reply
+# used too. The same words in what a tool returned are not the end.
+first="{\"modelUsage\":{\"a\":$(counts 10 3000000 40 20)},\"subtype\":\"success\",\"type\":\"result\"}"
+woken="{\"modelUsage\":{\"a\":$(counts 12 3000005 40 26)},\"origin\":{\"kind\":\"task-notification\"},\"type\":\"result\"}"
+returned='{"type":"user","tool_use_result":{"type":"result","modelUsage":{}},"parent_tool_use_id":null}'
+STUB_STREAM="${init}
+${returned}
+${first}
+${init}
+${woken}" call woken "${sign_in}" -p --model claude-opus-5-5
+eventually "the transcript does not say what a run with a later reply used" said woken 'this turn used 12 input, 3000005 cached, 40 written, 26 output tokens'
+[[ "$(tail -n 1 "${work}/woken/out")" == "${first}" && "$(grep -Fxc "${first}" "${work}/woken/out")" == 1 ]] ||
+  fail "a run with a later reply does not end once, at its end: $(cat "${work}/woken/out")"
+[[ "$(grep -Fx -A 2 "${returned}" "${work}/woken/out")" == "${returned}
+${init}
+${woken}" ]] || fail "what came before and after the turn's end was held back or lost: $(cat "${work}/woken/out")"
 mkdir -p "${work}/sessions/projects/one" "${work}/sessions/projects/two"
 session_file="${work}/sessions/projects/one/resumed.jsonl"
 printf '%s\n' "{\"type\":\"cost-state\",\"modelUsage\":{\"a\":$(counts 1 1 1 1)}}" '{"type":"user","text":"\"cost-state\""}' \
