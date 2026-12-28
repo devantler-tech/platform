@@ -24,5 +24,5 @@ spec:
         object.spec.boundObjectRef.kind == 'Pod' &&
         size(object.spec.boundObjectRef.name) > 0 &&
         size(object.spec.boundObjectRef.uid) > 0 &&
-        object.spec.audiences == ['sts.amazonaws.com']
-      message: Only kubelets may request Pod-bound STS tokens for the business site mail identity.
+        object.spec.audiences in [['sts.amazonaws.com'], ['sts.platform.devantler.tech']]
+      message: Only kubelets may request Pod-bound tokens for the business site identity, for AWS or for our GitHub token broker.
