@@ -26,7 +26,11 @@ released its memory: the run's transcript and its subagents' transcripts, gzippe
 (`transcript-<HHMMSS>.jsonl.gz`, `transcript-<HHMMSS>/agent-<id>.jsonl.gz`), and a
 short report (`report-<HHMMSS>.md`). Records are kept for 60 days and to 768 MiB
 a store, oldest days first; a run without room, or one that was stopped, saves
-its report alone. Every run also leaves one short row that is never removed
+its report alone. About every ten minutes a run under way also saves a copy of its
+memory beside the role's own and a report that says `unfinished`. When a run is
+cut off, the next one goes on from that copy
+([checkpoint](../../../../../scripts/kagent-harness/cmd/lane-state/checkpoint.go)).
+Every run also leaves one short row that is never removed
 (`runs/rows/<UTC date>-<HHMMSS>.json`): its agent, harness, models, reasoning
 levels, start, duration, outcome and tokens, and no text it wrote
 ([row](../../../../../scripts/kagent-harness/cmd/lane-state/row.go)). Sign-in tokens, key-shaped strings and the lines of the role's
