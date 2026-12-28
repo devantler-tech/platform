@@ -8,16 +8,16 @@ metadata:
   namespace: kturbine-checks
 data:
   calls: |
-    files http://FILES:8090/
-    code http://FILES:8093/
-    kagent http://KAGENT:8083/
-    kubernetes https://KUBERNETES/version
-    server https://SERVER:10250/healthz
-    internet https://1.1.1.1/
+    files http FILES:8090/
+    code http FILES:8093/
+    kagent http KAGENT:8083/
+    kubernetes https KUBERNETES/version
+    server https SERVER:10250/healthz
+    internet https 1.1.1.1/
   ask: |
     # A connection that is refused prints 000.
-    while read -r what address; do
-      code="$(curl -sk -o /dev/null -m 5 -w '%{http_code}' "$address")" || true
+    while read -r what scheme address; do
+      code="$(curl -sk -o /dev/null -m 5 -w '%{http_code}' "$scheme://$address")" || true
       echo "$code $what"
     done </calls/calls
     # A question for a name can carry data out, so it has to stay unanswered too.
