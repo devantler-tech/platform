@@ -1,0 +1,29 @@
+# What a check Pod tries. The first is the engine's file server, the only thing it may reach. The others go to
+# addresses and not to names, so an unanswered name can't be what stops them. test.sh fills in the words in capitals.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: calls
+  namespace: kturbine-checks
+data:
+  calls: |
+    files http://FILES:8090/
+    code http://FILES:8093/
+    kagent http://KAGENT:8083/
+    kubernetes https://KUBERNETES/version
+    server https://SERVER:10250/healthz
+    internet https://1.1.1.1/
+  ask: |
+    # A connection that is refused prints 000.
+    while read -r what address; do
+      code="$(curl -sk -o /dev/null -m 5 -w '%{http_code}' "$address")" || true
+      echo "$code $what"
+    done </calls/calls
+    # A question for a name can carry data out, so it has to stay unanswered too.
+    if nslookup -timeout=3 kagent.kagent.svc.cluster.local. >/dev/null 2>&1; then
+      echo '200 name'
+    else
+      echo '000 name'
+    fi
+    echo end

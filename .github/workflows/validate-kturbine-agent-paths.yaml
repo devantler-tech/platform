@@ -2,7 +2,8 @@
 name: Validate KTurbine Agent Paths
 
 # Shows in a cluster of its own on the runner that KTurbine reaches its own agents in
-# kagent and nothing else there. No secret and no model is involved.
+# kagent and nothing else there, and that a check reaches its files and nothing else.
+# No secret and no model is involved.
 
 "on":
   pull_request:
@@ -10,6 +11,8 @@ name: Validate KTurbine Agent Paths
     paths:
       - .github/workflows/validate-kturbine-agent-paths.yaml
       - k8s/bases/infrastructure/kagent/cilium-network-policy.yaml
+      - k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml
+      - k8s/bases/infrastructure/kturbine/checks/**
       - k8s/bases/infrastructure/kturbine/engine/cilium-network-policy.yaml
       - scripts/tests/kturbine-agent-paths/**
 
@@ -21,7 +24,7 @@ concurrency:
 
 jobs:
   paths:
-    name: KTurbine reaches its own agents only
+    name: KTurbine and its checks reach only what they may
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -49,5 +52,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
-      - name: Ask kagent's addresses from KTurbine's place
+      - name: Try the ways out from KTurbine's place and from a check
         run: scripts/tests/kturbine-agent-paths/test.sh
