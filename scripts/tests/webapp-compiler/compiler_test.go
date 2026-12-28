@@ -380,6 +380,34 @@ func TestCommittedWebApp(t *testing.T) {
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})
+		t.Run("the broker identity is a second read-only mount for one audience", func(t *testing.T) {
+			input := candidate()
+			input.Object["spec"].(map[string]interface{})["brokerIdentity"] = true
+			if err := admit(input); err != nil {
+				t.Fatal(err)
+			}
+			got := desiredDeployment(t, engine, definition, input).Spec.Template.Spec
+			if len(got.Volumes) != 2 || len(got.Containers[0].VolumeMounts) != 2 {
+				t.Fatal("the identity must come beside the confined inputs")
+			}
+			mount, projected := got.Containers[0].VolumeMounts[1], got.Volumes[1].Projected
+			if mount.Name != got.Volumes[1].Name || mount.MountPath != "/run/webapp-identity" || !mount.ReadOnly || projected == nil ||
+				projected.DefaultMode == nil || *projected.DefaultMode != 288 || len(projected.Sources) != 1 {
+				t.Fatal("the identity must be one read-only projection")
+			}
+			token := projected.Sources[0].ServiceAccountToken
+			if token == nil || token.Audience != "sts.platform.devantler.tech" || token.Path != "token" ||
+				token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 {
+				t.Fatal("the identity must be short-lived and for the token broker only")
+			}
+			delete(input.Object["spec"].(map[string]interface{}), "secretProjections")
+			if err := admit(input); err != nil {
+				t.Fatal(err)
+			}
+			if got := desiredDeployment(t, engine, definition, input).Spec.Template.Spec; len(got.Volumes) != 1 || got.Volumes[0].Projected == nil {
+				t.Fatal("the identity must work without other inputs")
+			}
+		})
 		t.Run("omitted inputs keep effective defaults and no projection", func(t *testing.T) {
 			input := candidate()
 			spec := input.Object["spec"].(map[string]interface{})
@@ -409,7 +437,7 @@ func TestCommittedWebApp(t *testing.T) {
 		}{
 			{"root user", "runAsUser", int64(0)}, {"root group", "runAsGroup", int64(0)},
 			{"negative identity", "runAsUser", int64(-1)}, {"oversized identity", "runAsGroup", int64(2147483648)},
-			{"fractional identity", "runAsUser", 1.5}, {"string root flag", "readOnlyRootFilesystem", "true"},
+			{"fractional identity", "runAsUser", 1.5}, {"string broker identity", "brokerIdentity", "true"}, {"string root flag", "readOnlyRootFilesystem", "true"},
 			{"unknown command override", "command", []interface{}{"sh"}},
 			{"argument expansion", "args", []interface{}{"$(UNTRUSTED)"}},
 			{"NUL argument", "args", []interface{}{"before\x00after"}},

@@ -29,6 +29,7 @@ expect_mutation() {
 expect valid "$valid"
 enabled="$(jq '.spec += {args:["--public","/app/public","--public"],runAsUser:65532,runAsGroup:65532,readOnlyRootFilesystem:true,secretProjections:[{secretName:"public-disclosure",items:[{key:"address",path:"company-address"}]}]}' <<<"$valid")"
 expect valid "$enabled"
+expect_mutation valid '.spec.brokerIdentity = true' "$enabled"
 company="$(jq '.spec.name = "business-site" |
   .spec.secretProjections = [{secretName:"business-site-runtime",items:([range(0;8)|{key:("k"+tostring),path:("p"+tostring)}] +
     [{key:"portal-company-stripe-key",path:"portal-company-stripe-key"},
@@ -74,6 +75,7 @@ for mutation in \
   '.spec.runAsUser = 1.5' \
   '.spec.runAsGroup = 2147483648' \
   '.spec.readOnlyRootFilesystem = "true"' \
+  '.spec.brokerIdentity = "true"' \
   '.spec.command = ["sh"]' \
   '.spec.secretProjections += .spec.secretProjections' \
   '.spec.secretProjections[0].secretName = "../private"' \

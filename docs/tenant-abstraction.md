@@ -166,6 +166,12 @@ The restricted business image opts into UID/GID 65532 and read-only root, so a
 root-owned projected file is readable by exactly its non-root application group.
 The public disclosure is an immutable startup snapshot: rotation requires a restart.
 
+`brokerIdentity: true` gives the pods a token of their own service account at
+`/run/webapp-identity/token`. It lasts ten minutes, is renewed by the kubelet and is
+valid for our GitHub token broker only. The broker admits only the apps it lists, and
+its reviewed policy decides which repositories the app may read. So the app exchanges it
+when it needs a GitHub token and stores none. It is off by default.
+
 The platform source scanner refuses unknown or malformed WebApp spec fields
 before sealing committed-instance evidence. The existing strict JSON parser
 rejects duplicate members before jq can keep a last value; the maintained YAML

@@ -31,7 +31,7 @@ def projection:
 def spec:
   only(["name", "image", "host", "port", "replicas", "probePath",
     "cpuRequest", "memoryRequest", "cpuLimit", "memoryLimit", "args",
-    "runAsUser", "runAsGroup", "readOnlyRootFilesystem", "secretProjections"]) and
+    "runAsUser", "runAsGroup", "readOnlyRootFilesystem", "secretProjections", "brokerIdentity"]) and
   (.name | text) and (.image | text) and (.host | text) and
   optional("port"; type == "number" and . == floor) and
   optional("replicas"; type == "number" and . == floor) and
@@ -43,6 +43,7 @@ def spec:
   optional("args"; type == "array" and length <= 32 and all(.[]; argument)) and
   optional("runAsUser"; identity) and optional("runAsGroup"; identity) and
   optional("readOnlyRootFilesystem"; type == "boolean") and
+  optional("brokerIdentity"; type == "boolean") and
   optional("secretProjections"; type == "array" and length <= 1 and all(.[]; projection));
 length == 1 and (.[0] |
   only(["apiVersion", "kind", "metadata", "spec"]) and
