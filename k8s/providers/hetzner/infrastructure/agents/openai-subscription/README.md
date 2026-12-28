@@ -49,8 +49,8 @@ lane too.
 - **Sign-in:** one copy, in the store `openai-sign-in` in `kagent-credentials`, whose Secrets kagent has no
   right to read. Only Substrate's gateway may connect to the store, for an agent whose egress policy names it.
   A run takes the store's lease for the whole run, before the role's memory lease, unless it can use a copy (below). Codex refreshes the sign-in in place, and the refresh token it
-  replaces can never be used again, so the run saves the refreshed one back under its lease on every outcome,
-  and removes it from the run's files.
+  replaces can never be used again, so the run saves the refreshed one back under its lease within seconds,
+  checks once more at its end on every outcome, and removes it from the run's files.
 - **A copy for runs at the same time:** with `LANE_SIGN_IN_SHARE`, such as `5h`, a run whose sign-in still
   lasts longer than that gets a copy without its refresh token and gives the lease back at once. Nothing
   changes the stored one, and no copy can renew it. A run that finds less time left holds the sign-in for the
@@ -71,9 +71,9 @@ run of the Engineer goes on while the board has work it can start, `LANE_SEND_BA
 
 - The sign-in is in the run's files while the run is under way, so a command the run is talked into can read
   it and send it to a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
-- If something kills a run outright after Codex refreshed the sign-in but before the run saved it, the only
-  valid copy stays in that run's files, and the next run restores the spent one. The plan then needs a new
-  sign-in (*Give it its sign-in*).
+- If something kills a run outright in the few seconds between Codex's refresh and the save, or while the store
+  takes no save, the only valid copy stays in that run's files, and the next run restores the spent one. The
+  plan then needs a new sign-in (*Give it its sign-in*).
 - A store restart while a run is under way releases that run's lease, and the run cannot save its refreshed
   sign-in. Restart it only for a new sign-in.
 - If OpenAI ends an access token before its time, a run with a copy stops and says that it cannot renew the
