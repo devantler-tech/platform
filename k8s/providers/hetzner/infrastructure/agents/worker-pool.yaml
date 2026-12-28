@@ -1,7 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
 # run, so seven let two Engineers and the Improver of two providers overlap and
 # still leave room for the golden actor a deploy needs for each Agent template it
-# changes (platform#7663). The three servers they may use have room for eight.
+# changes (platform#7663). The two servers they may use have room for seven.
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -38,16 +38,20 @@ spec:
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
     serviceAccountName: agentic-engineer-worker
-    # Leave the memory of these two servers to the storage programs, as in
+    # Leave the memory of prod-worker-2 and -3 to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several
     # gigabytes, far more than a worker requests, so no server should get most of
     # them. The storage pools have a fixed size, so the autoscaler takes none of
-    # these servers away.
+    # their servers away.
     #
     # Keep workers off the V2 storage server too. Most of its disk belongs to
     # Longhorn, and a run writes its checkouts and build files to what is left. One
     # long run filled it, and the server then evicted that run together with other
     # services (platform#8267). Drop this rule when that server pool goes.
+    #
+    # Keep them off prod-worker-1 as well. Much of its disk holds Longhorn volumes, and
+    # saving a run first writes a copy of its files next to the originals. That filled
+    # the disk, and the server evicted other services (platform#8267).
     #
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
@@ -68,7 +72,7 @@ spec:
           - matchExpressions:
               - key: kubernetes.io/hostname
                 operator: NotIn
-                values: [prod-worker-2, prod-worker-3]
+                values: [prod-worker-1, prod-worker-2, prod-worker-3]
               - key: storage.platform.devantler.tech/migration-pool
                 operator: NotIn
                 values: [v2]
