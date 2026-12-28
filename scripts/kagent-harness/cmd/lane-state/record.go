@@ -69,6 +69,9 @@ var (
 	stoppedRecordTime = 5 * time.Second
 )
 
+// unsavedTranscript stands in the report a failed turn saves before its transcript.
+const unsavedTranscript = "The run ended before its transcript was saved."
+
 const (
 	harnessClaude = "claude-code"
 	harnessCodex  = "codex"
@@ -436,6 +439,15 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		}
 	}
 
+	reportFile := folder + "report-" + stamp + ".md"
+	if record.turnFailed && !reportOnly {
+		// kagent may have cancelled the turn. It then kills this process within
+		// seconds, before a long transcript is saved, so a report goes first. The
+		// whole report replaces it below, and its failure is the one that counts.
+		early := secrets.text(record.report("", 0, []string{unsavedTranscript}))
+		_ = s.put(ctx, reportFile, strings.NewReader(early), "text/markdown")
+	}
+
 	var problems []string
 	var files []recordFile
 	transcript, saved := "", 0
@@ -478,7 +490,7 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		}
 	}
 	report := secrets.text(record.report(transcript, saved, problems))
-	if err := s.put(ctx, folder+"report-"+stamp+".md", strings.NewReader(report), "text/markdown"); err != nil {
+	if err := s.put(ctx, reportFile, strings.NewReader(report), "text/markdown"); err != nil {
 		return fmt.Errorf("save the report: %w", err)
 	}
 	return nil

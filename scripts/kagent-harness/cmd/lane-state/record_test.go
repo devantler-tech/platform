@@ -371,6 +371,24 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"F
 	}
 }
 
+// kagent closes Codex's input when it cancels a run and kills the run four
+// seconds later, before the transcript of a long run is uploaded.
+func TestARunKilledDuringItsTranscriptHasLeftItsReport(t *testing.T) {
+	recording(t)
+	claudeHome(t)
+	store := newTestStore(t)
+	if err := run(t.Context(), store.url, []string{"sh", "-ec", claudeTurn("error_during_execution")}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if first := path.Base(store.recorded[0]); !strings.HasPrefix(first, "report-") {
+		t.Fatalf("the report was not written before the transcripts: %v", store.recorded)
+	}
+	_, report := store.recordFile(t, runsFolder+today()+"/report-")
+	if strings.Contains(report, unsavedTranscript) || !strings.Contains(report, "- Transcript: transcript-") {
+		t.Fatalf("the finished record does not name its transcript:\n%s", report)
+	}
+}
+
 // A stopped run is killed seconds later, so it leaves its report alone.
 func TestAStoppedRunLeavesOnlyItsReport(t *testing.T) {
 	recording(t)
