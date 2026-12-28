@@ -10,7 +10,9 @@ when a customer downloads the code of a project, and stores nothing. The broker'
 reviewed policy `portal-project-code` in devantler-tech/.github decides which
 repositories that token can read.
 The workload admission policy confines the service account to the WebApp's
-Deployment and its controller-managed ReplicaSets and Pods.
+Deployment and its controller-managed ReplicaSets and Pods. One other workload
+may use it: the website's daily project code check, whose Pods can hold a proof for the
+token broker but never a mail token.
 
 The bundle does not change which sender the site uses. The projection reaches
 the pods when kro next applies the WebApp's Deployment, for example with the next
