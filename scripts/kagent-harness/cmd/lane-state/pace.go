@@ -21,7 +21,8 @@ const (
 	// paceLeadVariable is how long before its reset a week is to be used up.
 	paceLeadVariable = "LANE_PACE_LEAD"
 	// paceReserveVariable is the share of the week, in percent, that the paced runs
-	// leave free for other work on the same plan until the lead before its reset.
+	// leave free for other work on the same plan until the lead before its reset, or until
+	// reserveEnds before it if the lead is longer.
 	// Without it they may use it all.
 	paceReserveVariable = "LANE_PACE_RESERVE"
 	// paceFastVariable is how many percent of the week a Codex run must be behind its line
@@ -38,6 +39,11 @@ const (
 )
 
 const week = 7 * 24 * time.Hour
+
+// reserveEnds is when the reserve is given up at the latest: what it still holds then
+// would be lost at the reset. A lead can be days long, and other work on the plan must
+// not go without for that long.
+const reserveEnds = 6 * time.Hour
 
 // Codex answers the question about its limits within seconds. One that never
 // comes must not hold up the run. The time also covers a refresh of the sign-in, which
@@ -60,8 +66,8 @@ func (l *usageLimits) weekly() (usageWindow, bool) {
 
 // paceOf compares the used share of the week with a straight line that starts
 // at the week's start and reaches everything but the reserve lead before its
-// reset, and everything from then on. A run may be ahead of that line by the slack
-// that is left. The reset is the one the provider names now, so one that comes early
+// reset, and everything in the last hours (reserveEnds). A run may be ahead of that
+// line by the slack that is left. The reset is the one the provider names now, so one that comes early
 // moves the line. A limit that is missing or cannot be right never holds a run back.
 // room is how far the use is below the line, and zero when that is not known.
 func paceOf(limits *usageLimits, now time.Time, p pace) (ahead bool, room float64, fact string) {
@@ -72,7 +78,7 @@ func paceOf(limits *usageLimits, now time.Time, p pace) (ahead bool, room float6
 	}
 	passed := min(1, float64(week-left)/float64(week-p.lead))
 	line, slack := (100-p.reserve)*passed, p.slack*(1-passed)
-	if left <= p.lead {
+	if left <= min(p.lead, reserveEnds) {
 		line = 100 // What the reserve still holds would be lost at the reset.
 	}
 	ahead = w.Used > line+slack || w.Used >= 100
