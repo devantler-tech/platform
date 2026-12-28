@@ -1,0 +1,20 @@
+# Cluster-wide only so that it can exist before the project's namespace does: KRO creates that.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: mail-sender-PROJECT
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: PROJECT
+      io.cilium.k8s.policy.serviceaccount: mail-sender
+  enableDefaultDeny:
+    egress: false
+  egress:
+    - toFQDNs:
+        - matchName: sts.eu-central-1.amazonaws.com
+        - matchName: email.eu-central-1.amazonaws.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

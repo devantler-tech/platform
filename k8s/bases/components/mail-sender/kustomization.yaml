@@ -1,0 +1,60 @@
+# One hosted project's mail sender (platform#8949): an AWS identity that only the project's own pods
+# can use, and that can only write from the project's address to the one mailbox it is declared for.
+# "Sending email" in docs/TENANTS.md shows the declaration. Everything here follows from it.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - role.yaml
+  - tenant.yaml
+  - tenant-resource-association.yaml
+  - cilium-clusterwide-network-policy.yaml
+replacements:
+  - source:
+      kind: ConfigMap
+      fieldPath: metadata.name
+    targets:
+      - select:
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tags.project
+      # The subject is the last value in the trust policy: system:serviceaccount:PROJECT:mail-sender.
+      - select:
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.assumeRolePolicy
+        options:
+          delimiter: ":"
+          index: 20
+      - select:
+          group: sesv2.aws.m.upbound.io
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tenantName
+      - select:
+          kind: CiliumClusterwideNetworkPolicy
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.endpointSelector.matchLabels.[k8s:io.kubernetes.pod.namespace]
+  - source:
+      kind: ConfigMap
+      fieldPath: data.recipient
+    targets:
+      - select:
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tags.recipient
+  # The names come last, because the entries above select by them.
+  - source:
+      kind: ConfigMap
+      fieldPath: metadata.name
+    targets:
+      - select:
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2
