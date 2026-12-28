@@ -1,7 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
 # run, so seven let two Engineers and the Improver of two providers overlap and
 # still leave room for the golden actor a deploy needs for each Agent template it
-# changes (platform#7663). The servers below have room for two workers each.
+# changes (platform#7663). The three servers they may use have room for eight.
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -44,6 +44,11 @@ spec:
     # them. The storage pools have a fixed size, so the autoscaler takes none of
     # these servers away.
     #
+    # Keep workers off the V2 storage server too. Most of its disk belongs to
+    # Longhorn, and a run writes its checkouts and build files to what is left. One
+    # long run filled it, and the server then evicted that run together with other
+    # services (platform#8267). Drop this rule when that server pool goes.
+    #
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
     # that was created, and the operator never removes a field it did not set. That
@@ -64,6 +69,9 @@ spec:
               - key: kubernetes.io/hostname
                 operator: NotIn
                 values: [prod-worker-2, prod-worker-3]
+              - key: storage.platform.devantler.tech/migration-pool
+                operator: NotIn
+                values: [v2]
     resources:
       requests:
         cpu: 250m
