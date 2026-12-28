@@ -66,9 +66,11 @@ The subtotal above deliberately excludes these variable costs:
   VAT and the other items below. This is an example, not a claim about live volume
   sizes.
 - **Backups:** Cloudflare [R2 Standard storage][r2] costs $0.015 per GB-month
-  beyond its free allowance; requests are charged separately. Retention,
-  database write volume, and restore activity affect the bill. Check existing
-  R2 usage before budgeting from a free allowance.
+  beyond its free allowance, and $0.0185 for new subscriptions from 2027 and
+  for all others from 15 March 2027; requests are charged separately.
+  Retention, database write volume, and restore activity affect the bill.
+  Check existing R2 usage before budgeting from a free allowance. Each hosted
+  project adds [its own backups](TENANTS.md#what-it-costs).
 - **Burst capacity:** autoscaled CX43 and CX53 workers beyond the warm spare
   are extra, billed for
   their lifetime. Their monthly server caps are €15.99 and €29.49 respectively,

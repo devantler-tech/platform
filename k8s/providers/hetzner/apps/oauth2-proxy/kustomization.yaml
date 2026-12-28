@@ -7,3 +7,30 @@ resources:
   - external-secret.yaml
 patches:
   - path: patches/use-generated-cookie-key.yaml
+  # Leave the memory of these two workers to the storage programs, as in
+  # infrastructure/controllers/kustomization.yaml.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: oauth2-proxy
+    patch: |-
+      - op: add
+        path: /spec/values/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: oauth2-proxy
+                      app.kubernetes.io/instance: oauth2-proxy

@@ -77,7 +77,7 @@ func TestBootstrapChecksAdministrationAssetsBeforeStartingRecovery(t *testing.T)
 		{"verified asset", func(string) error { return nil }, true, ""},
 		{"missing asset", os.Remove, false, ""},
 		{"altered asset", func(path string) error { return os.WriteFile(path, []byte("altered fixture"), 0644) }, false, ""},
-		{"oversized matching asset", func(path string) error { return os.WriteFile(path, make([]byte, 1048577), 0644) }, false, "2cb74edba754a81d121c9db6833704a8e7d417e5b13d1a19f4a52f007d644264"},
+		{"oversized matching asset", func(path string) error { return os.WriteFile(path, make([]byte, maxWebUIBytes+1), 0644) }, false, "e9a099c75ef837c28bc91683bee127e463fa0ee10c11fd816f8d2d428c0d610e"},
 		{"symlink asset", func(path string) error {
 			if err := os.Rename(path, path+".target"); err != nil {
 				return err

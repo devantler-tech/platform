@@ -30,7 +30,7 @@ spec:
     atelet:
       enabled: false
     # kagent sets each Harness's snapshot location and needs golden egress
-    # policies; both are preview gates in Substrate 1.0.0.
+    # policies; both are preview gates in Substrate 1.1.0.
     preview:
       - PerTemplateSnapshotLocation
       - GoldenEgressPolicy
@@ -52,6 +52,12 @@ spec:
         bootstrapOwners:
           - spiffe://cluster.local/ns/kagent/sa/kagent-controller
     atenetRouter:
+      # How long a start may take. The first start of a new image on a server unpacks it
+      # for about a minute, and the chart's 60 seconds cut such runs off (platform#8872).
+      # The API server itself allows five minutes.
+      requestParking:
+        budget: 3m
+      requestTimeout: 3m
       # The only client that may reach actors through the router.
       ingressAllowedSPIFFEIDs:
         - spiffe://cluster.local/ns/kagent/sa/kagent-controller
@@ -80,27 +86,6 @@ spec:
                 name: any
                 labels:
                   platform.devantler.tech/replica-floor: exempt
-          # The chart hard-codes RUST_LOG=debug on the egress gateway. During an agent
-          # run that is about 60 HTTP/2 frame lines a second, which fill the log
-          # store and push out other history (#6143). atenet-router already logs at
-          # info, the gateway default, and info keeps one line per request. Retire
-          # this patch when the chart makes the level configurable.
-          - target:
-              kind: Deployment
-              name: atenet-egress
-            patch: |
-              apiVersion: apps/v1
-              kind: Deployment
-              metadata:
-                name: any
-              spec:
-                template:
-                  spec:
-                    containers:
-                      - name: agentgateway
-                        env:
-                          - name: RUST_LOG
-                            value: info
           # Keep the original sandbox cache through a claim switch or Helm rollback.
           # Retirement follows a verified V2 recovery copy.
           - target:

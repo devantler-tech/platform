@@ -233,13 +233,18 @@ func checkSESProjection(t *testing.T, spec corev1.PodSpec) {
 	volume := spec.Volumes[1]
 	p := volume.Projected
 	if spec.Volumes[0].Name != "webapp-inputs" || volume.Name != "ses-identity" || p == nil ||
-		p.DefaultMode == nil || *p.DefaultMode != 0440 || len(p.Sources) != 1 {
+		p.DefaultMode == nil || *p.DefaultMode != 0440 || len(p.Sources) != 2 {
 		t.Fatal("the dedicated projection differs")
 	}
 	token := p.Sources[0].ServiceAccountToken
 	if token == nil || token.Audience != "sts.amazonaws.com" || token.Path != "token" ||
 		token.ExpirationSeconds == nil || *token.ExpirationSeconds != 3600 {
 		t.Fatal("the Pod must request one rotating STS token")
+	}
+	proof := p.Sources[1].ServiceAccountToken
+	if proof == nil || proof.Audience != "sts.platform.devantler.tech" || proof.Path != "broker-token" ||
+		proof.ExpirationSeconds == nil || *proof.ExpirationSeconds != 600 {
+		t.Fatal("the Pod must request one short-lived proof for the GitHub token broker")
 	}
 	mounts := spec.Containers[0].VolumeMounts
 	if mounts[0].Name != "webapp-inputs" || mounts[1].Name != "ses-identity" ||

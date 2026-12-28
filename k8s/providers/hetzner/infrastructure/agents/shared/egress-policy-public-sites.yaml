@@ -1,0 +1,16 @@
+# Our own public websites, so that a run can look at a page after it has released it
+# (devantler-tech/business-site#1903). Anybody on the internet can open them, and no origin here
+# gets a credential.
+#
+# Left out on purpose: the customer portal and every sign-in page. The check of the signed-in portal
+# runs on GitHub with made-up customers. The wedding site holds its guests' data.
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: public-sites
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: https://devantler.tech
+    - origin: https://ksail.devantler.tech
