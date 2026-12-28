@@ -4,6 +4,14 @@ set -eu
 if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
   # The role, its store and, for a provider that signs in with a plan, the sign-in's store.
   lane_binding="$(/usr/local/bin/lane-state --resolve-binding)"
+  if [ "${lane_binding#- - }" != "${lane_binding}" ]; then
+    # An Agent without a role: no plugin, no portfolio checkout and no memory. It holds
+    # no GitHub token either, so it does not send the placeholder of one. The provider
+    # runs a web search, where no network rule reaches, so it is off.
+    unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_CODEX_CHECKOUT LANE_MEMORY_DIR \
+      LANE_MEMORY_SAVE_MODE LANE_MEMORY_STORE_BINDINGS LANE_MEMORY_STORE_ORIGIN LANE_PLUGIN_OCI
+    exec /usr/local/bin/lane-state --without-role "${lane_binding#- - }" /usr/local/bin/codex -c 'web_search="disabled"' "$@"
+  fi
   lane_role="${lane_binding%% *}"
   # shellcheck source=scripts/kagent-harness/lane-bootstrap
   . /opt/kagent-lane/bootstrap
@@ -39,6 +47,12 @@ if [ "${1:-}" = app-server ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
     exit 1
   fi
   export LANE_CODEX_CHECKOUT GH_TELEMETRY=0
+  # Only a scheduled run of the Engineer is paced (cmd/lane-state/pace.go). The
+  # Improver keeps its few set times, and a person's message is always answered.
+  # An API lane has no sign-in and no weekly limit, so it is not paced either.
+  if [ "${lane_binding#* }" = "${lane_binding##* }" ] || [ "${lane_role}" != agentic-engineer ] || [ "${LANE_TURN_SCHEDULED:-}" != 1 ]; then
+    unset LANE_PACE_LEAD LANE_SEND_BACK
+  fi
   lane_stores="${lane_binding#* }"
   lane_origin="${lane_stores%% *}"
   if [ "${lane_origin}" != "${lane_stores}" ]; then

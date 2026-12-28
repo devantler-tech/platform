@@ -22,9 +22,13 @@
 # the adapter build and the install below both read this one value.
 ARG CLAUDE_CODE_VERSION=2.1.354
 
+# The Codex release the Codex harness installs, for the same reason: kagent's
+# adapter refuses to start unless Codex reports the release it was built for.
+ARG CODEX_VERSION=0.180.0
+
 # kubectl, from the image the platform's own jobs and the cluster-reader proxy
 # run, pinned by digest.
-FROM docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887 AS kubectl
+FROM docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9 AS kubectl
 
 # Go's own release, pinned by digest; Renovate moves it. It must be at least
 # the highest `go` line of devantler-tech/monorepo's Go guards (1.26.11 today).
@@ -50,9 +54,9 @@ FROM go-toolchain AS go
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go \
-    ./lane-state/main.go ./lane-state/merge.go ./lane-state/record.go ./lane-state/recovery.go \
-    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go
+    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/codex.go ./lane-state/effort.go \
+    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/sendback.go \
+    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go
 
 FROM go AS kagent-source
 
@@ -86,7 +90,15 @@ RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-
 
 FROM kagent-source AS native-codex
 COPY codex-terminal-frame.patch /tmp/codex-terminal-frame.patch
+# As with Claude Code above: the kagent controller names the Codex release that
+# upstream's own image ships (0.161.0), which does not know the agents' model. The
+# adapter checks for the release this image installs instead.
+ARG CODEX_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/codex-terminal-frame.patch && \
+    sed -i "s/PinnedCodexVersion *= \"0\.161\.0\"/PinnedCodexVersion = \"${CODEX_VERSION}\"/" harness/codex/config/config.go && \
+    grep -q "PinnedCodexVersion = \"${CODEX_VERSION}\"" harness/codex/config/config.go && \
+    sed -i "s/ExpectedVersion: cfg\.ExpectedCodexVersion,/ExpectedVersion: config.PinnedCodexVersion,/" harness/codex/internal/adapter/adapter.go && \
+    grep -q "ExpectedVersion: config.PinnedCodexVersion," harness/codex/internal/adapter/adapter.go && \
     CGO_ENABLED=0 go test -mod=readonly ./harness/codex/internal/driver && \
     CGO_ENABLED=0 go build -mod=readonly -trimpath -o /kagent-codex ./harness/codex/cmd
 
@@ -104,11 +116,22 @@ RUN git -C /upstream apply --whitespace=error-all /tmp/native-lane.patch && \
 FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3e460d87977a3808927f069fccb58cb18f1 AS ksail
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
+# What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
+# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
+# packages 22.
+FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
+# The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
+ARG NPM_VERSION=12.2.3
+RUN npm install --global "npm@${NPM_VERSION}"
+FROM docker.io/alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba AS helm
+FROM reg.kyverno.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c AS kyverno
+FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 AS shellcheck
+
 # The plugin, fetched by its exact commit. Renovate moves the commit to the
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=4be03f5356d66dd58031b2fb96ebdcb57c07aa43
+ARG AGENT_PLUGINS_COMMIT=30e83f104e627b47663c3b43a70c210adceb4a54
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
@@ -148,6 +171,11 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 COPY --from=ksail /ksail /usr/local/bin/ksail
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
 COPY --from=kubectl /usr/bin/kubectl /usr/local/bin/kubectl
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=helm /usr/bin/helm /usr/local/bin/helm
+COPY --from=kyverno /ko-app/kubectl-kyverno /usr/local/bin/kyverno
+COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 
 # Match the built-in kagent image in the 1.1.1 chart's harness catalog.
 FROM ghcr.io/kagent-dev/kagent/golang-adk:1.1.1@sha256:6dbe1c41417233d03f1b69d8ce6dd386c7aeeef0b10a0ff657e9b37fe20c2c28 AS native
@@ -177,6 +205,28 @@ COPY --from=native-codex /upstream/LICENSE /usr/share/licenses/kagent/LICENSE
 COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE
 COPY --from=tools /usr/local/ /usr/local/
 RUN --mount=type=bind,source=install-tools.sh,target=/tmp/install-tools.sh sh /tmp/install-tools.sh
+# The base image ships Codex 0.161.0. A model that a release does not know runs on
+# Codex's general settings instead of its own instructions, tools and context size,
+# and says so only in Codex's log. gpt-6.2-sol needs 0.166.0 or later. The release
+# installed here comes from the place the base image takes its own, and is checked
+# against the release's published checksum.
+ARG CODEX_VERSION
+ARG CODEX_AMD64_SHA256=2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2
+ARG CODEX_ARM64_SHA256=bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+        amd64) platform="x86_64-unknown-linux-musl"; checksum="${CODEX_AMD64_SHA256}" ;; \
+        arm64) platform="aarch64-unknown-linux-musl"; checksum="${CODEX_ARM64_SHA256}" ;; \
+        *) echo "unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 5 --retry-all-errors --max-time 300 -o /tmp/codex.tar.gz \
+        "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-package-${platform}.tar.gz" && \
+    printf '%s  %s\n' "${checksum}" /tmp/codex.tar.gz >/tmp/codex.sha256 && \
+    sha256sum -c /tmp/codex.sha256 && \
+    rm -r /usr/local/codex-path /usr/local/codex-resources && \
+    tar -xzf /tmp/codex.tar.gz -C /usr/local && \
+    rm /tmp/codex.tar.gz /tmp/codex.sha256 && \
+    test "$(/usr/local/bin/codex --version)" = "codex-cli ${CODEX_VERSION}"
 RUN install -d -m 0755 /etc/codex /opt/kagent-lane
 COPY --chmod=0644 codex-system.toml /etc/codex/config.toml
 # Codex reads its requirements, the layer above the provider kagent names for
@@ -240,6 +290,9 @@ COPY --chmod=0755 claude /usr/local/bin/claude
 COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
+# Claude Code always loads this file, and no other settings can switch its hook off.
+COPY --chmod=0755 lane-helper-guard /usr/local/bin/lane-helper-guard
+COPY --chmod=0644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
 RUN claude --version && git --version && jq --version && \
     test -f /opt/agent-plugins/agentic-engineering/.claude-plugin/plugin.json && \

@@ -1,0 +1,10 @@
+# Only the engine's check Pods run here. They run code a model has written, so they also get a user namespace
+# of their own: a process that breaks out of its container is nobody on the server.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kturbine-checks
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.devantler.tech/user-namespaces: enabled

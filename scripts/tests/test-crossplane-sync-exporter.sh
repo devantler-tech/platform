@@ -571,13 +571,17 @@ require_line \
   'the exporter must use its dedicated service account'
 # kube-state-metrics <=2.18 can drop every custom-resource family when several
 # GVKs intentionally share this metric's HELP header (upstream #2453 / #2866).
-# v2.19.1 is the first stable release carrying the index-preserving header fix;
-# pin its multi-architecture manifest exactly so the silent-series regression
-# cannot return through a tag move or a downgrade.
-require_line \
-  "${deployment}" \
-  'image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.19.1@sha256:85108987d044b18a098126732f98602df408888c0f7d456241f5abefb9744bc1' \
-  'the custom-resource exporter must use the first stable kube-state-metrics release with duplicate-header alignment fixed'
+# v2.19.1 is the first stable release carrying the index-preserving header fix.
+# Require that version or a later one, pinned by digest, so the silent-series
+# regression cannot return through a tag move or a downgrade.
+exporter_version="$(sed -nE \
+  's|^[[:space:]]*image: registry\.k8s\.io/kube-state-metrics/kube-state-metrics:v([0-9]+\.[0-9]+\.[0-9]+)@sha256:[0-9a-f]{64}$|\1|p' \
+  <<<"${deployment}")"
+readonly exporter_version
+[ -n "${exporter_version}" ] ||
+  fail 'the custom-resource exporter must use a stable kube-state-metrics release pinned by digest'
+[ "$(printf '2.19.1\n%s\n' "${exporter_version}" | sort -V | head -n 1)" = '2.19.1' ] ||
+  fail 'the custom-resource exporter must use a kube-state-metrics release with duplicate-header alignment fixed'
 require_text \
   "${deployment}" \
   'ghcr.io/coroot/prometheus:2.55.1-ubi9-0@sha256:' \
