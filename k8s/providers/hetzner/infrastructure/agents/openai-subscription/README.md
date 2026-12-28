@@ -12,8 +12,7 @@ for private automation.
 The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, all
 day. Each has a memory of its own, so both can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
 plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
-(`LANE_PACE_RESERVE`). For now both are set so that every run works at full speed until the week is used up,
-and reviews have no share of their own ([harness.yaml](../harness-openai/harness.yaml)). While the plan's limits are spent, the plan refuses
+(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it

@@ -38,21 +38,18 @@ spec:
     # than an even line (cmd/lane-state/pace.go). The line reaches the whole limit, less
     # the share in percent that code reviews on the same plan need, this long before the
     # reset. The start script drops the pace for an Agent that pays per token.
-    # For now every run works at full speed until the week is used up, because what a week
-    # leaves unused is lost. A lead of nearly the whole week puts the line at the full
-    # limit from the first hours on, so every run is behind it. The normal values are 6h, 5, 5 and 10 (devantler-tech/monorepo#5687).
     - name: LANE_PACE_LEAD
-      value: 167h
+      value: 6h
     - name: LANE_PACE_RESERVE
       value: "5"
     # How many percent of the week a run may be ahead of the line when the week starts. It
     # shrinks evenly to nothing where the line ends.
     - name: LANE_PACE_SLACK
-      value: "95"
+      value: "5"
     # A run this many percent of the week behind the line asks for the model's fast tier.
     # Every other run gets the ordinary one.
     - name: LANE_PACE_FAST
-      value: "1"
+      value: "10"
     # A run whose sign-in lasts longer than this works with a copy of it, so the plan's
     # Agents can work at the same time (cmd/lane-state/signin.go). It is longer than a
     # run's four hours and its waiting.
