@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A run can die without a signal: its sandbox is killed at its memory limit, or its
+// server is lost (devantler-tech/platform#8900). So while it works, the harness keeps
+// a copy of the role's memory in the store, and a report that says how far it came.
+//
+// The copy is an object of its own, so a run under way never touches the last good
+// memory. It names the memory it began with, and the next run takes it only while the
+// store still holds that one. A run that ends well saves newer memory, which makes the
+// copy void.
+const checkpointObject = stateFolder + "checkpoint.tar"
+
+// A copy is taken only when the memory did not change since the last look, so it is
+// not taken in the middle of an edit. That makes it at most two looks old, unless the
+// run keeps writing.
+var checkpointEvery = 10 * time.Minute
+
+const (
+	checkpointTime  = time.Minute
+	checkpointLimit = 256 << 20
+	// voidCheckpoint replaces a copy that no later run may take.
+	voidCheckpoint = "void\n"
+	unfinishedRun  = "The run was still going when it saved this report. If no other report replaced it, the run was cut off."
+)
+
+// checkpoint is the copy a run keeps in its role's store.
+type checkpoint struct {
+	lease *stateLease
+	base  [sha256.Size]byte // the memory the store holds
+	saved bool              // the store holds a copy made for that memory
+}
+
+// resume replaces the restored memory in workspace with the copy of a run that did not
+// finish, if the store has one for this memory.
+func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Writer) (bool, error) {
+	source := *c.lease.store
+	source.object = checkpointObject
+	data, err := source.read(ctx, checkpointLimit)
+	if err != nil || data == nil {
+		return false, err
+	}
+	archive, ours := bytes.CutPrefix(data, fmt.Appendf(nil, "%x\n", c.base))
+	if !ours {
+		return false, nil
+	}
+	copied := workspace + ".checkpoint"
+	if err := os.Mkdir(copied, 0700); err != nil {
+		return false, err
+	}
+	if err := restoreArchive(copied, bytes.NewReader(archive)); err != nil {
+		// The run died while it saved the copy. The last good memory is still there.
+		_, _ = fmt.Fprintf(notice, "lane-state: the unfinished run's memory is not whole, so it is left out: %v\n", err)
+		return false, os.RemoveAll(copied)
+	}
+	if err := errors.Join(os.RemoveAll(workspace), os.Rename(copied, workspace)); err != nil {
+		return false, err
+	}
+	c.saved = true
+	return true, nil
+}
+
+// keep saves the copy and the report until ctx ends. It never fails the run. It returns
+// the look at which the sandbox used the most memory, or nil.
+func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256.Size]byte, record runRecord, notice io.Writer) (most *memoryUse) {
+	archive := filepath.Join(filepath.Dir(workspace), "checkpoint.tar")
+	seen, kept := current, current
+	look := time.NewTicker(checkpointEvery)
+	defer look.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return most
+		case <-look.C:
+		}
+		digest, err := writeArchive(workspace, archive)
+		if err == nil && digest == seen && digest != kept {
+			if err = c.save(ctx, archive); err == nil {
+				kept = digest
+			}
+		}
+		seen = digest
+		now := record
+		now.Facts = slices.Clone(record.Facts)
+		if use := readMemory(); use != nil {
+			if most == nil || use.used > most.used {
+				most = use
+			}
+			now.Facts = append(now.Facts, use.fact("Memory now"), most.fact("Most memory"))
+		}
+		err = errors.Join(err, os.RemoveAll(archive), c.lease.store.saveUnfinished(ctx, now))
+		if err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(notice, "lane-state: the run goes on, but its state so far was not saved: %v\n", err)
+		}
+	}
+}
+
+func (c *checkpoint) save(ctx context.Context, archive string) error {
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		return err
+	}
+	// The store may hold the copy even when the answer is lost.
+	c.saved = true
+	return c.put(ctx, append(fmt.Appendf(nil, "%x\n", c.base), data...))
+}
+
+// void makes sure no later run takes the copy of a run that ended well.
+func (c *checkpoint) void(ctx context.Context) error {
+	if !c.saved {
+		return nil
+	}
+	return c.put(ctx, []byte(voidCheckpoint))
+}
+
+func (c *checkpoint) put(ctx context.Context, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, checkpointTime)
+	defer cancel()
+	target := *c.lease.store
+	target.object = checkpointObject
+	lease := *c.lease
+	lease.store = &target
+	return lease.put(ctx, io.NewSectionReader(bytes.NewReader(data), 0, int64(len(data))), "application/octet-stream")
+}
+
+// saveUnfinished saves the report of a run that is still going, which its own report
+// replaces when it ends.
+func (s *stateStore) saveUnfinished(ctx context.Context, record runRecord) error {
+	if !recordRuns {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkpointTime)
+	defer cancel()
+	record.ended, record.outcome = time.Now().UTC(), "unfinished"
+	folder := runsFolder + record.started.Format("2006-01-02") + "/"
+	for _, collection := range []string{runsFolder, folder} {
+		if err := s.makeFolder(ctx, collection); err != nil {
+			return err
+		}
+	}
+	return s.put(ctx, folder+"report-"+record.started.Format("150405")+".md",
+		strings.NewReader(record.report("", 0, []string{unfinishedRun})), "text/markdown")
+}
