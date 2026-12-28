@@ -10,7 +10,7 @@ metadata:
     # A Job can't be changed. Without this, Flux can't apply a new version of it.
     kustomize.toolkit.fluxcd.io/force: enabled
 spec:
-  suspend: true
+  suspend: false
   backoffLimit: 0
   activeDeadlineSeconds: 43200
   template:
