@@ -291,6 +291,8 @@ COPY --chmod=0644 lane-bootstrap /opt/kagent-lane/bootstrap
 COPY --from=go /lane-state /usr/local/bin/lane-state
 COPY --chmod=0755 lane-redact /usr/local/bin/lane-redact
 # Claude Code always loads this file, and no other settings can switch its hook off.
+# Its folder comes first here too: unreadable, it would leave every run without the guard.
+RUN install -d -m 0755 /etc/claude-code
 COPY --chmod=0755 lane-helper-guard /usr/local/bin/lane-helper-guard
 COPY --chmod=0644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 # The wrapper clones the monorepo with git and edits the plugin registry with jq.
