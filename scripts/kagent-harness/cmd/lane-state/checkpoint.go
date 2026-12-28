@@ -81,8 +81,8 @@ func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Wri
 }
 
 // keep saves the copy and the report until ctx ends. It never fails the run. It returns
-// the look at which the sandbox used the most memory, or nil.
-func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256.Size]byte, record runRecord, notice io.Writer) (most *memoryUse) {
+// what the run used at its largest looks.
+func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256.Size]byte, record runRecord, notice io.Writer) (most mostUse) {
 	archive := filepath.Join(filepath.Dir(workspace), "checkpoint.tar")
 	header := fmt.Appendf(nil, "%x\n", c.base)
 	seen, kept := current, current
@@ -102,13 +102,7 @@ func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256
 		}
 		seen = digest
 		now := record
-		now.Facts = slices.Clone(record.Facts)
-		if use := readMemory(); use != nil {
-			if most == nil || use.used > most.used {
-				most = use
-			}
-			now.Facts = append(now.Facts, use.fact("Memory now"), most.fact("Most memory"))
-		}
+		now.Facts = append(slices.Clone(record.Facts), most.look()...)
 		err = errors.Join(err, os.RemoveAll(archive), c.lease.store.saveUnfinished(ctx, now))
 		if err != nil && ctx.Err() == nil {
 			_, _ = fmt.Fprintf(notice, "lane-state: the run goes on, but its state so far was not saved: %v\n", err)
