@@ -1,7 +1,7 @@
 // Package renovatemailserver checks that Renovate offers no update of the mail
 // server, or of its command line tool, to the next generation. The Dockerfile builds
 // 0.16.27, which is the way back from the 1.2.1 that production runs. The publisher
-// pins 1.2.1, and no rule of Renovate reads that pin.
+// pins 1.2.1 and the next version, and no rule of Renovate reads that pin.
 package renovatemailserver
 
 import (
@@ -172,8 +172,11 @@ func TestTheBoundsAreOfTheGenerationThatIsBuilt(t *testing.T) {
 // A comment or a manager that reads them would offer a server that no setup accepts.
 func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
 	publisher := string(readFile(t, ".github/workflows/publish-private-mail-bootstrap.yaml"))
-	for _, pin := range []string{"server: v1.2.1@sha256:", "cli: 2.0.1@sha256:", "migrate: 1.0.8@sha256:", "spam_rules: 3.0.5@sha256:"} {
-		if strings.Count(publisher, pin) != 1 {
+	for pin, times := range map[string]int{
+		"server: v1.2.1@sha256:": 1, "cli: 2.0.1@sha256:": 1, "server: v1.3.2@sha256:": 1, "cli: 2.0.2@sha256:": 1,
+		"migrate: 1.0.8@sha256:": 2, "spam_rules: 3.0.5@sha256:": 2,
+	} {
+		if strings.Count(publisher, pin) != times {
 			t.Errorf("the publisher pins %q %d times", pin, strings.Count(publisher, pin))
 		}
 	}

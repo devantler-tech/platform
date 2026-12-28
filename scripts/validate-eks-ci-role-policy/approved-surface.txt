@@ -138,6 +138,8 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment f1026106649da634546
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 285b96979fa7069fb566aa5a32218686345baaf195925928c556858ef1f16b37
 
+policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
+
 policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683
 
 policies.kyverno.io/v1|MutatingPolicy||add-resource-defaults ee475dc0eab59ca95bbfdc2b1cdfe7bf49f705286c460cfda62c874826b199c4
@@ -384,7 +386,7 @@ rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fc
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
-rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
+rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 52bd0e3811fe7497679be4c77e9e98d8f7388bde47cefea4098e601d75b71831
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-controller-deploy 6b586199ad69033e8c1526dc8915552c0c8d3e83a2a22a7cbfee080dedbb79c7
 

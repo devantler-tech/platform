@@ -71,13 +71,14 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 9
+  and (.spec.env | length) == 10
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
     "CLAUDE_CODE_EFFORT_LEVEL": "medium",
     "LANE_FALLBACK_MODEL": "claude-opus-5-5",
+    "LANE_SEND_BACK": "3",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
@@ -160,9 +161,9 @@ shared AgentTemplate claude-api | holds 'the API template uses another model, co
 for role in agentic-engineer agent-improver; do
   # shellcheck disable=SC2016 # $state is a jq argument.
   shared Agent "${role}-claude-api" |
-    holds "the API ${role} reaches something other than GitHub, the opt-in upstream route, package downloads, the cluster view and its role's store" '
+    holds "the API ${role} reaches something other than GitHub, the opt-in upstream route, package downloads, our public websites, the cluster view and its role's store" '
       (.spec | keys == ["egressPolicyRefs", "harnessRef", "template"])
-      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}, {"name": "github-upstream"}, {"name": "packages"}]
+      and .spec.egressPolicyRefs == [{"name": "github"}, {"name": "cluster-reader"}, {"name": $state}, {"name": "github-upstream"}, {"name": "packages"}, {"name": "public-sites"}]
     ' --arg state "${role}-lane-store"
 done
 # Every Agent names a template, harness and egress policies that exist, and every template's

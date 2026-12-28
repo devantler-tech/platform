@@ -4,7 +4,7 @@ Claude Code in kagent, signed in with the subscription and never billed per toke
 ([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Two
 Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
 template and one harness and run on their [kagent schedules](../../services/agent-schedules/).
-The Engineer is offered a start every 30 minutes at `:20` and `:50`, except from 19:00 to 21:59. A start
+The Engineer is offered a start every 30 minutes at `:20` and `:50`, except from 08:00 to 11:59 and from 19:00 to 21:59. A start
 that finds another run holding the memory ends after ten minutes. The Improver runs at 06:00 and 18:00
 (Europe/Copenhagen).
 
@@ -68,6 +68,10 @@ apart from the run (*What cannot be prevented*); for those, see *End the sign-in
   Two more lines name the effort and, when every figure is known, the tokens of the turn. One Agent can have
   an effort of its own: `LANE_MODEL_EFFORTS` on the harness, for example
   `{"agentic-engineer/some-agent":"low"}`.
+- **End of a run:** a scheduled run of the Engineer that stops while the board still has work it can start
+  goes on with it, `LANE_SEND_BACK` times at most. It does not when it finished nothing since the last time,
+  after two hours, or when the plan is used faster than planned. Its report says how often it went on and why
+  it ended. The Improver and a person's message are never sent on. Without the variable no run is.
 
 ## What cannot be prevented
 

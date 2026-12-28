@@ -1,0 +1,70 @@
+# Fills in two inert C-0211 fields on the stored pod templates of the workloads
+# the Coroot operator generates: `fsGroupChangePolicy` and an empty
+# `seLinuxOptions` on each container. Kubescape reads the stored template, which
+# the rules for pods in add-security-context never reach, and the operator has no
+# setting for either field (#3990).
+#
+# Two labels gate it: the namespace opts in, and the workload names the operator
+# as its manager. Writing a template rolls the workload, so the deploy guards the
+# rollout: docs/baseline-context-rollout.md.
+#
+# A value that is already there stays, an empty one too. That also makes the
+# policy safe to apply twice.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-coroot-baseline-context
+  annotations:
+    policies.kyverno.io/title: Baseline Security Context for Coroot Workloads
+    policies.kyverno.io/category: Pod Security, Best Practices
+    policies.kyverno.io/subject: Deployment, StatefulSet, DaemonSet
+    policies.kyverno.io/description: >-
+      Adds fsGroupChangePolicy and an empty seLinuxOptions to the pod templates
+      the Coroot operator writes, so the stored workloads meet C-0211. Values
+      that are already set stay as they are.
+spec:
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        pod-security.devantler.tech/baseline-context-coroot: enabled
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: coroot-operator
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          has(object.spec.template.spec.?securityContext.fsGroupChangePolicy) ? [] :
+          [has(object.spec.template.spec.securityContext) ?
+          JSONPatch{op: "add", path: "/spec/template/spec/securityContext/fsGroupChangePolicy", value: "OnRootMismatch"} :
+          JSONPatch{op: "add", path: "/spec/template/spec/securityContext", value: {"fsGroupChangePolicy": "OnRootMismatch"}}]
+    # A container's `seLinuxOptions` replaces the pod's as a whole, so the empty
+    # one goes in only where the pod sets none.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] :
+          lists.range(size(object.spec.template.spec.containers)).filter(i,
+          !has(object.spec.template.spec.containers[i].?securityContext.seLinuxOptions)).map(i,
+          has(object.spec.template.spec.containers[i].securityContext) ?
+          JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} :
+          JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] :
+          lists.range(size(object.spec.template.spec.?initContainers.orValue([]))).filter(i,
+          !has(object.spec.template.spec.initContainers[i].?securityContext.seLinuxOptions)).map(i,
+          has(object.spec.template.spec.initContainers[i].securityContext) ?
+          JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} :
+          JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})
