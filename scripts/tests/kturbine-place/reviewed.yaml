@@ -150,3 +150,7 @@ CiliumNetworkPolicy/kturbine-checks/allow-check:
           - host
           - remote-node
           - kube-apiserver
+# Only that they are there: what they say is in the manifests, and the second test compares the settings with the Agents.
+ConfigMap/kturbine/kturbine-settings: null
+Job/kturbine/kturbine-first-start: null
+PersistentVolumeClaim/kturbine/kturbine-state: null

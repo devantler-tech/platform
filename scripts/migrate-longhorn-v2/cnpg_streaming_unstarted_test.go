@@ -138,19 +138,58 @@ func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
 	}
 }
 
-func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
+func TestUnstartedStreamingCleanupAcceptsOnlyTheRecordedSource(t *testing.T) {
+	const other = "5f0c1f0e-3f5b-4c0e-9d59-0f6a3c1f7d11"
+	for _, test := range []struct {
+		name string
+		edit func(*cnpgStreamSource)
+		want bool
+	}{
+		{name: "unchanged", edit: func(*cnpgStreamSource) {}, want: true},
+		{name: "the Pod was replaced", want: true, edit: func(b *cnpgStreamSource) {
+			b.Member.UID, b.Endpoint, b.State.ReplayLSN = other, "10.0.0.99", "2/200"
+			b.Process.Image = strings.Replace(b.Process.Image, "@sha256:", "-newer@sha256:", 1)
+		}},
+		{name: "another member", edit: func(b *cnpgStreamSource) { b.Member.Name += "0" }},
+		{name: "another namespace", edit: func(b *cnpgStreamSource) { b.Member.Namespace += "-other" }},
+		{name: "the volume was replaced", edit: func(b *cnpgStreamSource) { b.PV.UID = other }},
+		{name: "the Longhorn volume was replaced", edit: func(b *cnpgStreamSource) { b.Volume.UID = other }},
+		{name: "the cluster was replaced", edit: func(b *cnpgStreamSource) { b.Cluster.UID = other }},
+		{name: "another database system", edit: func(b *cnpgStreamSource) { b.State.SystemID += "1" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			live := cnpgStreamingRecoverySourceFixture(t)
+			record := cnpgStreamingRecoveryRecord{Cluster: live.Cluster, Standby: live.Member, SourcePV: live.PV,
+				SourceLH: live.Volume, Barrier: live.State}
+			test.edit(&live)
+			if got := sameUnstartedSource(live, record); got != test.want {
+				t.Fatalf("source accepted %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupAcceptsOnlyTheRecordedFence(t *testing.T) {
 	const actor = "workflow-admin"
 	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
 	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
 	for _, test := range []struct {
-		name        string
-		changeFence bool
-		changeImage bool
-		want        bool
+		name string
+		edit func(policy, binding object)
+		want bool
 	}{
-		{name: "standby has replayed further", want: true},
-		{name: "the original policy was edited", changeFence: true},
-		{name: "the live standby image changed", changeImage: true},
+		{name: "unchanged since it was made", edit: func(_, _ object) {}, want: true},
+		{name: "the policy was edited", edit: func(policy, _ object) { valueObject(policy, "metadata")["generation"] = 2 }},
+		{name: "the binding was edited", edit: func(_, binding object) { valueObject(binding, "metadata")["generation"] = 2 }},
+		{name: "the policy has no generation", edit: func(policy, _ object) { delete(valueObject(policy, "metadata"), "generation") }},
+		{name: "the policy was made again", edit: func(policy, _ object) { valueObject(policy, "metadata")["uid"] = bindingUID }},
+		{name: "the binding was made again", edit: func(_, binding object) { valueObject(binding, "metadata")["uid"] = policyUID }},
+		{name: "the policy is being deleted", edit: func(policy, _ object) {
+			valueObject(policy, "metadata")["deletionTimestamp"] = "2026-12-28T10:00:00Z"
+		}},
+		{name: "the binding no longer denies", edit: func(_, binding object) {
+			valueObject(binding, "spec")["validationActions"] = []any{"Audit"}
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			original := cnpgStreamingRecoverySourceFixture(t)
@@ -169,23 +208,16 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 			}
 			name := text(policy, "metadata", "name")
 			meta := valueObject(policy, "metadata")
-			meta["uid"], meta["resourceVersion"] = policyUID, "13"
+			meta["uid"], meta["resourceVersion"], meta["generation"] = policyUID, "13", 1
 			binding := benchmarkDenyBinding(name, policyUID)
 			meta = valueObject(binding, "metadata")
-			meta["uid"], meta["resourceVersion"] = bindingUID, "14"
+			meta["uid"], meta["resourceVersion"], meta["generation"] = bindingUID, "14", 1
 			record.Resources = map[string]benchmarkResource{
 				"backup":            {Name: text(assets.BackupClaim, "metadata", "name"), Namespace: original.Cluster.Namespace, UID: original.Claim.UID},
 				"admission-policy":  benchmarkIdentity(policy),
 				"admission-binding": benchmarkIdentity(binding),
 			}
-			if test.changeFence {
-				valueObject(policy, "spec")["failurePolicy"] = "Ignore"
-			}
-			current := original
-			current.State.ReplayLSN = "2/200"
-			if test.changeImage {
-				current.Process.Image = strings.Replace(current.Process.Image, "@sha256:", "-different@sha256:", 1)
-			}
+			test.edit(policy, binding)
 			journal := cnpgStreamingRecoveryJournal{record: record, c: client{
 				context: "admin@prod",
 				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
@@ -193,8 +225,6 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 						t.Fatalf("unexpected command: %s %v", program, args)
 					}
 					switch args[2] {
-					case "auth":
-						return json.Marshal(object{"status": object{"userInfo": object{"username": actor}}})
 					case "get":
 						switch args[3] {
 						case keeperPolicyKind:
@@ -211,7 +241,7 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 					return nil, nil
 				},
 			}}
-			if err := journal.verifyUnstartedBackupFence(t.Context(), current); (err == nil) != test.want {
+			if err := journal.verifyUnstartedBackupFence(t.Context()); (err == nil) != test.want {
 				t.Fatalf("fence verification returned %v, want accepted %t", err, test.want)
 			}
 		})

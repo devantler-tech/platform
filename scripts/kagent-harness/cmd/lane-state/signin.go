@@ -47,6 +47,9 @@ const maxSignIn = 1 << 20
 // leaves the release too little time and the lease endless.
 var signInSaveTime, signInReleaseTime = time.Minute, 30 * time.Second
 
+// How often a run that holds the sign-in looks whether Codex renewed it.
+var signInCheck = 10 * time.Second
+
 // signInShareVariable is how long the access token of a sign-in has to last from
 // the start of a run for the run to use a copy of it. Codex renews a sign-in five
 // minutes before its access token ends, so no run renews one that lasts longer
@@ -59,14 +62,19 @@ const signInShareVariable = "LANE_SIGN_IN_SHARE"
 // (signInShareVariable). Then the run gets a copy without the refresh token and
 // holds nothing, so runs can work at the same time, and none can renew or spoil
 // the stored one. A run that holds the sign-in may renew it: Codex refreshes
-// it in place, and the refresh token it replaces can never be used again, so the
-// sign-in it leaves is saved back whatever the run's outcome, under the same lease.
+// it in place, and the refresh token it replaces can never be used again. So the
+// new one is saved within seconds, under the same lease, because a run can be
+// killed without a chance to save (platform#8900), and once more at the end if it
+// changed since, whatever the run's outcome.
 type signInSession struct {
 	lease    *stateLease
 	path     string
 	original []byte
-	notice   io.Writer
-	closed   bool
+	// saved is the sign-in the store holds. Only the check for a renewed one
+	// changes it while the run goes on (saveRenewals).
+	saved  []byte
+	notice io.Writer
+	closed bool
 	// shared is a run that works with a copy and no longer has the lease.
 	shared bool
 	// fact tells the run's report how long the sign-in lasts and how it is used.
@@ -75,10 +83,12 @@ type signInSession struct {
 	// held while the run waits for its role's memory and for the whole run.
 	stopKeeping context.CancelFunc
 	kept        <-chan error
+	checked     <-chan struct{}
 }
 
 // keep renews the sign-in's lease until close and calls lost if a renewal
-// fails, so the run stops before it could refresh a sign-in it cannot save.
+// fails, so the run stops before it could refresh a sign-in it cannot save. It
+// also saves a sign-in that Codex renews in the meantime.
 func (s *signInSession) keep(ctx context.Context, lost func()) {
 	if s.shared {
 		return
@@ -92,7 +102,58 @@ func (s *signInSession) keep(ctx context.Context, lost func()) {
 			lost()
 		}
 	}()
-	s.stopKeeping, s.kept = stop, result
+	checked := make(chan struct{})
+	go func() {
+		defer close(checked)
+		s.saveRenewals(keepCtx)
+	}()
+	s.stopKeeping, s.kept, s.checked = stop, result, checked
+}
+
+// saveRenewals saves the sign-in soon after each time Codex renews it, until ctx
+// ends. A save that fails is tried again at the next check and does not stop the
+// run: close makes the last attempt and reports it. A half-written file is no
+// sign-in, so it waits for the next check too.
+func (s *signInSession) saveRenewals(ctx context.Context) {
+	check := time.NewTicker(signInCheck)
+	defer check.Stop()
+	for failed := false; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-check.C:
+		}
+		current, err := readPrivate(s.path)
+		if err != nil || !isSignIn(current) || bytes.Equal(current, s.saved) {
+			continue
+		}
+		if err := s.saveRenewed(ctx, current); err != nil {
+			if !failed {
+				_, _ = fmt.Fprintf(s.notice, "lane-state: the renewed sign-in could not be saved yet: %v\n", err)
+			}
+			failed = true
+			continue
+		}
+		failed = false
+	}
+}
+
+// saveRenewed puts one sign-in in the store. It leaves the lease its timeout: a run
+// killed in the middle of a save would otherwise keep the sign-in for good, and the
+// lease lasts far longer than the save may take. The end of the run does not cut it
+// short: a save given up halfway could still land after the one close makes.
+func (s *signInSession) saveRenewed(ctx context.Context, current []byte) error {
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInSaveTime)
+	defer cancel()
+	if err := s.put(save, current); err != nil {
+		return err
+	}
+	s.saved = current
+	return nil
+}
+
+func (s *signInSession) put(ctx context.Context, signIn []byte) error {
+	return s.lease.put(ctx, io.NewSectionReader(bytes.NewReader(signIn), 0, int64(len(signIn))), "application/json")
 }
 
 func openSignIn(ctx context.Context, address string, notice io.Writer) (session *signInSession, err error) {
@@ -122,7 +183,7 @@ func openSignIn(ctx context.Context, address string, notice io.Writer) (session 
 	if !isSignIn(stored) {
 		return session, errors.New("the store holds no ChatGPT sign-in")
 	}
-	session.original = stored
+	session.original, session.saved = stored, stored
 	if stored, err = session.share(ctx, stored, time.Now()); err != nil {
 		return session, err
 	}
@@ -170,8 +231,8 @@ func (s *signInSession) share(ctx context.Context, stored []byte, now time.Time)
 	return copied, nil
 }
 
-// close saves a sign-in Codex refreshed, removes it and the requirements from
-// the run's files, and releases the lease. A save that fails after the fence
+// close saves a sign-in Codex refreshed since the last save, removes it and the
+// requirements from the run's files, and releases the lease. A save that fails after the fence
 // keeps the lease endless, so no later run restores a refresh token that was
 // already spent. If the fence itself fails, the lease lapses with its timeout,
 // and a later run restores the stored sign-in: if Codex had refreshed it, that
@@ -191,6 +252,7 @@ func (s *signInSession) close(ctx context.Context) (err error) {
 		if err := <-s.kept; err != nil {
 			lost = fmt.Errorf("keep the sign-in lease: %w", err)
 		}
+		<-s.checked
 	}
 	defer func() {
 		if lost != nil {
@@ -211,14 +273,14 @@ func (s *signInSession) close(ctx context.Context) (err error) {
 	}
 	if readErr != nil {
 		errs = errors.Join(fmt.Errorf("read the refreshed sign-in: %w", readErr), errs)
-	} else if s.original != nil && current != nil && !bytes.Equal(current, s.original) {
+	} else if s.saved != nil && current != nil && !bytes.Equal(current, s.saved) {
 		if !isSignIn(current) {
 			_, _ = fmt.Fprintln(s.notice, "lane-state: the sign-in changed into something that is not a sign-in; the store keeps the one it had")
 		} else {
 			if _, err := s.lease.refresh(cleanup, "Infinite"); err != nil {
 				return errors.Join(fmt.Errorf("fence the sign-in save: %w", err), errs)
 			}
-			if err := s.lease.put(cleanup, io.NewSectionReader(bytes.NewReader(current), 0, int64(len(current))), "application/json"); err != nil {
+			if err := s.put(cleanup, current); err != nil {
 				return errors.Join(fmt.Errorf("save the sign-in: %w", err), errs)
 			}
 		}

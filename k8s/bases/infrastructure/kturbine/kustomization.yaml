@@ -1,6 +1,6 @@
 # A closed-off place for KTurbine (devantler-tech/kturbine), which lets a cheaper model try a task first and
-# calls a stronger one only if the repository's own checks fail. Nothing runs here yet: the engine itself, its
-# volume, its token and its agent follow in devantler-tech/kturbine#13.
+# calls a stronger one only if the repository's own checks fail. The engine itself, its
+# volume and its settings are in run/, which the operations layer applies.
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
