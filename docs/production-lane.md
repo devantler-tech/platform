@@ -18,7 +18,10 @@ Three more rules hold for every change that deploys:
 - **Keep the queue empty during the nightly backup.** Its start is `schedules.daily-full.schedule` in
   `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). Queue a change only if it can be live and
   checked before that. Queue the next one when the newest `velero-daily-full-*` backup is `Completed`. Only the
-  repair of something that is broken right now does not wait.
+  repair of something that is broken right now does not wait. If you cannot read
+  Backup objects directly, run [Observe Runtime Health Read Only](../.github/workflows/observe-runtime-health.yaml)
+  from `main` with confirmation `observe-runtime-health`. Use a fresh result with
+  `nightly_backup_status` equal to `COMPLETED` for the latest scheduled backup slot.
 - **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
   Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
   `storageScheduled` plus the new size must stay below
