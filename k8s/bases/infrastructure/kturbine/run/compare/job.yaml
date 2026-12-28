@@ -54,7 +54,7 @@ spec:
           args: [/etc/kturbine/settings.json, /compare/fix.json, /state]
           env:
             - name: START
-              value: "1"
+              value: "2"
             - name: HOME
               value: /tmp
             - name: POD_IP

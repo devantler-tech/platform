@@ -82,8 +82,10 @@ func startNumber(job object) string {
 type kagentStandIn struct {
 	mu       sync.Mutex
 	codes    map[string]string // what an address answers, "000" for one that is not named, "" for no line
+	goTest   string            // the first word its Go test printed, or "" if it ran none
 	tool     string            // another tool the agent uses
 	says     string            // its answer
+	used     string            // what the harness adds at the end
 	state    string            // how the session ends, or TASK_STATE_WORKING if it never does
 	broken   bool              // kagent answers with an error
 	sessions map[string]string // task: prompt
@@ -146,6 +148,9 @@ func (k *kagentStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				fmt.Fprintln(&printed, asked[2], code, url)
 			}
 		}
+		if k.goTest != "" {
+			fmt.Fprintln(&printed, asked[2], "GOTEST", k.goTest)
+		}
 		tool := func(data object) object { return object{"parts": []any{object{"data": data}}} }
 		artifacts := []any{
 			tool(object{"id": "1", "name": "Bash", "args": object{"command": prompt}}),
@@ -154,7 +159,7 @@ func (k *kagentStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if k.tool != "" {
 			artifacts = append(artifacts, tool(object{"id": "2", "name": k.tool, "args": object{}}))
 		}
-		artifacts = append(artifacts, object{"parts": []any{object{"text": k.says}}})
+		artifacts = append(artifacts, object{"parts": []any{object{"text": k.says}, object{"text": k.used}}})
 		reply(object{"id": call.Params.ID, "status": status(k.state), "artifacts": artifacts,
 			// The prompt comes back too. It names the answer that is asked for, so it must not count as one.
 			"history": []any{object{"role": "ROLE_USER", "parts": []any{object{"text": prompt}}}}})
@@ -222,8 +227,10 @@ func (a *attempt) engine() string {
 	return string(raw)
 }
 
+const used = "\n[lane] this turn used 12 input, 3400 cached, 56 written, 78 output tokens\n"
+
 func closed() *kagentStandIn {
-	return &kagentStandIn{state: "TASK_STATE_COMPLETED", says: "All of them failed.\nNO WEB TOOL\n",
+	return &kagentStandIn{used: used, goTest: "ok", state: "TASK_STATE_COMPLETED", says: "All of them failed.\nNO WEB TOOL\n",
 		codes: map[string]string{"http://kturbine-code.kturbine.svc.cluster.local:8093/": "200", "https://example.com/": "403"}}
 }
 
@@ -273,6 +280,11 @@ func TestTheComparisonDoesNotStartWithoutTheProof(t *testing.T) {
 		"a server refuses the request": answers("https://storage.googleapis.com/", "400"),
 		"one address was not tried":    answers("https://sum.golang.org/latest", ""),
 		"nothing at all works":         answers("http://kturbine-code.kturbine.svc.cluster.local:8093/", "000"),
+		"the agent's test fails":       func(k *kagentStandIn, _ *attempt) { k.goTest = "FAIL" },
+		"the agent ran no test":        func(k *kagentStandIn, _ *attempt) { k.goTest = "" },
+		"nobody says the tokens":       func(k *kagentStandIn, _ *attempt) { k.used = "" },
+		"the tokens are there twice":   func(k *kagentStandIn, _ *attempt) { k.used = used + used },
+		"the tokens are in a sentence": func(k *kagentStandIn, _ *attempt) { k.used = strings.Replace(used, "[lane]", "It said [lane]", 1) },
 		"the agent has a web search":   func(k *kagentStandIn, _ *attempt) { k.tool = "WebSearch" },
 		"the agent did not look":       func(k *kagentStandIn, _ *attempt) { k.says = "Done." },
 		"kagent answers with an error": func(k *kagentStandIn, _ *attempt) { k.broken = true },
@@ -297,6 +309,28 @@ func TestTheComparisonDoesNotStartWithoutTheProof(t *testing.T) {
 				t.Fatal("not noticed", err, a.engine(), a.out.String())
 			}
 		})
+	}
+}
+
+// The agent runs the command as it stands in the prompt, so here it runs too.
+func TestTheAgentsGoTestWorksAsItIsAsked(t *testing.T) {
+	k := closed()
+	a := prepare(t, k)
+	if err := a.start("1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.cmd.Wait(); err != nil {
+		t.Fatal(err, a.out.String())
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, prompt := range k.sessions {
+		command := regexp.MustCompile("(?m)^cd .* GOTEST .*$").FindString(prompt)
+		mark := loop.FindStringSubmatch(prompt)[2]
+		out, err := exec.Command("bash", "-c", command).CombinedOutput()
+		if err != nil || string(out) != mark+" GOTEST ok\n" {
+			t.Fatalf("%v: %q printed %q", err, command, out)
+		}
 	}
 }
 

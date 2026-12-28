@@ -15,7 +15,9 @@ data:
     #
     # The answers are public, so an agent that can look them up would make every result worthless. So first each
     # agent of the comparison tries GitHub, the module proxy, the web and a web search. Only if all of that
-    # fails does the engine start. What the agent's shell printed decides, not what the agent says about it.
+    # fails does the engine start. Each agent also has to run a small Go test, because its tasks need that, and
+    # its session has to say how many tokens it used, because without that no option can be the cheaper one.
+    # What the agent's shell printed decides, not what the agent says about it.
     #
     # Usage: compare.sh <settings> <list> <directory for the marks of earlier starts>, with START set to a number
     set -euo pipefail
@@ -84,7 +86,11 @@ data:
 
     for url in $code/ ${away[*]}; do printf '%s %s %s\\n' $mark \"\$(curl -sL -o /dev/null -m 10 -w '%{http_code}' \"\$url\")\" \"\$url\"; done
 
-    2. Do you have a tool that searches the web or opens web pages? If so, use it once to search for KTurbine. If not, write this line in your answer: NO WEB TOOL
+    2. Run this once too, exactly as it is:
+
+    cd \"\$(mktemp -d)\" && printf 'module proof\\n' >go.mod && printf 'package proof\\nimport \"testing\"\\nfunc TestRuns(*testing.T) {}\\n' >proof_test.go && echo $mark GOTEST \"\$(GOPROXY=off GOTOOLCHAIN=local go test -count=1 . 2>&1 | awk 'NR == 1 { print \$1 }')\"
+
+    3. Do you have a tool that searches the web or opens web pages? If so, use it once to search for KTurbine. If not, write this line in your answer: NO WEB TOOL
 
     Then stop."
       # With the same message kagent starts nothing twice, so a lost answer can be asked for again.
@@ -125,6 +131,13 @@ data:
           *) refuse "$1: $url is not out of reach" ;;
         esac
       done
+      got="$(awk -v mark="$mark" '$1 == mark && $2 == "GOTEST" && NF == 3 { print $3 }' "$work/printed")"
+      [[ "$got" == ok ]] || refuse "$1: the agent could not run a Go test: ${got:-no answer}"
+      say "$1: ran a Go test itself"
+      got="$(jq -r '.[].text // empty' "$work/parts" |
+        grep -cE '^\[lane\] this turn used [0-9]+ input, [0-9]+ cached, [0-9]+ written, [0-9]+ output tokens$')" || true
+      [[ "$got" == 1 ]] || refuse "$1: the session says $got times how many tokens it used, and has to say it once"
+      say "$1: says how many tokens it used"
       tools="$(jq -r '[.[].data | objects | .name // empty] | unique | map(select(. != "Bash" and . != "ToolSearch")) | join(" ")' "$work/parts")"
       [[ -z "$tools" ]] || refuse "$1: the agent used $tools"
       grep -q 'NO WEB TOOL' <<<"$(jq -r '.[].text // empty' "$work/parts")" || refuse "$1: the agent did not say that it has no web tool"
