@@ -144,6 +144,8 @@ rules:
     resources:
       - emailidentities
       - emailidentitymailfromattributes
+      - tenantresourceassociations
+      - tenants
     verbs:
       - get
       - list
