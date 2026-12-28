@@ -1217,6 +1217,18 @@ partial="${init}
 {\"type\":\"result\",\"modelUsage\":{\"a\":{\"inputTokens\":1}}}"
 [[ "$(printf '%s\n' "${partial}" | sh "${context}/lane-redact" --stream '' '0 0 0 0')" != *'this turn used'* ]] ||
   fail 'the transcript names tokens although a figure is missing'
+# The plan's week is named once, right before the tokens, from the last event that names it. Only a whole
+# figure of the whole week counts.
+week() { printf '%s\n' "${init}" "$@" "${ended/\"subtype\"/\"origin\":{\"kind\":\"task-notification\"\},\"subtype\"}" "${ended}" |
+  sh "${context}/lane-redact" --stream '' '0 0 0 0' | grep -o "the plan's week is [^\\\\]*" || :; }
+limit() { printf '{"type":"rate_limit_event","rate_limit_info":%s}' "$1"; }
+[[ "$(week "$(limit '{"rateLimitType":"seven_day","utilization":0.4,"resetsAt":1799021457}')" \
+  "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day":{"utilization":0.4125,"resetsAt":1799021457}}}')" \
+  "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1799021457}')")" == "the plan's week is 41.3% used and ends 2027-01-04T00:10:57Z" ]] ||
+  fail "the transcript does not name the plan's week once"
+[[ -z "$(week)$(week "$(limit '{"rateLimitType":"seven_day","status":"allowed","resetsAt":1799021457}')")$(
+  week "$(limit '{"rateLimitType":"five_hour","utilization":0.9,"resetsAt":1,"unifiedWindows":{"seven_day_opus":{"utilization":0.4,"resetsAt":1799021457}}}')")" ]] ||
+  fail "the transcript names a week the provider did not"
 # An Agent bound without a role gets the sign-in and nothing else of the lane: no plugin, checkout, role,
 # state store, GitHub token, cluster view, helpers or pace. It reads the switch without a credential.
 plain() {
