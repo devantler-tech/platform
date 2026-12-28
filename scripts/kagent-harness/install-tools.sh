@@ -20,6 +20,10 @@ perl -v
 shasum -a 256 /etc/alpine-release
 # The monorepo's submodule-init.sh locks with options that only util-linux's flock has.
 flock -E 75 -w 1 /etc/alpine-release true
+# Most of the monorepo's submodules have SSH addresses. A sandbox has no ssh, and its gateway
+# signs in over https only.
+printf '[url "https://github.com/"]\n\tinsteadOf = git@github.com:\n' >>/etc/gitconfig
+test "$(git ls-remote --get-url git@github.com:devantler-tech/platform.git)" = https://github.com/devantler-tech/platform.git
 case "$(timeout --version) $(date --version)" in
   *'GNU coreutils'*' '*'GNU coreutils'*) ;;
   *)
