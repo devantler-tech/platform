@@ -2,6 +2,7 @@ package kturbineplace
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,27 +12,52 @@ import (
 	"testing"
 )
 
-// The daily look compares every model with the ones in use, so its rules have to name what the agents really run on.
+// The daily look compares every model with the ones in use, so its rules have to name what the agents really run on: the
+// model of every lane, the one a lane falls back to, and the levels the Claude lanes work at.
 func TestTheMarketRulesNameTheModelsInUse(t *testing.T) {
 	var rules struct {
-		InUse []struct{ Provider, Model string }
+		InUse []struct {
+			Provider, Model string
+			Levels          []string
+		}
 	}
 	if err := json.Unmarshal([]byte(text(runObjects(t)["ConfigMap/kturbine/kturbine-market"], "data", "rules.json")), &rules); err != nil {
 		t.Fatal(err)
 	}
-	var named, used []string
-	for _, id := range rules.InUse {
-		named = append(named, id.Provider+"/"+id.Model)
+	var named, used, levels []string
+	for _, use := range rules.InUse {
+		named = append(named, use.Provider+"/"+use.Model)
 	}
 	for _, doc := range production(t) {
 		if doc["kind"] == "ModelConfig" {
 			used = append(used, strings.ToLower(text(doc, "spec", "provider"))+"/"+text(doc, "spec", "model"))
+		}
+		for _, variable := range list(doc, "spec", "env") {
+			switch value := text(variable, "value"); text(variable, "name") {
+			case "LANE_FALLBACK_MODEL":
+				used = append(used, "anthropic/"+value)
+			case "CLAUDE_CODE_EFFORT_LEVEL", "LANE_MODEL_EFFORT":
+				levels = append(levels, value)
+			case "LANE_MODEL_EFFORTS":
+				var single map[string]string
+				if err := json.Unmarshal([]byte(value), &single); err != nil {
+					t.Fatal(err)
+				}
+				levels = slices.AppendSeq(levels, maps.Values(single))
+			}
 		}
 	}
 	slices.Sort(named)
 	slices.Sort(used)
 	if used = slices.Compact(used); len(used) == 0 || !slices.Equal(named, used) {
 		t.Errorf("the rules name %v, but the agents run on %v", named, used)
+	}
+	slices.Sort(levels)
+	levels = slices.Compact(levels)
+	for _, use := range rules.InUse {
+		if slices.Sort(use.Levels); use.Provider == "anthropic" && !slices.Equal(use.Levels, levels) {
+			t.Errorf("the rules name the levels %v for %s, but the Claude lanes work at %v", use.Levels, use.Model, levels)
+		}
 	}
 }
 
