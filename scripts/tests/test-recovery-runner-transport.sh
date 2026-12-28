@@ -99,7 +99,7 @@ configure_ssh() {
   chown "0:$ssh_gid" "$fixture/request.sock"
   chmod 0660 "$fixture/request.sock"
   printf 'platform-recovery-trigger\n' >"$fixture/principals"
-  chmod 0644 "$fixture/principals" "$fixture/agent-session.sh"
+  chmod 0644 "$fixture/principals" "$fixture/agent-session.sh" "$fixture/recovery-protocol.shlib"
   for key in host issuer caller; do
     ssh-keygen -q -t ed25519 -N '' -f "$fixture/$key"
   done
@@ -190,6 +190,7 @@ sed -e "s|/run/platform-recovery-agent/request.sock|$fixture/request.sock|" \
 sed -e "s|^config=.*|config=$fixture/config|" \
   -e "s|^install=.*|install=$fixture/install|" \
   -e "s|^incident=.*|incident=$fixture/incident|" "$examples/runner-session.sh" >"$fixture/runner-session.sh"
+cp -- "$examples/recovery-protocol.shlib" "$fixture/"
 cp -- "$runtime/scripts/recovery-request.sh" "$fixture/install/scripts/"
 cat >"$fixture/install/scripts/dispatch-recovery.sh" <<'WORKER'
 #!/usr/bin/env bash
@@ -215,6 +216,9 @@ if [[ ! -e "$fixture/completed" ]]; then
 fi
 if [[ -f "$fixture/review-reason" ]]; then
   printf '{"status":"operator_review_required","generation_sha256":"%s","reason":"%s"}\n' "$6" "$(<"$fixture/review-reason")"
+  exit 1
+elif [[ -e "$fixture/unknown-refusal" ]]; then
+  printf '%s\n' '{"status":"refused","reason":"synthetic_private_diagnostic"}'
   exit 1
 elif [[ -e "$fixture/unsafe-response" ]]; then
   printf 'synthetic unsafe content\n'
@@ -318,6 +322,10 @@ printf '%s\n' synthetic_private_diagnostic >"$fixture/review-reason"
 if result=$(request); then fail "$LINENO"; fi
 [[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]
 rm -- "$fixture/review-reason"
+touch "$fixture/unknown-refusal"
+if result=$(request); then fail "$LINENO"; fi
+[[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]
+rm -- "$fixture/unknown-refusal"
 touch "$fixture/unsafe-response"
 if result=$(request); then fail "$LINENO"; fi
 [[ "$result" == '{"status":"refused","reason":"runner_receipt_unavailable"}' ]]

@@ -82,6 +82,10 @@ machine credential service exposes the dedicated signing socket to the execution
 identity. Scope that machine identity to this runner and principal. Install
 [`request-recovery.sh`](examples/independent-recovery/request-recovery.sh) on
 the authorized Linux caller as `/opt/platform-recovery-agent/request-recovery.sh`.
+Install [recovery-protocol.shlib](examples/independent-recovery/recovery-protocol.shlib)
+beside it from the same verified kit. Keep both files and their directory under
+administrator ownership and read-only to the caller. The runner host layout
+installs the same library alongside the SSH forced command.
 Give that identity a mode-`0700` tmpfs directory at `/run/platform-recovery-agent`.
 Under `/etc/platform-recovery-agent`, the caller administrator installs the exact
 private HTTPS certificate URL in `issuer-url` and its transport CA in
@@ -91,6 +95,13 @@ private HTTPS certificate URL in `issuer-url` and its transport CA in
 printf '%s\n' "$GENERATION_SHA256" |
   bash /opt/platform-recovery-agent/request-recovery.sh
 ```
+
+The caller checks for one lowercase generation digest and a final newline before
+contacting the issuer. Both the caller and the relay require one bounded receipt.
+They reject unknown reasons, unexpected fields and results for a different digest.
+The caller also checks that the SSH exit status matches the receipt. Treat a
+missing or refused receipt as an unknown outcome and retry the same digest
+after checking the transport.
 
 The caller fetches only the current public certificate into a per-request
 directory on tmpfs and removes it when the SSH request ends. The pinned HTTPS
@@ -331,10 +342,19 @@ bash scripts/capture-recovery-source-images.sh \
 ```
 
 Supply a new absolute destination under an owner-only directory. The
-capture verifies each image's publisher, checks the local root manifest
-and OCI referrers against the registry, and publishes both layouts and
-their receipt together. A failed check leaves the destination available
-for a retry. The command requires only the digests and destination path.
+capture verifies each publisher, checks the captured Platform manifest and
+its single compressed layer, then uses tar, yq v4 and jq to read the Stalwart
+image declaration from that layer. The declared repository and digest must
+match the serving mail image before capture copies the mail layout. It checks
+OCI referrers against the registry and publishes both layouts and their
+receipt together. A failed check leaves the destination available for a retry.
+
+If capture stops at `mail_source_binding`, recheck the applied Platform digest
+and serving Pod together. A rollout can temporarily separate them even when
+the Stalwart version is unchanged. Keep the last approved generation until
+the readbacks agree. If the Platform archive layout or image declaration has
+changed, review the capture check before preparing a new generation.
+
 Use the captured layouts as inputs to the independent signing and mirror
 assembly steps below.
 The incident runner uses the assembled offline archive.

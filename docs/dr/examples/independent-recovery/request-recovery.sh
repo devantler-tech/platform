@@ -4,14 +4,17 @@ set +x
 set -euo pipefail
 umask 077
 
-refuse() {
-  printf '{"status":"refused","reason":"%s"}\n' "$1"
+exec 2>/dev/null
+# shellcheck source=/dev/null
+source "${BASH_SOURCE[0]%/*}/recovery-protocol.shlib" || {
+  printf '%s\n' '{"status":"refused","reason":"caller_configuration"}'
   exit 1
 }
 
 config=/etc/platform-recovery-agent
 runtime=/run/platform-recovery-agent
 [[ $# == 0 ]] || refuse caller_configuration
+read_generation
 [[ -d "$runtime" && ! -L "$runtime" && -O "$runtime" &&
   $(stat -c %a -- "$runtime") == 700 && $(stat -f -c %T -- "$runtime") == tmpfs ]] || refuse caller_configuration
 [[ -f "$config/issuer-url" && $(stat -c %s -- "$config/issuer-url") -le 2048 ]] || refuse caller_configuration
@@ -29,7 +32,4 @@ if [[ ! -s "$certificate" || $(stat -c %s -- "$certificate") -gt 16384 ]] ||
   refuse trigger_certificate_unavailable
 fi
 
-result=0
-env -i /usr/bin/ssh -F "$config/ssh_config" -o "CertificateFile=$certificate" platform-recovery 2>/dev/null || result=$?
-[[ "$result" != 255 ]] || refuse runner_unavailable
-exit "$result"
+forward_request ssh env -i /usr/bin/ssh -F "$config/ssh_config" -o "CertificateFile=$certificate" platform-recovery

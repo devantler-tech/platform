@@ -101,7 +101,7 @@ for option in 'hostname runner.invalid' 'hostkeyalias platform-recovery' \
 done
 grep -Eq '^stricthostkeychecking (true|yes)$' "$temp/client"
 if grep -q '^controlpath ' "$temp/client"; then exit 1; fi
-for file in agent-session.sh agent-sshd.conf runner-imds.nft runner-session.sh; do
+for file in agent-session.sh recovery-protocol.shlib agent-sshd.conf runner-imds.nft runner-session.sh; do
   cmp -s -- "$examples/$file" "$host/etc/platform-recovery/$file"
 done
 for unit in platform-recovery.socket platform-recovery@.service platform-recovery-freshness.{service,timer}; do
@@ -120,7 +120,7 @@ grep -Fq ' RECOVERY_REQUEST_WORK=/run/platform-recovery/work/request-%i ' "$work
 cmp -s -- "$examples/runner-sysusers.conf" "$host/etc/sysusers.d/platform-recovery.conf"
 cmp -s -- "$examples/runner-tmpfiles.conf" "$host/etc/tmpfiles.d/platform-recovery.conf"
 file_count=$(find "$destination/scripts" -type f | wc -l)
-[[ $(find "$host" -type f | wc -l) -eq $((file_count + 10)) ]]
+[[ $(find "$host" -type f | wc -l) -eq $((file_count + 11)) ]]
 [[ -z $(find "$host" -type f ! -perm 0644 -print -quit) ]]
 [[ -z $(find "$host" -type l -print -quit) ]]
 printf 'synthetic local edit\n' >>"$host/etc/platform-recovery/agent-sshd.conf"

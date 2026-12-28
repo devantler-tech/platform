@@ -80,8 +80,46 @@ capture() {
     >"$work/$name.receipt.json" || refuse
   rm -- "$work/$name.source-referrers.json" "$work/$name.local-referrers.json"
 }
+
+# Both publishers can be valid while the serving Pod and applied Platform
+# revision still disagree. Read the pin from the captured Platform itself.
+mail_source_matches() {
+  local blobs="$work/platform/blobs/sha256" manifest layer descriptor sha bytes sum
+  local member=bases/infrastructure/stalwart/administration/kustomization.yaml
+  manifest="$blobs/${platform#sha256:}"
+  [[ ! -L "$work/platform/blobs" && ! -L "$blobs" && -f "$manifest" && ! -L "$manifest" ]] || return 1
+  sum=$(sha256sum <"$manifest") || return 1
+  [[ "sha256:${sum%% *}" == "$platform" ]] || return 1
+  descriptor=$(jq -ers '
+    select(length==1) | .[0] |
+    select(.schemaVersion==2 and (.layers|type=="array" and length==1)) | .layers[0] |
+    select(.mediaType=="application/vnd.oci.image.layer.v1.tar+gzip" and
+      (.size|type=="number" and .>0 and .==floor) and
+      (.digest|type=="string" and test("\\Asha256:[a-f0-9]{64}\\z"))) |
+    [.digest,.size] | @tsv
+  ' "$manifest") || return 1
+  IFS=$'\t' read -r sha bytes <<<"$descriptor" || return 1
+  layer="$blobs/${sha#sha256:}"
+  [[ -f "$layer" && ! -L "$layer" && $(stat -c '%s' "$layer") == "$bytes" ]] || return 1
+  sum=$(sha256sum <"$layer") || return 1
+  [[ "sha256:${sum%% *}" == "$sha" ]] || return 1
+  # Read one regular member as a stream. Never unpack the source tree.
+  tar -tzvf "$layer" -- "$member" | awk 'END {exit !(NR==1 && substr($0,1,1)=="-")}' || return 1
+  tar -xzOf "$layer" -- "$member" | yq -o=json '.' - |
+    jq -es --arg mail "$mail" '
+      "ghcr.io/devantler-tech/platform-private-mail-bootstrap" as $name |
+      ($name+"-candidate") as $publisher |
+      length==1 and (.[0] | .apiVersion=="kustomize.config.k8s.io/v1beta1" and .kind=="Kustomization" and
+        (.images|type=="array") and
+        [.images[] | select(.name==$name or .newName==$publisher)]==
+          [{name:$name,newName:$publisher,digest:$mail}])
+    ' >/dev/null
+}
+
 stage=platform_capture
 capture platform "$platform_ref" "$platform_signatures"
+stage=mail_source_binding
+mail_source_matches 2>/dev/null || refuse
 stage=mail_capture
 capture mail "$mail_ref" "$mail_signatures"
 stage=publish

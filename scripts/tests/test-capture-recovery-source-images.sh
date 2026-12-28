@@ -6,11 +6,35 @@ fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -- "$fixture/bin" "$fixture/output"
 export CAPTURE_FIXTURE="$fixture"
-for name in platform mail; do
-  printf 'synthetic %s manifest\n' "$name" >"$fixture/$name"
-done
-platform="sha256:$(sha256sum <"$fixture/platform" | cut -d ' ' -f1)"
+printf 'synthetic mail manifest\n' >"$fixture/mail"
 mail="sha256:$(sha256sum <"$fixture/mail" | cut -d ' ' -f1)"
+member=bases/infrastructure/stalwart/administration/kustomization.yaml
+mkdir -p "$fixture/source/${member%/*}"
+build_source() {
+  local scenario=$1 digest=$mail
+  local -a members=("$member")
+  if [[ "$scenario" == different ]]; then digest="sha256:$(printf '%064d' 3)"; fi
+  jq -nc --arg pin "$digest" --arg scenario "$scenario" '
+    {apiVersion:"kustomize.config.k8s.io/v1beta1",kind:"Kustomization",
+      images:[{name:"ghcr.io/devantler-tech/platform-private-mail-bootstrap",
+        newName:"ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate",digest:$pin}]} |
+    if $scenario=="duplicate" then .images+=.images
+    elif $scenario=="missing" then .images=[]
+    elif $scenario=="other_publisher" then .images[0].newName="example.invalid/fixture"
+    elif $scenario=="tag" then .images[0].newTag="latest"
+    else . end
+  ' >"$fixture/source/$member"
+  if [[ "$scenario" == document ]]; then printf '%s\n' '---' '{}' >>"$fixture/source/$member"; fi
+  if [[ "$scenario" == repeated_file ]]; then members+=("$member"); fi
+  tar -czf "$fixture/layer" -C "$fixture/source" "${members[@]}"
+  jq -nc --arg digest "sha256:$(sha256sum <"$fixture/layer" | cut -d ' ' -f1)" \
+    --argjson size "$(stat -c '%s' "$fixture/layer")" '
+    {schemaVersion:2,mediaType:"application/vnd.docker.distribution.manifest.v2+json",
+     layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar+gzip",digest:$digest,size:$size}]}
+  ' >"$fixture/platform"
+  platform="sha256:$(sha256sum <"$fixture/platform" | cut -d ' ' -f1)"
+}
+build_source valid
 cat >"$fixture/bin/cosign" <<'BASH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -60,6 +84,16 @@ case "$1" in
     printf '%s\n' "$src" >>"$CAPTURE_FIXTURE/copies"
     mkdir -- "$layout"
     cp -- "$CAPTURE_FIXTURE/$src" "$layout/manifest"
+    if [[ "$src" == platform ]]; then
+      blobs="$layout/blobs/sha256"
+      mkdir -p "$blobs"
+      cp "$layout/manifest" "$blobs/${4##*:}"
+      layer=$(jq -er '.layers[0].digest' "$layout/manifest")
+      cp "$CAPTURE_FIXTURE/layer" "$blobs/${layer#sha256:}"
+      if [[ -f "$CAPTURE_FIXTURE/alter-layer" ]]; then
+        printf x | dd of="$blobs/${layer#sha256:}" bs=1 conv=notrunc 2>/dev/null
+      fi
+    fi
     jq -nc '{schemaVersion:2,manifests:[
       {digest:"sha256:2",mediaType:"application/vnd.oci.image.manifest.v1+json",size:500,
        platform:{os:"linux",architecture:"amd64"},annotations:{"org.opencontainers.image.ref.name":"source"}},
@@ -96,6 +130,15 @@ rm "$fixture/refuse-signature"
 touch "$fixture/replace-referrer"
 refuses platform_capture "$platform" "$mail" "$output"
 rm "$fixture/replace-referrer"
+for mismatch in different missing duplicate other_publisher tag document repeated_file; do
+  build_source "$mismatch"
+  refuses mail_source_binding "$platform" "$mail" "$output"
+  [[ ! -e "$output" && $(tail -1 "$fixture/copies") == platform ]]
+done
+build_source valid
+touch "$fixture/alter-layer"
+refuses mail_source_binding "$platform" "$mail" "$output"
+rm "$fixture/alter-layer"
 touch "$fixture/change-mail-manifest"
 refuses mail_capture "$platform" "$mail" "$output"
 [[ ! -e "$output" ]]
@@ -116,4 +159,4 @@ done
 copies=$(wc -l <"$fixture/copies")
 refuses inputs "$platform" "$mail" "$output"
 [[ $(wc -l <"$fixture/copies") == "$copies" ]]
-printf '%s\n' 'Recovery image capture verified both pinned publishers and refused changed OCI bytes or referrers.'
+printf '%s\n' 'Recovery capture verified both publishers and refused mismatched mail, changed OCI bytes and replaced referrers.'

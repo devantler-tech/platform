@@ -1,0 +1,69 @@
+# shellcheck shell=bash
+# Used on both sides of SSH. No raw transport output reaches the agent.
+export LC_ALL=C
+ulimit -c 0
+
+refuse() {
+  printf '{"status":"refused","reason":"%s"}\n' "$1"
+  exit 1
+}
+
+read_generation() {
+  local request='' rc=0 pattern=$'^[a-f0-9]{64}\n$'
+  IFS= read -r -d '' -n 66 -t 5 request || rc=$?
+  [[ $rc == 1 && "$request" =~ $pattern ]] || refuse invalid_request
+  generation=${request%$'\n'}
+}
+
+# Bound the stream before command substitution can discard NULs or trailing
+# newlines. A response must end at EOF after exactly one newline.
+read_receipt() {
+  local frame='' rc=0
+  IFS= read -r -d '' -n 257 frame || rc=$?
+  if [[ $rc == 1 && "$frame" == *$'\n' && "$frame" != *$'\n'*$'\n' ]]; then
+    printf '%s' "${frame%$'\n'}"
+  fi
+}
+
+forward_request() {
+  local transport=$1 response code=0 expected=1
+  shift
+  response=$(printf '%s\n' "$generation" | "$@" | read_receipt) || code=$?
+  if [[ $code == 255 || ( $transport == socket && $code != 0 ) ]]; then
+    refuse runner_unavailable
+  fi
+
+  local refusal='^\{"status":"refused","reason":"([a-z_]{1,64})"\}$'
+  local receipt='^\{"status":"([a-z_]{1,64})","generation_sha256":"'"$generation"'"\}$'
+  local review='^\{"status":"operator_review_required","generation_sha256":"'"$generation"'","reason":"(flux_operator_rollout|flux_controller_readiness)"\}$'
+  if [[ "$response" =~ $receipt ]]; then
+    case "${BASH_REMATCH[1]}" in
+      bootstrap_verified | target_staged | images_staged | restored_held | private_workloads_ready | private_workloads_stopped)
+        expected=0 ;;
+      in_progress | operator_review_required) ;;
+      *) refuse runner_receipt_unavailable ;;
+    esac
+  elif [[ "$response" =~ $refusal ]]; then
+    # Keep this set aligned with the dispatcher's direct and worker refusals.
+    case "${BASH_REMATCH[1]}" in
+      invalid_request | runner_unavailable | runner_receipt_unavailable | runner_configuration | runner_state | \
+        approval_incomplete | approval_out_of_order | authorization | worker_receipt | target_unverified | \
+        archive_read_approval_required | archive_storage_unavailable | archive_unavailable_or_unverified | \
+        generation_unavailable_or_unverified | runner_tools_unavailable_or_unverified | capsule_unavailable | \
+        mirror_staging_approval_required | mirror_staging_refused | bootstrap_provider_approval_required | \
+        bootstrap_credential_unavailable | bootstrap_link_unavailable | bootstrap_refused | \
+        image_import_approval_required | image_credential_unavailable | image_staging_refused | \
+        image_cache_unverified | storage_preparation_refused | restore_provider_approval_required | \
+        activation_identity | activation_credential_expired | rollback_identity | rollback_credential_expired | \
+        rollback_target | private_boundary | workload_admission) ;;
+      *) refuse runner_receipt_unavailable ;;
+    esac
+  elif [[ ! "$response" =~ $review ]]; then
+    refuse runner_receipt_unavailable
+  fi
+
+  # Netcat reports socket delivery only. SSH also conveys the relay's verdict.
+  [[ $transport == socket || $code == "$expected" ]] || refuse runner_receipt_unavailable
+  printf '%s\n' "$response"
+  return "$expected"
+}
