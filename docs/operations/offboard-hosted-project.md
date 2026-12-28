@@ -76,9 +76,11 @@ A preview (`<tenant>-dev`) with its own data needs an entry of its own. Write it
 
 ## 2. Export for the customer (optional, on request)
 
-Only on the customer's request, and only within 30 days of `E`.
+Only on the customer's request. The request must come within 30 days of `E`; the export may take longer. **Nothing is
+deleted while a requested export is unfinished,** also when `E + 31 days` has passed. CI knows only the date, not
+the request, so write an open request in the ticket and close it there before step 3.
 
-**Finish the export first.** It must be complete, and handed over or stored privately, **before the
+**Finish the export first.** It must be complete, checked and handed over **before the
 removal pull request in step 3 is opened or queued.** For a kro `Tenant`, a merge-queue candidate
 that removes `tenant.yaml` makes kro delete the generated namespace, with its claims and database,
 as soon as the candidate deploys, before the pull request merges, and an evicted candidate does not
@@ -99,13 +101,16 @@ bring the data back.
    Check that the dump restores into a scratch database before you rely on it.
 3. Copy uploaded files and other content from the tenant's volumes the same way, or from the
    product's own storage.
-4. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
-   the customer confirms receipt, or at `E + 31 days`, whichever comes first. Record both dates.
+4. If the customer asks for the code before the end of the period, give them a copy of the source repository now. It
+   is handed over for good [at the end of the period](#everything-that-belongs-to-a-project).
+5. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
+   the customer confirms receipt. Without an answer, delete it at `E + 31 days`, or 14 days after you handed it over
+   if that is later. Record both dates.
 
 ## 3. Remove the tenant from Git
 
-CI refuses this pull request before `E + 31 days`, and without the record from step 1 on `main`. For a kro
-`Tenant`, the removal itself deletes the namespace and the database.
+CI refuses this pull request before `E + 31 days`, and without the record from step 1 on `main`. It does not
+know about an open export, so check the ticket first (step 2). For a kro `Tenant`, the removal itself deletes the namespace and the database.
 
 Removal follows the GitOps way: one pull request that deletes the tenant's declaration, then a
 deliberate deletion of what production protects from pruning.
