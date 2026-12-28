@@ -12,6 +12,7 @@ rules:
     resources: [services/proxy]
     resourceNames:
       - agentic-engineer-lane-store-reader
+      - agentic-engineer-claude-2-lane-store-reader
       - agentic-engineer-openai-lane-store-reader
       - agent-improver-lane-store-reader
     verbs: [get]
