@@ -33,8 +33,12 @@ lane too.
   [harness.yaml](../harness-openai/harness.yaml)). Every other run gets the ordinary tier, also when the week
   cannot be read or the setting is missing. The API lane never asks for it.
 - **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
-  (`LANE_PACE_RESERVE`) until the last hours before the reset (`LANE_PACE_LEAD`). From then on runs may use
-  that too, because the reset would take it away.
+  (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
+- **A week planned as four days:** the line ends 72 hours before the reset, a run may be up to 15 points ahead of
+  it when the week starts, and one 5 points behind it asks for the fast tier. OpenAI often starts a new week early:
+  of 25 weeks since September, 16 were cut short, most after one to four days, and what such a week leaves unused
+  is lost. Using a week early loses nothing. It only leaves less at the end of a week that does last seven days.
+  The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
 
 ## What keeps it in
 

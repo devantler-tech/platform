@@ -80,8 +80,8 @@ shared Harness openai | holds 'the Codex harness must receive the shared OCI plu
 ' --arg plugin "${plugin_oci}"
 shared Harness openai | holds 'the subscription is not paced against its week' '
   [.spec.env[] | select(.name | startswith("LANE_PACE_"))] ==
-    [{name: "LANE_PACE_LEAD", value: "6h"}, {name: "LANE_PACE_RESERVE", value: "5"},
-     {name: "LANE_PACE_SLACK", value: "5"}, {name: "LANE_PACE_FAST", value: "10"}]
+    [{name: "LANE_PACE_LEAD", value: "72h"}, {name: "LANE_PACE_RESERVE", value: "5"},
+     {name: "LANE_PACE_SLACK", value: "15"}, {name: "LANE_PACE_FAST", value: "5"}]
 '
 shared Harness openai | holds "a run holds the plan's sign-in although it could use a copy" '
   [.spec.env[] | select(.name == "LANE_SIGN_IN_SHARE").value] == ["5h"]
