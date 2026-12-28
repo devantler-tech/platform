@@ -12,6 +12,15 @@ A 1.x server cannot use a 0.16 store, and damages one by opening it. So producti
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
 `k8s/providers/hetzner/infrastructure/stalwart` is that start.
 
+## Release notices
+
+Stalwart release to review: `v1.3.2`
+
+Renovate proposes an update to this line when a newer stable 1.x release appears.
+Use the proposal to review the release notes and confirm the candidate's publisher
+pins, schema and recovery plan. The production upgrade follows the prerequisites
+recorded in [#7376](https://github.com/devantler-tech/platform/issues/7376).
+
 ## What the one start did
 
 This is history. Today the Pod has `configure` and the server alone, on the new claim.
