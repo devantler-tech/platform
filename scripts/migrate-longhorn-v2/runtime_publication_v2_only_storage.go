@@ -49,7 +49,7 @@ func (s runtimeV2OnlyStorage) epochWithIdleV1(allowV1 bool) (string, error) {
 		for _, item := range group.items {
 			engine := text(item, "spec", "dataEngine")
 			idleV1 := group.kind == "InstanceManager" && engine == "v1" && v1Value == "true" && runtimeIdleV1Manager(item)
-			if (engine != "v2" && !idleV1) || value(item, "metadata", "deletionTimestamp") != nil {
+			if (engine != "v2" && !idleV1 && !runtimeStoppedV1(group.kind, item)) || value(item, "metadata", "deletionTimestamp") != nil {
 				return "", errRuntimePublication
 			}
 			if group.kind == "Volume" {
@@ -75,11 +75,17 @@ func (s runtimeV2OnlyStorage) epochWithIdleV1(allowV1 bool) (string, error) {
 	pvs := make(map[string]object, len(s.pvs))
 	for _, pv := range s.pvs {
 		handle := text(pv, "spec", "csi", "volumeHandle")
-		if text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || !volumes[handle] ||
-			value(pv, "spec", "iscsi") != nil || value(pv, "metadata", "deletionTimestamp") != nil {
+		driver := text(pv, "spec", "csi", "driver")
+		if driver == "" || handle == "" || value(pv, "spec", "iscsi") != nil || value(pv, "metadata", "deletionTimestamp") != nil {
 			return "", errRuntimePublication
 		}
-		delete(volumes, handle)
+		// Another driver's volume never uses a Longhorn engine (#6009).
+		if driver == "driver.longhorn.io" {
+			if !volumes[handle] {
+				return "", errRuntimePublication
+			}
+			delete(volumes, handle)
+		}
 		pvs[text(pv, "metadata", "name")] = pv
 		records = append(records, runtimeInventoryProjection(runtimeInventoryQuery{api: "v1", kind: "PersistentVolume"}, pv))
 	}
@@ -211,25 +217,51 @@ func runtimeV2Claim(claim object, classes, pvs map[string]object) bool {
 		className = legacyClass
 	}
 	class := classes[className]
-	if text(class, "provisioner") != provisioner || (legacyClass != "" && legacyClass != className) {
+	if text(class, "provisioner") == "" || (legacyClass != "" && legacyClass != className) {
 		return false
 	}
+	owner := text(class, "provisioner")
 	for _, annotation := range []string{"volume.kubernetes.io/storage-provisioner", "volume.beta.kubernetes.io/storage-provisioner"} {
-		if driver := text(claim, "metadata", "annotations", annotation); driver != "" && driver != provisioner {
+		if driver := text(claim, "metadata", "annotations", annotation); driver != "" && driver != owner {
 			return false
 		}
 	}
 	volume := text(claim, "spec", "volumeName")
 	switch text(claim, "status", "phase") {
 	case "Pending":
-		return volume == "" && text(class, "parameters", "dataEngine") == "v2"
+		return volume == "" && (owner != provisioner || text(class, "parameters", "dataEngine") == "v2")
 	case "Bound":
 		ref := valueObject(pvs[volume], "spec", "claimRef")
-		return ref != nil && text(ref, "namespace") == text(claim, "metadata", "namespace") &&
+		return ref != nil && text(pvs[volume], "spec", "csi", "driver") == owner && text(ref, "namespace") == text(claim, "metadata", "namespace") &&
 			text(ref, "name") == text(claim, "metadata", "name") && text(ref, "uid") == text(claim, "metadata", "uid")
 	default:
 		return false
 	}
+}
+
+// Originals kept as the way back stay on V1 disks. They need no V1 engine as
+// long as nothing attaches them, so only stopped, unassigned records qualify.
+func runtimeStoppedV1(kind string, item object) bool {
+	if text(item, "spec", "dataEngine") != "v1" {
+		return false
+	}
+	switch kind {
+	case "Volume":
+		return text(item, "status", "state") == "detached" && text(item, "spec", "nodeID") == "" &&
+			text(item, "spec", "migrationNodeID") == "" && text(item, "status", "currentNodeID") == "" &&
+			value(item, "status", "restoreRequired") != true && value(item, "status", "expansionRequired") != true
+	case "Engine":
+		return runtimeStoppedV1Instance(item) && text(item, "spec", "nodeID") == ""
+	case "Replica":
+		return runtimeStoppedV1Instance(item)
+	default:
+		return false
+	}
+}
+
+func runtimeStoppedV1Instance(item object) bool {
+	return text(item, "spec", "desireState") == "stopped" && text(item, "status", "currentState") == "stopped" &&
+		text(item, "status", "instanceManagerName") == ""
 }
 
 func runtimeIdleV1Manager(manager object) bool {
