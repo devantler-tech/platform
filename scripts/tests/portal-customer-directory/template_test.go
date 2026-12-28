@@ -74,7 +74,7 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 // templateFuncs are the External Secrets v2 (sprig) functions the templates
 // use, with sprig's semantics: fromJson yields nil for input that is not JSON,
 // get yields "" for a missing key, also on a nil map, and fails on anything but
-// a map, toString formats any other value with %v, and kindIs compares the
+// a map, dict makes an empty map, toString formats any other value with %v, and kindIs compares the
 // reflect kind ("invalid" for nil).
 var templateFuncs = template.FuncMap{
 	"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
@@ -90,6 +90,7 @@ var templateFuncs = template.FuncMap{
 		}
 		return output
 	},
+	"dict": func() map[string]any { return map[string]any{} },
 	"get": func(values map[string]any, key string) any {
 		if value, ok := values[key]; ok {
 			return value

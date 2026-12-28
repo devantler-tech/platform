@@ -1168,3 +1168,132 @@ index 0000000..84a6d3f
 +		})
 +	}
 +}
+diff --git a/collector/upload_limit_test.go b/collector/upload_limit_test.go
+new file mode 100644
+index 0000000..edc7f33
+--- /dev/null
++++ b/collector/upload_limit_test.go
+@@ -0,0 +1,53 @@
++package collector
++
++import (
++	"bytes"
++	"compress/gzip"
++	"errors"
++	"io"
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func TestUploadLimitAppliesAfterDecoding(t *testing.T) {
++	const payload = "receipt!"
++	const limit = len(payload) - 1
++	for _, encoding := range []string{"node", "gzip"} {
++		t.Run(encoding, func(t *testing.T) {
++			for _, text := range []string{payload[:limit], payload} {
++				var raw io.Reader = strings.NewReader(text)
++				if encoding == "gzip" {
++					var encoded bytes.Buffer
++					writer := gzip.NewWriter(&encoded)
++					if _, err := io.WriteString(writer, text); err != nil {
++						t.Fatal(err)
++					}
++					if err := writer.Close(); err != nil {
++						t.Fatal(err)
++					}
++					raw = &encoded
++				}
++				reader, err := getDecoderWithLimit(encoding, io.NopCloser(raw), int64(limit))
++				if err != nil {
++					t.Fatal(err)
++				}
++				data, readErr := io.ReadAll(reader)
++				if err := reader.Close(); err != nil {
++					t.Fatal(err)
++				}
++				if got := string(data); got != payload[:limit] {
++					t.Fatalf("read %q, want %q", got, payload[:limit])
++				}
++				var limited *http.MaxBytesError
++				if len(text) > limit {
++					if !errors.As(readErr, &limited) {
++						t.Fatalf("read error is %v, want a size limit error", readErr)
++					}
++				} else if readErr != nil {
++					t.Fatalf("exact-limit upload failed: %v", readErr)
++				}
++			}
++		})
++	}
++}
+diff --git a/collector/utils.go b/collector/utils.go
+index f53c4ca..d87c981 100644
+--- a/collector/utils.go
++++ b/collector/utils.go
+@@ -1,13 +1,13 @@
+ package collector
+ 
+ import (
+-	"bytes"
+ 	"compress/gzip"
+ 	"compress/zlib"
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"math"
++	"net/http"
+ 	"strconv"
+ 
+ 	"github.com/golang/snappy"
+@@ -65,7 +65,22 @@ func valueToString(value *v1.AnyValue) string {
+ 	return fmt.Sprintf("unknown attribute value type: %T", value.Value)
+ }
+ 
++const maxUploadSize = 64 << 20
++
+ func getDecoder(encoding string, body io.ReadCloser) (io.ReadCloser, error) {
++	return getDecoderWithLimit(encoding, body, maxUploadSize)
++}
++
++// Bound the decoded stream before collectors read its bytes into memory.
++func getDecoderWithLimit(encoding string, body io.ReadCloser, limit int64) (io.ReadCloser, error) {
++	decoded, err := decodeUpload(encoding, body)
++	if err != nil {
++		return nil, err
++	}
++	return http.MaxBytesReader(nil, decoded, limit), nil
++}
++
++func decodeUpload(encoding string, body io.ReadCloser) (io.ReadCloser, error) {
+ 	switch encoding {
+ 	case "", "node":
+ 		return body, nil
+@@ -74,22 +89,16 @@ func getDecoder(encoding string, body io.ReadCloser) (io.ReadCloser, error) {
+ 	case "zlib", "deflate":
+ 		return zlib.NewReader(body)
+ 	case "zstd":
+-		r, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1))
++		r, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxUploadSize))
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		return r.IOReadCloser(), nil
+ 	case "snappy":
+-		r := snappy.NewReader(body)
+-		b := new(bytes.Buffer)
+-		_, err := io.Copy(b, r)
+-		if err != nil {
+-			return nil, err
+-		}
+-		if err = body.Close(); err != nil {
+-			return nil, err
+-		}
+-		return io.NopCloser(b), nil
++		return struct {
++			io.Reader
++			io.Closer
++		}{Reader: snappy.NewReader(body), Closer: body}, nil
+ 	}
+ 	return nil, fmt.Errorf("unsupported content encoding: %q", encoding)
+ }
