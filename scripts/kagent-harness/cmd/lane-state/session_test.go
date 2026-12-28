@@ -307,3 +307,53 @@ func TestANativeSessionTakesOnlyARefusalClass(t *testing.T) {
 		})
 	}
 }
+
+// A store that is away for some renewals costs a run nothing. One that stays away
+// ends the run before its lease can lapse.
+func TestRenewalsOutlastAShortOutage(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		failures int
+		lost     bool
+	}{{"back in time", 3, false}, {"away too long", 1 << 20, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			shortRenewal(t)
+			lasts := leaseLasts
+			leaseLasts = time.Second
+			t.Cleanup(func() { leaseLasts = lasts })
+			store := newTestStore(t)
+			session := startSession(t.Context(), t, store)
+			store.mu.Lock()
+			store.failRenewals = test.failures
+			before := len(store.timeouts)
+			store.mu.Unlock()
+			started := time.Now()
+			if test.lost {
+				select {
+				case err := <-session.ended:
+					if err == nil || !strings.Contains(err.Error(), "keep state lease") || time.Since(started) < leaseLasts/2 {
+						t.Fatalf("after %s: %v, want the lost lease near its end", time.Since(started), err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the session outlived its lease")
+				}
+				return
+			}
+			for renewed := false; !renewed; time.Sleep(5 * time.Millisecond) {
+				select {
+				case err := <-session.ended:
+					t.Fatalf("the short outage ended the run: %v", err)
+				default:
+				}
+				if time.Since(started) > 10*time.Second {
+					t.Fatal("no renewal after the outage")
+				}
+				store.mu.Lock()
+				renewed = store.failRenewals == 0 && len(store.timeouts) > before
+				store.mu.Unlock()
+			}
+			_ = session.commands.Close()
+			<-session.ended
+		})
+	}
+}

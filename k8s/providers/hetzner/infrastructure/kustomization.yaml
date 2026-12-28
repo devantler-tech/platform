@@ -18,6 +18,8 @@ resources:
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # A closed-off place for KTurbine and its checks. Nothing runs in it yet (#8773).
+  - ../../../bases/infrastructure/kturbine/
   # KHoist itself has its own Flux stage: khoist/ (#6428).
   - ../../../bases/infrastructure/controllers/khoist/namespace/
   - agents/
@@ -69,8 +71,6 @@ resources:
   # the hetzner overlay because autoscaling is Hetzner/prod-only; see the file
   # header for the `ksail.io/autoscaled` node-label contract it depends on.
   - cluster-policies/prefer-baseline-nodes.yaml
-  # TEMPORARY (#8632): images from ghcr.io go to nodes that can download them.
-  - cluster-policies/prefer-autoscaled-nodes-for-ghcr-images.yaml
   # Prod-only: enforce the compute-only contract for autoscaler nodes at the
   # Longhorn layer — autoscale-* nodes inherit the storage label from the
   # shared Talos worker config, so without this Longhorn schedules volume
@@ -81,7 +81,7 @@ resources:
   # the file headers.
   - cluster-policies/restrict-storage-to-baseline-workers.yaml
   - cluster-policies/drain-autoscale-node-storage.yaml
-  # Longhorn 1.13.0 generates a shell pre-stop hook in its distroless CSI
+  # Longhorn 1.13.1 generates a shell pre-stop hook in its distroless CSI
   # registrar. Admission prevents reintroduction; retrofit fixes the existing
   # runtime-generated DaemonSet. Both are exact and version-coupled (#3931).
   - cluster-policies/remove-longhorn-registrar-prestop.yaml
@@ -134,6 +134,8 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Longhorn recurring jobs need the CRDs that its HelmRelease in controllers installs.
+  - recurring-jobs/
   # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
   # Enable for a bounded trial, capture the Job result, then remove the entry
   # so its ephemeral PVC and Longhorn volume are garbage-collected.
@@ -229,6 +231,31 @@ patches:
                         - key: storage.platform.devantler.tech/migration-pool
                           operator: In
                           values: [v2]
+  # Make room for the Longhorn update (#8298) on the two tightest permanent workers.
+  # This collector holds no data and runs two copies.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: usage-counts
+      namespace: usage-counts
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: usage-counts
+        namespace: usage-counts
+      spec:
+        template:
+          spec:
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: kubernetes.io/hostname
+                          operator: NotIn
+                          values: [prod-worker-2, prod-worker-3]
   # Keep the OpenBao provider off one permanent worker, so that room stays free
   # there for the next Longhorn update (#8298), and prefer a storage server. It can
   # still start on another permanent worker when no storage server has room. A node

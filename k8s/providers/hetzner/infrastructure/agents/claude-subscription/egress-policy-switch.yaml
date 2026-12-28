@@ -1,0 +1,11 @@
+---
+# The lane's on/off switch for an Agent without a role: the model proxy answers with
+# that one issue and nothing else of GitHub (../model-proxy/config-map.yaml).
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: lane-switch
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://lane-switch.kagent-credentials.svc.cluster.local:8082

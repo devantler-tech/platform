@@ -138,7 +138,7 @@ func verifyV2Clients(s inventory, managers []object, pools map[string]migrationP
 }
 
 func matchesV2ManagerImage(image, expected string) bool {
-	return image == expected || expected == runtimeStockImage && image == strings.TrimPrefix(runtimeStockImage, "docker.io/")
+	return image == expected || expected == v2ManagerImage && image == strings.TrimPrefix(v2ManagerImage, "docker.io/")
 }
 
 // verifyV2ClientPods binds each client to its controller and reviewed image,

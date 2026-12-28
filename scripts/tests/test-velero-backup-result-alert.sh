@@ -23,7 +23,6 @@ readonly kustomization="${bundle_dir}/kustomization.yaml"
 readonly coroot_kustomization="${root_dir}/k8s/bases/infrastructure/controllers/coroot/kustomization.yaml"
 readonly hetzner_kustomization="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/kustomization.yaml"
 readonly failure_alert="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml"
-readonly failure_alert_role="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/role-cronjob-failure-alert-observability.yaml"
 readonly alerting_doc="${root_dir}/docs/dr/alerting.md"
 readonly velero_release="${root_dir}/k8s/bases/infrastructure/controllers/velero/helm-release.yaml"
 readonly documented_manifest='bases/components/coroot-velero-backup-result-alert/cron-job-velero-backup-result-alert.yaml'
@@ -37,7 +36,7 @@ require_alert_contract_tools
 [ -f "$binding" ] || fail "RoleBinding not found: $binding"
 # The checks below grep these files, so a missing one must fail, not pass.
 for file in "$kustomization" "$coroot_kustomization" "$hetzner_kustomization" \
-  "$failure_alert" "$failure_alert_role" "$alerting_doc" "$velero_release"; do
+  "$failure_alert" "$alerting_doc" "$velero_release"; do
   [ -f "$file" ] || fail "file not found: $file"
 done
 
@@ -79,10 +78,9 @@ watch="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | sel
 if grep -Eq "(^| )observability/velero-backup-result-alert(:| |$)" <<<"$watch"; then
   fail 'cronjob-failure-alert must not watch this check: the publisher already reads its last run'
 fi
-if grep -Fxq velero-backup-result-alert \
-  <<<"$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | .[]' "$failure_alert_role")"; then
-  fail 'cronjob-failure-alert must not be granted this CronJob it no longer watches'
-fi
+elsewhere="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "REPORTED_ELSEWHERE") | .value' "$failure_alert")"
+grep -Eq "(^| )observability/velero-backup-result-alert( |$)" <<<"$elsewhere" ||
+  fail 'cronjob-failure-alert must leave this check out of its general rule'
 pass 'cronjob-failure-alert leaves this check to the publisher'
 
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$manifest")" = disabled ] ||

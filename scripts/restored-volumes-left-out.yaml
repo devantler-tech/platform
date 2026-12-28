@@ -1,0 +1,43 @@
+# Claims whose files the restore does not copy, and why. scripts/verify-restored-volumes.sh
+# reads this list. Any other claim in the backup must have all its files back.
+#
+# One entry per claim, as namespace/name. A * stands for any part of a name, for
+# claims that a controller numbers. Remove an entry when its claim is gone.
+- claims:
+    - umami/umami-db-*
+  reason: scripts/dr-restore-umami.sh restores the database from its own archive and verifies it.
+- claims:
+    - business-site/business-site-portal-db-*
+    - customer-identity/customer-identity-db-*
+    - observability/coroot-db-*
+    - wedding-app/wedding-db-*
+  reason: These databases start from their own archives (scripts/restored-databases.yaml).
+- claims:
+    - ate-system/substrate-db-*
+    - kagent/kagent-db-*
+  reason: Running agents and the history of their sessions. Agents start again, and their work is in Git.
+- claims:
+    - business-site-dev/portal-preview-db-*
+  reason: The fictional customers of the preview.
+- claims:
+    - openbao/data-openbao-*
+  reason: The vault comes back from its own snapshot.
+- claims:
+    - openbao/audit-openbao-*
+  reason: The restored vault starts a new audit log. The old one can be read from the backup.
+- claims:
+    - observability/data-coroot-*
+  reason: Monitoring history. Monitoring starts again with new history.
+- claims:
+    - kubescape/kubescape-storage-v2
+  reason: Scan results. Kubescape computes them again.
+- claims:
+    - testkube/testkube-db-*
+    - testkube/testkube-minio-pv-claim-testkube
+  reason: Results of finished tests. The next tests write new ones.
+- claims:
+    - openbao/vault-snapshots-recovery-v2
+  reason: Working space for the vault's snapshots. The vault comes back from the uploaded one.
+- claims:
+    - observability/mail-alert-journal
+  reason: Remembers which alerts were sent. A new one starts empty.

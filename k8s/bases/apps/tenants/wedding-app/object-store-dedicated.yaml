@@ -1,5 +1,7 @@
 # The only Wedding archive. The tenant source selects this ObjectStore;
 # the platform overlay preserves the mirrored database server identity.
+# The 21-day window makes sure that copies with guest data are gone within 30 days
+# (devantler-tech/cloudflare#211).
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
@@ -8,7 +10,7 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: ksail
 spec:
-  retentionPolicy: 30d
+  retentionPolicy: 21d
   configuration:
     destinationPath: s3://wedding-db-backups/cnpg/wedding-db
     endpointURL: ${r2_endpoint}

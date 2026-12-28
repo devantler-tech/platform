@@ -38,6 +38,7 @@ data:
     iam.aws.m.upbound.io	v1beta1	UserPolicyAttachment	userpolicyattachments
     jwt.vault.m.upbound.io	v1alpha1	AuthBackend	authbackends
     jwt.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
+    kagent.m.crossplane.io	v1alpha1	Schedule	schedules
     kubernetes.vault.m.upbound.io	v1alpha1	AuthBackendRole	authbackendroles
     repo.github.m.upbound.io	v1alpha1	BranchProtection	branchprotections
     repo.github.m.upbound.io	v1alpha1	DefaultBranch	defaultbranches
@@ -50,6 +51,8 @@ data:
     route.unifi.m.crossplane.io	v1alpha1	TrafficRoute	trafficroutes
     sesv2.aws.m.upbound.io	v1beta1	EmailIdentity	emailidentities
     sesv2.aws.m.upbound.io	v1beta1	EmailIdentityMailFromAttributes	emailidentitymailfromattributes
+    sesv2.aws.m.upbound.io	v1beta1	Tenant	tenants
+    sesv2.aws.m.upbound.io	v1beta1	TenantResourceAssociation	tenantresourceassociations
     stalwart.m.crossplane.io	v1alpha1	Setting	settings
     team.github.m.upbound.io	v1alpha1	Team	teams
     team.github.m.upbound.io	v1alpha1	TeamMembership	teammemberships
@@ -679,6 +682,25 @@ data:
                     reason: [reason]
                   valueFrom: [status]
         - groupVersionKind:
+            group: kagent.m.crossplane.io
+            version: v1alpha1
+            kind: Schedule
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
             group: kubernetes.vault.m.upbound.io
             version: v1alpha1
             kind: AuthBackendRole
@@ -891,6 +913,44 @@ data:
             group: sesv2.aws.m.upbound.io
             version: v1beta1
             kind: EmailIdentityMailFromAttributes
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: sesv2.aws.m.upbound.io
+            version: v1beta1
+            kind: Tenant
+          metricNamePrefix: crossplane
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: managed_resource_condition
+              help: "Crossplane managed resource condition status (1 = True, 0 = False)."
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    condition: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind:
+            group: sesv2.aws.m.upbound.io
+            version: v1beta1
+            kind: TenantResourceAssociation
           metricNamePrefix: crossplane
           labelsFromPath:
             name: [metadata, name]

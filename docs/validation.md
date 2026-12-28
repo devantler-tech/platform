@@ -340,9 +340,8 @@ k8s` with Helm v4.3.1 and the signed helm-controller 1.7.1 image and CRD overrid
 release's chart, renders it with the release's own values as an install and an upgrade, and applies its
 post-renderers, failing where one cannot apply (#3581). The audited offline profile refuses unsupported
 historical or SDK capability inputs. CI runs the same check in the `validate-helm-post-renderers` job. A failure
-that only appears on the cluster, in an upgrade triggered by nothing but a post-renderer or common-metadata
-change, is reported once and then hidden behind `Ready=True`; [the
-runbook](operations/helm-release-ready-after-failed-upgrade.md) has the check for it (#4376). Every release with
+that only appears on the cluster keeps the release at `Ready=False` until the upgrade works, since helm-controller
+1.7.1 (#4376). Every release with
 `postRenderers` explicitly selects `postRenderStrategy: nohooks` for ordinary manifests or `combined` for
 ordinary manifests and hooks together. The guard evaluates the selected stream for both install and upgrade; an
 omitted strategy, `separate`, or any other unsupported value remains unknown.

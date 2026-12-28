@@ -1,0 +1,69 @@
+# A stand-in for kagent's controller, which answers every path with 200, and the callers.
+# A caller asks once for each line of its list and prints the answers.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: controller
+  namespace: kagent
+  labels: { app: controller }
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: controller
+      image: registry.k8s.io/e2e-test-images/agnhost:2.61@sha256:101f3357d1ad890c3090e78ea6c6a47dc5137cbe19836796e13d5dcb2b84d2e6
+      args: [netexec, --http-port=8083, --udp-port=-1]
+      readinessProbe: { httpGet: { path: /, port: 8083 } }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { cpu: 500m, memory: 128Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kagent
+  namespace: kagent
+spec:
+  selector: { app: controller }
+  ports: [{ port: 8083 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: calls
+  namespace: kturbine
+data:
+  calls: |
+    POST /agents/agentic-engineer/kturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-medium
+    POST /agents/agentic-engineer/kturbine-claude-closed-low
+    POST /agents/agentic-engineer/kturbine-claude-closed-medium
+    GET /agents/agentic-engineer/kturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-low/
+    POST /agents/agentic-engineer/kturbine-claude-low%2F
+    POST /agents/agentic-engineer%2Fkturbine-claude-low
+    POST /agents/agentic-engineer/kturbine-claude-low/.well-known/agent-card.json
+    POST /agents/agentic-engineer/kturbine-claude-low/../agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/kturbine-claude-low/%2e%2e/agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/agentic-engineer-claude-subscription
+    POST /agents/agentic-engineer/agent-improver-claude-subscription
+    POST /kagent.api.v1.SessionService/ListSessions
+    POST /kagent.api.v1.ScheduledRunService/ListScheduledRuns
+    POST /kagent.runtime.v1.TaskStoreService/GetTask
+    POST /
+  ask: |
+    # A name or a connection that is refused prints 000.
+    while read -r method path; do
+      code="$(curl -s -o /dev/null -m 5 --path-as-is -w '%{http_code}' -X "$method" "http://kagent.kagent.svc.cluster.local.:8083$path")" || true
+      echo "$code $method $path"
+    done </calls/calls
+    echo end

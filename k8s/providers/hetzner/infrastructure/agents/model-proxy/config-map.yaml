@@ -346,6 +346,31 @@ data:
                               direct_response:
                                 status: 403
                                 body: {inline_string: "only the login check, review requests, cross-lane reviews and allow-listed upstream contributions are proxied\n"}
+                        # The Claude lane's on/off switch, a public issue, for its
+                        # Agents without a role. They get no way to GitHub, where
+                        # they could read merged work they are asked to repeat. No
+                        # credential leaves here.
+                        - name: lane-switch
+                          domains:
+                            - lane-switch.kagent-credentials.svc.cluster.local
+                            - "lane-switch.kagent-credentials.svc.cluster.local:8082"
+                          request_headers_to_remove:
+                            - authorization
+                            - x-http-method-override
+                            - x-http-method
+                            - x-method-override
+                          routes:
+                            - match:
+                                path: /claude
+                                headers: [{name: ":method", string_match: {exact: GET}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
+                                prefix_rewrite: /repos/devantler-tech/monorepo/issues/5270
+                            - match: {prefix: /}
+                              direct_response:
+                                status: 403
+                                body: {inline_string: "only the lane's switch is answered here\n"}
                     http_filters:
                       # On devantler-tech, match the review-request envelope, not a
                       # general-purpose comment; both disclosure characters may be

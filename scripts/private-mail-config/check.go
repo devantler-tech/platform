@@ -73,12 +73,16 @@ func checkCommand(args []string, log io.Writer) int {
 	}
 	v.mailProxySource = mailProxy.value
 	names.apply(&v)
+	profile, err := schemaFor(v.RuntimeVersion)
+	if err != nil {
+		return unknown("runtime version")
+	}
 	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	m := management{
 		client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		url:    *endpoint, user: v.Administrator + "@" + v.Domain, password: v.administratorPassword, apiKey: apiKey,
-		checkExerciseRegistration: v.RuntimeVersion == "1.2.1" && v.webmailHostname != "",
+		checkExerciseRegistration: profile.v1 && v.webmailHostname != "",
 	}
 	request, err := inventoryRequestFor(v.RuntimeVersion)
 	if err != nil {

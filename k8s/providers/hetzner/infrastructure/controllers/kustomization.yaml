@@ -55,6 +55,9 @@ resources:
   # are admitted.
   - cluster-roles/kyverno-label-baseline-worker-nodes.yaml
   - cluster-roles/kyverno-reports-read-nodes.yaml
+  # Prod-only: restarts a Cilium operator whose Gateway API controller did not
+  # start (#6793). Remove it with a Cilium release that has the fix.
+  - gateway-controller-recovery/
   - kubelet-serving-cert-approver/
   - longhorn/
   # cert-manager DNS01 solver for simply.com-hosted zones (ascoachingogvaner.dk).
@@ -255,26 +258,6 @@ patches:
   # docker/local-path provider cannot snapshot.
   - path: velero/patches/enable-csi-snapshots.yaml
   - path: velero/patches/prioritise-node-agent.yaml
-  # Run the Coroot operator only where its image can be downloaded. Some permanent
-  # workers refuse new images from ghcr.io (#8632), and while the operator is down a
-  # change to the Coroot resource is accepted but never applied. Remove the affinity
-  # with #8632.
-  - target:
-      group: helm.toolkit.fluxcd.io
-      version: v2
-      kind: HelmRelease
-      name: coroot-operator
-    patch: |-
-      - op: add
-        path: /spec/values/affinity
-        value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: ksail.io/autoscaled
-                      operator: In
-                      values: ["true"]
   # Prod-only: point the Kubescape node-agent's runtime-detection alerts at the
   # in-cluster Alertmanager (alertmanager/ above) + keep the stdout exporter on,
   # so they reach the alert publisher and Coroot — see file.
@@ -288,11 +271,6 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # Run the single database backup plugin only where its image can be downloaded.
-  # Some permanent workers refuse new images from ghcr.io (#8632), and without the
-  # plugin the databases that use it cannot fail over. Remove the affinity with
-  # #8632.
-  #
   # The chart fixes the strategy to Recreate, which waits for a pod on a dead server
   # to disappear before it starts a new one. Take the old pod down first, but do not
   # wait for it: the plugin's leader lease keeps two pods from working at once.
@@ -302,16 +280,6 @@ patches:
       kind: HelmRelease
       name: plugin-barman-cloud
     patch: |-
-      - op: add
-        path: /spec/values/affinity
-        value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: ksail.io/autoscaled
-                      operator: In
-                      values: ["true"]
       - op: add
         path: /spec/postRenderers/0/kustomize/patches/-
         value:
@@ -338,6 +306,70 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
+  # Make room for the Longhorn engine update (#8282). None of these programs holds
+  # data, and each runs two copies with leader election.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: kro
+    patch: |-
+      - op: add
+        path: /spec/values/deployment/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: vertical-pod-autoscaler
+    patch: |-
+      - op: add
+        path: /spec/values/recommender/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: recommender
+                      app.kubernetes.io/name: vpa
+                      app.kubernetes.io/instance: vertical-pod-autoscaler
+      - op: add
+        path: /spec/values/updater/affinity
+        value:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: NotIn
+                      values: [prod-worker-2, prod-worker-3]
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: updater
+                      app.kubernetes.io/name: vpa
+                      app.kubernetes.io/instance: vertical-pod-autoscaler
     # The publisher has its own egress policy and must not inherit Coroot's.
   - target:
       group: cilium.io

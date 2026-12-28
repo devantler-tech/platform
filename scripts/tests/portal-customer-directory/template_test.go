@@ -74,7 +74,7 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 // templateFuncs are the External Secrets v2 (sprig) functions the templates
 // use, with sprig's semantics: fromJson yields nil for input that is not JSON,
 // get yields "" for a missing key, also on a nil map, and fails on anything but
-// a map, toString formats any other value with %v, and kindIs compares the
+// a map, dict makes an empty map, toString formats any other value with %v, and kindIs compares the
 // reflect kind ("invalid" for nil).
 var templateFuncs = template.FuncMap{
 	"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
@@ -90,6 +90,7 @@ var templateFuncs = template.FuncMap{
 		}
 		return output
 	},
+	"dict": func() map[string]any { return map[string]any{} },
 	"get": func(values map[string]any, key string) any {
 		if value, ok := values[key]; ok {
 			return value
@@ -181,6 +182,9 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 // cancellation before ordering and company-funded orders in the fixed company
 // workspace. Customer orders paid by Numina invoice, bound to the live company,
 // come only with a stored key. Card billing still requires a separate decision.
+// Project progress is on because the terms say customers can follow their project
+// (business-site#1713). An agent decided it under the maintainer's standing direction.
+// The code download is on because the terms promise customers their code (business-site#901).
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -190,9 +194,9 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
 	const liveCompany = "8c0b3f83-3fcd-4e09-9601-f87c34f565ad"
 	decided := []string{
-		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
-		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG", "PORTAL_DELIVERY_WINDOW_FLAG", "PORTAL_PACE_PURCHASES_FLAG",
-		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG",
+		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_HOSTING_NOTICES_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
+		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG", "PORTAL_DELIVERY_WINDOW_FLAG", "PORTAL_UPDATE_TERMS_FLAG", "PORTAL_PACE_PURCHASES_FLAG",
+		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG", "PORTAL_PROJECT_PROGRESS_FLAG", "PORTAL_PROJECT_CODE_FLAG",
 		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",
 	}
 	for _, tc := range []struct {

@@ -1,0 +1,15 @@
+# Where the engine hands a closed agent the code and the modules of a repeated task (#8829).
+# It listens there only while such an agent works.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kturbine-code
+  namespace: kturbine
+spec:
+  selector:
+    app.kubernetes.io/name: kturbine
+  ports:
+    - name: code
+      port: 8093
+      targetPort: 8093
+      protocol: TCP

@@ -34,7 +34,7 @@ spec:
           containers:
             - name: package-runtime
               # Kubescape C-0017 (immutable container filesystem) + the hardening
-              # set Kyverno's add-security-context ClusterPolicy injects at pod
+              # set Kyverno's add-security-context policy injects at pod
               # admission. Kubescape scans this stored DRC-built spec (not the live
               # pod), so the fields must be present here too — otherwise C-0017
               # flags it even though the running pod is already read-only. No

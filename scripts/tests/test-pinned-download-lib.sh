@@ -10,6 +10,8 @@ library="${root_dir}/scripts/tests/lib/pinned-download.shlib"
 source "${library}"
 scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
+# Copies kept on this machine must not decide the test.
+export PINNED_DOWNLOADS_KEPT="${scratch}/kept"
 readonly address=https://downloads.example.invalid/tool.tar.gz
 readonly other_digest=0000000000000000000000000000000000000000000000000000000000000000
 
@@ -63,6 +65,84 @@ download 0 "${other_digest}"
 [ "${status}" -eq 1 ] || fail 'a file with another digest must fail'
 grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a wrong digest must name its address'
 [ ! -e "${scratch}/tool" ] || fail 'a file with another digest must not stay'
+
+# A kept copy replaces the download, and still needs the reviewed digest (#8781).
+mkdir "${PINNED_DOWNLOADS_KEPT}"
+printf 'tool' >"${PINNED_DOWNLOADS_KEPT}/${actual_digest}"
+printf 'changed' >"${PINNED_DOWNLOADS_KEPT}/${other_digest}"
+# Every address is down: only the kept copy can make this pass.
+curl_status=22
+: >"${scratch}/calls"
+pinned_download "${address}" "${actual_digest}" "${scratch}/tool" 2>"${scratch}/stderr" ||
+  fail 'a kept copy must work while its address is down'
+[ "$(cat "${scratch}/tool")" = tool ] || fail 'the kept copy must reach the output'
+grep -qF "Using the kept copy of ${address}" "${scratch}/stderr" || fail 'the log must name a kept copy'
+if pinned_download "${address}" "${other_digest}" "${scratch}/tool" 2>"${scratch}/stderr"; then
+  fail 'a changed kept copy must fail the check'
+fi
+grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a changed kept copy must name its address'
+[ ! -e "${scratch}/tool" ] || fail 'a changed kept copy must not stay'
+[ ! -s "${scratch}/calls" ] || fail 'a kept copy must not be downloaded'
+
+# BuildKit cannot reach the runner cache. The test stages verified inputs and
+# preserves the Dockerfile destinations and modes without a remote instruction.
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/native-mail-assets.shlib"
+assets="${scratch}/docker-build"
+mkdir "${assets}"
+printf 'FROM scratch\nADD --chmod=0444 --checksum=sha256:%s %s /target\n' \
+  "${actual_digest}" "${address}" >"${scratch}/Dockerfile"
+stage_native_mail_assets "${scratch}/Dockerfile" "${assets}" >"${assets}/Dockerfile" 2>"${scratch}/stderr" ||
+  fail 'a native mail build must stage a kept asset while its address is down'
+grep -qxF "COPY --chmod=0444 pinned-mail-assets/${actual_digest} /target" "${assets}/Dockerfile" ||
+  fail 'the native mail context must copy the verified file to its original target and mode'
+[ "$(cat "${assets}/pinned-mail-assets/${actual_digest}")" = tool ] || fail 'the exact file must reach the build context'
+[ ! -s "${scratch}/calls" ] || fail 'Docker build staging must not issue a cached request'
+mkdir "${scratch}/invalid-add"
+printf '  add %s /target\n' "${address}" >"${scratch}/Dockerfile"
+if stage_native_mail_assets "${scratch}/Dockerfile" "${scratch}/invalid-add" 2>"${scratch}/stderr"; then
+  fail 'an unpinned remote ADD must not reach BuildKit'
+fi
+
+rm -r "${PINNED_DOWNLOADS_KEPT}"
+
+# Main keeps each listed file under its digest, and keeps nothing after a lost download.
+list="${root_dir}/scripts/tests/pinned-downloads.txt"
+printf '# a comment\n\n%s %s\n' "${actual_digest}" "${address}" >"${scratch}/list"
+mkdir "${scratch}/bin"
+# shellcheck disable=SC2016 # the stub expands these itself.
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" != --output ]; do shift; done' \
+  '[ -z "${CURL_DOWN:-}" ] || exit 22' 'printf tool >"$2"' >"${scratch}/bin/curl"
+chmod +x "${scratch}/bin/curl"
+# Keep the listed files in the directory $1, with the stub as curl.
+keep() {
+  PATH="${scratch}/bin:${PATH}" bash -c 'set -euo pipefail; source "$1"; keep_pinned_downloads "$2" "$3"' _ \
+    "${library}" "${scratch}/list" "$1" 2>/dev/null
+}
+keep "${scratch}/keep" || fail 'the listed files must be kept'
+[ "$(ls "${scratch}/keep")" = "${actual_digest}" ] || fail 'a kept file must be named by its digest'
+if CURL_DOWN=1 keep "${scratch}/lost"; then fail 'a lost download must stop the keeping'; fi
+[ -z "$(ls "${scratch}/lost")" ] || fail 'a lost download must keep nothing'
+
+# Every listed digest is one that a test still uses, so a new pin cannot leave the old copy behind.
+listed=0
+while read -r digest listed_address; do
+  case "${digest}" in '' | '#'*) continue ;; esac
+  listed=$((listed + 1))
+  [[ "${digest}" =~ ^[0-9a-f]{64}$ && "${listed_address}" == https://* ]] || fail "unreadable line in ${list}: ${digest}"
+  users="$(grep -rlF -e "${digest}" "${root_dir}/scripts")"
+  [ "$(wc -l <<<"${users}")" -gt 1 ] ||
+    fail "no test uses ${listed_address} any more; update ${list}"
+done <"${list}"
+[ "${listed}" -gt 0 ] || fail "${list} lists nothing"
+
+# Only main may write the copies: a pull request's own cache must never count.
+save="$(grep -rl 'path: ~/.cache/platform-pinned-downloads' "${root_dir}/.github/workflows" |
+  while IFS= read -r file; do yq -o=json '.' "${file}" | jq -r --arg file "${file##*/}" '.jobs | to_entries[] |
+    .value as $job | $job.steps[]? | select(.with.path? == "~/.cache/platform-pinned-downloads") |
+    select(.uses | startswith("actions/cache/restore@") | not) | "\($file) \($job.if // "")"'; done)"
+[ "${save}" = "validate-main.yaml github.event_name == 'push' && github.ref == 'refs/heads/main'" ] ||
+  fail "only the push to main may save the kept downloads, not: ${save}"
 
 # A missing digest must fail before anything is downloaded, also in bash 3.2 with a trap.
 status=0
@@ -201,6 +281,10 @@ printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker 
 [ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
 unguarded="$(direct_images "${root_dir}/scripts/tests")"
 [ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
+# The workflow that publishes the mail start-up image builds it outside the tests (#8845).
+cp "${root_dir}/.github/workflows/publish-private-mail-bootstrap.yaml" "${scratch}/images/a.shlib"
+unguarded="$(direct_images "${scratch}/images")"
+[ -z "${unguarded}" ] || fail "use docker_download in publish-private-mail-bootstrap.yaml: ${unguarded}"
 
 # Print the commands in the shell files under $1 that download from the internet
 # without the helper: curl or wget with an https address, an HTTPS-only rule, or

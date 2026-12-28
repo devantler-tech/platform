@@ -1,0 +1,15 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: kturbine-claude-closed-low
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: kturbine-claude-closed
+  harnessRef:
+    name: claude-subscription
+  egressPolicyRefs:
+    - name: claude-sign-in
+    - name: lane-switch
+    - name: kturbine-code
