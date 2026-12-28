@@ -1,0 +1,12 @@
+# No plugin and no portfolio context: the engine's prompt is the whole task.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: kturbine-claude
+  namespace: agentic-engineer
+spec:
+  modelConfig:
+    name: claude-subscription
+  systemPrompt: |
+    You solve one task in one public repository. Clone it, work in your own copy and
+    answer in the form the task asks for. You cannot push, comment or open anything.

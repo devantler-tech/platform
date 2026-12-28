@@ -30,6 +30,8 @@ resources:
   - model-proxy/
   - openai-api/
   - openai-subscription/
+  # The agents only KTurbine can call.
+  - kturbine/
   - github-upstream/
 replacements:
   # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
@@ -58,11 +60,13 @@ replacements:
 transformers:
   - annotations-transformer-flux-handoff.yaml
 patches:
+  # Only the roles' Agents may write upstream. KTurbine's have no credential at all.
   - target:
       group: api.kagent.dev
       version: v1alpha3
       kind: Agent
       namespace: agentic-engineer
+      name: (agentic-engineer|agent-improver)-.*
     patch: |-
       - op: add
         path: /spec/egressPolicyRefs/-
