@@ -25,7 +25,20 @@
 # what was counted before this run (the third argument, four numbers) is taken off.
 # Without all of the figures there is no line: a part of them would mislead.
 #
+# A fourth line, before that event too, says how much of the plan's week is used and when it
+# ends, from the last event that named it. An API key has no such week and gets no line.
+#
 # --tokens <id> <session>: how --stream makes that line from the event on its input.
+# --week <id> <session>: the same for the fourth line.
+if [ "${1:-}" = --week ]; then
+  exec jq -c --arg id "$2" --arg session "$3" '
+  .rate_limit_info | (.unifiedWindows.seven_day? // select(.rateLimitType == "seven_day")) |
+  select((.utilization | type) == "number" and (.resetsAt | type) == "number") |
+  select(.utilization >= 0 and .resetsAt > 0 and .resetsAt < 1e11) |
+  {type: "assistant", message: {id: $id, type: "message", role: "assistant", model: "<synthetic>", content: [{type: "text", text:
+    "\n[lane] the plan\u0027s week is \((.utilization * 1000 | round) / 10)% used and ends \(.resetsAt | floor | todate)\n"}]},
+    parent_tool_use_id: null, session_id: $session}'
+fi
 if [ "${1:-}" = --tokens ]; then
   exec jq -c --arg id "$2" --arg session "$3" '
   select(type == "object" and .type == "result" and (.origin | type != "object" or .kind != "task-notification")) |
@@ -61,10 +74,10 @@ exec awk -v stream="${stream}" -v note="${note}" '
     printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", born, said, clean(text), session
     fflush()
   }
-  function used(line,    program) {
+  function count(kind, line,    program) {
     said++
     if (!born) { srand(); born = srand() }
-    program = "sh \"$LANE_REDACT\" --tokens lane-tokens-" born "-" said " \"" session "\" 2>/dev/null"
+    program = "sh \"$LANE_REDACT\" --" kind " lane-" kind "-" born "-" said " \"" session "\" 2>/dev/null"
     fflush()
     print line | program
     close(program)
@@ -76,7 +89,8 @@ exec awk -v stream="${stream}" -v note="${note}" '
   }
   stream && /"type" *: *"content_block_delta"/ { next }
   stream && /^\{"type" *: *"(user|result)"/ { served(waiting); waiting = "" }
-  stream && /^\{"type" *: *"result"/ { used($0) }
+  stream && /^\{"type" *: *"rate_limit_event"/ && /"seven_day"/ { limits = $0 }
+  stream && /^\{"type" *: *"result"/ { if (limits != "" && $0 !~ /"kind" *: *"task-notification"/) count("week", limits); count("tokens", $0) }
   stream && /^\{"type" *: *"stream_event"/ && /"type" *: *"message_start"/ && /"parent_tool_use_id" *: *null/ {
     waiting = ""
     served(field($0, "model"))
