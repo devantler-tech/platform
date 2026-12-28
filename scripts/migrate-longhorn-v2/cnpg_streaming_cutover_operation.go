@@ -27,7 +27,7 @@ func authorizeCNPGStreamingCutover(getenv func(string) string, operation string)
 	}
 	database := grant.Database.Name
 	switch operation {
-	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, switchCNPGPrimaryOperation:
+	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, switchCNPGPrimaryOperation, returnCNPGPrimaryOperation:
 		grant.Original, grant.Spare, err = authorizeCNPGStandbyTarget(getenv, operation, database)
 	case resumeCNPGV1StandbyOperation:
 		grant.Resume, err = authorizeCNPGStandbyResume(getenv, operation, database)
@@ -64,6 +64,8 @@ func runCNPGStreamingCutover(ctx context.Context, c client, getenv func(string) 
 		return runUmamiNameRecovery(ctx, c, grant.Recovery, owner)
 	case switchCNPGPrimaryOperation:
 		return runCNPGV2Switchover(ctx, c, grant.Database, owner.Source, owner.Run, grant.Original, grant.Spare)
+	case returnCNPGPrimaryOperation:
+		return runCNPGPrimaryReturn(ctx, c, grant.Database, owner.Source, grant.Original, grant.Spare)
 	}
 	return errors.New("the PostgreSQL V1 cutover operation is not recognized")
 }

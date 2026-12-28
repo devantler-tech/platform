@@ -354,7 +354,7 @@ func TestEveryDispatchedOperationSelectsExactlyOneMigrationStep(t *testing.T) {
 	}
 	operations, _ := value(workflow, "on", "workflow_dispatch", "inputs", "operation", "options").([]any)
 	for _, operation := range []string{observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation,
-		recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation} {
+		recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation, returnCNPGPrimaryOperation} {
 		if !slices.Contains(operations, any(operation)) {
 			t.Errorf("%s cannot be dispatched", operation)
 		}
