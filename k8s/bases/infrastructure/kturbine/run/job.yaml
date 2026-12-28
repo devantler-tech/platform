@@ -87,9 +87,6 @@ spec:
             - name: settings
               mountPath: /etc/kturbine
               readOnly: true
-            - name: token
-              mountPath: /etc/github
-              readOnly: true
             - name: stop
               mountPath: /stop
               readOnly: true
@@ -127,13 +124,6 @@ spec:
         - name: settings
           configMap:
             name: kturbine-settings
-        # Naming the key makes the Pod wait until the refresher has written the first token.
-        - name: token
-          secret:
-            secretName: brokered-kturbine-token
-            items:
-              - key: token
-                path: token
         - name: stop
           configMap:
             name: kturbine-stop

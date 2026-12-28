@@ -1,6 +1,9 @@
 # The reviewed settings. The model and the effort have to be the ones the lane's Agent really runs with
 # (providers/hetzner/infrastructure/agents/kturbine/): the engine holds a task that another one answered.
 #
+# The engine has no GitHub token: comparing merged changes needs none (devantler-tech/kturbine#48). The program asks
+# for the name of a file all the same. There is no such file, so taking a task or opening a draft fails.
+#
 # listPrices are the public prices (https://platform.claude.com/docs/en/about-claude/pricing), so that the report
 # can compare the options. `written` is the price for a cache of one hour.
 apiVersion: v1

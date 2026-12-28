@@ -10,4 +10,3 @@ kind: Kustomization
 resources:
   - agentic-engineer
   - crossplane-github
-  - kturbine
