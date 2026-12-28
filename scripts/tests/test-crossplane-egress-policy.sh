@@ -1097,7 +1097,7 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
     network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${spread_candidate}" ;;
     extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["daemonsets"]' "${spread_candidate}" ;;
     missing-condition) yq -i 'del(.spec.matchConditions[1])' "${spread_candidate}" ;;
-    condition-side-effect) yq -i '.spec.matchConditions[3].expression += " && http.Get(\"https://example.test\") != null"' "${spread_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[2].expression += " && http.Get(\"https://example.test\") != null"' "${spread_candidate}" ;;
     label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/topologySpreadConstraints"; "/spec/template/metadata/labels")' "${spread_candidate}" ;;
     patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${spread_candidate}" ;;
     second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${spread_candidate}" ;;

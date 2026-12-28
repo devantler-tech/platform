@@ -999,8 +999,6 @@ rules:
          'matchConditions': [
            {'name': 'outside-kube-system',
             'expression': "object.metadata.?namespace.orValue('') != 'kube-system'"},
-           {'name': 'not-the-agent-worker-pool',
-            'expression': "!(object.kind == 'Deployment' && object.metadata.?namespace.orValue('') == 'agentic-engineer' && object.metadata.name == 'agent-workers')"},
            {'name': 'pods-carry-a-name-label',
             'expression': "object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''"},
            {'name': 'no-spread-of-its-own',
@@ -1008,7 +1006,7 @@ rules:
          ],
          'mutations': [{
            'patchType': 'JSONPatch',
-           'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/topologySpreadConstraints", value: [{ "maxSkew": dyn(1), "topologyKey": dyn("kubernetes.io/hostname"), "whenUnsatisfiable": dyn("DoNotSchedule"), "matchLabelKeys": dyn(["pod-template-hash"]), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})}]}]"""}
+           'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/topologySpreadConstraints", value: [{ "maxSkew": dyn(object.kind == "Deployment" && object.metadata.?namespace.orValue("") == "agentic-engineer" && object.metadata.name == "agent-workers" ? 2 : 1), "topologyKey": dyn("kubernetes.io/hostname"), "whenUnsatisfiable": dyn("DoNotSchedule"), "matchLabelKeys": dyn(["pod-template-hash"]), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})}]}]"""}
          }]
        }) ||
       (object.apiVersion == 'policies.kyverno.io/v1' &&

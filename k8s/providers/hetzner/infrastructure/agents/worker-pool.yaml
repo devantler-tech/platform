@@ -41,12 +41,7 @@ spec:
     # Leave the memory of these two servers to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several
     # gigabytes, far more than a worker requests, so no server should get most of
-    # them. A pod with a node affinity of its own does not get the preference of the
-    # prefer-baseline-nodes policy, which put four of five workers on one server.
-    # Without it, the scheduler's default spread weighs more than its wish to fill
-    # busy servers (talos/cluster/pack-pods-onto-busy-nodes.yaml) and divides them
-    # evenly. The storage pools have a fixed size, so the autoscaler takes none of
-    # these servers away.
+    # them. The spread-pods policy puts at most two workers on one server.
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:

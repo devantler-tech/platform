@@ -162,7 +162,7 @@ policies.kyverno.io/v1|MutatingPolicy||propagate-reloader-to-flagger-primary 9bc
 
 policies.kyverno.io/v1|MutatingPolicy||set-observability-dns-ndots a388fe5ddc7630682171ce9cf1a394e0ca1d8161f1197b76e79aa04f3c43dc18
 
-policies.kyverno.io/v1|MutatingPolicy||spread-pods 7ff80e3abf8054927bb8066013ffec76bc468a054e5700915aeafe1c419813ce
+policies.kyverno.io/v1|MutatingPolicy||spread-pods 6e1ec9cc6e752e85184488a6b8c7b292e6bc00b073c018c7fc9fe60b7dbdfb12
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||agentic-engineer-cluster-reader e172092c60ddba4ed68198791781c0d5892518ee68bea202c68c111aad76fe3b
 

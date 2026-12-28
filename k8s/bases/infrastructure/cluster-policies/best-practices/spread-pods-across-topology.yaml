@@ -9,6 +9,12 @@
 # hard DoNotSchedule rule would block the update. A StatefulSet's pods have no
 # pod-template-hash, so Kubernetes ignores the key there, which is fine because
 # a StatefulSet replaces one pod at a time.
+#
+# The agent worker pool gets two pods per node instead of one. It is capacity, not
+# replicas of one service, and one per node kept its fifth worker Pending while
+# three nodes could hold it (platform#6903). Without a limit, all seven workers
+# landed on one node, and a long run can fill several gigabytes there. The control
+# plane nodes take no worker but count as empty ones, so two is a fixed limit.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -36,16 +42,6 @@ spec:
   matchConditions:
     - name: outside-kube-system
       expression: object.metadata.?namespace.orValue('') != 'kube-system'
-    # The agent worker pool is capacity, not replicas of one service: each worker
-    # holds one run and drains it before it moves, so a lost node costs only the
-    # runs on it. One worker per node capped the pool at the nodes with room left
-    # and kept its fifth worker Pending while three nodes could hold it
-    # (platform#6903). The scheduler's default spread still prefers empty nodes.
-    - name: not-the-agent-worker-pool
-      expression: >-
-        !(object.kind == 'Deployment' &&
-        object.metadata.?namespace.orValue('') == 'agentic-engineer' &&
-        object.metadata.name == 'agent-workers')
     - name: pods-carry-a-name-label
       expression: object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''
     - name: no-spread-of-its-own
@@ -57,7 +53,7 @@ spec:
         # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
         expression: >-
           [JSONPatch{op: "add", path: "/spec/template/spec/topologySpreadConstraints", value: [{
-          "maxSkew": dyn(1),
+          "maxSkew": dyn(object.kind == "Deployment" && object.metadata.?namespace.orValue("") == "agentic-engineer" && object.metadata.name == "agent-workers" ? 2 : 1),
           "topologyKey": dyn("kubernetes.io/hostname"),
           "whenUnsatisfiable": dyn("DoNotSchedule"),
           "matchLabelKeys": dyn(["pod-template-hash"]),
