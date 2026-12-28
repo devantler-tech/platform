@@ -65,7 +65,7 @@ func TestARunClearsWhatItAddedBesideItsCheckout(t *testing.T) {
 		t.Fatalf("output=%q notice=%q", &output, &notice)
 	}
 	_, report := store.recordFile(t, runsFolder+today()+"/report-")
-	if !strings.Contains(report, "- Most files: ") || !strings.Contains(report, " GB in "+folder+" at ") {
+	if !strings.Contains(report, "- Most disk: ") || !strings.Contains(report, " GB in use on the file system of "+folder+" at ") {
 		t.Fatalf("the report does not say how much the run kept:\n%s", report)
 	}
 }
@@ -115,7 +115,7 @@ func TestTheLargestLookIsKept(t *testing.T) {
 	useDataFolder(t)
 	most := mostUse{files: &fileUse{at: time.Date(2026, 12, 28, 17, 30, 0, 0, time.UTC), used: 1 << 62}}
 	most.lookAtFiles()
-	if got := most.facts(); len(got) != 1 || !strings.HasSuffix(got[0], " at 17:30:00Z") || !strings.HasPrefix(got[0], "Most files: ") {
+	if got := most.facts(); len(got) != 1 || !strings.HasSuffix(got[0], " at 17:30:00Z") || !strings.HasPrefix(got[0], "Most disk: ") {
 		t.Fatalf("facts %q", got)
 	}
 }

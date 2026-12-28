@@ -92,7 +92,8 @@ func removeFolder(folder string) error {
 	return os.RemoveAll(folder)
 }
 
-// fileUse is how much dataFolder holds.
+// fileUse is how full the file system under dataFolder is. Counting the run's own files
+// would mean a walk through every clone and package at each look.
 type fileUse struct {
 	at   time.Time
 	used uint64 // bytes
@@ -108,7 +109,7 @@ func readFiles() *fileUse {
 }
 
 func (f *fileUse) fact() string {
-	return fmt.Sprintf("Most files: %.1f GB in %s at %s", float64(f.used)/1e9, dataFolder, f.at.Format("15:04:05Z"))
+	return fmt.Sprintf("Most disk: %.1f GB in use on the file system of %s at %s", float64(f.used)/1e9, dataFolder, f.at.Format("15:04:05Z"))
 }
 
 // mostUse is what a run used at its largest looks.
