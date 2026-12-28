@@ -1,0 +1,35 @@
+{
+  "data": {
+    "viewer": {
+      "zones": [
+        {
+          "httpRequestsAdaptiveGroups": [
+            {
+              "count": 8888,
+              "sum": {
+                "visits": 8888
+              },
+              "dimensions": {
+                "date": "2027-01-02",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 8888,
+              "sum": {
+                "visits": 8888
+              },
+              "dimensions": {
+                "date": "2027-01-02",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "not-over-yet.example"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

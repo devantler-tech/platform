@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,5 +103,46 @@ func TestApprovalSummaryWritesNothingWithoutAShowableMismatch(t *testing.T) {
 	}
 	if written, err := writeApprovalSummary(&surfaceMismatchError{delta: []string{"+ line"}}, ""); err != nil || written {
 		t.Fatalf("outside GitHub Actions: written=%v error=%v", written, err)
+	}
+}
+
+// TestApprovalNoticesCarryEveryLine proves that the notices hold exactly the ledger lines, that a name
+// from a pull request can't start a workflow command, and that nothing is printed without a mismatch.
+func TestApprovalNoticesCarryEveryLine(t *testing.T) {
+	t.Parallel()
+	var delta []string
+	for i := range 60 {
+		delta = append(delta, fmt.Sprintf("+ v1|Role|space|name-%d %s", i, strings.Repeat("a", 64)))
+	}
+	delta = append(delta, "+ v1|Role|space|100%\r\n::error::forged 0")
+	var out strings.Builder
+	if err := writeApprovalNotices(&surfaceMismatchError{delta: delta}, true, &out); err != nil {
+		t.Fatal(err)
+	}
+	var shown string
+	notices := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	for i, notice := range notices {
+		start := fmt.Sprintf("::notice file=%s,title=Approval needed (part %d of %d)::", surfaceLedgerFile, i+1, len(notices))
+		text, ok := strings.CutPrefix(notice, start)
+		if !ok || len(notice) > 4096 {
+			t.Fatalf("notice %d of %d bytes: %q", i, len(notice), notice)
+		}
+		shown += strings.NewReplacer("%0A", "\n", "%0D", "\r", "%25", "%").Replace(text)
+	}
+	if len(notices) < 2 || shown != strings.Join(delta, "\n")+"\n" {
+		t.Fatalf("%d notices show %q", len(notices), shown)
+	}
+
+	out.Reset()
+	mismatch := &surfaceMismatchError{delta: []string{"+ line"}}
+	for name, err := range map[string]error{
+		"passing validation": writeApprovalNotices(nil, true, &out),
+		"another error":      writeApprovalNotices(errors.New("other"), true, &out),
+		"no lines":           writeApprovalNotices(&surfaceMismatchError{}, true, &out),
+		"outside Actions":    writeApprovalNotices(mismatch, false, &out),
+	} {
+		if err != nil || out.Len() != 0 {
+			t.Errorf("%s: %v, printed %q", name, err, out.String())
+		}
 	}
 }

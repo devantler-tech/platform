@@ -6,9 +6,13 @@
 # fails, or a file with another digest, stops the test and names the address. A
 # wrong digest is never downloaded again. A transfer that stands still for 30
 # seconds counts as lost. One download ends within about four minutes.
+# When a copy named by its digest was kept in an earlier run, that copy is used
+# and nothing is downloaded, so a longer outage does not fail the check either
+# (#8781). It gets the same digest check. keep_pinned_downloads writes the copies.
 # Usage: pinned_download URL SHA256 OUTPUT [CURL_ARGUMENT...]
 pinned_download() {
   local url="${1:-}" expected="${2:-}" output="${3:-}" actual status=0
+  local kept="${PINNED_DOWNLOADS_KEPT:-${HOME:-}/.cache/platform-pinned-downloads}/${2:-}"
   # `${2:?}` would end macOS's bash 3.2 with status 0 when the test has an EXIT trap.
   if [ -z "${url}" ] || [ -z "${expected}" ] || [ -z "${output}" ]; then
     printf 'FAIL: pinned_download needs an address, a digest and an output, not "%s" "%s" "%s"\n' \
@@ -16,14 +20,19 @@ pinned_download() {
     return 2
   fi
   shift 3
-  curl --disable --fail --silent --show-error --location --tlsv1.2 \
-    --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
-    --speed-limit 1024 --speed-time 30 \
-    --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
-    "$@" --output "${output}" "${url}" || status=$?
+  if [ -f "${kept}" ]; then
+    printf 'Using the kept copy of %s\n' "${url}" >&2
+    cp -- "${kept}" "${output}" || status=$?
+  else
+    curl --disable --fail --silent --show-error --location --tlsv1.2 \
+      --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 \
+      --speed-limit 1024 --speed-time 30 \
+      --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 120 \
+      "$@" --output "${output}" "${url}" || status=$?
+  fi
   if [ "${status}" -ne 0 ]; then
     rm -f -- "${output}"
-    printf 'FAIL: could not download %s (curl status %s)\n' "${url}" "${status}" >&2
+    printf 'FAIL: could not download %s (status %s)\n' "${url}" "${status}" >&2
     return "${status}"
   fi
   if command -v sha256sum >/dev/null 2>&1; then
@@ -36,4 +45,44 @@ pinned_download() {
     printf 'FAIL: %s has digest %s, not the reviewed %s\n' "${url}" "${actual}" "${expected}" >&2
     return 1
   fi
+}
+
+# Download every file listed in LIST ("digest address" lines) into DIRECTORY, named
+# by its digest, for pinned_download to use. Only main runs this (#8781).
+# Usage: keep_pinned_downloads LIST DIRECTORY
+keep_pinned_downloads() {
+  local list="$1" directory="$2" digest address
+  mkdir -p "${directory}" || return
+  while read -r digest address; do
+    case "${digest}" in '' | '#'*) continue ;; esac
+    pinned_download "${address}" "${digest}" "${directory}/${digest}.part" &&
+      mv -- "${directory}/${digest}.part" "${directory}/${digest}" || return
+  done <"${list}"
+}
+
+# Run `docker pull` or `docker build` with the given arguments and print its
+# output, trying three times when a download was refused or lost: a registry or
+# file host that is down for a moment must not fail a required check (#6065).
+# Every other failure is returned at once, a file or layer with another digest
+# included. Attempts are DOCKER_DOWNLOAD_RETRY_DELAY seconds apart (default 15).
+docker_download() {
+  local attempt output status reason
+  local wrong='digest mismatch|failed (size|digest) validation|unexpected commit (size|digest)|layer verification failed'
+  local lost='status( code)?:? (429|5[0-9][0-9])|status (code|from) .*: (429|5[0-9][0-9]) |HTTP (429|5[0-9][0-9]) response|toomanyrequests'
+  lost+='|: EOF|unexpected EOF|i/o timeout|TLS handshake timeout|deadline exceeded|Client\.Timeout exceeded|connection (reset|refused|timed out)'
+  lost+='|broken pipe|closed network connection|client connection lost|stream error|GOAWAY|network is unreachable|no route to host'
+  lost+='|temporary failure in name resolution|no such host|server misbehaving'
+  for attempt in 1 2 3; do
+    status=0
+    output="$(docker "$@" 2>&1)" || status=$?
+    [ "${status}" -ne 0 ] || break
+    reason="$(grep -iE "${lost}" <<<"${output}" | tail -n 1)" || reason=''
+    if [ "${attempt}" -eq 3 ] || [ -z "${reason}" ] || grep -qiE "${wrong}" <<<"${output}"; then
+      printf '%s\nFAIL: docker %s ended with status %s in run %s\n' "${output}" "${1:-}" "${status}" "${attempt}" >&2
+      return "${status}"
+    fi
+    printf 'A docker %s download failed. Trying again (run %s of 3): %s\n' "${1:-}" "$((attempt + 1))" "${reason}" >&2
+    sleep "${DOCKER_DOWNLOAD_RETRY_DELAY:-15}"
+  done
+  printf '%s\n' "${output}"
 }

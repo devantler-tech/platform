@@ -52,6 +52,8 @@ test_diagnostic_log_privacy() (
 test_diagnostic_log_privacy
 if [ "${1:-}" = --test-log-privacy ]; then exit 0; fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 fixture_user="$(id -u):$(id -g)"
 [ "$(id -u)" != 0 ] || {
   echo 'FAIL: native mail proof requires an unprivileged fixture user' >&2
@@ -63,7 +65,7 @@ network="${name}-network"
 proxy_name="${name}-client-proxy"
 proxy_started=0
 server='ghcr.io/stalwartlabs/stalwart:v0.16.27@sha256:c429b311c93db5606598abc1c68225a85a6953183848ae01bee9c6a98885836c'
-cli='ghcr.io/stalwartlabs/cli:1.0.13@sha256:9a1e07307d6f890a193322c4b737fc0868405f0f8486a19922cbf362f43884fd'
+cli='ghcr.io/stalwartlabs/cli:1.0.14@sha256:5b70732cb69cdab3ff0894c501544cf0bfa180fa75bcd0eeba4eebe04c1064e1'
 cleanup() {
   local rc=$? cleanup_rc=0
   trap - EXIT
@@ -100,15 +102,17 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' 
   -addext 'subjectAltName=DNS:mail.example.test' -keyout "$scratch/etc/tls/tls.key" \
   -out "$scratch/etc/tls/tls.crt" >"$scratch/certificate.log" 2>&1
 chmod 644 "$scratch/etc/config.json" "$scratch/etc/tls/"*
-docker pull "$server" >/dev/null
-docker pull "$cli" >/dev/null
+docker_download pull "$server" >/dev/null
+docker_download pull "$cli" >/dev/null
 docker network create --internal "$network" >/dev/null
 mkdir "$scratch/build"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" build -trimpath -ldflags='-s -w' -o "$scratch/build/private-mail-bootstrap" ./scripts/private-mail-config
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/email-recovery-native.test" ./scripts/verify-email-data-recovery
-cp "$root/scripts/private-mail-config/Dockerfile" "$scratch/build/Dockerfile"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/native-mail-assets.shlib"
+stage_native_mail_assets "$root/scripts/private-mail-config/Dockerfile" "$scratch/build" >"$scratch/build/Dockerfile"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/build"
-docker build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log" 2>&1
+docker_download build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log"
 mkdir "$scratch/reader-proof"
 docker run --rm --network none --read-only --user "$fixture_user" --cpus 1 --memory 128m \
   --cap-drop ALL --security-opt no-new-privileges:true --env EMAIL_RECOVERY_NATIVE_TEST=1 \

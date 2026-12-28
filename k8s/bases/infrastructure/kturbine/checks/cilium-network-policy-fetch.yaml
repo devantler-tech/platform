@@ -1,0 +1,42 @@
+# Downloads modules and runs nothing a model has written.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-fetch
+  namespace: kturbine-checks
+spec:
+  endpointSelector:
+    matchLabels:
+      kturbine/step: fetch
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kturbine
+            app.kubernetes.io/name: kturbine
+      toPorts:
+        - ports:
+            - port: "8090"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: proxy.golang.org
+        - matchName: sum.golang.org
+        # The proxy redirects some module archives here.
+        - matchName: storage.googleapis.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"

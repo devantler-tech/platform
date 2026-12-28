@@ -1,0 +1,9 @@
+# The code and the modules of a repeated task, which the engine hands out while the agent works.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: kturbine-code
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://kturbine-code.kturbine.svc.cluster.local:8093

@@ -1,0 +1,26 @@
+# Databases that start from their own archive when the restore creates them.
+#
+# archive: the name it writes to today, which is what the restore reads. It must
+# be the default of the variable in the manifest. During a restore the variable
+# gets a new name, so the archive that is read stays as it is.
+# scripts/tests/test-restored-databases-list.sh checks this list.
+#
+# After a restore, write the new names here and in the manifests. The next
+# restore would otherwise read the older archive. These checks name the archives of
+# today too, and refuse the restored databases until they are changed:
+# scripts/verify-portal-db-restore, scripts/verify-wedding-dedicated-restore,
+# scripts/verify-wedding-backup-cutover.sh and scripts/wedding-backup-projection.mjs.
+#
+# umami/umami-db is not here: scripts/dr-restore-umami.sh restores it.
+business-site/business-site-portal-db:
+  archive: business-site-portal-db
+  variable: business_site_portal_db_archive
+customer-identity/customer-identity-db:
+  archive: customer-identity-db
+  variable: customer_identity_db_archive
+observability/coroot-db:
+  archive: coroot-db
+  variable: coroot_db_archive
+wedding-app/wedding-db:
+  archive: wedding-db-20260909
+  variable: wedding_db_archive

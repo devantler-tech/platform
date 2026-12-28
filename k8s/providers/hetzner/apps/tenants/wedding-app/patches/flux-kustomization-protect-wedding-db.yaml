@@ -58,7 +58,7 @@ spec:
       patch: |
         - op: add
           path: /spec/plugins/0/parameters/serverName
-          value: wedding-db-20260909
+          value: ${wedding_db_archive:=wedding-db-20260909}
     # NOTE: the tenant's public hostnames (wedding.platform.devantler.tech + the
     # wedding.platform.lan dev host) and its gethomepage.dev/* dashboard
     # annotations are NOT patched here — they are tenant self-presentation and

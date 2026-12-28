@@ -1,0 +1,29 @@
+# test.sh fills in NAME, SPACE and LABEL.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: NAME
+  namespace: SPACE
+  labels: { LABEL }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: caller
+      image: registry.k8s.io/e2e-test-images/agnhost:2.61@sha256:101f3357d1ad890c3090e78ea6c6a47dc5137cbe19836796e13d5dcb2b84d2e6
+      command: [sh, /calls/ask]
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { cpu: 500m, memory: 128Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      volumeMounts: [{ name: calls, mountPath: /calls, readOnly: true }]
+  volumes: [{ name: calls, configMap: { name: calls } }]

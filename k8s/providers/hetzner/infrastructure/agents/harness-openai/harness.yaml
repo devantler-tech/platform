@@ -1,0 +1,73 @@
+# Codex for every OpenAI provider's Agents, both roles, on the platform's Codex
+# image: kagent's Codex harness with the portfolio's tools, the read-only cluster
+# view and the memory wrapper. The model and its billing come from each Agent's
+# template and ModelConfig, and what a run can reach from the Agent's egress
+# policies, so the providers need no harness of their own. The wrapper finds each
+# run's Agent in the identity kagent stamps on it, and from
+# LANE_MEMORY_STORE_BINDINGS that Agent's role and its store (role-stores/). The
+# first subscription Engineer and the API's share one. The table takes four Agents with
+# a role, so further Engineers use the harness `openai-2` (../harness-openai-2/), which
+# differs from this one only in its table. They and the Claude Engineers have stores of
+# their own, so all of them can work at the same time. The Improvers of every provider share one. A subscription
+# Agent's entry also names its sign-in store: the run uses that sign-in, or a copy
+# of it (LANE_SIGN_IN_SHARE), in place of the API's provider
+# (openai-subscription/).
+#
+# GH_TOKEN is a placeholder, not a credential: gh sends it in the Authorization
+# header and Substrate's gateway replaces it with the role's GitHub token.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: openai
+  namespace: agentic-engineer
+spec:
+  codex: {}
+  workload:
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:ec399a8e33a7b7a096b374bd27e4c63c05fa1400b8a3ab948cc75f2ac7585323
+  substrate:
+    workerPoolRef:
+      name: agent-workers
+    snapshotPolicy:
+      location: gs://ate-snapshots/openai/
+  env:
+    - name: GH_TOKEN
+      value: kagent-credential-injected
+    - name: KUBECONFIG
+      value: /opt/kagent-lane/kubeconfig
+    # A scheduled run of the Engineer ends at once while the plan's week is used faster
+    # than an even line (cmd/lane-state/pace.go). The line reaches the whole limit, less
+    # the share in percent that code reviews on the same plan need, this long before the
+    # reset. The start script drops the pace for an Agent that pays per token.
+    # The plan's weeks often end early, so the line ends after four days, not seven
+    # (openai-subscription/README.md).
+    - name: LANE_PACE_LEAD
+      value: 72h
+    - name: LANE_PACE_RESERVE
+      value: "5"
+    # How many percent of the week a run may be ahead of the line when the week starts. It
+    # shrinks evenly to nothing where the line ends.
+    - name: LANE_PACE_SLACK
+      value: "15"
+    # A run this many percent of the week behind the line asks for the model's fast tier.
+    # Every other run gets the ordinary one.
+    - name: LANE_PACE_FAST
+      value: "5"
+    # A run whose sign-in lasts longer than this works with a copy of it, so the plan's
+    # Agents can work at the same time (cmd/lane-state/signin.go). It is longer than a
+    # run's four hours and its waiting.
+    - name: LANE_SIGN_IN_SHARE
+      value: 5h
+    # A scheduled run of the Engineer that stops while the board has work it can start
+    # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
+    # drops this for an Agent that pays per token. It is higher than for the Claude plan,
+    # because these runs stop sooner. A run older than two hours never goes on.
+    - name: LANE_SEND_BACK
+      value: "6"
+    - name: LANE_MEMORY_STORE_BINDINGS
+      value: >-
+        [
+          {"agent":"agentic-engineer/agentic-engineer-openai-api","role":"agentic-engineer","origin":"http://agentic-engineer-openai-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-openai-api","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agentic-engineer-openai-subscription","role":"agentic-engineer","origin":"http://agentic-engineer-openai-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
+          {"agent":"agentic-engineer/agent-improver-openai-subscription","role":"agent-improver","origin":"http://agent-improver-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
+        ]

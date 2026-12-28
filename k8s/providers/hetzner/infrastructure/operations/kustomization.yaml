@@ -9,3 +9,5 @@ resources:
   # The mail sign-in. Outside the readiness gate, so a problem in it stops the mail
   # web pages, never the other apps.
   - ../oauth2-proxy-mail/
+  # KTurbine. Outside the readiness gate: its runs may not hold up a deployment.
+  - ../../../../bases/infrastructure/kturbine/run/

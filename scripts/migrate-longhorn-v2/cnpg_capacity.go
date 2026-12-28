@@ -17,8 +17,14 @@ const (
 
 // Longhorn volumes are thin: a claim reserves its full size but uses only what
 // was written. Longhorn limits reservations to this percentage of a disk. The
-// separate 25% physical free-space floor still limits what is really stored.
-const longhornOverProvisioningPercent = 300
+// separate physical free-space floor below still limits what is really stored.
+const longhornOverProvisioningPercent = 320
+
+// longhornMinimalAvailablePercent must equal storageMinimalAvailablePercentage in the
+// Longhorn HelmRelease. It is temporarily below the default of 25 (platform#7947).
+// The capacity checks in this package still keep 25% free, so no migration can use
+// the room that is meant for repairs.
+const longhornMinimalAvailablePercent = 15
 
 // The most a disk may have reserved, using Longhorn's own scheduling formula.
 func longhornLogicalLimit(maximum, reserve uint64) uint64 {
@@ -169,7 +175,7 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 		}
 		assigned[disk][text(r, "metadata", "name")] = float64(bytes)
 	}
-	eligibleHosts := map[string]bool{}
+	eligibleHosts, chosenHosts, tightDisk := map[string]bool{}, map[string]bool{}, false
 	for _, b := range byDisk {
 		n := nodeIndex[b.Node]
 		status, _ := value(n, "status").(object)
@@ -216,21 +222,34 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 			}
 			continue
 		}
-		// Longhorn excludes disks below its native limit before choosing a
+		// Longhorn excludes disks above its logical limit before choosing a
 		// placement. Another disk on this host can cover the allocation.
-		if scheduled+request > limit || available <= maximum/4 {
+		if scheduled+request > limit {
 			continue
 		}
+		// Longhorn 1.13.1 scores a disk by the free space it has not promised yet
+		// (getDiskWithMostBalanceScore). It chooses a disk where that covers the
+		// request, and passes over the others while such a disk exists.
+		unpromised := available - min(available, reserve+scheduled)
 		// Stronger than the native scheduler: retain both reviewed reserves in
 		// physical headroom as well as logical commitments. Strict > matches
 		// Longhorn's physical free-space rule; SPDK usable maximum may be less
 		// than the independently measured raw partition.
 		if scheduled+request+margin > limit || available <= request+reserve+margin || available-request-reserve-margin <= maximum/4 {
-			return refused
+			if unpromised >= request {
+				return refused
+			}
+			tightDisk = true
+			continue
 		}
 		eligibleHosts[b.Node] = true
+		if unpromised > request {
+			chosenHosts[b.Node] = true
+		}
 	}
-	if len(eligibleHosts) != len(temporaryV2Selections) {
+	// A host where no disk scores makes Longhorn fall back to an arbitrary
+	// candidate, which must not be a disk that lacks the reviewed reserves.
+	if len(eligibleHosts) != len(temporaryV2Selections) || (tightDisk && len(chosenHosts) != len(temporaryV2Selections)) {
 		return refused
 	}
 	return nil

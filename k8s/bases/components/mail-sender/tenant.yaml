@@ -1,0 +1,15 @@
+# SES counts bounces and complaints against this tenant, and can stop it without stopping the rest.
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: Tenant
+metadata:
+  name: mail-sender-PROJECT
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    region: eu-central-1
+    tenantName: PROJECT
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
