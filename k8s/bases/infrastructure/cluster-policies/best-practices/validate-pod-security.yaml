@@ -26,8 +26,8 @@
 # - Autogen stays OFF on the mutation because the mutate rules are CREATE-only
 #   for pod-spec immutability (see add-security-context), and mutating a stored
 #   template changes its hash and rolls the workload at whatever moment its
-#   owner next writes it. That is only done per namespace, behind the
-#   baseline-context-controllers opt-in.
+#   owner next writes it. That is only done for the workloads the Coroot
+#   operator writes (add-coroot-baseline-context).
 #
 # Addresses kubescape controls: C-0013, C-0016, C-0055, C-0057
 #

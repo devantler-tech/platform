@@ -26,7 +26,7 @@ admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||longhorn-v1-benc
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicyBinding||velero-pod-volume-backup-scheduling ec3b2b4ebd1369b3e8b6aea9468991fd208207dd9a42cc9d3caa0611ac45dcb3
 
-admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||business-site-ses-projection 976d0fe6c3760256104e233947c003461d5335a20bf9e8c3106db5bf6b92183c
+admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||business-site-ses-projection d21ae3df45ebdd4d83119270fc64b4dc1c65ebec2fc9119f01eb4cdf387c341a
 
 admissionregistration.k8s.io/v1|MutatingAdmissionPolicy||gateway-receiver 3d17860e191701bf0eb1b5ddfa0c9f195fa6971563a4169dd9ec70118c44417c
 
@@ -64,7 +64,7 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||longhorn-benchmark-de
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-aws-workload-identity-issuer 6bdb79be69fb32ec8291c39067d26da8949e0acd920143d99fe5dfd8c55a5452
 
-admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-business-site-ses-token-requests 15776fb8bccda44df1135a805d48c7251decc5670a6cc4ddd34f1916bb2e2a04
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-business-site-ses-token-requests 747394c84e7417e4531a8e7262937a633ebbb821379519b0859c60a7386d75bd
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-bindings 18a5069383d29a941c0d1c41f25d43398e435539b1f14eae7e66b971c422434e
 
@@ -137,6 +137,8 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-daemonset 15bf805e8941fb799a60
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment f1026106649da634546c5730d78afa7415142a7711547b1c43b7a33e281bab70
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 285b96979fa7069fb566aa5a32218686345baaf195925928c556858ef1f16b37
+
+policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
 
 policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683
 
@@ -384,7 +386,7 @@ rbac.authorization.k8s.io/v1|Role|aws|aws-managed-resources b74f7e1cb0c59aeb25fc
 
 rbac.authorization.k8s.io/v1|Role|cloudflare|cloudflare-managed-resources fe4f7aa810e193fa4ba6a390c1207c557530dd1ef786447553ed00adfd49334b
 
-rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 26915cece21664a663d0229de9d641d8eaaed02c1d6449e7d9cf0e9beb1a1da4
+rbac.authorization.k8s.io/v1|Role|customer-identity|customer-identity-setup 52bd0e3811fe7497679be4c77e9e98d8f7388bde47cefea4098e601d75b71831
 
 rbac.authorization.k8s.io/v1|Role|data-product-controller|data-product-controller-deploy 6b586199ad69033e8c1526dc8915552c0c8d3e83a2a22a7cbfee080dedbb79c7
 

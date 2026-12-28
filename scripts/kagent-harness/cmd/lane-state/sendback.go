@@ -152,8 +152,9 @@ func (b *sendBack) decide(ctx context.Context, question stopQuestion, now time.T
 	b.why = "it did not ask again"
 	return fmt.Sprintf("Don't end the run yet. It has time and room in its plan left, and this many items on the Ready list can start now: %d. "+
 		"Read `.claude/scripts/board-flow-fields.sh --ready --limit 0`. When the first item has to wait, look at the ones after it. "+
+		"When only the board's limits hold you back, *One more when nothing can move* in the work selection guide says when you may still start one item. "+
 		"Claim one that can start, as the work selection guide says, and bring it as far as it goes. "+
-		"All rules and limits stay as they are. When no item can start, name what each one you looked at waits for, and end. Your last message is the report of the whole run.", ready)
+		"Claims, reviews and the limit on new drafts stay as the guides say. When no item can start, name what each one you looked at waits for, and end. Your last message is the report of the whole run.", ready)
 }
 
 // asks says whether the question is about the run's own turn, and about its end.
@@ -185,12 +186,27 @@ func (b *sendBack) mustEnd(now time.Time) string {
 			return "one of its plan's limits is nearly used up"
 		}
 	}
-	if lead, reserve, err := paceSetting(); err == nil {
-		if ahead, _ := paceOf(&b.record.limits, now, lead, reserve); ahead {
+	if setting, err := paceSetting(); err == nil {
+		if ahead, _, _ := paceOf(&b.record.limits, now, setting); ahead {
 			return "its plan is ahead of its pace for the week"
 		}
 	}
 	return ""
+}
+
+// urgent matches an item with the priority Urgent in the portfolio's ready list.
+var urgent = regexp.MustCompile(`(?m)^(business|growth|other) Urgent `)
+
+// urgentReady says whether the ready list names urgent work that can start. A list that
+// cannot be read names none.
+func urgentReady(ctx context.Context, checkout string) bool {
+	ctx, cancel := context.WithTimeout(ctx, readyTime)
+	defer cancel()
+	command := exec.CommandContext(ctx, ".claude/scripts/board-flow-fields.sh", "--ready", "--limit", "0")
+	command.Dir = checkout
+	endWithChildren(command)
+	list, err := command.Output()
+	return err == nil && urgent.Match(list)
 }
 
 // countReady asks the portfolio's own list, from its checkout, how much can start.

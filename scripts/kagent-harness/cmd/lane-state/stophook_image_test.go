@@ -103,6 +103,9 @@ func imageCodex(t *testing.T, program, model string, stream io.Writer, record *r
 	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", stream, record)
 }
 
+// kagentPolicy is the approval policy kagent's driver starts every thread with.
+const kagentPolicy = `{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}}`
+
 // imageCodexTurn runs one turn of name with the image's Codex, whose provider is the server at model.
 func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.Writer, record *runRecord) (bool, error) {
 	folder := filepath.Join(os.Getenv("HOME"), ".codex")
@@ -119,7 +122,7 @@ func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.W
 	requests, driver := io.Pipe()
 	replies, stdout := io.Pipe()
 	go func() {
-		_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"}}}`+"\n")
+		_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"},"capabilities":{"experimentalApi":true}}}`+"\n")
 		for frames := json.NewDecoder(replies); ; {
 			var reply struct {
 				ID     json.Number
@@ -135,7 +138,7 @@ func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.W
 			switch reply.ID {
 			case "1":
 				_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","method":"initialized","params":{}}
-{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"never","sandbox":"danger-full-access","model":"`+name+`","modelProvider":"kagent-openai"}}
+{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":`+kagentPolicy+`,"sandbox":"danger-full-access","model":"`+name+`","modelProvider":"kagent-openai"}}
 `)
 			case "2":
 				_, _ = fmt.Fprintf(driver, `{"jsonrpc":"2.0","id":3,"method":"turn/start","params":{"threadId":%q,"input":[{"type":"text","text":"hello"}]}}`+"\n", reply.Result.Thread.ID)

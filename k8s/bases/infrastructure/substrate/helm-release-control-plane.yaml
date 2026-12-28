@@ -52,6 +52,12 @@ spec:
         bootstrapOwners:
           - spiffe://cluster.local/ns/kagent/sa/kagent-controller
     atenetRouter:
+      # How long a start may take. The first start of a new image on a server unpacks it
+      # for about a minute, and the chart's 60 seconds cut such runs off (platform#8872).
+      # The API server itself allows five minutes.
+      requestParking:
+        budget: 3m
+      requestTimeout: 3m
       # The only client that may reach actors through the router.
       ingressAllowedSPIFFEIDs:
         - spiffe://cluster.local/ns/kagent/sa/kagent-controller

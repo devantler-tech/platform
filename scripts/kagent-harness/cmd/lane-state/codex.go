@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -156,6 +157,9 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return nil, false, err
 	}
+	if record.fast {
+		args = slices.Insert(slices.Clone(args), 1, "-c", `service_tier="priority"`)
+	}
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second
@@ -185,6 +189,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return nil, false, err
 	}
 	invocation := &codexInvocation{checkout: checkout, effort: effort}
+	answers := &lockedWriter{to: input}
 	if effort != "" {
 		invocation.efforts.add(effort)
 	}
@@ -192,7 +197,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = input.Close()
 	} else {
 		go func() {
-			err := invocation.send(stdin, input)
+			err := invocation.send(stdin, answers)
 			_ = input.Close()
 			if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
 				_ = writer.CloseWithError(err)
@@ -206,7 +211,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() }, record, back)
+	terminal, success, readErr := readCodex(stream, stdout, invocation, answers, func() { _ = input.Close() }, record, back)
 	// The root thread is known once the turn started; it is no subagent.
 	record.Session, _ = invocation.identity()
 	record.Children = slices.DeleteFunc(record.Children, func(thread string) bool { return thread == record.Session })
@@ -357,15 +362,45 @@ func codexFrames(in io.Reader) *bufio.Scanner {
 	return frames
 }
 
-func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func(), record *runRecord, back *sendBack) ([]byte, bool, error) {
+// asksToRun says whether Codex asks before it runs a command or changes a file.
+// kagent's policy for a thread refuses instead of asking, and its driver ends the
+// turn on a question it does not know. Codex 0.180.0 asks all the same about a
+// command it takes for dangerous, like a forced rm. Such a question is answered
+// with the refusal the policy means: the model is told, and the turn goes on.
+func asksToRun(frame codexFrame) bool {
+	asks := frame.Method == "item/commandExecution/requestApproval" || frame.Method == "item/fileChange/requestApproval"
+	return asks && len(frame.ID) != 0 && string(frame.ID) != "null"
+}
+
+// lockedWriter keeps the driver's requests and our own answers apart.
+type lockedWriter struct {
+	mu sync.Mutex
+	to io.Writer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.to.Write(p)
+}
+
+func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, answers io.Writer, stop func(), record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
+	refused := 0
 	frames := codexFrames(in)
 	for frames.Scan() {
 		var frame codexFrame
 		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
 			return nil, false, errors.New("invalid app-server frame")
+		}
+		if asksToRun(frame) {
+			refused++
+			if _, err := fmt.Fprintf(answers, `{"jsonrpc":"2.0","id":%s,"result":{"decision":"decline"}}`+"\n", frame.ID); err != nil {
+				return nil, false, fmt.Errorf("refuse a command Codex asked about: %w", err)
+			}
+			continue
 		}
 		invocation.read(frame)
 		if frame.Method == "account/rateLimits/updated" {
@@ -446,6 +481,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 		return nil, false, errors.New("app-server ended without root turn completion")
 	}
 	record.Facts = append(record.Facts, "Codex turn status: "+completed.Status)
+	if refused != 0 {
+		record.Facts = append(record.Facts, fmt.Sprintf("Commands and edits Codex asked about, all refused: %d", refused))
+	}
 	// A turn the provider refused, such as one past the plan's usage limit,
 	// says so here rather than only in its transcript.
 	if completed.Status != "completed" && completed.Error != nil {
