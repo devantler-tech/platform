@@ -44,6 +44,7 @@ type reserveFlow struct {
 	identity   longhorninventory.RetainedLayoutIdentity
 	failNext   atomic.Int32
 	broken     bool
+	onSource   func()
 }
 
 const reserveFlowDisk = "12345678-1234-4234-8234-000000000061"
@@ -106,6 +107,9 @@ func newReserveFlow(t *testing.T) *reserveFlow {
 	a.c.run = func(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {
 		switch {
 		case program == "git":
+			if f.onSource != nil {
+				f.onSource()
+			}
 			return []byte(f.current + "\trefs/heads/main\n"), nil
 		case program == "talosctl" && slices.Equal(args[1:], []string{"get", "volumeconfig", "--output=json"}):
 			return reserveFlowConfigs()
@@ -402,5 +406,47 @@ func TestReserveIdentityIsNotSealedUnderAnUnfinishedArchive(t *testing.T) {
 	err = f.a.registerRetainedReserve(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "unfinished database recovery") || !slices.Equal(f.writes, []string{"add"}) {
 		t.Fatalf("the identity was sealed under an unfinished recovery: %v %v", f.writes, err)
+	}
+}
+
+// Longhorn updates the worker's status while the checks before a write run. That
+// must not refuse the registration, but a changed intent still must.
+func TestReserveRegistrationWritesTheCurrentWorkerVersion(t *testing.T) {
+	bump := func(f *reserveFlow) {
+		metadata := valueObject(f.worker, "metadata")
+		metadata["resourceVersion"] = text(f.worker, "metadata", "resourceVersion") + "1"
+	}
+	t.Run("status moves", func(t *testing.T) {
+		f := newReserveFlow(t)
+		f.onSource = func() { bump(f) }
+		if err := f.a.registerRetainedReserve(t.Context()); err != nil || !slices.Equal(f.writes, []string{"add", "seal", "enable"}) {
+			t.Fatalf("a status update refused the registration: %v %v", f.writes, err)
+		}
+	})
+	for _, last := range []string{"", "seal"} {
+		t.Run("intent moves after "+last, func(t *testing.T) {
+			f := newReserveFlow(t)
+			change := func() {
+				// The receipt exists from the first write on. Before it, the plan is not made yet.
+				if f.receipt != nil {
+					bump(f)
+					valueObject(f.worker, "spec")["evictionRequested"] = true
+				}
+			}
+			want := []string{"add", "seal"}
+			if last == "" {
+				want = nil
+				f.onSource = change
+			} else {
+				f.afterWrite = func(name string) {
+					if name == last {
+						f.onSource = change
+					}
+				}
+			}
+			if err := f.a.registerRetainedReserve(t.Context()); err == nil || !slices.Equal(f.writes, want) || f.enabled() {
+				t.Fatalf("a changed worker was written: %v %v", f.writes, err)
+			}
+		})
 	}
 }

@@ -362,6 +362,24 @@ func (a temporaryV2Activation) reserveRegistrationPlan(ctx context.Context) (obj
 	return nil, temporaryReserveRegistration{}, errTemporaryActivation
 }
 
+// freshReserveNode reads the worker again right before a write. Longhorn updates
+// its status every few minutes, which is less than the checks before a write
+// can take, so the version those checks started from is often refused. Only the
+// status may have moved: any other intent or ownership stops the write.
+func (a temporaryV2Activation) freshReserveNode(ctx context.Context, checked, receipt object, record temporaryReserveRegistration) (object, error) {
+	storage, err := a.c.get(ctx, "nodes.longhorn.io", "longhorn-system", record.Disk.Node, false)
+	if err != nil {
+		return nil, err
+	}
+	state := classifyReserve(storage, receipt, record)
+	if state == reserveUnproven || state != classifyReserve(checked, receipt, record) ||
+		!recoveryJSONEqual(value(storage, "spec"), value(checked, "spec")) ||
+		text(storage, "status", "diskStatus", "longhorn-v2", "instanceManagerName") != record.Disk.InstanceManager {
+		return nil, errTemporaryActivation
+	}
+	return storage, nil
+}
+
 func (a temporaryV2Activation) registerRetainedReserve(ctx context.Context) (err error) {
 	phase := "registration-record"
 	defer func() {
@@ -402,6 +420,9 @@ func (a temporaryV2Activation) registerRetainedReserve(ctx context.Context) (err
 		if err := a.requireReserveChange(ctx, receipt, record); err != nil {
 			return err
 		}
+		if storage, err = a.freshReserveNode(ctx, storage, receipt, record); err != nil {
+			return err
+		}
 		if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", storage, retainedReserveRegistrationChanges(storage, text(receipt, "metadata", "uid"))...); err != nil {
 			return err
 		}
@@ -436,6 +457,12 @@ func (a temporaryV2Activation) registerRetainedReserve(ctx context.Context) (err
 	}
 	if err := a.requireReserveChange(ctx, receipt, record); err != nil {
 		return err
+	}
+	if storage, err = a.freshReserveNode(ctx, storage, receipt, record); err != nil {
+		return err
+	}
+	if fresh, err = inactiveReserveDisk(storage, record.Disk); err != nil || fresh != record.Disk {
+		return errTemporaryActivation
 	}
 	path := "/spec/disks/" + temporaryReserveDiskName + "/allowScheduling"
 	if err := a.c.patch(ctx, "nodes.longhorn.io", "longhorn-system", storage,
