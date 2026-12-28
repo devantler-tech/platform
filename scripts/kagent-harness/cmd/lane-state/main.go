@@ -68,10 +68,16 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	defer store.client.CloseIdleConnections()
 	record := &runRecord{}
+	before := folderNames()
 	terminal, err := runWithState(ctx, store, args, stdin, stdout, stderr, record)
 	// The record is saved once the run has saved its memory, released its lease
 	// and saved its sign-in (record.go).
 	recordErr := saveRunRecord(ctx, store, record, err, stderr)
+	// The agent service copies what is left once the last frame is out, and stops the
+	// process, so the clean-up comes before it. A run that is being stopped has no time.
+	if ctx.Err() == nil {
+		clearLeftovers(before, stderr)
+	}
 	if err == nil && recordErr != nil {
 		// A run reports success only once its record is saved.
 		return recordErr
@@ -256,15 +262,15 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 	case session:
 		unfinished.Harness = harnessNative
 	}
-	kept := make(chan *memoryUse, 1)
+	kept := make(chan mostUse, 1)
 	go func() { kept <- copies.keep(keepCtx, workspace, current, unfinished, stderr) }()
 	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace, record)
 	record.ended = time.Now().UTC()
 	record.turnFailed = !success
 	stopKeeping()
-	if most := <-kept; most != nil {
-		record.Facts = append(record.Facts, most.fact("Most memory"))
-	}
+	most := <-kept
+	most.lookAtFiles()
+	record.Facts = append(record.Facts, most.facts()...)
 	leaseErr := <-leaseResult
 	record.private = append(restoredPrivate, privateLines(workspace)...)
 	record.secrets = append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
