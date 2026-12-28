@@ -1,0 +1,31 @@
+# The daily look reads one public address and nothing else.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-kturbine-market
+  namespace: kturbine
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: kturbine-market
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toFQDNs:
+        - matchName: models.dev
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"

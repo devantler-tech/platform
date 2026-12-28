@@ -183,3 +183,25 @@ Job/kturbine/kturbine-first-start: null
 ConfigMap/kturbine/kturbine-compare: null
 Job/kturbine/kturbine-compare: null
 PersistentVolumeClaim/kturbine/kturbine-state: null
+# The daily look at the public list of models. It reads one address, and nothing may call it.
+ServiceAccount/kturbine/kturbine-market:
+  automountServiceAccountToken: false
+CiliumNetworkPolicy/kturbine/allow-kturbine-market:
+  spec:
+    endpointSelector:
+      matchLabels:
+        app.kubernetes.io/name: kturbine-market
+    enableDefaultDeny:
+      ingress: true
+      egress: true
+    egress:
+      - toFQDNs:
+          - matchName: models.dev
+        toPorts:
+          - ports:
+              - port: "443"
+                protocol: TCP
+      - *names
+ConfigMap/kturbine/kturbine-market: null
+PersistentVolumeClaim/kturbine/kturbine-market: null
+CronJob/kturbine/kturbine-market: null
