@@ -66,6 +66,26 @@ func TestRuntimeV1ShutdownRequiresStoppedV1StorageAndIdleV1Managers(t *testing.T
 			runtimeShutdownTestKeptV1(s)
 			valueObject(s.volumes[0], "spec")["nodeID"] = "storage-node"
 		}},
+		{name: "V1 volume with a pending attachment", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.volumes[0], "status")["pendingNodeID"] = "storage-node"
+		}},
+		{name: "V1 volume with an attachment ticket", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.tickets[0], "spec")["attachmentTickets"] = object{"backup": object{"nodeID": "storage-node"}}
+		}},
+		{name: "V1 volume without its attachment record", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			s.tickets = []object{}
+		}},
+		{name: "V1 volume requested by a pod", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			s.attachments = []object{{"apiVersion": "storage.k8s.io/v1", "kind": "VolumeAttachment",
+				"metadata": object{"name": "csi-request", "uid": "a0100000-0000-0000-0000-000000000015", "resourceVersion": "1"},
+				"spec":     object{"source": object{"persistentVolumeName": "pvc-volume"}}}}
+		}},
+		{name: "unread attachment tickets", allowV1: true, change: func(s *runtimeV2OnlyStorage) { s.tickets = nil }},
+		{name: "unread attachments", allowV1: true, change: func(s *runtimeV2OnlyStorage) { s.attachments = nil }},
 		{name: "V1 volume waiting for a restore", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
 			runtimeShutdownTestKeptV1(s)
 			valueObject(s.volumes[0], "status")["restoreRequired"] = true
@@ -181,6 +201,9 @@ func TestRuntimeV1ShutdownRequiresStoppedV1StorageAndIdleV1Managers(t *testing.T
 					"spec":     object{"csi": object{"driver": "driver.longhorn.io", "volumeHandle": "pvc-volume"}},
 				}},
 			}
+			ticket := native("VolumeAttachment", "pvc-volume", "a0100000-0000-0000-0000-000000000014", "")
+			ticket["spec"] = object{"volume": "pvc-volume", "attachmentTickets": object{}}
+			estate.tickets, estate.attachments = []object{ticket}, []object{}
 			estate.v1Setting["value"] = "true"
 			estate.v2Setting["value"] = "true"
 			estate.managers[1]["status"] = object{"currentState": "running"}

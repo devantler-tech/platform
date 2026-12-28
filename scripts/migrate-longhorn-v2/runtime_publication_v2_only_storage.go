@@ -14,6 +14,7 @@ type runtimeV2OnlyStorage struct {
 	v1Setting, v2Setting                      object
 	volumes, engines, replicas, managers, pvs []object
 	pods, claims, classes                     []object
+	tickets, attachments                      []object
 }
 
 func (s runtimeV2OnlyStorage) epochWithIdleV1(allowV1 bool) (string, error) {
@@ -37,6 +38,14 @@ func (s runtimeV2OnlyStorage) epochWithIdleV1(allowV1 bool) (string, error) {
 		}
 		records = append(records, runtimeInventoryProjection(runtimeInventoryQuery{api: api, kind: "Setting"}, setting.object))
 	}
+	if s.tickets == nil || !recoveredStorageInventory(s.tickets, api, "VolumeAttachment", namespace) ||
+		s.attachments == nil || !recoveredStorageInventory(s.attachments, "storage.k8s.io/v1", "VolumeAttachment", "") {
+		return "", errRuntimePublication
+	}
+	tickets := make(map[string]object, len(s.tickets))
+	for _, ticket := range s.tickets {
+		tickets[text(ticket, "metadata", "name")] = ticket
+	}
 	volumes := make(map[string]bool, len(s.volumes))
 	managers := make(map[string]object, len(s.managers))
 	for _, group := range []struct {
@@ -49,7 +58,7 @@ func (s runtimeV2OnlyStorage) epochWithIdleV1(allowV1 bool) (string, error) {
 		for _, item := range group.items {
 			engine := text(item, "spec", "dataEngine")
 			idleV1 := group.kind == "InstanceManager" && engine == "v1" && v1Value == "true" && runtimeIdleV1Manager(item)
-			if (engine != "v2" && !idleV1 && !runtimeStoppedV1(group.kind, item)) || value(item, "metadata", "deletionTimestamp") != nil {
+			if (engine != "v2" && !idleV1 && !s.stoppedV1(group.kind, item, tickets)) || value(item, "metadata", "deletionTimestamp") != nil {
 				return "", errRuntimePublication
 			}
 			if group.kind == "Volume" {
@@ -241,15 +250,16 @@ func runtimeV2Claim(claim object, classes, pvs map[string]object) bool {
 
 // Originals kept as the way back stay on V1 disks. They need no V1 engine as
 // long as nothing attaches them, so only stopped, unassigned records qualify.
-func runtimeStoppedV1(kind string, item object) bool {
+func (s runtimeV2OnlyStorage) stoppedV1(kind string, item object, tickets map[string]object) bool {
 	if text(item, "spec", "dataEngine") != "v1" {
 		return false
 	}
 	switch kind {
 	case "Volume":
-		return text(item, "status", "state") == "detached" && text(item, "spec", "nodeID") == "" &&
-			text(item, "spec", "migrationNodeID") == "" && text(item, "status", "currentNodeID") == "" &&
-			value(item, "status", "restoreRequired") != true && value(item, "status", "expansionRequired") != true
+		name := text(item, "metadata", "name")
+		expansion := value(item, "status", "expansionRequired")
+		return idleDetachedV1Backend(item, tickets[name], s.attachments, name) &&
+			absentOrEmptyString(value(item, "spec", "migrationNodeID")) && (expansion == nil || expansion == false)
 	case "Engine":
 		return runtimeStoppedV1Instance(item) && text(item, "spec", "nodeID") == ""
 	case "Replica":
@@ -354,6 +364,8 @@ func readRuntimeV2OnlyStorage(ctx context.Context, c client, allowV1 bool) (runt
 		{"persistentvolumes", "", &estate.pvs},
 		{"persistentvolumeclaims", "*", &estate.claims},
 		{"storageclasses", "", &estate.classes},
+		{"volumeattachments.longhorn.io", namespace, &estate.tickets},
+		{"volumeattachments.storage.k8s.io", "", &estate.attachments},
 	} {
 		*query.items, err = c.list(ctx, query.kind, query.namespace)
 		if err != nil {
@@ -381,11 +393,11 @@ func runtimeV2OnlyStorageReadCommand(ctx context.Context, input []byte, program 
 			!slices.Equal(args[5:], []string{"--output=json", "--namespace=longhorn-system"}) {
 			return nil, errRuntimePublication
 		}
-	case "volumes.longhorn.io", "engines.longhorn.io", "replicas.longhorn.io", "instancemanagers.longhorn.io", "pods":
+	case "volumes.longhorn.io", "engines.longhorn.io", "replicas.longhorn.io", "instancemanagers.longhorn.io", "pods", "volumeattachments.longhorn.io":
 		if !slices.Equal(args[4:], []string{"--output=json", "--namespace=longhorn-system"}) {
 			return nil, errRuntimePublication
 		}
-	case "persistentvolumes", "storageclasses":
+	case "persistentvolumes", "storageclasses", "volumeattachments.storage.k8s.io":
 		if !slices.Equal(args[4:], []string{"--output=json"}) {
 			return nil, errRuntimePublication
 		}
