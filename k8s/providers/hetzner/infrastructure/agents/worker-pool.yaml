@@ -1,7 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run, so five let the Engineer and the Improver of two providers overlap and
-# still leave room for a firing waiting for its role's lease and for the golden
-# actor a deploy needs for each Agent template it changes (platform#7663).
+# run, so seven let two Engineers of each subscription work at the same time as an
+# Improver and still leave room for a firing waiting for its role's lease and for
+# the golden actor a deploy needs for each Agent template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -19,7 +19,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 5
+  replicas: 7
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
@@ -38,6 +38,18 @@ spec:
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
     serviceAccountName: agentic-engineer-worker
+    # Leave the memory of these two servers to the storage programs, as in
+    # infrastructure/controllers/kustomization.yaml. A pod with a node affinity of its
+    # own does not get the preference of the prefer-baseline-nodes policy, and it is
+    # left out on purpose: it put four of five workers on one server. Without it the
+    # scheduler spreads them over the servers that are left.
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: NotIn
+                values: [prod-worker-2, prod-worker-3]
     resources:
       requests:
         cpu: 250m
