@@ -52,12 +52,12 @@ for tool in curl docker yq; do
 done
 
 # A role's run takes its store's lease through lane-state: an exclusive write lock on memory/ for
-# four hours, renewed while the run works, made endless before it saves, and released once its memory
+# half an hour, renewed while the run works, made endless before it saves, and released once its memory
 # is whole. The body and times this test locks with are the ones lane-state sends.
 client="${root}/scripts/kagent-harness/cmd/lane-state"
 grep -Fq 'stateFolder  = "/memory/"' "${client}/store.go" || fail 'lane-state no longer leases memory/'
-grep -Fq 'leaseLength  = 4 * time.Hour' "${client}/store.go" || fail 'lane-state no longer asks for a four-hour lease'
-lease='Second-14400'
+grep -Fq 'leaseLength  = 30 * time.Minute' "${client}/store.go" || fail 'lane-state no longer asks for a lease of half an hour'
+lease='Second-1800'
 grep -Fq 'lease.refresh(ctx, "Infinite")' "${client}/main.go" ||
   fail 'lane-state no longer makes the lease endless before it saves'
 lockinfo='<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype><owner>OWNER</owner></lockinfo>'
@@ -181,7 +181,7 @@ status="$(lock first "$(owner 1)")"
 first="$(token first)"
 [[ -n "${first}" ]] || fail "the lease reply carried no numbered Lock-Token: $(header first Lock-Token)"
 names first "$(owner 1)" || fail "the lease reply does not name its holder: $(body first)"
-lasts first "${lease}" || fail "the store does not grant the four hours asked for: $(body first)"
+lasts first "${lease}" || fail "the store does not grant the half hour asked for: $(body first)"
 [[ "$(dav first-list PROPFIND /memory/ -H 'Depth: 1')" == 207 ]] || fail 'the lease blocked a listing of memory/'
 
 # While it holds the lease, another run is refused it.
@@ -210,7 +210,7 @@ status="$(put transcript /runs/transcript.jsonl)"
 status="$(refresh refreshed "${first}")"
 [[ "${status}" == 200 ]] || fail "the holder could not refresh the lease: ${status} $(body refreshed)"
 names refreshed "$(owner 1)" || fail "the refresh does not name the holder: $(body refreshed)"
-lasts refreshed "${lease}" || fail "the refresh does not grant four hours again: $(body refreshed)"
+lasts refreshed "${lease}" || fail "the refresh does not grant half an hour again: $(body refreshed)"
 status="$(refresh forged '<999>')"
 [[ "${status}" != 200 ]] || fail 'a refresh with a token nobody holds succeeded'
 
@@ -223,7 +223,7 @@ status="$(unlock released "${first}")"
 [[ "$(put after-release /memory/topic.md)" == 201 ]] || fail 'memory/ stayed fenced after the release'
 
 # A run that dies never releases its lease. It lapses on its own, proven here with a lease of eight
-# seconds in place of four hours: until then it holds, a refresh starts its time again, and after it
+# seconds in place of half an hour: until then it holds, a refresh starts its time again, and after it
 # the next run takes it while the former holder's token writes, refreshes and releases nothing.
 [[ "$(lock brief "$(owner 20)" Second-8)" == 200 ]] || fail "a run could not take a brief lease: $(body brief)"
 lasts brief Second-8 || fail "the store does not grant a brief lease the time asked for: $(body brief)"
