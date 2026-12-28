@@ -112,7 +112,6 @@ jq -es '
     ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],
     ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","10,40 * * * *","false"],
     ["agentic-engineer-openai-subscription-2","agentic-engineer-openai-subscription-2","25,55 * * * *","false"],
-    ["agentic-engineer-openai-subscription-3","agentic-engineer-openai-subscription-3","15,45 * * * *","false"],
     ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |

@@ -22,6 +22,5 @@ patches:
         path: /spec/env/8/value
         value: >-
           [
-            {"agent":"agentic-engineer/agentic-engineer-openai-subscription-2","role":"agentic-engineer","origin":"http://agentic-engineer-openai-2-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
-            {"agent":"agentic-engineer/agentic-engineer-openai-subscription-3","role":"agentic-engineer","origin":"http://agentic-engineer-openai-3-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
+            {"agent":"agentic-engineer/agentic-engineer-openai-subscription-2","role":"agentic-engineer","origin":"http://agentic-engineer-openai-2-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
           ]
