@@ -34,9 +34,19 @@ replacements:
       - select:
           group: sesv2.aws.m.upbound.io
           kind: TenantResourceAssociation
-          name: mail-sender-PROJECT
+          name: mail-sender-PROJECT|mail-sender-PROJECT-configuration-set
         fieldPaths:
           - spec.forProvider.tenantName
+      # The project is the end of the ARN: arn:aws:ses:eu-central-1:…:configuration-set/mail-sender-PROJECT.
+      - select:
+          group: sesv2.aws.m.upbound.io
+          kind: TenantResourceAssociation
+          name: mail-sender-PROJECT-configuration-set
+        fieldPaths:
+          - spec.forProvider.resourceArn
+        options:
+          delimiter: "-"
+          index: 5
       - select:
           group: cilium.io
           kind: CiliumClusterwideNetworkPolicy
@@ -78,8 +88,8 @@ replacements:
           index: 2
       - select:
           group: sesv2.aws.m.upbound.io
-          kind: TenantResourceAssociation
-          name: mail-sender-PROJECT
+          kind: ConfigurationSet|TenantResourceAssociation
+          name: mail-sender-PROJECT|mail-sender-PROJECT-configuration-set
         fieldPaths:
           - metadata.name
         options:

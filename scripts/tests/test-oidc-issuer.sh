@@ -157,7 +157,10 @@ aws_issuer_consumer() {
               name:"write-to-the-customer",
               policy:{Version:"2012-10-17", Statement:[{
                 Effect:"Allow", Action:["ses:SendEmail", "ses:SendRawEmail"],
-                Resource:"arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
+                Resource:[
+                  "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
+                  "arn:aws:ses:eu-central-1:939001610192:configuration-set/mail-sender-${aws:PrincipalTag/project}"
+                ],
                 Condition:{
                   StringEquals:{
                     "ses:TenantName":"${aws:PrincipalTag/project}",

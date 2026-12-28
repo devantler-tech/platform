@@ -27,9 +27,17 @@ type mailPolicy struct {
 	Statement []struct {
 		Effect    string
 		Action    []string
-		Resource  string
+		Resource  []string
 		Condition map[string]map[string]string
 	}
+}
+
+// fill puts the role's tags in place of the variables, as AWS does.
+func (r mailRole) fill(text string) string {
+	for name, value := range r.tags {
+		text = strings.ReplaceAll(text, "${aws:PrincipalTag/"+name+"}", value)
+	}
+	return text
 }
 
 // allows evaluates the rendered policy the way AWS does for the condition operators it uses: a role's
@@ -40,12 +48,12 @@ func (r mailRole) allows(t *testing.T, action, resource string, request map[stri
 		if statement.Effect != "Allow" {
 			t.Fatalf("the evaluation here only knows Allow, not %q", statement.Effect)
 		}
-		matches := slices.Contains(statement.Action, action) && statement.Resource == resource
+		matches := slices.Contains(statement.Action, action) && slices.ContainsFunc(statement.Resource, func(allowed string) bool {
+			return r.fill(allowed) == resource
+		})
 		for operator, conditions := range statement.Condition {
 			for key, want := range conditions {
-				for name, value := range r.tags {
-					want = strings.ReplaceAll(want, "${aws:PrincipalTag/"+name+"}", value)
-				}
+				want = r.fill(want)
 				got, sent := request[key]
 				differs := slices.ContainsFunc(got, func(value string) bool { return value != want })
 				switch operator {
@@ -146,6 +154,7 @@ func renderMailSender(t *testing.T, project string) (map[string]unstructured.Uns
 // and to nobody else, as nobody else.
 func TestMailSenderKeepsProjectsApart(t *testing.T) {
 	const domain = "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech"
+	const settings = "arn:aws:ses:eu-central-1:939001610192:configuration-set/mail-sender-"
 	const send = "ses:SendRawEmail"
 	mail := func(tenant, from, to string) map[string][]string {
 		return map[string][]string{
@@ -167,6 +176,12 @@ func TestMailSenderKeepsProjectsApart(t *testing.T) {
 			}
 			if !role.allows(t, send, domain, mail(project, project, recipients[project])) {
 				t.Fatal("the project cannot write to its own customer")
+			}
+			if !role.allows(t, send, settings+project, mail(project, project, recipients[project])) {
+				t.Fatal("the project cannot use its own configuration set")
+			}
+			if role.allows(t, send, settings+other, mail(project, project, recipients[project])) {
+				t.Error("the project can use the other's configuration set")
 			}
 			refused := map[string]map[string][]string{
 				"as the other project":     mail(other, other, recipients[other]),
@@ -194,13 +209,21 @@ func TestMailSenderKeepsProjectsApart(t *testing.T) {
 				t.Error("the project can do more than send")
 			}
 
-			// SES only accepts the tenant when the mail domain is linked to it.
-			for _, kind := range []string{"Tenant", "TenantResourceAssociation"} {
-				object := objects[kind+"/aws/mail-sender-"+project]
-				name, _, _ := unstructured.NestedString(object.Object, "spec", "forProvider", "tenantName")
-				if name != project {
-					t.Errorf("%s is for tenant %q", kind, name)
+			// SES only accepts the tenant when the mail domain and a configuration set are linked to it.
+			for name, linked := range map[string]string{
+				"Tenant/aws/mail-sender-" + project:                                           "",
+				"TenantResourceAssociation/aws/mail-sender-" + project:                        domain,
+				"TenantResourceAssociation/aws/mail-sender-" + project + "-configuration-set": settings + project,
+			} {
+				object := objects[name].Object
+				tenant, _, _ := unstructured.NestedString(object, "spec", "forProvider", "tenantName")
+				resource, _, _ := unstructured.NestedString(object, "spec", "forProvider", "resourceArn")
+				if tenant != project || resource != linked {
+					t.Errorf("%s links %q to tenant %q", name, resource, tenant)
 				}
+			}
+			if _, found := objects["ConfigurationSet/aws/mail-sender-"+project]; !found {
+				t.Error("the project has no configuration set")
 			}
 			network := objects["CiliumClusterwideNetworkPolicy//mail-sender-"+project]
 			selector, _, _ := unstructured.NestedStringMap(network.Object, "spec", "endpointSelector", "matchLabels")
@@ -219,8 +242,8 @@ func TestMailSenderKeepsProjectsApart(t *testing.T) {
 			}) {
 				t.Error("the network rule doesn't let Cilium read the lookups")
 			}
-			if len(objects) != 4 {
-				t.Errorf("a sender is four objects, not %d", len(objects))
+			if len(objects) != 6 {
+				t.Errorf("a sender is six objects, not %d", len(objects))
 			}
 		})
 	}

@@ -660,6 +660,7 @@ the SES v2 API. Amazon refuses the mail unless all of these are set:
 | Field | Value |
 | --- | --- |
 | `TenantName` | `<project>` |
+| `ConfigurationSetName` | `mail-sender-<project>` |
 | `FromEmailAddress` | `<project>@send.devantler.tech` |
 | `FeedbackForwardingEmailAddress` | `postmaster@devantler.tech`, so that we see mail that bounces |
 | `Destination` | the mailbox in the declaration, and nobody else |

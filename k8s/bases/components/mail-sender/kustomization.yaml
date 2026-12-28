@@ -6,5 +6,7 @@ kind: Kustomization
 resources:
   - role.yaml
   - tenant.yaml
+  - configuration-set.yaml
   - tenant-resource-association.yaml
+  - tenant-resource-association-configuration-set.yaml
   - cilium-clusterwide-network-policy.yaml
