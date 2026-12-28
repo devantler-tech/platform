@@ -410,13 +410,15 @@ func saveRunRecord(ctx context.Context, store *stateStore, record *runRecord, ru
 	if ctx.Err() != nil {
 		budget, reportOnly = stoppedRecordTime, true
 	}
+	var recordErrors []error
 	if err := store.saveRecord(ctx, record, budget, reportOnly, notice); err != nil {
-		return fmt.Errorf("record the run: %w", err)
+		recordErrors = append(recordErrors, fmt.Errorf("record the run: %w", err))
 	}
+	// The summary is useful even if a report or transcript could not be uploaded.
 	if err := store.saveRow(ctx, record); err != nil {
-		return fmt.Errorf("record the run's row: %w", err)
+		recordErrors = append(recordErrors, fmt.Errorf("record the run's row: %w", err))
 	}
-	return nil
+	return errors.Join(recordErrors...)
 }
 
 // recordFile is a redacted, compressed copy of one transcript, ready to upload.
