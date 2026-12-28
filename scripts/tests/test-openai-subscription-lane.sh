@@ -114,7 +114,7 @@ yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-
     def stores($provider): [.[] | select(.metadata.name | startswith("agentic-engineer-" + $provider)) |
       [.spec.egressPolicyRefs[].name | select(endswith("-lane-store"))]] | sort;
     stores("openai-") == [["agentic-engineer-openai-lane-store"], ["agentic-engineer-openai-lane-store"]] and
-    stores("claude-") == [["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
+    stores("claude-") == [["agentic-engineer-claude-2-lane-store"], ["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
   ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
 
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
