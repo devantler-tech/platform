@@ -121,6 +121,9 @@ func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.
 	check := func(candidate []cnpgRecoveryDiskBinding) error {
 		return verifyRecoveryClaimCapacity("35Gi", nodes, replicas, nil, nil, candidate)
 	}
+	for _, node := range nodes {
+		recoveryDisk(node)["storageAvailable"] = float64(62 * recoveryGiB)
+	}
 	if err := check(bindings); err == nil {
 		t.Fatal("an insufficient primary remained a possible scheduler placement")
 	}
@@ -146,6 +149,61 @@ func TestRecoveryCapacityCountsAttachedDisksWithinTheOriginalDomains(t *testing.
 	valueObject(nodes[0], "spec", "disks", "longhorn-v2-attached")["allowScheduling"] = false
 	if err := check(bindings); err == nil {
 		t.Fatal("a disabled attached disk was admitted for a new allocation")
+	}
+}
+
+// Production's original disks have promised more than their free space, so
+// Longhorn scores them as unusable and places a new copy on the other disk of
+// that host, even while they stay above the native minimum.
+func TestRecoveryCapacityPassesOverADiskLonghornWouldNotChoose(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change  func(nodes []object)
+		accepts bool
+	}{
+		"every host has a disk Longhorn chooses": {func([]object) {}, true},
+		"the original disk is below the 25% floor": {func(n []object) {
+			recoveryDisk(n[0])["storageAvailable"] = float64(20 * recoveryGiB)
+		}, true},
+		"Longhorn could still choose the tight disk": {func(n []object) {
+			recoveryDisk(n[0])["storageAvailable"] = float64(29 * recoveryGiB)
+		}, false},
+		"the other disk is switched off": {func(n []object) {
+			valueObject(n[0], "spec", "disks", temporaryAttachedDiskName)["allowScheduling"] = false
+		}, false},
+		"the other disk has too little free space": {func(n []object) {
+			valueObject(n[0], "status", "diskStatus", temporaryAttachedDiskName)["storageAvailable"] = float64(24 * recoveryGiB)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nodes, replicas, bindings := additionalRecoveryCapacityFixture()
+			for _, node := range nodes {
+				recoveryDisk(node)["storageAvailable"] = float64(28 * recoveryGiB)
+			}
+			tc.change(nodes)
+			err := verifyRecoveryClaimCapacity("5Gi", nodes, replicas, nil, nil, bindings)
+			if (err == nil) != tc.accepts {
+				t.Fatalf("accepted = %t, want %t: %v", err == nil, tc.accepts, err)
+			}
+		})
+	}
+	// With no unpromised space on any disk of a host, Longhorn falls back to an
+	// arbitrary candidate, which may be the tight one.
+	nodes, replicas, bindings := additionalRecoveryCapacityFixture()
+	for _, node := range nodes {
+		recoveryDisk(node)["storageAvailable"] = float64(28 * recoveryGiB)
+	}
+	host := bindings[0].Node
+	filler := resource("filler")
+	extra := valueObject(nodes[0], "status", "diskStatus", temporaryAttachedDiskName)
+	if len(extra) == 0 {
+		t.Fatal("the first fixture host must carry an attached disk")
+	}
+	filler["spec"] = object{"dataEngine": "v2", "nodeID": host, "diskID": text(extra, "diskUUID"),
+		"diskPath": text(extra, "diskPath"), "volumeSize": strconv.FormatUint(50*recoveryGiB, 10)}
+	extra["storageScheduled"] = float64(50 * recoveryGiB)
+	extra["scheduledReplica"] = object{"filler": float64(50 * recoveryGiB)}
+	if err := verifyRecoveryClaimCapacity("5Gi", nodes, append(replicas, filler), nil, nil, bindings); err == nil {
+		t.Fatal("an arbitrary fallback placement on the tight disk was accepted")
 	}
 }
 
