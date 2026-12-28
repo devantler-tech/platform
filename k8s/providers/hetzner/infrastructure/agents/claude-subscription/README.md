@@ -111,7 +111,9 @@ Only the maintainer does this. Before it, the store answers 404 and the wrapper 
 2. In a terminal of your own: `claude setup-token`, and approve it in the browser.
 3. In OpenBao, store the token at `secret/apps/kagent/claude-sign-in`, property `token`. Never paste it
    anywhere else.
-4. Say that it is there. The External Secret that brings it into the cluster merges then, not before:
+4. Record the new sign-in's UTC issue date in [`sign-in-issued-on.txt`](sign-in-issued-on.txt) as
+   `YYYY-MM-DD`. The weekly check warns when 60 days or fewer remain.
+5. Say that it is there. The External Secret that brings it into the cluster merges then, not before:
    one without its value would hold up production deploys.
 
 ## Check it
