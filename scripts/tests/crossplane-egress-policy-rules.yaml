@@ -413,6 +413,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'default-deny',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {},
@@ -433,6 +434,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'allow-dns',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {},
@@ -460,6 +462,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'allow-cnpg-operator',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {'matchExpressions': [
@@ -490,6 +493,7 @@ rules:
                'kind': 'NetworkPolicy',
                'name': 'default-deny',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'podSelector': {},
