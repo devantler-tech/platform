@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,11 +19,13 @@ import (
 // each model of the OpenAI Agents. Codex runs a model it does not know on general
 // settings, and says so only in its log. The test also proves what depends on the
 // model's own entry: it runs a command, gets no subagents and asks for the fast tier.
+// Codex refuses a forced rm, tells the model, and the turn goes on.
 func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 	program, name := os.Getenv("LANE_TEST_PROGRAM"), os.Getenv("LANE_TEST_MODEL")
 	if program == "" || name == "" {
 		t.Skip("only in the Codex image")
 	}
+	kept := t.TempDir()
 	var mu sync.Mutex
 	var asked []string
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,14 +36,17 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		asked = append(asked, string(body))
-		first := len(asked) == 1
+		turn := len(asked)
 		mu.Unlock()
 		item := `{"type":"message","role":"assistant","id":"m","content":[{"type":"output_text","text":"done"}]}`
-		if first {
-			item = `{"type":"function_call","id":"c","call_id":"call","name":"exec_command","arguments":"{\"cmd\":\"echo ran-$((40+2))\"}"}`
+		command := map[int]string{1: "rm -rf -- " + kept, 2: "echo ran-$((40+2))"}[turn]
+		if command != "" {
+			arguments, _ := json.Marshal(map[string]string{"cmd": command})
+			item = fmt.Sprintf(`{"type":"function_call","id":"c%d","call_id":"call%d","name":"exec_command","arguments":%q}`, turn, turn, arguments)
 			// A model in code mode calls its tools from a script.
 			if strings.Contains(string(body), `"type":"custom","name":"exec"`) {
-				item = `{"type":"custom_tool_call","id":"c","call_id":"call","name":"exec","input":"text(JSON.stringify(await tools.exec_command({cmd:\"echo ran-$((40+2))\"})))"}`
+				script := fmt.Sprintf("text(JSON.stringify(await tools.exec_command(%s)))", arguments)
+				item = fmt.Sprintf(`{"type":"custom_tool_call","id":"c%d","call_id":"call%d","name":"exec","input":%q}`, turn, turn, script)
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -61,7 +67,7 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 	var stream strings.Builder
 	// As kagent's driver starts it, in a run that is far enough behind its pace.
 	args := []string{program, "app-server", "--strict-config", "--stdio"}
-	success, err := imageCodexTurn(t, args, model.URL, name, "", &stream, record)
+	success, err := imageCodexTurn(t, args, model.URL, name, &stream, record)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("Codex said:\n%s", stream.String())
@@ -76,8 +82,14 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 	if !strings.Contains(stream.String(), `"aggregatedOutput":"ran-42\n"`) {
 		t.Error("the model's command did not run")
 	}
-	if len(asked) != 2 {
-		t.Errorf("the model was asked %d times, want 2", len(asked))
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("the forced rm ran: %v", err)
+	}
+	if !slices.Contains(record.Facts, "Commands and edits Codex asked about, all refused: 1") {
+		t.Errorf("the report does not say that a command was refused: %q", record.Facts)
+	}
+	if len(asked) != 3 {
+		t.Errorf("the model was asked %d times, want 3", len(asked))
 	}
 	for _, body := range asked {
 		var request struct {

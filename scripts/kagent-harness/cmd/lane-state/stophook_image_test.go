@@ -100,25 +100,21 @@ func imageClaude(t *testing.T, program, model string, stream io.Writer, record *
 }
 
 func imageCodex(t *testing.T, program, model string, stream io.Writer, record *runRecord) (bool, error) {
-	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", "", stream, record)
+	return imageCodexTurn(t, []string{program, "app-server"}, model, "gpt-5.5", stream, record)
 }
 
+// kagentPolicy is the approval policy kagent's driver starts every thread with.
+const kagentPolicy = `{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}}`
+
 // imageCodexTurn runs one turn of name with the image's Codex, whose provider is the server at model.
-func imageCodexTurn(t *testing.T, args []string, model, name, signIn string, stream io.Writer, record *runRecord) (bool, error) {
+func imageCodexTurn(t *testing.T, args []string, model, name string, stream io.Writer, record *runRecord) (bool, error) {
 	folder := filepath.Join(os.Getenv("HOME"), ".codex")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_HOME", folder)
 	t.Setenv("MODEL_KEY", "none")
-	provider := fmt.Sprintf("env_key = \"MODEL_KEY\"\nbase_url = %q", model+"/v1")
-	if signIn != "" {
-		if err := writeNew(filepath.Join(folder, "auth.json"), []byte(signIn)); err != nil {
-			t.Fatal(err)
-		}
-		provider = fmt.Sprintf("requires_openai_auth = true\nbase_url = %q", model+"/v1")
-	}
-	requirements := strings.Replace(signInRequirements, "requires_openai_auth = true", provider, 1)
+	requirements := strings.Replace(signInRequirements, "requires_openai_auth = true", fmt.Sprintf("env_key = \"MODEL_KEY\"\nbase_url = %q", model+"/v1"), 1)
 	// The image's link in /etc/codex names this file. The other tests use another.
 	if err := writeNew("/tmp/codex-requirements.toml", []byte(requirements)); err != nil {
 		t.Fatal(err)
@@ -126,7 +122,7 @@ func imageCodexTurn(t *testing.T, args []string, model, name, signIn string, str
 	requests, driver := io.Pipe()
 	replies, stdout := io.Pipe()
 	go func() {
-		_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"}}}`+"\n")
+		_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"},"capabilities":{"experimentalApi":true}}}`+"\n")
 		for frames := json.NewDecoder(replies); ; {
 			var reply struct {
 				ID     json.Number
@@ -142,7 +138,7 @@ func imageCodexTurn(t *testing.T, args []string, model, name, signIn string, str
 			switch reply.ID {
 			case "1":
 				_, _ = io.WriteString(driver, `{"jsonrpc":"2.0","method":"initialized","params":{}}
-{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"never","sandbox":"danger-full-access","model":"`+name+`","modelProvider":"kagent-openai"}}
+{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":`+kagentPolicy+`,"sandbox":"danger-full-access","model":"`+name+`","modelProvider":"kagent-openai"}}
 `)
 			case "2":
 				_, _ = fmt.Fprintf(driver, `{"jsonrpc":"2.0","id":3,"method":"turn/start","params":{"threadId":%q,"input":[{"type":"text","text":"hello"}]}}`+"\n", reply.Result.Thread.ID)

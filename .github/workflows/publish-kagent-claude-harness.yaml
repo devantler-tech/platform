@@ -208,15 +208,6 @@ jobs:
             grep -q '^--- PASS: TestTheImagesCodexKnowsTheModel' "${RUNNER_TEMP}/known-model"
           done
 
-      # Two Engineers can only run at once when a copy of the sign-in that cannot renew it is enough.
-      - name: Check that the image's Codex works with a copy of the sign-in
-        if: matrix.target == 'codex'
-        run: |
-          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/bin/codex \
-            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
-            240 /lane-state.test -test.run '^TestTheImagesCodexWorksWithACopyOfTheSignIn$' -test.v | tee "${RUNNER_TEMP}/shared-sign-in"
-          grep -q '^--- PASS: TestTheImagesCodexWorksWithACopyOfTheSignIn' "${RUNNER_TEMP}/shared-sign-in"
-
       - name: Run the pre-flight scripts in the harness
         if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
         run: scripts/kagent-harness/smoke-preflight.sh "kagent-${BUILD_TARGET}:pr" "${BUILD_TARGET}"

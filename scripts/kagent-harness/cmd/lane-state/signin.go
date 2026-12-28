@@ -3,14 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -47,30 +45,16 @@ const maxSignIn = 1 << 20
 // leaves the release too little time and the lease endless.
 var signInSaveTime, signInReleaseTime = time.Minute, 30 * time.Second
 
-// signInShareVariable is how long the access token of a sign-in has to last from
-// the start of a run for the run to use a copy of it. Codex renews a sign-in five
-// minutes before its access token ends, so no run renews one that lasts longer
-// than the run. The value has to be longer than a run and its wait for memory.
-// Without it, or while it is no duration, every run holds the sign-in.
-const signInShareVariable = "LANE_SIGN_IN_SHARE"
-
 // A Codex run of a provider that signs in with a plan holds the provider's one
-// sign-in for the whole run, unless the sign-in lasts longer than any run
-// (signInShareVariable). Then the run gets a copy without the refresh token and
-// holds nothing, so runs can work at the same time, and none can renew or spoil
-// the stored one. A run that holds the sign-in may renew it: Codex refreshes
-// it in place, and the refresh token it replaces can never be used again, so the
-// sign-in it leaves is saved back whatever the run's outcome, under the same lease.
+// sign-in for the whole run. Codex refreshes the sign-in in place, and the
+// refresh token it replaces can never be used again, so the sign-in it leaves
+// is saved back whatever the run's outcome, under the same lease.
 type signInSession struct {
 	lease    *stateLease
 	path     string
 	original []byte
 	notice   io.Writer
 	closed   bool
-	// shared is a run that works with a copy and no longer has the lease.
-	shared bool
-	// fact tells the run's report how long the sign-in lasts and how it is used.
-	fact string
 	// The lease is renewed from the moment it is taken, so the sign-in stays
 	// held while the run waits for its role's memory and for the whole run.
 	stopKeeping context.CancelFunc
@@ -80,9 +64,6 @@ type signInSession struct {
 // keep renews the sign-in's lease until close and calls lost if a renewal
 // fails, so the run stops before it could refresh a sign-in it cannot save.
 func (s *signInSession) keep(ctx context.Context, lost func()) {
-	if s.shared {
-		return
-	}
 	keepCtx, stop := context.WithCancel(ctx)
 	result := make(chan error, 1)
 	go func() {
@@ -123,9 +104,6 @@ func openSignIn(ctx context.Context, address string, notice io.Writer) (session 
 		return session, errors.New("the store holds no ChatGPT sign-in")
 	}
 	session.original = stored
-	if stored, err = session.share(ctx, stored, time.Now()); err != nil {
-		return session, err
-	}
 	if err := writeNew(session.path, stored); err != nil {
 		return session, fmt.Errorf("restore the sign-in: %w", err)
 	}
@@ -133,41 +111,6 @@ func openSignIn(ctx context.Context, address string, notice io.Writer) (session 
 		return session, fmt.Errorf("select the sign-in: %w", err)
 	}
 	return session, nil
-}
-
-// share returns what the run gets: the stored sign-in, or a copy without its
-// refresh token once the lease is given back.
-func (s *signInSession) share(ctx context.Context, stored []byte, now time.Time) ([]byte, error) {
-	ends := accessTokenEnds(stored)
-	if ends.IsZero() {
-		s.fact = "Sign-in: held for the whole run, because its end is not known"
-		return stored, nil
-	}
-	s.fact = "Sign-in: lasts until " + ends.UTC().Format(time.RFC3339) + ", held for the whole run"
-	setting := os.Getenv(signInShareVariable)
-	if setting == "" {
-		return stored, nil
-	}
-	least, err := time.ParseDuration(setting)
-	if err != nil || least <= 0 {
-		s.fact += ", because " + signInShareVariable + " is no duration"
-		return stored, nil
-	}
-	if ends.Before(now.Add(least)) {
-		return stored, nil
-	}
-	copied, err := withoutRefreshToken(stored)
-	if err != nil {
-		return nil, fmt.Errorf("copy the sign-in: %w", err)
-	}
-	release, cancel := context.WithTimeout(ctx, signInReleaseTime)
-	defer cancel()
-	if err := s.lease.unlock(release); err != nil {
-		return nil, fmt.Errorf("release the sign-in lease: %w", err)
-	}
-	s.shared = true
-	s.fact = "Sign-in: lasts until " + ends.UTC().Format(time.RFC3339) + ", used as a copy that cannot renew it"
-	return copied, nil
 }
 
 // close saves a sign-in Codex refreshed, removes it and the requirements from
@@ -206,9 +149,6 @@ func (s *signInSession) close(ctx context.Context) (err error) {
 	// would not bring the new one back.
 	current, readErr := readPrivate(s.path)
 	errs := errors.Join(removeFile(s.path), removeFile(codexRequirements))
-	if s.shared {
-		return errs
-	}
 	if readErr != nil {
 		errs = errors.Join(fmt.Errorf("read the refreshed sign-in: %w", readErr), errs)
 	} else if s.original != nil && current != nil && !bytes.Equal(current, s.original) {
@@ -239,47 +179,6 @@ func isSignIn(data []byte) bool {
 		} `json:"tokens"`
 	}
 	return json.Unmarshal(data, &auth) == nil && auth.Tokens != nil && auth.Tokens.RefreshToken != ""
-}
-
-// accessTokenEnds reads when the access token of a sign-in ends, or returns the
-// zero time. Codex reads the same claim to know when to renew.
-func accessTokenEnds(data []byte) time.Time {
-	var auth struct {
-		Tokens struct {
-			AccessToken string `json:"access_token"`
-		} `json:"tokens"`
-	}
-	if json.Unmarshal(data, &auth) != nil {
-		return time.Time{}
-	}
-	parts := strings.Split(auth.Tokens.AccessToken, ".")
-	if len(parts) != 3 {
-		return time.Time{}
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	var claims struct{ Exp int64 }
-	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Exp <= 0 {
-		return time.Time{}
-	}
-	return time.Unix(claims.Exp, 0)
-}
-
-// withoutRefreshToken empties the refresh token of a sign-in and keeps the rest.
-// Codex does not read a sign-in that lacks the field.
-func withoutRefreshToken(data []byte) ([]byte, error) {
-	var auth, tokens map[string]json.RawMessage
-	if err := json.Unmarshal(data, &auth); err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(auth["tokens"], &tokens); err != nil {
-		return nil, err
-	}
-	tokens["refresh_token"] = json.RawMessage(`""`)
-	var err error
-	if auth["tokens"], err = json.Marshal(tokens); err != nil {
-		return nil, err
-	}
-	return json.Marshal(auth)
 }
 
 // writeNew replaces path with a private file holding data. It removes what is
