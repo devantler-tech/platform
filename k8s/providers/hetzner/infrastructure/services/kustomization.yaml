@@ -13,6 +13,8 @@ resources:
   # The alert publisher (controllers/mail-alert-publisher/) reports every other
   # route, so its own dead-man switch pings Healthchecks from here.
   - alert-publisher-heartbeat/
+  # Loads what customers use from its public addresses, and pings Healthchecks.
+  - customer-services-heartbeat/
 patches:
   # Stage the credential after the Stalwart overlay has copied its shared
   # arguments to the hourly check.

@@ -85,8 +85,8 @@ func TestCodexBuffersRootCompletionBeforeArbitraryStartAcknowledgment(t *testing
 	if err := run(t.Context(), store.url, args, client, &output, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Split(strings.TrimSpace(output.String()), "\n"); len(got) != 2 ||
-		!strings.Contains(got[0], `"id":"start-73"`) || !strings.Contains(got[1], `"status":"completed"`) {
+	if got := strings.Split(strings.TrimSpace(output.String()), "\n"); len(got) != 3 ||
+		!strings.Contains(got[0], `"id":"start-73"`) || !strings.Contains(got[1], "[lane] this turn ran at") || !strings.Contains(got[2], `"status":"completed"`) {
 		t.Fatalf("the terminal frame did not follow its acknowledgment: %q", output.String())
 	}
 	if store.writes != 1 || store.releases != 1 {
@@ -136,18 +136,19 @@ func TestCodexStateWriteFailureWithholdsOnlyRootCompletion(t *testing.T) {
 func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 	const (
 		child     = "019a0000-0000-7000-8000-0000000000aa"
-		opened    = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"model-a"}}`
+		opened    = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"model-a","reasoningEffort":"xhigh"}}`
 		rerouted  = `{"jsonrpc":"2.0","method":"model/rerouted","params":{"threadId":"root","turnId":"main","fromModel":"model-a","toModel":"model-b","reason":"highRiskCyberActivity"}}`
 		spawned   = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"subAgentActivity","id":"i","agentThreadId":"` + child + `"}}}`
 		called    = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"collabAgentToolCall","id":"i","receiverThreadIds":["` + child + `"]}}}`
 		worked    = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"` + child + `","turn":{"id":"fork","status":"completed"}}}`
 		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done"}}}`
 		noModel   = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}`
+		counted   = `{"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{"threadId":"root","turnId":"main","tokenUsage":{"total":{"inputTokens":10},"last":{"inputTokens":10,"cachedInputTokens":6,"outputTokens":2}}}}`
 		oddModel  = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"two words"}}`
 		started   = `{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}`
 		completed = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}`
 		refused   = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`
-		rollout   = `{"type":"session_meta","payload":{"model":"model-x"}}` + "\n" + `{"type":"turn_context","payload":{"model":"model-c"}}` + "\n" + `{"type":"event_msg","payload":"text"}` + "\n"
+		rollout   = `{"type":"session_meta","payload":{"model":"model-x"}}` + "\n" + `{"type":"turn_context","payload":{"model":"model-c","effort":"low"}}` + "\n" + `{"type":"event_msg","payload":"text"}` + "\n"
 	)
 	for name, tc := range map[string]struct {
 		frames  []string
@@ -155,24 +156,29 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		last    string
 		want    string
 	}{
-		"the model of the thread":  {[]string{opened, started, talk}, "", completed, "model-a"},
-		"named once":               {[]string{opened, opened, started}, "", completed, "model-a"},
-		"another one answered":     {[]string{opened, started, rerouted, rerouted}, "", completed, "model-a, model-b"},
-		"a subagent's":             {[]string{opened, started, worked}, rollout, completed, "model-a, model-c"},
-		"a subagent only named":    {[]string{opened, started, spawned}, rollout, completed, "model-a, model-c"},
-		"a subagent of a call":     {[]string{opened, started, called}, rollout, completed, "model-a, model-c"},
-		"a broken rollout":         {[]string{opened, started, worked}, rollout + "{\"type\":", completed, "model-a, a model of a subagent that was not found"},
-		"an odd name in a rollout": {[]string{opened, started, worked}, rollout + `{"type":"turn_context","payload":{"model":"two words"}}`, completed, "model-a, a model of a subagent that was not found"},
-		"a subagent without one":   {[]string{opened, started, worked}, "", completed, "model-a, a model of a subagent that was not found"},
-		"none named":               {[]string{noModel, started, talk}, "", completed, ""},
-		"only the subagent's":      {[]string{noModel, started, worked}, "", completed, ""},
-		"no model name":            {[]string{oddModel, started}, "", completed, ""},
+		"the model of the thread":  {[]string{opened, started, talk}, "", completed, "[lane] this turn was served by model-a\n[lane] this turn ran at xhigh effort"},
+		"named once":               {[]string{opened, opened, started}, "", completed, "[lane] this turn was served by model-a\n[lane] this turn ran at xhigh effort"},
+		"another one answered":     {[]string{opened, started, rerouted, rerouted}, "", completed, "[lane] this turn was served by model-a, model-b\n[lane] this turn ran at xhigh effort"},
+		"a subagent's":             {[]string{opened, started, worked}, rollout, completed, "[lane] this turn was served by model-a, model-c\n[lane] this turn ran at xhigh, low effort"},
+		"a subagent only named":    {[]string{opened, started, spawned}, rollout, completed, "[lane] this turn was served by model-a, model-c\n[lane] this turn ran at xhigh, low effort"},
+		"a subagent of a call":     {[]string{opened, started, called}, rollout, completed, "[lane] this turn was served by model-a, model-c\n[lane] this turn ran at xhigh, low effort"},
+		"a broken rollout":         {[]string{opened, started, worked}, rollout + "{\"type\":", completed, "[lane] this turn was served by model-a, a model of a subagent that was not found\n[lane] this turn ran at xhigh, unknown effort"},
+		"an odd name in a rollout": {[]string{opened, started, worked}, rollout + `{"type":"turn_context","payload":{"model":"two words"}}`, completed, "[lane] this turn was served by model-a, a model of a subagent that was not found\n[lane] this turn ran at xhigh, unknown effort"},
+		"a subagent without one":   {[]string{opened, started, worked}, "", completed, "[lane] this turn was served by model-a, a model of a subagent that was not found\n[lane] this turn ran at xhigh, unknown effort"},
+		"its tokens":               {[]string{opened, started, counted}, "", completed, "[lane] this turn was served by model-a\n[lane] this turn ran at xhigh effort\n[lane] this turn used 4 input, 6 cached, 0 written, 2 output tokens"},
+		"a subagent's are missing": {[]string{opened, started, counted, worked}, rollout, completed, "[lane] this turn was served by model-a, model-c\n[lane] this turn ran at xhigh, low effort"},
+		"none named":               {[]string{noModel, started, talk}, "", completed, "[lane] this turn ran at xhigh effort"},
+		"only the subagent's":      {[]string{noModel, started, worked}, "", completed, "[lane] this turn ran at xhigh, unknown effort"},
+		"no model name":            {[]string{oddModel, started}, "", completed, "[lane] this turn ran at xhigh effort"},
 		"a turn that was refused":  {[]string{opened, started}, "", refused, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("CODEX_HOME", home)
 			t.Setenv("LANE_CODEX_CHECKOUT", "")
+			writeTestFile(t, filepath.Join(home, "sessions", "2026", "12", "26", "rollout-2026-12-26T00-00-00-root.jsonl"),
+				`{"type":"turn_context","payload":{"turn_id":"before","model":"model-a","effort":"max"}}`+"\n"+
+					`{"type":"turn_context","payload":{"turn_id":"main","model":"model-a","effort":"xhigh"}}`+"\n")
 			if tc.rollout != "" {
 				writeTestFile(t, filepath.Join(home, "sessions", "2026", "12", "26", "rollout-2026-12-26T01-00-00-"+child+".jsonl"), tc.rollout)
 			}
@@ -194,7 +200,7 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 			}
 			if tc.want == "" {
 				if len(lines) != 1 {
-					t.Fatalf("a note without a model: %q", lines)
+					t.Fatalf("a note on a turn that was refused: %q", lines)
 				}
 				return
 			}
@@ -206,9 +212,53 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 				t.Fatalf("want one note before the completion: %q", lines)
 			}
 			if p := note.Params; note.Method != "item/agentMessage/delta" || p.ThreadID != "root" || p.TurnID != "main" || p.ItemID == "" ||
-				p.Delta != "\n[lane] this turn was served by "+tc.want+"\n" {
+				p.Delta != "\n"+tc.want+"\n" {
 				t.Fatalf("got %+v", note)
 			}
 		})
+	}
+}
+
+// kagent's driver ends a run on a question it does not know, so a question
+// whether a command may run gets its refusal here and never reaches the driver.
+func TestAQuestionWhetherACommandMayRunIsRefused(t *testing.T) {
+	store := newTestStore(t)
+	answers := filepath.Join(t.TempDir(), "answers")
+	t.Setenv("TEST_CODEX_ANSWERS", answers)
+	script := `
+		IFS= read -r start
+		for question in \
+			'"id":"a","method":"item/commandExecution/requestApproval"' \
+			'"id":7,"method":"item/fileChange/requestApproval"'
+		do
+			printf '%s\n' '{"jsonrpc":"2.0",'"$question"',"params":{"threadId":"root","turnId":"main","itemId":"call"}}'
+			IFS= read -r answer
+			printf '%s\n' "$answer" >>"$TEST_CODEX_ANSWERS"
+		done
+		printf '%s\n' '{"jsonrpc":"2.0","id":8,"method":"mcpServer/elicitation/request","params":{"threadId":"root"}}'
+	` + strings.Replace(emitNativeCompletion, "IFS= read -r request\n", "", 1)
+	var output strings.Builder
+	args := []string{"--codex-stdio", "sh", "-ec", script}
+	// The driver keeps its side open until the turn has ended.
+	stdin, driver := io.Pipe()
+	t.Cleanup(func() { _ = driver.Close() })
+	go func() { _, _ = io.WriteString(driver, nativeStart) }()
+	if err := run(t.Context(), store.url, args, stdin, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"jsonrpc":"2.0","id":"a","result":{"decision":"decline"}}` + "\n" + `{"jsonrpc":"2.0","id":7,"result":{"decision":"decline"}}` + "\n"
+	if string(got) != want {
+		t.Errorf("answered %q, want %q", got, want)
+	}
+	if strings.Contains(output.String(), "requestApproval") {
+		t.Error("the driver got a question it ends the run on")
+	}
+	// The driver knows how to answer this one.
+	if !strings.Contains(output.String(), "mcpServer/elicitation/request") || !strings.Contains(output.String(), "turn/completed") {
+		t.Errorf("the driver did not get the rest: %s", output.String())
 	}
 }

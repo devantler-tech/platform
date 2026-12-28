@@ -16,7 +16,8 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 2
+  # Two standbys, so that writes go on when one of them stops confirming.
+  instances: 3
   storage:
     size: 10Gi
     resizeInUseVolumes: false

@@ -3,9 +3,9 @@
 set -euo pipefail
 
 images='[
-  {"target":"native","artifact":"native-harness","version":"1.0.1"},
-  {"target":"claude","artifact":"claude-harness","version":"1.0.0"},
-  {"target":"codex","artifact":"codex-harness","version":"1.0.1"},
+  {"target":"native","artifact":"native-harness","version":"1.1.1"},
+  {"target":"claude","artifact":"claude-harness","version":"1.1.1"},
+  {"target":"codex","artifact":"codex-harness","version":"1.1.1"},
   {"target":"agent-plugin","artifact":"agentic-engineering-plugin","version":"1.0.0"},
   {"target":"portfolio-memory","artifact":"portfolio-memory","version":"1.0.0"}
 ]'
@@ -62,7 +62,7 @@ if [[ $# == 2 && "$1" =~ $sha_pattern && "$2" =~ $sha_pattern ]] &&
       "$context"/lane-bootstrap)
         targets+=" claude codex"
         ;;
-      "$context"/claude | "$context"/lane-redact | "$context"/scheduled-invocation.patch | "$context"/CLAUDE-HARNESS-NOTICE)
+      "$context"/claude | "$context"/lane-redact | "$context"/lane-helper-guard | "$context"/claude-managed-settings.json | "$context"/scheduled-invocation.patch | "$context"/CLAUDE-HARNESS-NOTICE)
         targets+=" claude"
         ;;
       "$context"/codex | "$context"/codex-system.toml | "$context"/codex-terminal-frame.patch | "$context"/CODEX-HARNESS-NOTICE)

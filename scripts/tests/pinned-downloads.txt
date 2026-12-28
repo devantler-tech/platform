@@ -1,0 +1,17 @@
+# Files the required checks download, kept in the Actions cache so that an outage of
+# their host does not fail a check (#8781). One line each: SHA-256 digest and address.
+# The digest is the one in the test that uses the file; change both together.
+80c7c6e5c8de0764cc83acd4de5c74bea8e51186085304d22cecc5f2eb35500e https://raw.githubusercontent.com/fluxcd/source-controller/v1.9.6/config/crd/bases/source.toolkit.fluxcd.io_ocirepositories.yaml
+da23ca0e6b4c80d3d26a91583137491e147ef4ef1e2208aece0d0af4ef851974 https://raw.githubusercontent.com/fluxcd/kustomize-controller/v1.9.6/config/crd/bases/kustomize.toolkit.fluxcd.io_kustomizations.yaml
+cbde8a1443d958c8a8c3fa76db1a72182440311ba0a3c40d2e07dcb5e78ce1f7 https://raw.githubusercontent.com/external-secrets/external-secrets/v2.15.0/deploy/crds/bundle.yaml
+5e99f4eef3d6f9d4dd063730299f708c98da8801f2f14d8fc762cb354f30c332 https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/envtest-v1.36.2-linux-amd64.tar.gz
+d5eebb129f149a68f8b7bbd7b4c8e51a19f280b3bda1743c94de27f82da78d2e https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/envtest-v1.36.2-linux-arm64.tar.gz
+aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl
+97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096 https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz
+4e0db6ad6c8a5620a2b676be0ca28dbe5e5cb855e15cc649368499f3ddcb4bb3 https://raw.githubusercontent.com/devantler-tech/.github/d3c754ceb9f1588e9ed016a9d9a7bd59a5c845c8/.github/scripts/prepare-prebuilt-webapp.sh
+1d3a66f6fa9a32f711c5b3a73853663eff27c994a46e8f6a0db64a9b2a580f52 https://github.com/stalwartlabs/spam-filter/releases/download/v3.0.2/spam-filter-rules.json.gz
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/caddyserver/caddy/v2.11.8/LICENSE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3 https://raw.githubusercontent.com/stalwartlabs/spam-filter/3d2eea7f045ccf9cbb67eea131f627880c7dc983/LICENSE-MIT
+d67e68caba02024301c79da9f15fe465de9bf5382cee54bdf9c309a97b4179a5 https://github.com/stalwartlabs/webui/releases/download/v1.0.11/webui.zip
+d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee https://raw.githubusercontent.com/stalwartlabs/webui/v1.0.11/LICENSES/AGPL-3.0-only.txt
