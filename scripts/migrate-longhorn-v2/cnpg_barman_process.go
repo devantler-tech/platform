@@ -9,7 +9,9 @@ const (
 
 // bindBarmanOperatorProcess binds the selected sidecar release to its live manager.
 func bindBarmanOperatorProcess(pod, deployment, rs, node object) (cnpgOperatorProcess, error) {
-	if !recoveryJSONEqual(value(deployment, "spec", "strategy"), object{"type": "Recreate"}) {
+	// Without a surge pod the old process is told to stop before a new one starts.
+	single := object{"type": "RollingUpdate", "rollingUpdate": object{"maxSurge": float64(0), "maxUnavailable": float64(1)}}
+	if !recoveryJSONEqual(value(deployment, "spec", "strategy"), single) {
 		return cnpgOperatorProcess{}, errors.New("archive controller is not the reviewed single-process strategy")
 	}
 	return bindCNPGControllerProcess(pod, deployment, rs, node, cnpgControllerProfile{

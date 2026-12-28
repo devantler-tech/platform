@@ -2,9 +2,9 @@
 # log (platform#8380). Agents may read logs, so they can judge which
 # features are used without a login to Umami.
 #
-# What it prints: totals per page and per event for the four full weeks before this one, for
-# devantler.tech and ksail.devantler.tech. The other websites in Umami belong to a
-# client and to wedding guests and are never read.
+# What it prints: totals per page and per event for the four full weeks before this one, together
+# and week by week, for devantler.tech and ksail.devantler.tech. The other websites in Umami
+# belong to a client and to wedding guests and are never read.
 #
 # What it cannot print: the run logs in as `umami_usage_report`, a CloudNativePG
 # managed role (cluster.yaml) that may read five columns of `website_event` and nothing
@@ -15,6 +15,10 @@
 # Anyone on the internet can send Umami a page address or an event name, so the log
 # holds at most 250 names per website and kind, and a name counts under "(other)" when it
 # is used fewer than 5 times, holds unusual characters or looks like a long identifier.
+# The most used names also go into the status of the finished pod, which holds 4096 bytes. The
+# agents in the cluster can read that but not this namespace's logs, because the other logs
+# here hold visitors' requests.
+#
 # A made-up name can still pass, so the totals are a hint and not proof of use. Two
 # reports from different weeks can also show, by subtraction, a small change in a total.
 #
@@ -150,6 +154,10 @@ spec:
                   value: umami
                 - name: PGUSER
                   value: umami_usage_report
+                - name: REPORT_FILE
+                  value: /runtime/report
+                - name: STATUS_FILE
+                  value: /dev/termination-log
                 - name: PGPASSFILE
                   value: /runtime/pgpass
                 - name: PGSSLMODE
@@ -177,13 +185,13 @@ spec:
                 - |
                   set -eu
                   umask 077
-                  trap 'rm -f "$PGPASSFILE"' EXIT
+                  trap 'rm -f "$PGPASSFILE" "$REPORT_FILE"' EXIT
                   cat /credentials/pgpass >"$PGPASSFILE"
                   echo "note: devantler.tech counts only visitors who said yes to statistics, and both sites skip visitors who block them."
                   echo "note: compare pages and events with each other. This is not the number of visitors. Anyone can send made-up events."
                   # The ids are those of configuration/website-*.yaml. event_type 1 is a
                   # page view and 2 a named event.
-                  psql -X --no-password -v ON_ERROR_STOP=1 -At <<'SQL'
+                  psql -X --no-password -v ON_ERROR_STOP=1 -At >"$REPORT_FILE" <<'SQL'
                   SELECT format('period: the 28 days before %s (UTC)', date_trunc('week', now() AT TIME ZONE 'UTC')::date);
                   WITH site (id, domain) AS (
                     VALUES
@@ -191,22 +199,30 @@ spec:
                       ('27f83d6b-8ce4-4239-9387-eabc7f57cd68'::uuid, 'ksail.devantler.tech')
                   ),
                   kind (type, label) AS (VALUES (1, 'page'), (2, 'event')),
+                  span (monday) AS (VALUES (date_trunc('week', now(), 'UTC'))),
                   used AS (
                     SELECT site.domain, kind.label,
                       CASE kind.type
                         WHEN 1 THEN regexp_replace(e.url_path, '(.)/+$', '\1')
                         ELSE e.event_name
                       END AS name,
-                      count(*) AS uses
+                      count(*) AS uses,
+                      count(*) FILTER (WHERE e.created_at < span.monday - interval '21 days') AS week1,
+                      count(*) FILTER (WHERE e.created_at >= span.monday - interval '21 days'
+                        AND e.created_at < span.monday - interval '14 days') AS week2,
+                      count(*) FILTER (WHERE e.created_at >= span.monday - interval '14 days'
+                        AND e.created_at < span.monday - interval '7 days') AS week3,
+                      count(*) FILTER (WHERE e.created_at >= span.monday - interval '7 days') AS week4
                     FROM website_event e
                     JOIN site ON site.id = e.website_id
                     JOIN kind ON kind.type = e.event_type
-                    WHERE e.created_at >= date_trunc('week', now(), 'UTC') - interval '28 days'
-                      AND e.created_at < date_trunc('week', now(), 'UTC')
+                    CROSS JOIN span
+                    WHERE e.created_at >= span.monday - interval '28 days'
+                      AND e.created_at < span.monday
                     GROUP BY 1, 2, 3
                   ),
                   named AS (
-                    SELECT domain, label, uses,
+                    SELECT domain, label, uses, week1, week2, week3, week4,
                       CASE
                         WHEN uses >= 5
                           AND name ~ (CASE label
@@ -228,20 +244,35 @@ spec:
                   shown AS (
                     SELECT domain, label,
                       CASE WHEN name IS NOT NULL AND place <= 250 THEN name ELSE '(other)' END AS name,
-                      sum(uses) AS uses
+                      sum(uses) AS uses,
+                      concat_ws(',', sum(week1), sum(week2), sum(week3), sum(week4)) AS weeks
                     FROM ranked
                     GROUP BY 1, 2, 3
                   )
-                  SELECT format('site=%s days=28 %s=%s uses=%s',
+                  SELECT format('site=%s days=28 %s=%s uses=%s%s',
                     site.domain, kind.label, coalesce(shown.name, '(none recorded)'),
                     CASE
                       WHEN shown.uses IS NULL THEN '0'
                       WHEN shown.uses < 5 THEN 'fewer than 5'
                       ELSE shown.uses::text
-                    END)
+                    END,
+                    CASE WHEN shown.uses >= 5 THEN ' weeks=' || shown.weeks END)
                   FROM site CROSS JOIN kind
                   LEFT JOIN shown
                     ON (shown.domain, shown.label) = (site.domain, kind.label)
                   ORDER BY site.domain, kind.type, shown.uses DESC NULLS LAST, shown.name;
                   SQL
+                  cat "$REPORT_FILE"
+                  # The status: each site's (other), then its most used names in turn, up to 4000
+                  # bytes in whole lines. Every name is plain ASCII, so a character is a byte.
+                  awk '
+                    /^period:/ { print "0 " $0 "; weeks are oldest first"; next }
+                    { place = / (page|event)=\(other\) / ? 1 : ++used[$1 substr($3, 1, 4)] + 1
+                      sub(/^site=/, ""); sub(/ days=28/, ""); print place " " $0 }
+                  ' "$REPORT_FILE" | sort -s -n -k1,1 | awk '
+                    { sub(/^[0-9]+ /, "") }
+                    left || size + length($0) + 1 > 4000 { left++; next }
+                    { size += length($0) + 1; print }
+                    END { if (left) print left " more lines are only in the log" }
+                  ' >"$STATUS_FILE"
                   echo "usage report done"

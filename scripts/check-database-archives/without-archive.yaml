@@ -1,0 +1,20 @@
+# CloudNativePG databases in production without an archive outside the cluster,
+# what is lost with each one, and why that is accepted. The test in this folder
+# refuses such a database that has neither an archive nor an entry here. It reads no
+# other kind of database, so FleetDM's MySQL is not covered.
+- database: ate-system/substrate-db
+  lost: Running actors, the records of their snapshots and their egress grants.
+  reason: Agents start again, and their work is in Git.
+- database: business-site-dev/portal-preview-db
+  lost: The fictional customers of the preview.
+  reason: The preview holds no real data.
+- database: kagent/kagent-db
+  lost: >-
+    The history of agent sessions and tasks, and the runtime revisions. A running
+    scheduled run can get stuck and hold up its schedule.
+  reason: >-
+    Agents start again, and their work is in Git. The job
+    release-expired-runs deletes a stuck run after its deadline.
+- database: testkube/testkube-db
+  lost: The results of finished tests.
+  reason: The next tests write new results.

@@ -15,6 +15,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-request-size.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   push:
     branches: [main]
@@ -30,6 +31,7 @@ on:
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-network.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-mail-administration.patch
       - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-login-retry.patch
+      - k8s/bases/infrastructure/controllers/dex/dex-v2.46.1-request-size.patch
       - k8s/bases/infrastructure/controllers/dex/IMAGE-NOTICE
   workflow_dispatch:
 
@@ -70,7 +72,7 @@ jobs:
           --health-retries 12
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed platform source
@@ -123,7 +125,7 @@ jobs:
       id-token: write # Obtain the main-workflow identity for keyless Cosign signing.
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed platform source

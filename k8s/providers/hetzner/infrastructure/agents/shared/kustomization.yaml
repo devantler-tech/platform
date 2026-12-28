@@ -13,9 +13,12 @@ resources:
   - cluster-role-binding-agentic-engineer-cluster-reader.yaml
   - role-agentic-engineer-cluster-reader.yaml
   - role-binding-agentic-engineer-cluster-reader.yaml
+  - log-reader
   - deployment-cluster-reader.yaml
   - service-cluster-reader.yaml
   - egress-policy-cluster-reader.yaml
   - egress-policy-github.yaml
+  - egress-policy-packages.yaml
+  - egress-policy-public-sites.yaml
   - cilium-network-policy-agents.yaml
   - cilium-network-policy-cluster-reader.yaml
