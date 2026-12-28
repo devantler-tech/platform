@@ -328,6 +328,8 @@ rbac.authorization.k8s.io/v1|RoleBinding|ksail-operator|agentic-engineer-log-rea
 
 rbac.authorization.k8s.io/v1|RoleBinding|kturbine-checks|kturbine-checks 2beabe21be7ca73d4183a67eda4de1f331b9bf09b92aab930cbdd003570b18de
 
+rbac.authorization.k8s.io/v1|RoleBinding|kturbine|agentic-engineer-log-reader f4a8cc6b82ca955b145b90f9dac2589d1a3d07a94845656079c85b0b6233544b
+
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|ascoachingogvaner-external-dns 52c4972d4b6d0853666151dfb1d2d893392af5a0366b9b7ce3f132c6312eaaa9
 
 rbac.authorization.k8s.io/v1|RoleBinding|kube-system|gateway-controller-recovery 651be080f6deceee2a53e79ea06e9de966ee79d29a53cad98a177c467707626c
