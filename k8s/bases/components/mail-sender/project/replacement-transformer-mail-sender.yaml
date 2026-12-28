@@ -1,0 +1,96 @@
+# Puts the declared project and mailbox into the sender next to it. It is a folder of its own because a
+# build step from outside a project has to be a folder, and because it then also builds alone.
+apiVersion: builtin
+kind: ReplacementTransformer
+metadata:
+  name: mail-sender-project
+replacements:
+  - source:
+      kind: ConfigMap
+      fieldPath: metadata.name
+    targets:
+      - select:
+          group: iam.aws.m.upbound.io
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tags.project
+      # The subject is the last value in the trust policy: system:serviceaccount:PROJECT:mail-sender.
+      - select:
+          group: iam.aws.m.upbound.io
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.assumeRolePolicy
+        options:
+          delimiter: ":"
+          index: 20
+      - select:
+          group: sesv2.aws.m.upbound.io
+          kind: Tenant
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tenantName
+      - select:
+          group: sesv2.aws.m.upbound.io
+          kind: TenantResourceAssociation
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tenantName
+      - select:
+          group: cilium.io
+          kind: CiliumClusterwideNetworkPolicy
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.endpointSelector.matchLabels.[k8s:io.kubernetes.pod.namespace]
+  - source:
+      kind: ConfigMap
+      fieldPath: data.recipient
+    targets:
+      - select:
+          group: iam.aws.m.upbound.io
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - spec.forProvider.tags.recipient
+  # The names come last, because the entries above select by them.
+  - source:
+      kind: ConfigMap
+      fieldPath: metadata.name
+    targets:
+      - select:
+          group: iam.aws.m.upbound.io
+          kind: Role
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          group: sesv2.aws.m.upbound.io
+          kind: Tenant
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          group: sesv2.aws.m.upbound.io
+          kind: TenantResourceAssociation
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2
+      - select:
+          group: cilium.io
+          kind: CiliumClusterwideNetworkPolicy
+          name: mail-sender-PROJECT
+        fieldPaths:
+          - metadata.name
+        options:
+          delimiter: "-"
+          index: 2

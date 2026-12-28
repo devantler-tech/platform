@@ -624,12 +624,13 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - mail-sender.yaml
-components:
   - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project
 ```
 
 `<project>` is the project's namespace. The first file is only read while the manifests are built and never
-reaches the cluster. The [component](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
+reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
 AWS role, a mail tenant of its own at Amazon SES, and a network rule.
 
 This repository is public. If the mailbox is somebody's private address, agree with the customer on an address

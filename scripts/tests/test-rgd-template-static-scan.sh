@@ -501,7 +501,32 @@ yq -n '.apiVersion = "builtin" | .kind = "PatchTransformer" |
   >"$WORK/$RGD_TRANSFORMER"
 expect_rejected "a standalone transformer targeting an RGD" \
   "Kustomization transformer targets or ambiguously selects" "ResourceGraphDefinition"
-rm -f "$WORK/$RGD_TRANSFORMER" "$WORK/$PROVIDER_PROBE"
+
+# A transformer entry may also name a folder. The guard reads the files that folder lists, and
+# refuses a folder that builds its transformers in any other way.
+readonly TRANSFORMER_FOLDER="k8s/providers/probe/infrastructure/transformer-folder"
+mkdir -p "$WORK/$TRANSFORMER_FOLDER"
+mv "$WORK/$RGD_TRANSFORMER" "$WORK/$TRANSFORMER_FOLDER/transformer.yaml"
+yq -n '.apiVersion = "kustomize.config.k8s.io/v1beta1" | .kind = "Kustomization" |
+  .resources = ["transformer.yaml"]' >"$WORK/$TRANSFORMER_FOLDER/kustomization.yaml"
+yq -i '.transformers = ["transformer-folder"]' "$WORK/$PROVIDER_PROBE"
+expect_rejected "a transformer folder targeting an RGD" \
+  "Kustomization transformer targets or ambiguously selects" "ResourceGraphDefinition"
+yq -i '.target = {"version": "v1", "kind": "ConfigMap", "name": "unrelated"}' \
+  "$WORK/$TRANSFORMER_FOLDER/transformer.yaml"
+"$GATE" "$WORK" || fail "the gate rejected a transformer folder for unrelated resources"
+echo "PASS(probe): a transformer folder for unrelated resources is permitted."
+for folder_mutation in '.patches = [{"path": "patch.yaml"}]' '.resources += ["../elsewhere"]' \
+  '.resources += ["missing.yaml"]' '.resources = []'; do
+  cp "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml" "$WORK/transformer-folder.bak"
+  yq -i "$folder_mutation" "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml"
+  expect_rejected "a transformer folder with $folder_mutation" \
+    "Kustomization transformer folder may only list plain files"
+  mv "$WORK/transformer-folder.bak" "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml"
+done
+rm -f "$WORK/$TRANSFORMER_FOLDER/transformer.yaml" "$WORK/$TRANSFORMER_FOLDER/kustomization.yaml" \
+  "$WORK/$PROVIDER_PROBE"
+rmdir "$WORK/$TRANSFORMER_FOLDER"
 
 # Inline replacements are parsed in the build file rather than a referenced replacement document.
 # Keep a dedicated probe so the earlier selector guard cannot regress while path-backed coverage stays
