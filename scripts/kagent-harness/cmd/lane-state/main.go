@@ -322,6 +322,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 }
 
 func keepLease(ctx context.Context, lease *stateLease) error {
+	held := time.Now()
 	renew := time.NewTicker(leaseRenewal)
 	defer renew.Stop()
 	for {
@@ -329,13 +330,20 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 		case <-ctx.Done():
 			return nil
 		case <-renew.C:
+			asked := time.Now()
 			if _, err := lease.refresh(ctx, leaseTime); err != nil {
 				// The owning turn's cleanup cancels this tick as it ends.
 				if ctx.Err() != nil {
 					return nil
 				}
-				return err
+				// A store that does not answer may be back at the next renewal. The run
+				// ends before the lease can lapse, and at once if the store says it is gone.
+				if errors.Is(err, errLeaseGone) || time.Since(held)+2*leaseRenewal > leaseLasts {
+					return err
+				}
+				continue
 			}
+			held = asked
 		}
 	}
 }
