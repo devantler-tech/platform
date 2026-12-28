@@ -57,6 +57,13 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["httproutes"]
+      # The same objects with the version named: Kyverno 1.19 cannot look up a kind
+      # for "*", so without this rule they get background reports only while another
+      # policy names the version (#4929).
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes"]
   matchConditions:
     - name: opted-into-homepage
       expression: >-

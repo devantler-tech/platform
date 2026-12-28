@@ -1,14 +1,18 @@
 # The OpenAI subscription
 
 Codex in kagent, signed in with the ChatGPT plan and never billed per token (devantler-tech/monorepo#4853,
-ADR 0015). Two Agents, `agentic-engineer-openai-subscription` and `agent-improver-openai-subscription`, share
-one template and the OpenAI providers' harness, `openai` ([harness-openai.yaml](../harness-openai.yaml)), and run
+ADR 0015). Three Agents, `agentic-engineer-openai-subscription`, `agentic-engineer-openai-subscription-2` and
+`agent-improver-openai-subscription`, share one template. They use the OpenAI providers' harness, `openai`
+([harness.yaml](../harness-openai/harness.yaml)); the second Engineer uses the same one with
+[a store table of its own](../harness-openai-2/kustomization.yaml). They run
 on their [kagent schedules](../../services/agent-schedules/). The maintainer chose to run it on
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-They run at the low pace of the other providers: the Engineer every three hours at `:35` from 01:35, and
-the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
+The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, all
+day. Each has a memory of its own, so both can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
+plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
+(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
 ## Stop it
@@ -17,6 +21,24 @@ Set both schedules' `paused` to `true` in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
+
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a paced Engineer run asks for the model's fast tier, which is quicker and uses more of the plan,
+  only while the week is far enough behind its pace (`LANE_PACE_FAST` in
+  [harness.yaml](../harness-openai/harness.yaml)). Every other run gets the ordinary tier, also when the week
+  cannot be read or the setting is missing. The API lane never asks for it.
+- **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
+  (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
+- **A week planned as four days:** the line ends 72 hours before the reset, a run may be up to 15 points ahead of
+  it when the week starts, and one 5 points behind it asks for the fast tier. OpenAI often starts a new week early:
+  of 25 weeks since September, 16 were cut short, most after one to four days, and what such a week leaves unused
+  is lost. Using a week early loses nothing. It only leaves less at the end of a week that does last seven days.
+  The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
 
 ## What keeps it in
 
@@ -29,25 +51,37 @@ lane too.
   the role's memory store.
 - **Sign-in:** one copy, in the store `openai-sign-in` in `kagent-credentials`, whose Secrets kagent has no
   right to read. Only Substrate's gateway may connect to the store, for an agent whose egress policy names it.
-  A run takes the store's lease for the whole run, before the role's memory lease, so the Engineer and the
-  Improver never use one sign-in at once. Codex refreshes the sign-in in place, and the refresh token it
-  replaces can never be used again, so the run saves the refreshed one back under its lease on every outcome,
-  and removes it from the run's files.
+  A run takes the store's lease for the whole run, before the role's memory lease, unless it can use a copy (below). Codex refreshes the sign-in in place, and the refresh token it
+  replaces can never be used again, so the run saves the refreshed one back under its lease within seconds,
+  checks once more at its end on every outcome, and removes it from the run's files.
+- **A copy for runs at the same time:** with `LANE_SIGN_IN_SHARE`, such as `5h`, a run whose sign-in still
+  lasts longer than that gets a copy without its refresh token and gives the lease back at once. Nothing
+  changes the stored one, and no copy can renew it. A run that finds less time left holds the sign-in for the
+  whole run, as above, and Codex renews it. The value has to be longer than a run and its waiting. Each run's report says until when the sign-in lasts and how the run used it.
 - **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
   records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
   spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
 
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness.yaml](../harness-openai/harness.yaml)). The API's Agents share the harness, but their runs are never sent on.
+
 ## What cannot be prevented
 
 - The sign-in is in the run's files while the run is under way, so a command the run is talked into can read
   it and send it to a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
-- If something kills a run outright after Codex refreshed the sign-in but before the run saved it, the only
-  valid copy stays in that run's files, and the next run restores the spent one. The plan then needs a new
-  sign-in (*Give it its sign-in*).
+- If something kills a run outright in the few seconds between Codex's refresh and the save, or while the store
+  takes no save, the only valid copy stays in that run's files, and the next run restores the spent one. The
+  plan then needs a new sign-in (*Give it its sign-in*).
 - A store restart while a run is under way releases that run's lease, and the run cannot save its refreshed
   sign-in. Restart it only for a new sign-in.
+- If OpenAI ends an access token before its time, a run with a copy stops and says that it cannot renew the
+  sign-in. So does every later run until the token is close to its end. Remove `LANE_SIGN_IN_SHARE`, and the
+  next run renews the sign-in.
 - GitHub is a listed host, and the plan's service can fetch addresses for a run, so what a run knows could
   leave that way, as with every provider.
 

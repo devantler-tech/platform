@@ -12,6 +12,8 @@ resources:
   # The two mail senders' own AWS identities (#8072, #8075).
   - business-site-ses/
   - customer-identity-ses/
+  # A made-up project that proves every day that customers' mail senders work (#8949).
+  - mail-senders/mail-check/
   # Actual Budget on Longhorn V2 (#5809).
   - actual-budget/persistent-volume-claim-data-v2.yaml
   - actual-budget/oidc/

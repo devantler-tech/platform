@@ -85,6 +85,29 @@ patches:
           kind: ConfigMap
           name: umami-rebuild-archive
           optional: true
+      # The archives a restore gave the databases. Absent otherwise. First, so that
+      # every other source wins over it.
+      - op: add
+        path: /spec/postBuild/substituteFrom/0
+        value:
+          kind: ConfigMap
+          name: restored-database-archives
+          optional: true
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: apps
+      namespace: flux-system
+    patch: |
+      # The archives a restore gave the databases. Absent otherwise. First, so that
+      # every other source wins over it.
+      - op: add
+        path: /spec/postBuild/substituteFrom/0
+        value:
+          kind: ConfigMap
+          name: restored-database-archives
+          optional: true
   - target:
       group: kustomize.toolkit.fluxcd.io
       version: v1

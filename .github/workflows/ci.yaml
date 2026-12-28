@@ -39,6 +39,14 @@ jobs:
         # The daemon tries Google's Docker Hub cache first and falls back to
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -344,6 +352,8 @@ jobs:
               - 'scripts/tests/test-setup-supply-chain-tools.sh'
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
+              - '.github/scripts/retry-signing.sh'
+              - 'scripts/tests/test-retry-signing.sh'
               - '.github/actions/deploy-prod/action.yml'
               # The deploy job runs only for this filter, and a change that repairs a server
               # may do no more than add its line here.
@@ -456,6 +466,8 @@ jobs:
               - 'tests/**'
               - 'scripts/tests/test-restrict-tenant-network-policies.sh'
               - 'scripts/tests/test-add-default-deny-shape.sh'
+              - 'scripts/tests/test-namespace-defaults.sh'
+              - 'scripts/tests/namespace-defaults/**'
               - 'scripts/tests/test-add-baseline-context.sh'
               - 'scripts/tests/test-longhorn-ui-baseline-context.sh'
               - 'scripts/tests/test-longhorn-client-placement.sh'
@@ -527,6 +539,7 @@ jobs:
               - 'scripts/tests/test-kyverno-umami-mutation-rbac.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
+              - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
@@ -578,8 +591,8 @@ jobs:
               - 'scripts/tests/test-coroot-node-agent-hotfix.sh'
               - '.github/workflows/publish-coroot-node-agent-hotfix.yaml'
               - 'k8s/bases/infrastructure/coroot/CorootNodeAgent.Dockerfile'
-              - 'k8s/bases/infrastructure/coroot/node-agent-v1.38.1-alert-remediation.patch'
-              - 'k8s/bases/infrastructure/coroot/cluster-agent-v1.11.8-otel-log-api.patch'
+              - 'k8s/bases/infrastructure/coroot/node-agent-alert-remediation.patch'
+              - 'k8s/bases/infrastructure/coroot/cluster-agent-otel-log-api.patch'
               - 'scripts/tests/test-kubescape-node-agent-hotfix.sh'
               - '.github/workflows/publish-kubescape-node-agent-hotfix.yaml'
               - 'scripts/kubescape-backlog-bridge/**'
@@ -758,6 +771,7 @@ jobs:
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
+              - 'scripts/tests/test-customer-retention-login.sh'
               # That test also asserts the alerting runbook points at the alert's
               # manifest, so a runbook-only edit must still run it.
               - 'docs/dr/alerting.md'
@@ -774,9 +788,24 @@ jobs:
               - 'scripts/dr-rebuild-flux.sh'
               - 'scripts/dr-restore-stalwart.sh'
               - 'scripts/dr-restore-umami.sh'
+              - 'scripts/dr-restore-databases.sh'
+              - 'scripts/restore-databases.shlib'
+              - 'scripts/restored-databases.yaml'
+              - 'scripts/tests/test-restored-databases-list.sh'
+              - 'scripts/tests/trial-restore-databases.sh'
+              - 'scripts/dr-restore-volumes.sh'
+              - 'scripts/restore-volumes.shlib'
+              - 'scripts/restored-volumes.yaml'
+              - 'scripts/tests/test-restored-volumes-list.sh'
+              - 'scripts/tests/trial-restore-volumes.sh'
+              - 'scripts/tests/trial-restore-project.sh'
               - 'scripts/run-ksail-prod.sh'
               - 'scripts/select-stalwart-rebuild-snapshot.jq'
               - 'scripts/tests/test-dr-data-recovery.sh'
+              - 'scripts/restored-volumes-left-out.yaml'
+              - 'scripts/unrestored-volumes.jq'
+              - 'scripts/verify-restored-volumes.sh'
+              - 'scripts/tests/test-verify-restored-volumes.sh'
               # Both halves, for the same reason as the guard above.
               - 'scripts/cp-recreate-drill-preflight.sh'
               - 'scripts/tests/test-cp-recreate-drill-preflight.sh'
@@ -913,6 +942,7 @@ jobs:
               - 'scripts/tests/test-run-ksail-prod-traces.sh'
               - 'scripts/verify-gateway-routes-applied.sh'
               - 'scripts/tests/test-verify-gateway-routes-applied.sh'
+              - 'scripts/tests/test-gateway-controller-recovery.sh'
               - 'docs/dr/runbook.md'
               - '.github/actions/deploy-prod/**'
               - '.github/workflows/dr-rebuild.yaml'
@@ -947,6 +977,7 @@ jobs:
               - 'ksail.yaml'
               - '.github/scripts/setup-talosctl.sh'
               - '.github/scripts/release-asset-download.shlib'
+              - '.github/scripts/retry-signing.sh'
               - 'scripts/validate-talos-kubernetes-compatibility/**'
               - '.github/actions/deploy-prod/**'
               - 'go.mod'
@@ -969,7 +1000,7 @@ jobs:
     permissions: {}
     steps:
       - name: "\U0001F6E1️ Harden runner"
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: "\U0001F4D1 Download immutable recovery source"
@@ -1103,7 +1134,7 @@ jobs:
         env:
           # Only the offline comparison uses this version.
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_PREVIEW_VERSION: "7.217.0"
+          KSAIL_PREVIEW_VERSION: "7.219.2"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_PREVIEW_VERSION" .github/scripts/setup-ksail.sh
 
@@ -1271,6 +1302,13 @@ jobs:
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+
+      - name: 🔎 Validate the website discovery report
+        # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
+        # are never zero, no other website or visitor comes out, and it fits the status of a pod (#8849).
+        run: |
+          shellcheck scripts/report-website-visits.sh scripts/tests/test-report-website-visits.sh
+          bash scripts/tests/test-report-website-visits.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
@@ -2105,6 +2143,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'placement'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
+
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -2159,6 +2207,8 @@ jobs:
           bash scripts/tests/test-restrict-tenant-network-policies.sh
           shellcheck scripts/tests/test-add-default-deny-shape.sh
           bash scripts/tests/test-add-default-deny-shape.sh
+          shellcheck scripts/tests/test-namespace-defaults.sh
+          bash scripts/tests/test-namespace-defaults.sh
           shellcheck scripts/tests/test-restrict-homepage-service-groups.sh
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
@@ -2263,6 +2313,8 @@ jobs:
           bash scripts/tests/test-kyverno-umami-mutation-rbac.sh
           shellcheck scripts/tests/test-kyverno-github-team-report-rbac.sh
           bash scripts/tests/test-kyverno-github-team-report-rbac.sh
+          shellcheck scripts/tests/test-kyverno-background-watch-versions.sh
+          bash scripts/tests/test-kyverno-background-watch-versions.sh
           shellcheck scripts/tests/test-cilium-hubble-baseline-context.sh
           bash scripts/tests/test-cilium-hubble-baseline-context.sh
           shellcheck scripts/guard-coroot-baseline-context.sh scripts/tests/test-guard-coroot-baseline-context.sh
@@ -2451,6 +2503,13 @@ jobs:
           shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
 
+      - name: 🔐 Validate the repeated signing attempt
+        if: needs.changes.outputs.k8s == 'true'
+        # One short outage at a signing service once stopped a deployment (#7710).
+        run: |
+          shellcheck .github/scripts/retry-signing.sh scripts/tests/test-retry-signing.sh
+          bash scripts/tests/test-retry-signing.sh
+
       - name: 🔐 Exercise verified supply-chain tools
         if: needs.changes.outputs.k8s == 'true'
         env:
@@ -2470,6 +2529,13 @@ jobs:
             scripts/verify-gateway-routes-applied.sh \
             scripts/tests/test-verify-gateway-routes-applied.sh
           bash scripts/tests/test-verify-gateway-routes-applied.sh
+
+      - name: 🚦 Validate the Gateway API controller recovery job
+        # Local test with a fake kubectl: no cluster access.
+        if: needs.changes.outputs.k8s == 'true' || needs.changes.outputs.bridge_validation == 'true'
+        run: |
+          shellcheck scripts/tests/test-gateway-controller-recovery.sh
+          bash scripts/tests/test-gateway-controller-recovery.sh
 
       - name: 🧩 Validate embedded JSON blobs
         # ConfigMaps that embed whole JSON documents as block scalars (e.g. the
@@ -3141,6 +3207,16 @@ jobs:
           shellcheck scripts/tests/test-umami-usage-report.sh
           bash scripts/tests/test-umami-usage-report.sh
 
+      - name: 🔐 Validate the login of the check of closed customer sign-ins
+        if: needs.changes.outputs.k8s == 'true'
+        # Runs the manifest's real grant script against a disposable PostgreSQL with
+        # fictional tables: the login reads exactly the columns that check needs and
+        # can write nothing (#8761).
+        background: true
+        run: |
+          shellcheck scripts/tests/test-customer-retention-login.sh
+          bash scripts/tests/test-customer-retention-login.sh
+
       - name: 💾 Validate Velero data-mover resources
         if: needs.changes.outputs.k8s == 'true'
         # Pin the short-lived Kopia mover's authored memory ceiling and bind
@@ -3190,6 +3266,13 @@ jobs:
         run: |
           shellcheck -x scripts/run-ksail-prod.sh scripts/dr-rebuild-context.shlib scripts/dr-rebuild-flux.sh scripts/dr-restore-stalwart.sh scripts/dr-restore-umami.sh scripts/tests/test-dr-data-recovery.sh
           bash scripts/tests/test-dr-data-recovery.sh
+          shellcheck -x scripts/verify-restored-volumes.sh scripts/tests/test-verify-restored-volumes.sh
+          bash scripts/tests/test-verify-restored-volumes.sh
+          shellcheck -x scripts/dr-restore-volumes.sh scripts/restore-volumes.shlib scripts/tests/test-restored-volumes-list.sh scripts/tests/trial-restore-volumes.sh
+          bash scripts/tests/test-restored-volumes-list.sh
+          shellcheck -x scripts/dr-restore-databases.sh scripts/restore-databases.shlib scripts/tests/test-restored-databases-list.sh scripts/tests/trial-restore-databases.sh
+          bash scripts/tests/test-restored-databases-list.sh
+          shellcheck -x scripts/tests/trial-restore-project.sh
 
       - name: 🧯 Validate the control-plane recreate drill preflight
         if: needs.changes.outputs.k8s == 'true'
@@ -3280,8 +3363,7 @@ jobs:
 
       - name: 🔗 Validate the pod-security exception still matches its mutation's scope
         if: needs.changes.outputs.k8s == 'true'
-        # Keep the Kubescape exception aligned with both Kyverno mutation rules.
-        # The separate image-UID rule provides pod security in cert-manager and keda.
+        # The Kubescape exception must cover exactly the namespaces the policy reaches.
         run: |
           bash scripts/guard-pod-security-exception-scope.sh
           bash scripts/tests/test-guard-pod-security-exception-scope.sh
@@ -3962,6 +4044,15 @@ jobs:
         # pinned digests unchanged.
         if: matrix.suite != 'contracts'
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        if: matrix.suite == 'native-mail'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -4174,7 +4265,7 @@ jobs:
       contents: read # checkout repository
     steps:
       - name: 🛡️ Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -4185,7 +4276,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+        uses: devantler-tech/.github/actions/validate-naming@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
 
       - name: Confirm naming validation completed
         env:
@@ -4385,8 +4476,10 @@ jobs:
       - name: Set up KSail for offline validation
         env:
           # This job needs Flux coverage checks introduced in KSail 7.218.0.
+          # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
+          # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.12"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -4399,6 +4492,13 @@ jobs:
           restore-keys: |
             kubeconform-schema-cache-v1-rendered-workloads-
             kubeconform-schema-cache-v1-
+
+      - name: Forget which schemas were missing
+        # KSail skips the schema check of such a type for a day. One wrong answer in an earlier run
+        # must not carry over, so every run asks again.
+        run: |
+          mkdir -p ~/.cache/ksail/kubeconform
+          find ~/.cache/ksail/kubeconform -name '*.missing' -delete
 
       - name: Validate rendered manifests and policies
         timeout-minutes: 10
@@ -5102,13 +5202,16 @@ jobs:
           # This job holds the production lock, so no other deploy can be running. One that
           # GitHub still lists as running, with a runner, has just ended: read again. A deploy
           # that waits for the lock has no runner and no steps yet.
+          # A job without a name, or a deploy that ended without a result, is an incomplete
+          # answer, unless another job shows that the change has deployed.
           for run_id in ${run_ids}; do
             for attempt in 1 2 3; do
               deployed="$(read_api '
                 select(length > 0 and all(.[]; (.jobs | type) == "array"))
                 | select(([.[].jobs[]] | length) == .[0].total_count)
-                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod")]
-                | if any(.[]; .conclusion == "success") then "yes"
+                | [.[].jobs[] | select(.name == "🚀 Deploy to Prod" or (.name | type) != "string" or .name == "")]
+                | if any(.[]; .name == "🚀 Deploy to Prod" and .conclusion == "success") then "yes"
+                  elif any(.[]; .name != "🚀 Deploy to Prod" or ((.conclusion | type) != "string" and (.status | IN("in_progress", "pending", "queued", "requested", "waiting") | not))) then empty
                   elif any(.[]; .status == "in_progress" and ((.runner_id // 0) != 0 or ((.steps // []) | length) > 0)) then "running"
                   else "no" end' --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100")" ||
                 unknown "The jobs of #${number} could not be read, or the answer was incomplete"
@@ -5417,7 +5520,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+        uses: devantler-tech/.github/actions/aggregate-job-checks@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
         with:
           check-workflow-startup: "true"
           job-results: >-

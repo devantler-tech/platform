@@ -142,8 +142,11 @@ rules:
   - apiGroups:
       - sesv2.aws.m.upbound.io
     resources:
+      - configurationsets
       - emailidentities
       - emailidentitymailfromattributes
+      - tenantresourceassociations
+      - tenants
     verbs:
       - get
       - list

@@ -56,12 +56,16 @@
 #   access token, renewed with 30 days left, in secret-portal-zitadel-token.yaml,
 #   which a PushSecret copies
 #   to OpenBao apps/business-site/portal-zitadel for the portal's operator page.
-# - Crossplane's service account, last of all: the machine user crossplane of
+# - Crossplane's service account: the machine user crossplane of
 #   the administrator's organization, with only IAM_OWNER_VIEWER of the
 #   instance while the ZITADEL managed resources here only observe, and a
 #   proved 90-day personal access token, renewed with 30 days left, in
 #   secret-crossplane-zitadel-token.yaml, which provider-config-zitadel.yaml
 #   reads (platform#7306).
+# - the service account of the website's daily check of closed customer
+#   sign-ins, last of all: the machine user customer-retention, with only
+#   ORG_OWNER_VIEWER of the Customers organization, and a token kept in the
+#   same way in secret-customer-retention-zitadel-token.yaml (platform#8761).
 # A run that finds nothing to change writes nothing. A duplicate, a deactivated
 # client, a missing Secret, an API error or a refused write stops the run
 # before it changes anything further; the next run starts again.
@@ -72,7 +76,7 @@
 #   10-minute token to a memory volume and exits.
 # - The setup container alone gets a Kubernetes token, projected to
 #   /run/kube-api, which may only read and update the client Secret and the
-#   portal's and Crossplane's tokens (role.yaml). It reads the SMTP login (zitadel-smtp), the one-time password
+#   service accounts' tokens (role.yaml). It reads the SMTP login (zitadel-smtp), the one-time password
 #   (zitadel-first-admin), the platform Dex client secret (platform-dex-client)
 #   and the GitHub App (github-oauth, optional until it is stored) as
 #   mounted files, never as environment variables.
@@ -176,7 +180,7 @@ spec:
                   echo "sign-token: wrote a ${lifetime}s token for ${user}"
           containers:
             - name: setup
-              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+              image: docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -958,7 +962,9 @@ spec:
                         customer_idp=$(jq -c '.providerOptions.isLinkingAllowed=false |
                           .providerOptions.autoLinking="AUTO_LINKING_OPTION_UNSPECIFIED"' <<<"$customer_idp")
                       fi
-                      customer_policy=$(policy_from_instance '{}')
+                      # Someone who chose a password from a link has no sign-in to return to. Without
+                      # this address ZITADEL sends them to its own console.
+                      customer_policy=$(policy_from_instance '{"defaultRedirectUri": "https://portal.devantler.tech/"}')
                       ;;
                     off)
                       customer_idps=$(api_org=$customers_org_id api POST /management/v1/idps/templates/_search "$(jq -nc --arg n "$idp_name" \
@@ -1633,42 +1639,151 @@ spec:
                     api PUT /admin/v1/restrictions '{"disallowPublicOrgRegistration": true, "allowedLanguages": {"list": ["en"]}}' >/dev/null
                     changes+=("allowed only English and kept public organization registration off")
                   fi
-                  guidance=$(jq -cn '{
+                  guidance=$(jq -cn '
+                    "Next / Næste" as $next | "Cancel / Annuller" as $cancel | "Code / Kode" as $code
+                    | "New password / Ny adgangskode" as $new_password | "Repeat password / Gentag adgangskode" as $repeat_password
+                    | "This device or a security key / Denne enhed eller en sikkerhedsnøgle" as $device
+                    | "Authenticator app / Godkendelsesapp" as $app
+                    | "Your browser cannot do this. Update it or use another one. Din browser kan ikke dette. Opdater den, eller brug en anden." as $no_browser
+                    | "Try again or choose another way. Prøv igen, eller vælg en anden måde." as $retry
+                    | {
+                    loginText: {
+                      title: "Sign in / Log ind – Devantler Tech",
+                      nextButtonText: $next,
+                      loginNameLabel: "Email / E-mail",
+                      loginNamePlaceholder: "name@example.com",
+                      userNamePlaceholder: "name@example.com",
+                      externalUserDescription: "Or sign in with / Eller log ind med"
+                    },
                     selectAccountText: {
+                      title: "Choose account / Vælg konto",
+                      sessionStateActive: "signed in / logget ind",
+                      sessionStateInactive: "signed out / logget ud",
                       otherUser: "Use another account / Brug en anden konto",
                       description: ("For GitHub or another email address, choose Use another account. " +
                         "Vælg Brug en anden konto for at bruge GitHub eller en anden e-mailadresse.")
                     },
-                    passwordText: {description:
-                      "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den."},
-                    initializeUserText: {
-                      description: ("Enter the code from the email \"Welcome to your client portal\" and choose a password. " +
-                        "No code? Press Send a new code at the bottom. " +
-                        "Indtast koden fra e-mailen \"Welcome to your client portal\", og vælg en adgangskode. " +
-                        "Har du ingen kode? Tryk på Send ny kode nederst."),
-                      resendButtonText: "Send a new code / Send ny kode"
+                    # ZITADEL writes the number and "characters long." after minLength itself.
+                    passwordText: {
+                      title: "Password / Adgangskode",
+                      description: "Enter your password or use the reset link. Indtast din adgangskode, eller brug linket til at nulstille den.",
+                      passwordLabel: "Password / Adgangskode",
+                      resetLinkText: "Reset password / Nulstil adgangskode",
+                      backButtonText: "Back / Tilbage",
+                      nextButtonText: $next,
+                      minLength: "At least / Mindst",
+                      hasUppercase: "An uppercase letter / Et stort bogstav",
+                      hasLowercase: "A lowercase letter / Et lille bogstav",
+                      hasNumber: "A number / Et tal",
+                      hasSymbol: "A symbol / Et symbol",
+                      confirmation: "The passwords match / Adgangskoderne er ens"
                     },
-                    initPasswordText: {description:
-                      "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode."},
-                    passwordResetDoneText: {description:
-                      "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode."},
-                    initMfaPromptText: {description:
-                      "Choose how to verify your sign-in. Vælg, hvordan du vil bekræfte dit login."},
-                    initMfaOtpText: {descriptionOtp:
-                      ("Scan the QR code in your authenticator app or enter the setup key manually. Enter the code the app generates. " +
-                       "Scan QR-koden i din godkendelsesapp, eller indtast opsætningsnøglen manuelt. Indtast derefter koden fra appen.")},
-                    verifyMfaOtpText: {description:
-                      "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp."}
+                    initializeUserText: {
+                      description: ("Choose a password. The code is in your welcome email. No code? Press Send a new code. " +
+                        "Already have a password? Sign in from the website. " +
+                        "Vælg en adgangskode. Koden står i din velkomstmail. Ingen kode? Tryk på Send ny kode. " +
+                        "Har du allerede en adgangskode? Log ind fra hjemmesiden."),
+                      title: "Choose your password / Vælg din adgangskode",
+                      codeLabel: $code,
+                      newPasswordLabel: $new_password,
+                      newPasswordConfirmLabel: $repeat_password,
+                      resendButtonText: "Send a new code / Send ny kode",
+                      nextButtonText: $next
+                    },
+                    initializeDoneText: {
+                      title: "Your account is ready / Din konto er klar",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Næste for at logge ind med din nye adgangskode."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initPasswordDoneText: {
+                      title: "Password saved / Adgangskode gemt",
+                      description: ("Press Next to sign in with your new password. " +
+                        "Tryk på Næste for at logge ind med din nye adgangskode."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initPasswordText: {
+                      title: "Set a new password / Vælg en ny adgangskode",
+                      description: "Enter the code from your email and set a new password. Indtast koden fra din e-mail, og vælg en ny adgangskode.",
+                      codeLabel: $code,
+                      newPasswordLabel: $new_password,
+                      newPasswordConfirmLabel: $repeat_password,
+                      resendButtonText: "Send a new code / Send ny kode",
+                      nextButtonText: $next
+                    },
+                    passwordResetDoneText: {
+                      title: "Check your email / Tjek din e-mail",
+                      description: "Check your email for the link to reset your password. Tjek din e-mail for linket til at nulstille din adgangskode.",
+                      nextButtonText: $next
+                    },
+                    initMfaPromptText: {
+                      title: "Protect your account / Beskyt din konto",
+                      description: ("Pick one and press Next. An authenticator app works on all your devices. " +
+                        "Vælg en, og tryk på Næste. En godkendelsesapp virker på alle dine enheder."),
+                      otpOption: $app,
+                      u2fOption: $device,
+                      skipButtonText: "Skip / Spring over",
+                      nextButtonText: $next
+                    },
+                    initMfaDoneText: {
+                      title: "Your account is protected / Din konto er beskyttet",
+                      description: ("Confirm your sign-in this way each time. Press Next to continue. " +
+                        "Bekræft dit login på denne måde, hver gang du logger ind. Tryk på Næste for at fortsætte."),
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    initMfaU2fText: {
+                      title: "Add this device or a key / Tilføj denne enhed eller en nøgle",
+                      description: ("Give it a name you will recognize, press Add and follow the steps on the screen. " +
+                        "Giv den et navn, du kan kende igen, tryk på Tilføj, og følg trinene på skærmen."),
+                      tokenNameLabel: "Name / Navn",
+                      registerTokenButtonText: "Add / Tilføj",
+                      notSupported: $no_browser,
+                      errorRetry: $retry
+                    },
+                    mfaProvidersText: {
+                      chooseOther: "or choose another way / eller vælg en anden måde",
+                      otp: $app,
+                      u2f: $device
+                    },
+                    initMfaOtpText: {
+                      title: "Connect your app / Forbind din app",
+                      description: ("You need an authenticator app, such as Google Authenticator or Microsoft Authenticator. " +
+                        "Du skal bruge en godkendelsesapp, for eksempel Google Authenticator eller Microsoft Authenticator."),
+                      # ZITADEL shows no message for a wrong code here. It only clears the field.
+                      descriptionOtp: ("Scan the code with the app. On your phone: copy the key and paste it in the app. " +
+                        "Then enter the 6 digits from the app. If the field is cleared, enter the newest digits. " +
+                        "Scan koden med appen. På telefonen: Kopiér nøglen, og indsæt den i appen. " +
+                        "Skriv så de 6 cifre fra appen. Hvis feltet bliver tømt, så skriv de nyeste cifre."),
+                      secretLabel: "Key / Nøgle",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen",
+                      nextButtonText: $next,
+                      cancelButtonText: $cancel
+                    },
+                    verifyMfaOtpText: {
+                      title: "Enter your code / Indtast din kode",
+                      description: "Enter the code from your authenticator app. Indtast koden fra din godkendelsesapp.",
+                      codeLabel: "6 digits from the app / 6 cifre fra appen",
+                      nextButtonText: $next
+                    },
+                    verifyMfaU2fText: {
+                      title: "Confirm your sign-in / Bekræft dit login",
+                      description: "Use the device or key you added. Brug den enhed eller nøgle, du har tilføjet.",
+                      validateTokenText: "Confirm / Bekræft",
+                      notSupported: $no_browser,
+                      errorRetry: $retry
+                    },
+                    footerText: {help: "Website (new tab) / Hjemmeside (ny fane)"}
                   }')
                   # The Customers sign-in page shows the description and then the "must be a member"
                   # line, so the invitation-only sentence is split across the two. A write replaces
                   # every custom text of the language, so a console edit is undone. A read can lag a
                   # write by a moment; then the next run only writes the same texts again.
                   desired_texts=$(jq -cS -n --argjson guidance "$guidance" '$guidance * {loginText: {
-                    title: "Sign in to your client portal",
                     description: "The portal is invitation-only. Log ind med e-mailen fra din invitation. Du har kun adgang med invitation.",
-                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email."},
-                    footerText: {help: "Back to website (opens in a new tab)"}}')
+                    userMustBeMemberOfOrg: "Sign in with the account from your invitation email. Need help? / Brug for hjælp? ned@devantler.tech"}}')
                   texts=$(api_org=$customers_org_id api GET /management/v1/text/login/en |
                     jq -cS '.customText | del(.details, .isDefault, .language)
                       | map_values(if type == "object" then with_entries(select(.value != "" and .value != null)) else . end)
@@ -1701,10 +1816,8 @@ spec:
                       fail "cannot read the shared sign-in text"
                     desired_shared_text=$(jq -cS --argjson guidance "$guidance" '
                       . * $guidance |
-                      .loginText.title="Sign in to Devantler Tech" |
                       .loginText.description=("Sign in with the email from your invitation or your linked GitHub account. " +
-                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto.") |
-                      .footerText.help="Back to website (opens in a new tab)"' <<<"$shared_text")
+                        "Log ind med e-mailen fra din invitation eller din tilknyttede GitHub-konto. Need help? / Brug for hjælp? ned@devantler.tech")' <<<"$shared_text")
                     if [[ $shared_text != "$desired_shared_text" ]]; then
                       api PUT /admin/v1/text/login/en "$desired_shared_text" >/dev/null
                       changes+=("set the shared sign-in text")
@@ -1930,32 +2043,32 @@ spec:
                     patch_secret "$(jq -nc --arg a "$branding_annotation" --arg f "$new_record" '{metadata: {annotations: {($a): $f}}}')"
                   fi
 
-                  # --- Crossplane's service account ---------------------------------------------------
-                  # Crossplane's ZITADEL provider (loafoe-provider-zitadel) reads this instance for the
-                  # managed resources beside this CronJob as the machine user crossplane of the
-                  # administrator's organization. While every one of them only observes, its one
-                  # membership is IAM_OWNER_VIEWER of the instance: its token can read the whole setup
-                  # and change none of it. Any other membership stops the run; widening it is a
-                  # reviewed change here, made with the first resource that leaves Observe. Its 90-day
-                  # personal access token is proved and renewed like the portal's and written to
-                  # secret-crossplane-zitadel-token.yaml, which provider-config-zitadel.yaml reads.
-                  # It comes last, so a failure here stops none of the duties above. Removing this
-                  # section revokes nothing in ZITADEL, so retire the account first: change this section
-                  # to delete the crossplane user, which revokes its tokens, and remove it once that ran.
-                  crossplane_token_secret=crossplane-zitadel-token
-                  secret_json "$crossplane_token_secret" >/dev/null
-                  may_patch=$(kubectl -n "$namespace" auth can-i patch "secrets/$crossplane_token_secret" 2>/dev/null || true)
-                  [[ $may_patch == yes ]] || fail "may not update Secret $crossplane_token_secret"
-                  # read_crossplane_memberships: prints [] or ["IAM_OWNER_VIEWER"]; any other answer
-                  # stops the run. The proof is the portal's: limit two, and a count that must match
-                  # the rows returned.
-                  read_crossplane_memberships() {
+                  # --- Read-only service accounts -------------------------------------------------------
+                  # Each program that only reads this instance has a machine user of its own here:
+                  # - crossplane, for Crossplane's ZITADEL provider (loafoe-provider-zitadel) and the
+                  #   managed resources beside this CronJob. It belongs to the administrator's
+                  #   organization, and while every managed resource only observes, its one membership
+                  #   is IAM_OWNER_VIEWER of the instance. Widening it is a reviewed change here, made
+                  #   with the first resource that leaves Observe;
+                  # - customer-retention, for the website's daily check of closed customer sign-ins
+                  #   (platform#8761). It belongs to the Customers organization, and its one
+                  #   membership is ORG_OWNER_VIEWER there.
+                  # keep_viewer keeps one of them. Such a token can read and change nothing, and any
+                  # other membership stops the run. Its 90-day personal access token is proved and
+                  # renewed like the portal's and written to the account's own Secret. These accounts
+                  # come last, so a failure here stops none of the duties above. Removing a call revokes
+                  # nothing in ZITADEL, so retire the account first: change this section to delete the
+                  # user, which revokes its tokens, and remove the call once that ran.
+
+                  # read_viewer_memberships: prints [] or [ROLE]; any other answer stops the run. The
+                  # proof is the portal's: limit two, and a count that must match the rows returned.
+                  read_viewer_memberships() {
                     local response
                     response=$(api_org='' connect zitadel.internal_permission.v2.InternalPermissionService/ListAdministrators \
-                      "$(jq -nc --arg u "$crossplane_account_id" \
+                      "$(jq -nc --arg u "$viewer_id" \
                         '{pagination: {offset: "0", limit: 2, asc: true}, filters: [{inUserIdsFilter: {ids: [$u]}}]}')") ||
-                      fail "cannot inspect all Crossplane memberships"
-                    jq -ce --arg user "$crossplane_account_id" '
+                      fail "cannot inspect all $viewer memberships"
+                    jq -ce --arg user "$viewer_id" --arg org "$viewer_org" --arg role "$viewer_role" '
                       def count:
                         if type == "string" and test("^(0|[1-9][0-9]*)$") then tonumber
                         elif type == "number" and . >= 0 and . == floor then .
@@ -1963,160 +2076,181 @@ spec:
                       if type != "object" or (.pagination | type) != "object" then
                         error("missing membership pagination")
                       else . end |
+                      ({IAM_OWNER_VIEWER: "instance", ORG_OWNER_VIEWER: "organization"}[$role] // error("not a role that only reads")) as $scope |
                       (.pagination | if has("totalResult") then .totalResult else "0" end | count) as $total |
                       (.pagination.appliedLimit | count) as $limit |
                       (if has("administrators") then .administrators else [] end) as $rows |
                       if $limit != 2 or $total > 1 or ($rows | type) != "array" or ($rows | length) != $total then
-                        error("incomplete or excessive Crossplane memberships")
+                        error("incomplete or excessive memberships")
                       elif $total == 0 then []
-                      elif $rows[0].user.id != $user or $rows[0].instance != true or
-                        ($rows[0] | [keys[] | select(. == "instance" or . == "organization" or . == "project" or . == "projectGrant")]) != ["instance"] or
-                        $rows[0].roles != ["IAM_OWNER_VIEWER"] then
-                        error("Crossplane account has unexpected memberships")
-                      else ["IAM_OWNER_VIEWER"] end
-                    ' <<<"$response" || fail "cannot prove the Crossplane account has only its intended membership"
+                      elif $rows[0].user.id != $user or $rows[0].roles != [$role] or
+                        ($rows[0] | [keys[] | select(. == "instance" or . == "organization" or . == "project" or . == "projectGrant")]) != [$scope] or
+                        (if $scope == "instance" then $rows[0].instance != true else $rows[0].organization.id != $org end) then
+                        error("unexpected memberships")
+                      else [$role] end
+                    ' <<<"$response" || fail "cannot prove the $viewer account has only its intended membership"
                   }
-                  crossplane_account=crossplane
-                  crossplane_accounts=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$crossplane_account" --arg o "$org_id" \
-                    '{queries: [{userNameQuery: {userName: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}, {organizationIdQuery: {organizationId: $o}}]}')")
-                  case $(jq '.result // [] | length' <<<"$crossplane_accounts") in
-                    0)
-                      crossplane_account_id=$(mgmt POST /management/v1/users/machine "$(jq -nc --arg n "$crossplane_account" \
-                        '{userName: $n, name: "Crossplane", description: "Crossplane ZITADEL provider (platform#7306)", accessTokenType: "ACCESS_TOKEN_TYPE_BEARER"}')" |
-                        jq -er '.userId')
-                      changes+=("created the $crossplane_account service account")
-                      ;;
-                    1)
-                      crossplane_account_id=$(jq -er '.result[0].userId' <<<"$crossplane_accounts")
-                      crossplane_account_kind=$(jq -r 'if .result[0].machine then "machine" else "human" end' <<<"$crossplane_accounts")
-                      [[ $crossplane_account_kind == machine ]] || fail "$crossplane_account is a human user; remove it on purpose"
-                      crossplane_account_state=$(jq -r '.result[0].state' <<<"$crossplane_accounts")
-                      [[ $crossplane_account_state == USER_STATE_ACTIVE ]] ||
-                        fail "the $crossplane_account service account is $crossplane_account_state; reactivate or remove it on purpose"
-                      ;;
-                    *) fail "more than one $crossplane_account user in $(org_label "$org_id")" ;;
-                  esac
-                  crossplane_memberships=$(read_crossplane_memberships)
-                  if [[ $crossplane_memberships == '[]' ]]; then
-                    api POST /admin/v1/members "$(jq -nc --arg u "$crossplane_account_id" '{userId: $u, roles: ["IAM_OWNER_VIEWER"]}')" >/dev/null
-                    for attempt in 1 2 3 4 5; do
-                      crossplane_memberships=$(read_crossplane_memberships)
-                      [[ $crossplane_memberships != '["IAM_OWNER_VIEWER"]' ]] || break
-                      sleep 2
-                    done
-                    [[ $crossplane_memberships == '["IAM_OWNER_VIEWER"]' ]] ||
-                      fail "the Crossplane account membership was not kept"
-                    changes+=("made $crossplane_account IAM_OWNER_VIEWER")
-                  fi
-                  # crossplane_token_works TOKEN: succeeds when ZITADEL accepts TOKEN as this account's.
-                  crossplane_token_works() {
+                  # viewer_token_works TOKEN: succeeds when ZITADEL accepts TOKEN as this account's.
+                  viewer_token_works() {
                     local status me
-                    CROSSPLANE_TOKEN=$1 jq -rn '"Authorization: Bearer " + env.CROSSPLANE_TOKEN' > "$work/crossplane-auth"
-                    status=$(curl -sS -m 20 -o "$work/crossplane-me" -w '%{http_code}' -H "@$work/crossplane-auth" \
+                    VIEWER_TOKEN=$1 jq -rn '"Authorization: Bearer " + env.VIEWER_TOKEN' > "$work/viewer-auth"
+                    status=$(curl -sS -m 20 -o "$work/viewer-me" -w '%{http_code}' -H "@$work/viewer-auth" \
                       -H "Host: $ZITADEL_HOST" "$ZITADEL_URL/auth/v1/users/me") || fail "auth API: no answer from ZITADEL"
                     case $status in
                       200)
-                        me=$(jq -r '.user.id // ""' "$work/crossplane-me") || return 1
-                        [[ $me == "$crossplane_account_id" ]]
+                        me=$(jq -r '.user.id // ""' "$work/viewer-me") || return 1
+                        [[ $me == "$viewer_id" ]]
                         ;;
                       401 | 403 | 404) return 1 ;;
-                      *) fail "auth API: unexpected answer to the $crossplane_account token (HTTP $status)" ;;
+                      *) fail "auth API: unexpected answer to the $viewer token (HTTP $status)" ;;
                     esac
                   }
-                  # crossplane_pat_list: prints [{id, expires}] for every token of the account. It stops
+                  # viewer_pat_list: prints [{id, expires}] for every token of the account. It stops
                   # the run unless ZITADEL returns all of them in one page of 100: this section issues
                   # at most one at a time, so more means someone else issues them.
-                  crossplane_pat_list() {
+                  viewer_pat_list() {
                     local response
-                    response=$(mgmt POST "/management/v1/users/$crossplane_account_id/pats/_search" '{"query":{"limit":100}}') ||
-                      fail "cannot list the $crossplane_account tokens"
+                    response=$(api_org=$viewer_org api POST "/management/v1/users/$viewer_id/pats/_search" '{"query":{"limit":100}}') ||
+                      fail "cannot list the $viewer tokens"
                     jq -ce '(.result // []) as $rows |
                       if ((.details.totalResult // "0") | tonumber) != ($rows | length) then error("incomplete token list") else . end |
                       [$rows[] | {id, expires: (.expirationDate // "9999-12-31T23:59:59Z" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)}]
-                    ' <<<"$response" || fail "cannot prove the list of $crossplane_account tokens is complete"
+                    ' <<<"$response" || fail "cannot prove the list of $viewer tokens is complete"
                   }
-                  stored_crossplane_token=$(secret_json "$crossplane_token_secret" | jq -r '.data.token // "" | @base64d')
-                  stored_crossplane_token_id=$(secret_json "$crossplane_token_secret" | jq -r '.data["token-id"] // "" | @base64d')
-                  crossplane_reissue=
-                  crossplane_clear=
-                  if [[ $stored_crossplane_token =~ ^($placeholder)?$ ]]; then
-                    crossplane_reissue="none stored"
-                    crossplane_clear=1
-                  elif ! crossplane_token_works "$stored_crossplane_token"; then
-                    crossplane_reissue="stored one refused"
-                    crossplane_clear=1
-                  else
-                    crossplane_pats=$(crossplane_pat_list)
-                    crossplane_longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$crossplane_pats")
-                    ((crossplane_longest <= 90)) || fail "$crossplane_account has a token valid for more than 90 days; remove it on purpose"
-                    crossplane_token_days=$(jq -r --arg id "$stored_crossplane_token_id" \
-                      '[.[] | select(.id == $id) | .expires] | if length == 0 then "unknown" else (.[0] - now) / 86400 | floor end' <<<"$crossplane_pats")
-                    if [[ $crossplane_token_days == unknown ]]; then
-                      crossplane_reissue="expiry of the stored token unknown"
-                    else
-                      # The stored token is proved and listed, so any other token is either the one
-                      # a renewal replaced, kept until this run while the provider switches, or one a
-                      # run issued but never published or never cleaned up after. None serves, and
-                      # they go before any renewal, so at most one unpublished token can ever exist.
-                      for crossplane_token_id in $(jq -r --arg id "$stored_crossplane_token_id" \
-                        '.[].id | select(. != $id)' <<<"$crossplane_pats"); do
-                        mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
-                        changes+=("revoked a superseded $crossplane_account token")
+                  # keep_viewer NAME TITLE DESCRIPTION ORGANIZATION ROLE SECRET
+                  keep_viewer() {
+                    viewer=$1 viewer_org=$4 viewer_role=$5
+                    local secret=$6 may_patch accounts kind state memberships member attempt
+                    local stored stored_id reissue='' clear='' pats longest days token_id accepted=''
+                    secret_json "$secret" >/dev/null
+                    may_patch=$(kubectl -n "$namespace" auth can-i patch "secrets/$secret" 2>/dev/null || true)
+                    [[ $may_patch == yes ]] || fail "may not update Secret $secret"
+                    accounts=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg n "$viewer" --arg o "$viewer_org" \
+                      '{queries: [{userNameQuery: {userName: $n, method: "TEXT_QUERY_METHOD_EQUALS"}}, {organizationIdQuery: {organizationId: $o}}]}')")
+                    case $(jq '.result // [] | length' <<<"$accounts") in
+                      0)
+                        viewer_id=$(api_org=$viewer_org api POST /management/v1/users/machine "$(jq -nc --arg n "$viewer" --arg t "$2" --arg d "$3" \
+                          '{userName: $n, name: $t, description: $d, accessTokenType: "ACCESS_TOKEN_TYPE_BEARER"}')" |
+                          jq -er '.userId')
+                        changes+=("created the $viewer service account")
+                        ;;
+                      1)
+                        viewer_id=$(jq -er '.result[0].userId' <<<"$accounts")
+                        kind=$(jq -r 'if .result[0].machine then "machine" else "human" end' <<<"$accounts")
+                        [[ $kind == machine ]] || fail "$viewer is a human user; remove it on purpose"
+                        state=$(jq -r '.result[0].state' <<<"$accounts")
+                        [[ $state == USER_STATE_ACTIVE ]] ||
+                          fail "the $viewer service account is $state; reactivate or remove it on purpose"
+                        ;;
+                      *) fail "more than one $viewer user in $(org_label "$viewer_org")" ;;
+                    esac
+                    memberships=$(read_viewer_memberships)
+                    if [[ $memberships == '[]' ]]; then
+                      member=$(jq -nc --arg u "$viewer_id" --arg r "$viewer_role" '{userId: $u, roles: [$r]}')
+                      case $viewer_role in
+                        IAM_OWNER_VIEWER) api POST /admin/v1/members "$member" >/dev/null ;;
+                        ORG_OWNER_VIEWER) api_org=$viewer_org api POST /management/v1/orgs/me/members "$member" >/dev/null ;;
+                      esac
+                      for attempt in 1 2 3 4 5; do
+                        memberships=$(read_viewer_memberships)
+                        [[ $memberships != "[\"$viewer_role\"]" ]] || break
+                        sleep 2
                       done
-                      if ((crossplane_token_days < 30)); then
-                        crossplane_reissue="expires in $crossplane_token_days days"
+                      [[ $memberships == "[\"$viewer_role\"]" ]] || fail "the $viewer account membership was not kept"
+                      changes+=("made $viewer $viewer_role")
+                    fi
+                    stored=$(secret_json "$secret" | jq -r '.data.token // "" | @base64d')
+                    stored_id=$(secret_json "$secret" | jq -r '.data["token-id"] // "" | @base64d')
+                    if [[ $stored =~ ^($placeholder)?$ ]]; then
+                      reissue="none stored"
+                      clear=1
+                    elif ! viewer_token_works "$stored"; then
+                      reissue="stored one refused"
+                      clear=1
+                    else
+                      pats=$(viewer_pat_list)
+                      longest=$(jq -r 'if length == 0 then 0 else (map(.expires) | max) - now | . / 86400 | floor end' <<<"$pats")
+                      ((longest <= 90)) || fail "$viewer has a token valid for more than 90 days; remove it on purpose"
+                      days=$(jq -r --arg id "$stored_id" \
+                        '[.[] | select(.id == $id) | .expires] | if length == 0 then "unknown" else (.[0] - now) / 86400 | floor end' <<<"$pats")
+                      if [[ $days == unknown ]]; then
+                        reissue="expiry of the stored token unknown"
+                      else
+                        # The stored token is proved and listed, so any other token is either the one
+                        # a renewal replaced, kept until this run while its reader switches, or one a
+                        # run issued but never published or never cleaned up after. None serves, and
+                        # they go before any renewal, so at most one unpublished token can ever exist.
+                        for token_id in $(jq -r --arg id "$stored_id" '.[].id | select(. != $id)' <<<"$pats"); do
+                          api_org=$viewer_org api DELETE "/management/v1/users/$viewer_id/pats/$token_id" >/dev/null
+                          changes+=("revoked a superseded $viewer token")
+                        done
+                        if ((days < 30)); then
+                          reissue="expires in $days days"
+                        fi
                       fi
                     fi
-                  fi
-                  unset stored_crossplane_token
-                  if [[ -n $crossplane_reissue ]]; then
+                    unset stored
+                    [[ -n $reissue ]] || return 0
                     # A missing or refused token serves no one, so the account's tokens go first, and
                     # none may be left before a new one is issued. A renewal keeps the stored one until
-                    # the next successful run, so the provider keeps working while it switches.
+                    # the next successful run, so its reader keeps working while it switches.
                     # Each list is read into a variable first: under set -e a failed read then stops
                     # the run, where inside $(...) of a loop it would read as an empty list.
-                    if [[ -n $crossplane_clear ]]; then
-                      crossplane_pats=$(crossplane_pat_list)
-                      for crossplane_token_id in $(jq -r '.[].id' <<<"$crossplane_pats"); do
-                        mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
+                    if [[ -n $clear ]]; then
+                      pats=$(viewer_pat_list)
+                      for token_id in $(jq -r '.[].id' <<<"$pats"); do
+                        api_org=$viewer_org api DELETE "/management/v1/users/$viewer_id/pats/$token_id" >/dev/null
                       done
                       # ZITADEL's token list catches up with a revocation a moment later, so a list
                       # read straight after the deletes can still show them. Wait up to 20 seconds.
                       for attempt in 1 2 3 4 5 6 7 8 9 10; do
-                        crossplane_pats=$(crossplane_pat_list)
-                        [[ $crossplane_pats == '[]' ]] && break
+                        pats=$(viewer_pat_list)
+                        [[ $pats == '[]' ]] && break
                         sleep 2
                       done
-                      [[ $crossplane_pats == '[]' ]] || fail "the $crossplane_account tokens were not all revoked"
+                      [[ $pats == '[]' ]] || fail "the $viewer tokens were not all revoked"
                     fi
-                    mgmt POST "/management/v1/users/$crossplane_account_id/pats" \
-                      "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/crossplane-pat"
-                    CROSSPLANE_TOKEN=$(jq -er '.token' "$work/crossplane-pat") || fail "ZITADEL returned no token for $crossplane_account"
-                    CROSSPLANE_TOKEN_ID=$(jq -er '.tokenId' "$work/crossplane-pat") || fail "ZITADEL returned no token ID for $crossplane_account"
-                    rm -f "$work/crossplane-pat"
-                    export CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
-                    crossplane_accepted=
+                    api_org=$viewer_org api POST "/management/v1/users/$viewer_id/pats" \
+                      "$(jq -nc '{expirationDate: (now + 90 * 86400 | floor | todate)}')" > "$work/viewer-pat"
+                    VIEWER_TOKEN=$(jq -er '.token' "$work/viewer-pat") || fail "ZITADEL returned no token for $viewer"
+                    VIEWER_TOKEN_ID=$(jq -er '.tokenId' "$work/viewer-pat") || fail "ZITADEL returned no token ID for $viewer"
+                    rm -f "$work/viewer-pat"
+                    export VIEWER_TOKEN VIEWER_TOKEN_ID
                     for attempt in 1 2 3 4 5; do
-                      if crossplane_token_works "$CROSSPLANE_TOKEN"; then crossplane_accepted=1; break; fi
+                      if viewer_token_works "$VIEWER_TOKEN"; then accepted=1; break; fi
                       sleep 2
                     done
-                    [[ -n $crossplane_accepted ]] || fail "ZITADEL does not accept the token it issued for $crossplane_account"
-                    patch_secret "$(jq -nc '{data: {token: (env.CROSSPLANE_TOKEN | @base64), "token-id": (env.CROSSPLANE_TOKEN_ID | @base64)}}')" \
-                      "$crossplane_token_secret"
-                    secret_json "$crossplane_token_secret" | jq -e '
-                      .data.token == (env.CROSSPLANE_TOKEN | @base64) and .data["token-id"] == (env.CROSSPLANE_TOKEN_ID | @base64)' >/dev/null ||
-                      fail "Secret $crossplane_token_secret did not keep the complete Crossplane credential"
+                    [[ -n $accepted ]] || fail "ZITADEL does not accept the token it issued for $viewer"
+                    patch_secret "$(jq -nc '{data: {token: (env.VIEWER_TOKEN | @base64), "token-id": (env.VIEWER_TOKEN_ID | @base64)}}')" "$secret"
+                    secret_json "$secret" | jq -e '
+                      .data.token == (env.VIEWER_TOKEN | @base64) and .data["token-id"] == (env.VIEWER_TOKEN_ID | @base64)' >/dev/null ||
+                      fail "Secret $secret did not keep the complete $viewer credential"
                     # Only the published token and, after a renewal, the one it replaces may stay. Any
                     # other was issued by a run that stopped before publishing it, and serves no one.
-                    crossplane_pats=$(crossplane_pat_list)
-                    for crossplane_token_id in $(jq -r --arg new "$CROSSPLANE_TOKEN_ID" \
-                      --arg old "$stored_crossplane_token_id" '.[].id | select(. != $new and . != $old)' <<<"$crossplane_pats"); do
-                      mgmt DELETE "/management/v1/users/$crossplane_account_id/pats/$crossplane_token_id" >/dev/null
-                      changes+=("revoked an unpublished $crossplane_account token")
+                    pats=$(viewer_pat_list)
+                    for token_id in $(jq -r --arg new "$VIEWER_TOKEN_ID" --arg old "$stored_id" \
+                      '.[].id | select(. != $new and . != $old)' <<<"$pats"); do
+                      api_org=$viewer_org api DELETE "/management/v1/users/$viewer_id/pats/$token_id" >/dev/null
+                      changes+=("revoked an unpublished $viewer token")
                     done
-                    unset CROSSPLANE_TOKEN CROSSPLANE_TOKEN_ID
-                    changes+=("issued the $crossplane_account token ($crossplane_reissue)")
+                    unset VIEWER_TOKEN VIEWER_TOKEN_ID
+                    changes+=("issued the $viewer token ($reissue)")
+                  }
+
+                  keep_viewer crossplane "Crossplane" "Crossplane ZITADEL provider (platform#7306)" \
+                    "$org_id" IAM_OWNER_VIEWER crossplane-zitadel-token
+
+                  # The check proves that it can still see the directory by finding an account it knows,
+                  # the portal's own, so the Secret names that account and its organization as well.
+                  retention_token_secret=customer-retention-zitadel-token
+                  retention_directory=$(jq -nc --arg o "$customers_org_id" --arg c "$portal_account_id" \
+                    '{data: {"org-id": ($o | @base64), "control-id": ($c | @base64)}}')
+                  if ! secret_json "$retention_token_secret" | jq -e --argjson want "$retention_directory" '. * $want == .' >/dev/null; then
+                    patch_secret "$retention_directory" "$retention_token_secret"
+                    changes+=("recorded the directory that customer-retention reads")
                   fi
+                  keep_viewer customer-retention "Customer retention check" "The website's daily check of closed customer sign-ins (platform#8761)" \
+                    "$customers_org_id" ORG_OWNER_VIEWER "$retention_token_secret"
 
                   summary="project=$project_id client=$client_id application=$app_id smtp=$smtp_id administrator=$admin_state idp=$admin_idp_id customers=$customers_org_id customer_github=$customer_github"
                   if ((${#changes[@]})); then

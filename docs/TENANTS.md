@@ -384,6 +384,10 @@ resources:
   - <tenant>/
 ```
 
+Decide whether the tenant stores files, and write that down as
+[section 10](#10-backups-of-a-hosted-projects-database) describes. CI refuses a new directory without
+that decision.
+
 Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
@@ -523,7 +527,49 @@ reach another's backups. Before the database goes live:
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-CI checks this in two tests:
+8. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
+   name is the plugin's `serverName`, not the name of the `ObjectStore`. For a new database it is
+   `<project>-db`. For one that already writes to an archive, keep today's name: with another name, a
+   running database starts a new, empty archive.
+
+   Add the database to `scripts/restored-databases.yaml`:
+
+   ```yaml
+   <project>/<project>-db:
+     archive: <project>-db
+     variable: <project>_db_archive # underscores, no hyphens
+   ```
+
+   Add this patch to the project's Flux `Kustomization`, as
+   [`wedding-app`](../k8s/providers/hetzner/apps/tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml)
+   does. The name after `:=` must equal `archive` above:
+
+   ```yaml
+   - target:
+       group: postgresql.cnpg.io
+       kind: Cluster
+       name: <project>-db
+     patch: |
+       - op: add
+         path: /spec/plugins/0/parameters/serverName
+         value: ${<project>_db_archive:=<project>-db}
+   ```
+
+   If the database is declared in the project's directory here, write the same value in its manifest
+   instead. Last, add `<project>/<project>-db-*` to the claims of the databases that start from their
+   own archives in `scripts/restored-volumes-left-out.yaml`.
+
+**Files.** Every project directory needs a decision about files, with or without a database:
+
+- **It stores files:** before it stores the first one, add each claim as `<project>/<claim>` under
+  `after-mail` in `scripts/restored-volumes.yaml`. If only the project's own repository declares the claim,
+  also add `"<project>/<claim>": "apps"` to `charts` in `scripts/tests/test-restored-volumes-list.sh`.
+- **It stores none:** add the project to `scripts/check-restored-projects/projects-without-files.yaml`
+  with the reason.
+
+CI refuses a project without a decision, and a backup store whose database is not on the restore list.
+
+CI checks the backups in two tests:
 
 - `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
   a bucket with another name and a longer window. It also reads what production would apply, and names
@@ -545,3 +591,87 @@ At most 29 daily copies are kept. For each GB that one compressed copy takes, th
 top and grows with how much the database writes, and so do requests beyond the free million a month.
 Cloudflare rounds the account's use up to a whole GB-month. All buckets share the account's free
 10 GB-month, so do not count on it.
+
+## 11. Sending email
+
+A project can write to its customer's own mailbox, for example from a contact form, without a password and
+without changes to the customer's DNS. It sends as `<project>@send.devantler.tech`, and it can write to that
+one mailbox only. So a project that somebody takes over can't send spam in our name or in another project's.
+
+Mail to anybody else, such as receipts and invitations, must come from the customer's own domain. That isn't
+built yet ([platform#8949](https://github.com/devantler-tech/platform/issues/8949)).
+
+### On the platform
+
+Create `k8s/providers/hetzner/apps/mail-senders/<project>/` with two files, and list the folder under
+`resources` in `k8s/providers/hetzner/apps/kustomization.yaml`:
+
+```yaml
+# mail-sender.yaml
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: <project>
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: <the customer's mailbox>
+```
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mail-sender.yaml
+  - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project
+```
+
+`<project>` is the project's namespace. The first file is only read while the manifests are built and never
+reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
+AWS role, a mail tenant of its own at Amazon SES, and a network rule.
+
+A made-up project, [`mail-check`](../k8s/providers/hetzner/apps/mail-senders/mail-check/kustomization.yaml), has a
+sender too. It proves every evening that Amazon takes a project's own mail and refuses everything else.
+
+This repository is public. If the mailbox is somebody's private address, agree with the customer on an address
+that may be seen, such as the one on their website.
+
+### In the project
+
+The pod shows Amazon who it is with a short-lived token. In `deploy/`, add a `ServiceAccount` named
+`mail-sender` with `automountServiceAccountToken: false`, set it as the pod's `serviceAccountName`, and mount
+the token in the container that sends:
+
+```yaml
+volumes:
+  - name: mail-identity
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: sts.amazonaws.com
+            expirationSeconds: 3600
+            path: token
+```
+
+Any AWS SDK then signs in by itself from `AWS_WEB_IDENTITY_TOKEN_FILE` (the mounted file), `AWS_ROLE_ARN`
+(`arn:aws:iam::939001610192:role/mail-sender-<project>`) and `AWS_REGION` (`eu-central-1`). Call `SendEmail` in
+the SES v2 API. Amazon refuses the mail unless all of these are set:
+
+| Field | Value |
+| --- | --- |
+| `TenantName` | `<project>` |
+| `ConfigurationSetName` | `mail-sender-<project>` |
+| `FromEmailAddress` | `<project>@send.devantler.tech` |
+| `FeedbackForwardingEmailAddress` | `postmaster@devantler.tech`, so that we see mail that bounces |
+| `Destination` | the mailbox in the declaration, and nobody else |
+
+Put the visitor's address in `ReplyToAddresses`, so that the customer can answer directly. An app that can
+only speak SMTP can't use this: SMTP needs a password that never expires.
+
+### Limits
+
+Amazon counts bounces and complaints for each project alone, and stops that project alone when there are too
+many. Limit how often the app sends as well, because Amazon has no limit on the number of messages for one project.

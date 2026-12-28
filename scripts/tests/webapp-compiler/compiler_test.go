@@ -272,6 +272,10 @@ func TestCommittedWebApp(t *testing.T) {
 			container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
 			t.Fatal("actual ordered arguments and read-only root were not applied")
 		}
+		if container.Lifecycle == nil || container.Lifecycle.PreStop == nil || container.Lifecycle.PreStop.Sleep == nil ||
+			container.Lifecycle.PreStop.Sleep.Seconds != secondsBeforeStopping {
+			t.Fatal("a replaced Pod must keep answering until the gateway has dropped it")
+		}
 		if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].MountPath != "/run/webapp-inputs" ||
 			!container.VolumeMounts[0].ReadOnly || container.VolumeMounts[0].SubPath != "" {
 			t.Fatal("projection must use the fixed read-only directory without subPath")
@@ -300,6 +304,7 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatal("an existing WebApp must keep its HTTPRoute")
 			}
 			previousChildren, _ := resolveChildren(t, engine, installedDefinition, regular)
+			waitBeforeStopping(t, previousChildren["deployment"])
 			if !reflect.DeepEqual(previousChildren, regularChildren) {
 				t.Fatal("the upgraded graph changed resources for an existing WebApp")
 			}
@@ -316,6 +321,7 @@ func TestCommittedWebApp(t *testing.T) {
 			}
 			previousPreview, _ := resolveChildren(t, engine, installedDefinition, preview)
 			delete(previousPreview, "httpRoute")
+			waitBeforeStopping(t, previousPreview["deployment"])
 			if !reflect.DeepEqual(previewChildren, previousPreview) {
 				t.Fatal("omitting the preview route changed the deployment or service")
 			}
@@ -654,6 +660,31 @@ func TestFailedStartupStopsControlPlane(t *testing.T) {
 			_ = connection.Close()
 			t.Errorf("%s still accepts connections after failed startup", name)
 		}
+	}
+}
+
+// secondsBeforeStopping is how long a replaced Pod keeps answering before it is told to stop.
+const secondsBeforeStopping = 10
+
+// waitBeforeStopping puts that wait into the Deployment of the previous graph, the one change that is
+// meant to reach an existing WebApp. The comparison after it still refuses every other difference.
+// Once the previous graph has the wait itself, this changes nothing.
+func waitBeforeStopping(t *testing.T, deployment *unstructured.Unstructured) {
+	t.Helper()
+	path := []string{"spec", "template", "spec", "containers"}
+	containers, found, err := unstructured.NestedSlice(deployment.Object, path...)
+	if err != nil || !found || len(containers) != 1 {
+		t.Fatalf("the previous Deployment has no single container: %v", err)
+	}
+	container, ok := containers[0].(map[string]interface{})
+	if !ok {
+		t.Fatal("the previous container is no object")
+	}
+	container["lifecycle"] = map[string]interface{}{
+		"preStop": map[string]interface{}{"sleep": map[string]interface{}{"seconds": int64(secondsBeforeStopping)}},
+	}
+	if err := unstructured.SetNestedSlice(deployment.Object, containers, path...); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -91,6 +91,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
+| Alertmanager `LonghornDiskSpaceCritical` | `longhorn-disk-space-critical` | Storage disk space is critically low |
 | Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
@@ -124,6 +125,16 @@ How each source is judged:
   reads one page of 20; Coroot lists open incidents first, so a page that is
   not full, or that reaches a resolved incident, holds them all. A full page of
   open, muted incidents is `unknown`, because more could follow.
+
+**Finding out what it was.** An issue doesn't name the resource, because the
+tracker is public. The check prints it to its Job log. Kubernetes deletes that
+log within minutes for a check that runs often, but Coroot keeps a copy for two
+days, also when the alert has already ended. Search it for the minutes before
+the issue opened: `not synced` for `crossplane-sync-alerter`, and
+`ALERT_STATE=firing` for most of the detectors, with the findings right before
+it. Then write the cause in the issue, without private details, and close it
+when the cause is gone. If many resources of one kind failed at once, look first
+at the service they all belong to.
 
 The platform reader fails soft: if it breaks, it writes `unknown` for every
 platform route it did not read and lets the publisher run, so the mail route
@@ -190,7 +201,10 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   `cnpg-degraded` issue, when its replicas or configured continuous WAL archiver have been
   degraded past a 15-minute grace. The archive branch also treats a missing
   `ContinuousArchiving` condition as `Unknown` after the Cluster creation grace;
-  this catches a sidecar that never reports state. It is deliberately
+  this catches a sidecar that never reports state. The check also
+  reports any database instance that has used 60% of its disk. If Prometheus cannot
+  answer, the check fails and opens the same issue although the databases may be
+  healthy; the Job log tells the two apart. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
   remove this coverage. The archive branch was added after wedding-db remained
   3/3 Ready while Barman rejected WAL from a replacement system ID for roughly
@@ -425,6 +439,41 @@ A second check, `alert-publisher`, follows the same pattern for the platform
 alert publisher: its ping URL arrives in the `alert-publisher-heartbeat-ping`
 Secret, and `alert-publisher-heartbeat` pings it only while the publisher keeps
 succeeding (see [Alerting → GitHub issues](#alerting--github-issues)).
+
+### Customer services check
+
+A third check, `customer-services`, looks at what customers use from the
+outside. `customer-services-heartbeat`
+(`providers/hetzner/infrastructure/services/customer-services-heartbeat/`)
+loads the website, the portal's status page, the customers' sign-in page and the
+accounts service on their public addresses, and pings only when all of them
+answer. It has no access to the API server.
+
+When Healthchecks opens an issue for `customer-services`:
+
+1. Read the logs of the last runs. They name each part that did not answer:
+   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --prefix --tail=10`
+   Coroot keeps older runs. "The ping failed" means that customers are fine and
+   the way to Healthchecks is not. "No ping URL" means that the Secret from the
+   Check is missing.
+2. No Job, or no log: the job itself has stopped. Look at the CronJob and its
+   events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
+3. All four parts named: suspect what they share, such as DNS, Cloudflare, the
+   gateway or the network, before any single app.
+4. The portal alone: its log says why, with one word.
+   `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
+   `database` means the portal's database did not answer in time. `order-mail`
+   means an order email is waiting: look at the operator's order page and the
+   mail server. `customer-mail` means the same for a paid invoice, an offer or an
+   invitation: the operator's request list and the workspace page say which one.
+   `ok` covers these emails only, not every email we send. No such line usually
+   means that the request never reached the portal: look at its Pods and its
+   route.
+5. The sign-in page or the accounts service: both run in `customer-identity`.
+   Look at their Pods and at the database they use.
+
+Healthchecks closes nothing by itself. Close the issue when the cause is fixed
+and the pings are back.
 
 ## Off-cluster backup
 

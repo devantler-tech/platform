@@ -1,0 +1,64 @@
+---
+name: Trial of Restoring a Project
+
+# Restores a made-up hosted project with its files and its database, in the order
+# of dr-rebuild.yaml, in throwaway clusters inside the runner
+# (scripts/tests/trial-restore-project.sh). It has no secret and never reaches
+# production.
+"on":
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/trial-restore-project.yaml
+      - .github/workflows/dr-rebuild.yaml
+      - scripts/tests/trial-restore-project.sh
+      - scripts/dr-rebuild-context.shlib
+      - scripts/dr-restore-databases.sh
+      - scripts/dr-restore-volumes.sh
+      - scripts/restore-databases.shlib
+      - scripts/restore-volumes.shlib
+      - scripts/select-velero-rebuild-backups.jq
+      - scripts/unrestored-volumes.jq
+      - scripts/verify-restored-volumes.sh
+      - k8s/bases/bootstrap/flux-instance/flux-instance.yaml
+      - k8s/bases/infrastructure/controllers/cert-manager/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/cloudnative-pg/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml
+      - k8s/bases/infrastructure/controllers/plugin-barman-cloud/helm-release.yaml
+      - k8s/bases/infrastructure/controllers/velero/helm-release.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
+      - k8s/providers/hetzner/infrastructure/controllers/velero/patches/enable-csi-snapshots.yaml
+
+permissions: {}
+
+concurrency:
+  group: trial-restore-project-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: Restore a whole project
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore the project
+        run: ./scripts/tests/trial-restore-project.sh

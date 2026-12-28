@@ -17,3 +17,16 @@ times without exporting or replacing the existing enrollment. External Secrets
 projects one file containing the enrolled credential, ordinary busy interval
 and two markers. The acceptance command checks all three intervals and the
 workflow verifies removal of the temporary resources.
+
+## Pace renewals in Stripe Test mode
+
+The `verify-company-stripe-pace` confirmation runs the portal's own Pace changes against Stripe: start,
+repeated start, withdrawal and ending, across three renewals on a Stripe test clock. It uses the test key
+and network policy of `verify-company-stripe-test`, and can take seven minutes. Only `devantler` can start it:
+
+```sh
+gh workflow run verify-portal-google-calendar.yaml -R devantler-tech/platform -f confirm=verify-company-stripe-pace
+```
+
+A failure names the step, and whether the key lacks a permission there. The key needs write access to test
+clocks, customers, prices and subscriptions, and read access to invoices.

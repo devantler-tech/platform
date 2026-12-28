@@ -462,6 +462,7 @@ assert_generated_policy_contract() {
         .generate.name, .generate.namespace,
         (.generate.generateExisting | tostring),
         (.generate.synchronize | tostring),
+        (.generate.orphanDownstreamOnPolicyDelete | tostring),
         (.match.any[0].resources.kinds | @json),
         (.exclude.any[0].resources.names | @json),
         (.generate.data.spec | @json)] |
@@ -470,10 +471,10 @@ assert_generated_policy_contract() {
   )"
   expected_contract="$(
     printf '%s\n' \
-      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
-      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
-      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
-      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
+      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
+      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
+      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
+      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
   )"
   [ "${actual_contract}" = "${expected_contract}" ] ||
     fail 'Kyverno generated Crossplane policies must remain the exact default-deny and DNS-only contract'
@@ -946,9 +947,9 @@ for target in wildcard-scope source-kind missing-condition no-label condition-si
     'reject-cel-policy-producers'
 done
 
-# #4997: four more mutation policies whose whole spec is the reviewed exception.
+# #4997: five more mutation policies whose whole spec is the reviewed exception.
 # Each must be accepted as committed and refused after any single change below.
-for reviewed_policy in add-recommended-labels add-resource-defaults disable-default-sa-automount propagate-reloader-to-flagger-primary; do
+for reviewed_policy in add-recommended-labels add-resource-defaults add-security-context disable-default-sa-automount propagate-reloader-to-flagger-primary; do
   reviewed_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/${reviewed_policy}.yaml")"
   assert_helm_rules_accept \
     "${reviewed_policy}" "${reviewed_fixture}" \
@@ -1013,6 +1014,76 @@ for target in network-policy-kind update-operation missing-namespace other-names
     'reject-cel-policy-producers'
 done
 
+# #4997: the baseline policy only adds two inert security-context fields to new
+# Pods, in namespaces that opt in. Its whole spec is the reviewed exception too.
+baseline_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-baseline-context.yaml")"
+assert_helm_rules_accept \
+  'baseline-policy' "${baseline_fixture}" \
+  'the complete reviewed baseline policy must be accepted'
+for target in network-policy-kind extra-kind operations missing-namespace-selector missing-condition condition-side-effect label-patch patch-side-effect fourth-mutation missing-mutation background autogen mutate-existing target-constraints variables beta-version; do
+  baseline_candidate="${test_temp_root}/baseline-${target}.yaml"
+  printf '%s\n' "${baseline_fixture}" >"${baseline_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${baseline_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["services"]' "${baseline_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${baseline_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${baseline_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions)' "${baseline_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${baseline_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/securityContext/fsGroupChangePolicy"; "/metadata/labels/app")' "${baseline_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[2].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${baseline_candidate}" ;;
+    fourth-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${baseline_candidate}" ;;
+    missing-mutation) yq -i 'del(.spec.mutations[1])' "${baseline_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${baseline_candidate}" ;;
+    autogen) yq -i 'del(.spec.autogen)' "${baseline_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${baseline_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${baseline_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${baseline_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${baseline_candidate}" ;;
+  esac
+  changed_baseline_fixture="$(cat "${baseline_candidate}")"
+  [ "${changed_baseline_fixture}" != "${baseline_fixture}" ] || fail "baseline/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "baseline-policy-${target}" "${changed_baseline_fixture}" \
+    'an altered baseline policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the user-namespaces policy only sets hostUsers on new Pods, in namespaces
+# that opt in. Its whole spec is the reviewed exception too.
+userns_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-user-namespaces.yaml")"
+assert_helm_rules_accept \
+  'userns-policy' "${userns_fixture}" \
+  'the complete reviewed user-namespaces policy must be accepted'
+for target in network-policy-kind extra-kind operations missing-namespace-selector missing-condition condition-side-effect label-patch host-users patch-side-effect second-mutation background autogen mutate-existing target-constraints variables beta-version; do
+  userns_candidate="${test_temp_root}/userns-${target}.yaml"
+  printf '%s\n' "${userns_fixture}" >"${userns_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${userns_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["services"]' "${userns_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${userns_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${userns_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[0])' "${userns_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[1].expression += " && http.Get(\"https://example.test\") != null"' "${userns_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/hostUsers"; "/metadata/labels/app")' "${userns_candidate}" ;;
+    host-users) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("value: false"; "value: true")' "${userns_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${userns_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${userns_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${userns_candidate}" ;;
+    autogen) yq -i 'del(.spec.autogen)' "${userns_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${userns_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${userns_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${userns_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${userns_candidate}" ;;
+  esac
+  changed_userns_fixture="$(cat "${userns_candidate}")"
+  [ "${changed_userns_fixture}" != "${userns_fixture}" ] || fail "userns/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "userns-policy-${target}" "${changed_userns_fixture}" \
+    'an altered user-namespaces policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # #4997: the node-spread policy only adds a topology spread to the pod template
 # of Deployments and StatefulSets. Its whole spec is the reviewed exception.
 spread_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/spread-pods-across-topology.yaml")"
@@ -1073,6 +1144,41 @@ for target in network-policy-kind extra-kind missing-condition condition-side-ef
   assert_helm_rules_reject \
     "antiaffinity-policy-${target}" "${changed_antiaffinity_fixture}" \
     'an altered anti-affinity policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the Coroot baseline policy only adds two security-context fields to the
+# workloads the Coroot operator manages, in namespaces that opt in. Its whole
+# spec is the reviewed exception too.
+coroot_baseline_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-coroot-baseline-context.yaml")"
+assert_helm_rules_accept \
+  'coroot-baseline-policy' "${coroot_baseline_fixture}" \
+  'the complete reviewed Coroot baseline policy must be accepted'
+for target in network-policy-kind extra-kind missing-namespace-selector missing-object-selector operations condition label-patch patch-side-effect fourth-mutation missing-mutation background mutate-existing target-constraints variables beta-version; do
+  coroot_baseline_candidate="${test_temp_root}/coroot-baseline-${target}.yaml"
+  printf '%s\n' "${coroot_baseline_fixture}" >"${coroot_baseline_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${coroot_baseline_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["replicasets"]' "${coroot_baseline_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${coroot_baseline_candidate}" ;;
+    missing-object-selector) yq -i 'del(.spec.matchConstraints.objectSelector)' "${coroot_baseline_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations = ["CREATE", "DELETE"]' "${coroot_baseline_candidate}" ;;
+    condition) yq -i '.spec.matchConditions = [{"name":"effect","expression":"http.Get(\"https://example.test\") != null"}]' "${coroot_baseline_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/template/spec/securityContext/fsGroupChangePolicy"; "/spec/template/metadata/labels/app")' "${coroot_baseline_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[2].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${coroot_baseline_candidate}" ;;
+    fourth-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${coroot_baseline_candidate}" ;;
+    missing-mutation) yq -i 'del(.spec.mutations[1])' "${coroot_baseline_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${coroot_baseline_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${coroot_baseline_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${coroot_baseline_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${coroot_baseline_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${coroot_baseline_candidate}" ;;
+  esac
+  changed_coroot_baseline_fixture="$(cat "${coroot_baseline_candidate}")"
+  [ "${changed_coroot_baseline_fixture}" != "${coroot_baseline_fixture}" ] || fail "coroot-baseline/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "coroot-baseline-policy-${target}" "${changed_coroot_baseline_fixture}" \
+    'an altered Coroot baseline policy cannot inherit the reviewed approval' \
     'reject-cel-policy-producers'
 done
 
@@ -1231,7 +1337,7 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn("RequestsAndLimits"),
+                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
@@ -1240,7 +1346,7 @@ spec:
                           string(object.metadata.namespace) == "crossplane-system" &&
                           (string(object.metadata.name).startsWith("provider-aws-iam-") ||
                            string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-") ||
-                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "6Gi"
+                           string(object.metadata.name).startsWith("upbound-provider-family-aws-")) ? "640Mi" : "2Gi"
                       })
                     }
                   ]
@@ -1422,11 +1528,13 @@ assert_reviewed_generation_variant_rejected \
 # The other two catalog policies, and the reviewed one written on one line,
 # pass: only whitespace may differ from the catalog.
 # They keep one memory ceiling, except that the Deployment policy lowers it for
-# Crossplane and its three AWS providers (#7922), and the StatefulSet policy caps the
-# request and leaves the limit alone for the Coroot server and its database.
+# Crossplane and its three AWS providers (#7922) and leaves the limit alone for FleetDM
+# (#8675), and the StatefulSet policy caps the request and leaves the limit alone for the
+# Coroot server and its database.
 auto_vpa_catalog_ceiling_fixture="$(sed \
-  -e '/"memory": string/,/"6Gi"$/d' \
-  -e 's/"cpu": "3",$/"cpu": "3", "memory": "6Gi"/' \
+  -e '/"memory": string/,/"2Gi"$/d' \
+  -e 's/"cpu": "3",$/"cpu": "3", "memory": "2Gi"/' \
+  -e 's/"controlledValues": dyn(.*),$/"controlledValues": dyn("RequestsAndLimits"),/' \
   <<<"${auto_vpa_generating_policy_fixture}")"
 assert_reviewed_generation_variant_rejected \
   'auto-vpa-generating-policy-without-provider-ceiling' \
@@ -1445,7 +1553,7 @@ assert_reviewed_generation_variant_rejected \
 auto_vpa_fixed_limit_condition='string(object.metadata.namespace) == "observability" \&\& (string(object.metadata.name) == "coroot-coroot" || string(object.metadata.name) == "coroot-clickhouse-shard-0")'
 auto_vpa_statefulset_fixture="$(sed \
   -e "s#dyn(\"RequestsAndLimits\")#dyn(${auto_vpa_fixed_limit_condition} ? \"RequestsOnly\" : \"RequestsAndLimits\")#" \
-  -e "s#\"memory\": \"6Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"6Gi\"#" \
+  -e "s#\"memory\": \"2Gi\"#\"memory\": ${auto_vpa_fixed_limit_condition} ? \"1920Mi\" : \"2Gi\"#" \
   <<<"${auto_vpa_statefulset_fixture}")"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-statefulset' \
@@ -1457,7 +1565,7 @@ auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"-deployment\"/\"-daem
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture//\"kind\": \"Deployment\"/\"kind\": \"DaemonSet\"}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\[\"cpu\", \"memory\"\]/[\"cpu\"]}"
 auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"25m\", \"memory\": \"64Mi\"/\"cpu\": \"25m\"}"
-auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"6Gi\"/\"cpu\": \"1\"}"
+auto_vpa_daemonset_fixture="${auto_vpa_daemonset_fixture/\"cpu\": \"3\", \"memory\": \"2Gi\"/\"cpu\": \"1\"}"
 assert_helm_rules_accept \
   'auto-vpa-generating-policy-daemonset' \
   "${auto_vpa_daemonset_fixture}" \

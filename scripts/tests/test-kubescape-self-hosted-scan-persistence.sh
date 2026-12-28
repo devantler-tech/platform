@@ -411,6 +411,20 @@ readonly rendered_kubevuln_image
 [[ "${rendered_kubevuln_image}" == "quay.io/kubescape/kubevuln:${kubevuln_tag}" ]] ||
   fail 'the rendered kubevuln Deployment does not use the conflict-safe image'
 
+# One program lists the packages in an image. If the node agent did it too, the
+# two would replace each other's lists (#6947).
+node_agent_lists="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "node-agent") |
+  .data["config.json"] | from_json | .sbomGenerationEnabled | tostring
+' "${rendered_chart}")" || fail 'the rendered node-agent configuration has no package-list setting'
+[[ "${node_agent_lists}" == 'false' ]] ||
+  fail 'the node agent must leave package lists to kubevuln'
+kubevuln_defers="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | from_json | has("nodeSbomGeneration") | tostring
+' "${rendered_chart}")" || fail 'the rendered cluster configuration is missing'
+[[ "${kubevuln_defers}" == 'false' ]] || fail 'kubevuln must keep listing packages itself'
+
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps
 # the SQLite storage backend contended while posture results try to persist.

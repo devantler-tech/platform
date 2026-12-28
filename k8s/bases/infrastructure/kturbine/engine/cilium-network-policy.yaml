@@ -1,0 +1,71 @@
+# The engine reads public code from GitHub, starts Pods, and talks to its own agents.
+# kagent's side of that last rule names the agents (#8774).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-kturbine
+  namespace: kturbine
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: kturbine
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    # The files of a check. Every address works once.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kturbine-checks
+          matchExpressions:
+            - key: kturbine/step
+              operator: In
+              values: [fetch, check]
+      toPorts:
+        - ports:
+            - port: "8090"
+              protocol: TCP
+    # The code of a repeated task. The gateway carries a request only for an agent whose egress policy
+    # names this address (providers/hetzner/infrastructure/agents/kturbine/).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8093"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: github.com
+        - matchName: api.github.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kagent
+      toPorts:
+        - ports:
+            - port: "8083"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"

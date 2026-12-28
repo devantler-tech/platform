@@ -379,6 +379,9 @@ Compute the lowercase SHA-256 digest privately from the journal's
 added newline. Pass only the digest as the final field. The operation
 recomputes it from the live journal before it checks for an unused
 scratch claim and removes the recorded recovery assets.
+The standby's Pod may have been replaced since the failed run. Its cluster, name,
+volume and database system must be the recorded ones, and the Pod fence must be the
+recorded object at generation 1, which means nobody has changed it.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
@@ -513,7 +516,7 @@ Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed
-Longhorn 1.13.0 instance-manager image and the admitted client resources and
+Longhorn 1.13.1 instance-manager image and the admitted client resources and
 arguments must match before registration. Enabling the setting proves neither
 raw-disk readiness nor application recovery.
 

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+
+# Stage the checksum-pinned remote files in the native mail test build context.
+# BuildKit cannot read the runner's download cache. Keep the published Dockerfile
+# as the source for every pin and transform only the test's scratch copy.
+stage_native_mail_assets() {
+  local dockerfile="$1" context="$2" instruction digest pin_url target mode
+  local asset_dir=pinned-mail-assets
+  local remote_add='^ADD[[:space:]]+(--chmod=0[0-7]{3}[[:space:]]+)?--checksum=sha256:([a-f0-9]{64})[[:space:]]+(https://[^[:space:]]+)[[:space:]]+(/[^[:space:]]+)$'
+
+  mkdir -- "${context}/${asset_dir}" || return
+  while IFS= read -r instruction || [[ -n "${instruction}" ]]; do
+    if [[ "${instruction}" =~ ${remote_add} ]]; then
+      mode=${BASH_REMATCH[1]}
+      digest=${BASH_REMATCH[2]}
+      pin_url=${BASH_REMATCH[3]}
+      target=${BASH_REMATCH[4]}
+      pinned_download "${pin_url}" "${digest}" "${context}/${asset_dir}/${digest}" || return
+      printf 'COPY %s%s/%s %s\n' "${mode}" "${asset_dir}" "${digest}" "${target}"
+    elif [[ "${instruction}" =~ ^[[:space:]]*[Aa][Dd][Dd][[:space:]] ]]; then
+      printf 'FAIL: unsupported remote ADD in the native mail Dockerfile\n' >&2
+      return 1
+    else
+      printf '%s\n' "${instruction}"
+    fi
+  done <"${dockerfile}"
+}

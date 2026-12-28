@@ -9,6 +9,6 @@ kind: Provider
 metadata:
   name: devantler-tech-provider-kagent
 spec:
-  package: ghcr.io/devantler-tech/provider-kagent:v1.0.0
+  package: ghcr.io/devantler-tech/provider-kagent:v1.0.1
   runtimeConfigRef:
     name: provider-kagent

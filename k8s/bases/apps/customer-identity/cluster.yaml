@@ -16,7 +16,8 @@ metadata:
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
-  instances: 2
+  # Two standbys, so that writes go on when one of them stops confirming.
+  instances: 3
   storage:
     size: 10Gi
     resizeInUseVolumes: false
@@ -92,3 +93,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: customer-identity-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${customer_identity_db_archive:=customer-identity-db}

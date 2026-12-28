@@ -1,0 +1,12 @@
+{
+  "data": null,
+  "errors": [
+    {
+      "message": "fictional-raw-error: cannot request this data",
+      "path": ["viewer", "zones", "0", "httpRequestsAdaptiveGroups"],
+      "extensions": {
+        "timestamp": "2027-01-02T05:00:00Z"
+      }
+    }
+  ]
+}

@@ -47,6 +47,10 @@ spec:
                   serviceAccountToken: Object.spec.template.spec.volumes.projected.sources.serviceAccountToken{
                     audience: 'sts.amazonaws.com', expirationSeconds: 3600, path: 'token'
                   }
+                }, Object.spec.template.spec.volumes.projected.sources{
+                  serviceAccountToken: Object.spec.template.spec.volumes.projected.sources.serviceAccountToken{
+                    audience: 'sts.platform.devantler.tech', expirationSeconds: 600, path: 'broker-token'
+                  }
                 }]
               }
             }

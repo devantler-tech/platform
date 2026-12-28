@@ -274,6 +274,60 @@ func TestGuardAdmitsOnlyConfirmedFirstMainDispatchByDevantler(t *testing.T) {
 	}
 }
 
+// The agents' Apps may start exactly the operations that only read, each with its own program and
+// arguments, and every one of them exists as a caller.
+func TestGuardLetsTheAgentsStartOnlyReadOperations(t *testing.T) {
+	j, _ := operate(t)
+	admitted := func(actor, triggering, operation, program, args string) bool {
+		env := goodDispatch()
+		env["GITHUB_ACTOR"], env["GITHUB_TRIGGERING_ACTOR"] = actor, triggering
+		env["PROD_OPERATION"], env["PROD_OPERATION_CONFIRM"] = operation, operation
+		env["PROD_OPERATION_PROGRAM"], env["PROD_OPERATION_ARGS"] = program, args
+		cmd := exec.Command("bash", "--noprofile", "--norc", "-c", j.Steps[0].Run)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		return cmd.Run() == nil
+	}
+	reads := map[string][2]string{
+		"observe-kagent-identities":         {"scripts/observe-kagent-identities", ""},
+		"observe-runtime-health":            {"scripts/observe-runtime-health", ""},
+		"observe-waiting-pods":              {"scripts/recreate-waiting-pods", "observe"},
+		"read-alert-routes":                 {"scripts/read-alert-routes", ""},
+		"verify-mail-settings":              {"scripts/verify-mail-settings", ""},
+		"verify-stalwart-generated-secrets": {"scripts/verify-stalwart-generated-secrets", ""},
+	}
+	for operation, with := range reads {
+		for _, agent := range []string{"botantler-1[bot]", "botantler-2[bot]"} {
+			if !admitted(agent, agent, operation, with[0], with[1]) {
+				t.Errorf("%s may not start %s", agent, operation)
+			}
+			if admitted(agent, agent, operation, with[0], "recreate") || admitted(agent, agent, operation, "scripts/retire-kubevirt", with[1]) {
+				t.Errorf("%s may start %s with another program or argument", agent, operation)
+			}
+		}
+		caller := strings.TrimPrefix(with[0], "scripts/") + ".yaml"
+		raw, err := os.ReadFile(filepath.Join(workflowsDir, caller))
+		if err != nil || !strings.Contains(string(raw), operation) || !strings.Contains(string(raw), with[0]) {
+			t.Errorf("%s has no caller %s: %v", operation, caller, err)
+		}
+	}
+	for _, c := range [][5]string{
+		{"botantler-1[bot]", "botantler-1[bot]", "recreate-waiting-pods", "scripts/recreate-waiting-pods", "recreate"},
+		{"botantler-1[bot]", "botantler-1[bot]", "retire-kubevirt", "scripts/retire-kubevirt", "apply"},
+		{"botantler-1[bot]", "botantler-2[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
+		{"devantler", "botantler-1[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
+		{"botantler-3[bot]", "botantler-3[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
+		{"botantler-1", "botantler-1", "observe-runtime-health", "scripts/observe-runtime-health", ""},
+		{"dependabot[bot]", "dependabot[bot]", "observe-runtime-health", "scripts/observe-runtime-health", ""},
+	} {
+		if admitted(c[0], c[1], c[2], c[3], c[4]) {
+			t.Errorf("%s, triggered by %s, may start %s", c[0], c[1], c[2])
+		}
+	}
+}
+
 // runCredentialStep executes the real final step of prod-operation.yaml as
 // bash against fixtures: a fake endpoint helper, a fake program and an age
 // binary (fake unless ageBin names a real one).

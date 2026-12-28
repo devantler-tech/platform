@@ -12,6 +12,8 @@ name: Publish kagent harnesses and plugins
       # An accepted vulnerability is scanned here; merging it publishes nothing.
       - .trivyignore.yaml
       - .github/workflows/publish-kagent-claude-harness.yaml
+      # A model that the image's Codex does not know must fail here.
+      - k8s/providers/hetzner/infrastructure/agents/openai-*/model-config.yaml
       - scripts/kagent-harness/**
   push:
     branches: [main]
@@ -43,7 +45,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -95,6 +97,16 @@ jobs:
             set -eu
             test "$(command -v claude)" = /usr/local/bin/claude
             claude --version
+            # kagent starts Claude Code with these options, and a release that does not
+            # know one refuses every run. The unknown option proves the check can fail.
+            code=/usr/local/libexec/claude-code/claude
+            export HOME="$(mktemp -d)"
+            known=$(echo hi | timeout 60 "${code}" -p --system-prompt-snapshot off --setting-sources "" 2>&1) || true
+            unknown=$(echo hi | timeout 60 "${code}" -p --not-an-option off --setting-sources "" 2>&1) || true
+            printf "known option: %s\nunknown option: %s\n" "${known}" "${unknown}"
+            test -n "${known}"
+            case "${known}" in *"unknown option"*) exit 1 ;; esac
+            case "${unknown}" in *"unknown option"*) ;; *) exit 1 ;; esac
             for tool in gh jq yq curl git go kubectl node npm perl ksail flux lane-state; do command -v "${tool}"; done
             ksail --version
             flux --version
@@ -142,6 +154,8 @@ jobs:
             done
             check "Codex uses the portfolio wrapper" test "$(command -v codex)" = /usr/local/sbin/codex
             check "reasoning effort is xhigh" grep -Fxq "model_reasoning_effort = \"xhigh\"" /etc/codex/config.toml
+            check "commands keep the PATH that holds apply_patch" grep -Fxq "allow_login_shell = false" /etc/codex/config.toml
+            check "subagents are off" grep -Fxq "enabled = false" /etc/codex/config.toml
             check "system config is read-only" test ! -w /etc/codex/config.toml
             check "requirements point to runtime state" test "$(readlink /etc/codex/requirements.toml)" = /tmp/codex-requirements.toml
             check "image has no runtime requirements" test ! -e /etc/codex/requirements.toml
@@ -160,6 +174,66 @@ jobs:
             check "only the plugin alias is present" test "$(find /opt/agent-plugins -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
             check "image has no OpenAI API key" test -z "${OPENAI_API_KEY:-}"
             check "image has no Anthropic API key" test -z "${ANTHROPIC_API_KEY:-}"'
+
+      - name: Set up Go
+        if: matrix.target == 'claude' || matrix.target == 'codex'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # A new version of either program could stop asking its stop hook, and runs would
+      # then end early without a sign.
+      - name: Send a run of the image's own program back to work
+        if: matrix.target == 'claude' || matrix.target == 'codex'
+        env:
+          PROGRAM: ${{ matrix.target == 'claude' && '/usr/local/libexec/claude-code/claude' || '/usr/local/bin/codex' }}
+        run: |
+          CGO_ENABLED=0 go test -c -o "${RUNNER_TEMP}/lane-state.test" ./scripts/kagent-harness/cmd/lane-state
+          docker run --rm --network none -e LANE_TEST_PROGRAM="${PROGRAM}" \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            120 /lane-state.test -test.run '^TestTheImagesProgramIsSentBack$' -test.v | tee "${RUNNER_TEMP}/sent-back"
+          grep -q '^--- PASS: TestTheImagesProgramIsSentBack' "${RUNNER_TEMP}/sent-back"
+
+      # A helper's limits hold only while Claude Code loads the guard and obeys its refusal.
+      - name: Refuse what a helper may not do
+        if: matrix.target == 'claude'
+        run: |
+          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/libexec/claude-code/claude \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            120 /lane-state.test -test.run '^TestTheImagesClaudeObeysTheHelperGuard$' -test.v | tee "${RUNNER_TEMP}/helper-guard"
+          grep -q '^--- PASS: TestTheImagesClaudeObeysTheHelperGuard' "${RUNNER_TEMP}/helper-guard"
+
+      # kagent fails a run that says anything after its end, and KTurbine compares runs by the tokens they name.
+      - name: End a run once and name its tokens
+        if: matrix.target == 'claude'
+        run: |
+          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/libexec/claude-code/claude \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            120 /lane-state.test -test.run '^TestTheImagesClaudeEndsItsRunOnce$' -test.v | tee "${RUNNER_TEMP}/ends-once"
+          grep -q '^--- PASS: TestTheImagesClaudeEndsItsRunOnce' "${RUNNER_TEMP}/ends-once"
+
+      # Codex runs a model it does not know on general settings, and says so only in its log.
+      - name: Check that the image's Codex knows the Agents' models
+        if: matrix.target == 'codex'
+        run: |
+          models="$(yq -r '.spec.model' k8s/providers/hetzner/infrastructure/agents/openai-*/model-config.yaml | grep -v '^---$' | sort -u)"
+          test -n "${models}"
+          for model in ${models}; do
+            docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/bin/codex -e LANE_TEST_MODEL="${model}" \
+              -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+              120 /lane-state.test -test.run '^TestTheImagesCodexKnowsTheModel$' -test.v | tee "${RUNNER_TEMP}/known-model"
+            grep -q '^--- PASS: TestTheImagesCodexKnowsTheModel' "${RUNNER_TEMP}/known-model"
+          done
+
+      # Two Engineers can only run at once when a copy of the sign-in that cannot renew it is enough.
+      - name: Check that the image's Codex works with a copy of the sign-in
+        if: matrix.target == 'codex'
+        run: |
+          docker run --rm --network none -e LANE_TEST_PROGRAM=/usr/local/bin/codex \
+            -v "${RUNNER_TEMP}/lane-state.test:/lane-state.test:ro" --entrypoint timeout "kagent-${BUILD_TARGET}:pr" \
+            240 /lane-state.test -test.run '^TestTheImagesCodexWorksWithACopyOfTheSignIn$' -test.v | tee "${RUNNER_TEMP}/shared-sign-in"
+          grep -q '^--- PASS: TestTheImagesCodexWorksWithACopyOfTheSignIn' "${RUNNER_TEMP}/shared-sign-in"
 
       - name: Run the pre-flight scripts in the harness
         if: matrix.target == 'claude' || matrix.target == 'codex' || matrix.target == 'native'
@@ -207,7 +281,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -249,7 +323,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 

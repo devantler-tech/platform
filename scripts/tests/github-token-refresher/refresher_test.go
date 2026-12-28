@@ -624,7 +624,9 @@ func reviewed(t *testing.T) map[string]any {
 	if len(layer) == 1 {
 		operations = build(t, k8s+at(t, layer[0], "spec", "path").(string))
 		for _, doc := range operations {
-			if at(t, doc, "metadata", "namespace") != "github-broker" {
+			// KTurbine's own objects are kturbine-place's to review.
+			engine := at(t, doc, "metadata", "namespace") == "kturbine" && strings.HasPrefix(at(t, doc, "metadata", "name").(string), "kturbine-")
+			if at(t, doc, "metadata", "namespace") != "github-broker" && !engine {
 				refreshers = append(refreshers, doc)
 			}
 		}
