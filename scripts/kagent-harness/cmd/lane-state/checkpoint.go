@@ -43,7 +43,7 @@ const (
 type checkpoint struct {
 	lease *stateLease
 	base  [sha256.Size]byte // the memory the store holds
-	saved bool              // the store holds a copy made for that memory
+	saved bool              // the store may hold a copy made for that memory
 }
 
 // resume replaces the restored memory in workspace with the copy of a run that did not
@@ -55,6 +55,7 @@ func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Wri
 	data, err := source.read(ctx, checkpointLimit)
 	if err != nil {
 		_, _ = fmt.Fprintf(notice, "lane-state: a copy of an unfinished run's memory could not be read, so it is left out: %v\n", err)
+		c.saved = true // It may be there, and a later run could read it.
 		return false, ctx.Err()
 	}
 	archive, ours := bytes.CutPrefix(data, fmt.Appendf(nil, "%x\n", c.base))

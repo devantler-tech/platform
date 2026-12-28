@@ -498,7 +498,9 @@ type testStore struct {
 	// checkpoint is the copy a run keeps while it works (checkpoint.go).
 	checkpoint []byte
 	// failVoid refuses that many attempts to void the copy.
-	failVoid               int
+	failVoid int
+	// failCopyReads refuses that many attempts to read the copy.
+	failCopyReads          int
 	corruptStaging         bool
 	owner                  string
 	token                  string
@@ -641,6 +643,9 @@ func (s *testStore) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !s.locked:
 		w.WriteHeader(http.StatusForbidden)
+	case r.Method == http.MethodGet && s.failCopyReads > 0:
+		s.failCopyReads--
+		w.WriteHeader(http.StatusInternalServerError)
 	case r.Method == http.MethodGet && s.checkpoint == nil:
 		w.WriteHeader(http.StatusNotFound)
 	case r.Method == http.MethodGet:

@@ -194,3 +194,16 @@ func TestACopyThatIsTooLargeStopsNoRun(t *testing.T) {
 		t.Fatal("a copy that no run may read was saved")
 	}
 }
+
+func TestACopyThatCouldNotBeReadDoesNotComeBack(t *testing.T) {
+	store := newTestStore(t)
+	finish(t, store, `printf old >"$LANE_MEMORY_DIR/notes"`)
+	cutOff(t, store, "half a thought")
+	store.failCopyReads = 1
+	// It works with the last good memory, leaves it as it is, and makes the copy void.
+	finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = old`)
+	if store.failCopyReads != 0 {
+		t.Fatal("the run did not try to read the copy")
+	}
+	finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = old`)
+}
