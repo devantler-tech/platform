@@ -19,8 +19,9 @@ yq -er '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' \
 cat >"${tmp_dir}/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == --request-timeout=20s ]] || { printf 'unbounded kubectl call: %s\n' "$*" >&2; exit 91; }
-shift
+[[ "${BOUNDED:-}" == true ]] || { printf 'unbounded kubectl call: %s\n' "$*" >&2; exit 91; }
+# With this flag the real kubectl ignores the service account of the pod.
+[[ "$*" != *--request-timeout* ]] || { printf 'kubectl would look for the API server on localhost\n' >&2; exit 93; }
 case "$*" in
   "-n kube-system get pods -l io.cilium/app=operator --field-selector=status.phase=Running -o jsonpath="*)
     [[ "${FAIL_PODS:-}" != true ]] || exit 1
@@ -45,7 +46,14 @@ case "$*" in
     ;;
 esac
 EOF
-chmod +x "${tmp_dir}/bin/kubectl"
+cat >"${tmp_dir}/bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == 20 ]] || { printf 'unexpected time limit: %s\n' "$1" >&2; exit 94; }
+shift
+BOUNDED=true exec "$@"
+EOF
+chmod +x "${tmp_dir}/bin/kubectl" "${tmp_dir}/bin/timeout"
 
 readonly healthy='level=info msg="Starting Controller" controller=gateway controllerGroup=gateway.networking.k8s.io'
 # Written by Cilium 1.20.5 when the API server answered after 12 seconds.

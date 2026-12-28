@@ -88,7 +88,9 @@ spec:
                   set -eu
                   # scripts/verify-gateway-routes-applied.sh looks for the same line.
                   failed_start='Required GatewayAPI resources are not found'
-                  kc() { kubectl --request-timeout=20s "$@"; }
+                  # Not --request-timeout: with that flag kubectl ignores the service account
+                  # and looks for the API server on localhost.
+                  kc() { timeout 20 kubectl "$@"; }
 
                   pods="$(kc -n kube-system get pods -l io.cilium/app=operator \
                     --field-selector=status.phase=Running \
