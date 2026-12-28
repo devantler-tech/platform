@@ -141,3 +141,56 @@ func TestARunThatIsStillGoingHasAReport(t *testing.T) {
 		t.Fatalf("the finished run's report did not replace it:\n%s", report)
 	}
 }
+
+// The copy still fits memory that did not change, so a run does not report success
+// while the next one could take the notes it gave up.
+func TestARunThatCannotVoidItsCopyDoesNotReportSuccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refused int
+		end     string
+		succeed bool
+	}{
+		"for a moment":          {2, "old", true},
+		"for good":              {3, "old", false},
+		"with newer memory too": {3, "new", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newTestStore(t)
+			finish(t, store, `printf old >"$LANE_MEMORY_DIR/notes"`)
+			wait := looksOften(t, store, func() bool { return bytes.Contains(store.checkpoint, []byte("a detour")) })
+			store.failVoid = tc.refused
+			var output bytes.Buffer
+			script := `printf 'a detour' >"$LANE_MEMORY_DIR/notes"; ` + wait + `printf ` + tc.end + ` >"$LANE_MEMORY_DIR/notes"; ` + doneTurn
+			err := run(t.Context(), store.url, []string{"sh", "-ec", script}, nil, &output, io.Discard)
+			if tc.succeed != (err == nil) || tc.succeed != strings.Contains(output.String(), `"success"`) {
+				t.Fatalf("err=%v output=%q, want success=%t", err, output.String(), tc.succeed)
+			}
+			if store.locked {
+				t.Fatal("the run kept its lease")
+			}
+			if tc.succeed {
+				finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = `+tc.end)
+			}
+		})
+	}
+}
+
+func TestACopyThatIsTooLargeStopsNoRun(t *testing.T) {
+	previous := checkpointLimit
+	t.Cleanup(func() { checkpointLimit = previous })
+	store := newTestStore(t)
+	finish(t, store, `printf old >"$LANE_MEMORY_DIR/notes"`)
+	cutOff(t, store, "a long thought")
+	checkpointLimit = 1000
+	finish(t, store, `test "$(cat "$LANE_MEMORY_DIR/notes")" = old`)
+
+	// It is not saved in the first place either. The report is written all the same.
+	recording(t)
+	claudeHome(t)
+	store.checkpoint = nil
+	wait := looksOften(t, store, func() bool { return len(store.recorded) >= 1 })
+	finish(t, store, `printf 'a longer thought' >"$LANE_MEMORY_DIR/notes"; `+wait+`sleep 0.1`)
+	if store.checkpoint != nil {
+		t.Fatal("a copy that no run may read was saved")
+	}
+}

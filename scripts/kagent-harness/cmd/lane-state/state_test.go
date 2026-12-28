@@ -496,7 +496,9 @@ type testStore struct {
 	archive       []byte
 	stagedArchive []byte
 	// checkpoint is the copy a run keeps while it works (checkpoint.go).
-	checkpoint             []byte
+	checkpoint []byte
+	// failVoid refuses that many attempts to void the copy.
+	failVoid               int
 	corruptStaging         bool
 	owner                  string
 	token                  string
@@ -647,6 +649,11 @@ func (s *testStore) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if string(data) == voidCheckpoint && s.failVoid > 0 {
+			s.failVoid--
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		s.checkpoint = data

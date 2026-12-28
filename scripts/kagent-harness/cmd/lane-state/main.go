@@ -299,6 +299,11 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		}
 	}
 	if err := copies.void(ctx); err != nil {
+		if original == updated {
+			// The copy still fits this memory, so the next run would take notes this one
+			// gave up. Newer memory makes the copy void by itself.
+			return nil, fmt.Errorf("void the copy of the run's state: %w", err)
+		}
 		_, _ = fmt.Fprintf(stderr, "lane-state: the copy of this run's state was not voided: %v\n", err)
 	}
 

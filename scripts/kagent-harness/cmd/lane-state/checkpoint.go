@@ -29,9 +29,11 @@ const checkpointObject = stateFolder + "checkpoint.tar"
 // run keeps writing.
 var checkpointEvery = 10 * time.Minute
 
+// A larger copy is neither saved nor read.
+var checkpointLimit int64 = 256 << 20
+
 const (
-	checkpointTime  = time.Minute
-	checkpointLimit = 256 << 20
+	checkpointTime = time.Minute
 	// voidCheckpoint replaces a copy that no later run may take.
 	voidCheckpoint = "void\n"
 	unfinishedRun  = "The run was still going when it saved this report. If no other report replaced it, the run was cut off."
@@ -45,13 +47,15 @@ type checkpoint struct {
 }
 
 // resume replaces the restored memory in workspace with the copy of a run that did not
-// finish, if the store has one for this memory.
+// finish, if the store has one for this memory. The copy is an extra: one that cannot be
+// read is left out, and the run starts with the last good memory.
 func (c *checkpoint) resume(ctx context.Context, workspace string, notice io.Writer) (bool, error) {
 	source := *c.lease.store
 	source.object = checkpointObject
 	data, err := source.read(ctx, checkpointLimit)
-	if err != nil || data == nil {
-		return false, err
+	if err != nil {
+		_, _ = fmt.Fprintf(notice, "lane-state: a copy of an unfinished run's memory could not be read, so it is left out: %v\n", err)
+		return false, ctx.Err()
 	}
 	archive, ours := bytes.CutPrefix(data, fmt.Appendf(nil, "%x\n", c.base))
 	if !ours {
@@ -109,13 +113,21 @@ func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256
 }
 
 func (c *checkpoint) save(ctx context.Context, archive string) error {
+	info, err := os.Stat(archive)
+	if err != nil {
+		return err
+	}
+	header := fmt.Appendf(nil, "%x\n", c.base)
+	if size := int64(len(header)) + info.Size(); size > checkpointLimit {
+		return fmt.Errorf("the memory is larger than the %d bytes a copy may have", checkpointLimit)
+	}
 	data, err := os.ReadFile(archive)
 	if err != nil {
 		return err
 	}
 	// The store may hold the copy even when the answer is lost.
 	c.saved = true
-	return c.put(ctx, append(fmt.Appendf(nil, "%x\n", c.base), data...))
+	return c.put(ctx, append(header, data...))
 }
 
 // void makes sure no later run takes the copy of a run that ended well.
@@ -123,7 +135,13 @@ func (c *checkpoint) void(ctx context.Context) error {
 	if !c.saved {
 		return nil
 	}
-	return c.put(ctx, []byte(voidCheckpoint))
+	var err error
+	for range 3 {
+		if err = c.put(ctx, []byte(voidCheckpoint)); err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	return err
 }
 
 func (c *checkpoint) put(ctx context.Context, data []byte) error {
