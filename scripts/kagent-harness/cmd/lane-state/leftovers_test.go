@@ -87,6 +87,10 @@ func TestTemporaryFilesLieInTheWorkFolderAndAreCleared(t *testing.T) {
 			claudeHome(t)
 			folder := useDataFolder(t)
 			t.Setenv("LANE_CODEX_CHECKOUT", t.TempDir())
+			// An interrupted turn is not cleared, so the next one finds its files.
+			if err := os.MkdirAll(filepath.Join(folder, "work", "tmp", "clone"), 0700); err != nil {
+				t.Fatal(err)
+			}
 			told := filepath.Join(t.TempDir(), "file")
 			t.Setenv("TEST_SCRATCH", told)
 			var notice bytes.Buffer

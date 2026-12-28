@@ -24,9 +24,10 @@ var clearTime = 3 * time.Minute
 // harnesses keep there.
 var keptFolders = map[string]bool{"workspace": true, "kagent": true, "claude": true, "codex": true}
 
-// Tools put these caches in the home directory, which is dataFolder. Other hidden folders
-// hold settings, so they stay.
-var cacheFolders = map[string]bool{".cache": true, ".npm": true}
+// These go at the end of every run, also when an interrupted one left them. Tools put the
+// caches in the home directory, which is dataFolder; scratchFolder makes the last one.
+// Other hidden folders hold settings, so they stay.
+var cacheFolders = map[string]bool{".cache": true, ".npm": true, "work": true}
 
 // scratchFolder makes a folder for the turn's temporary files on that disk, and returns the
 // variable that points tools to it. The sandbox keeps /tmp in the run's memory, so a clone
