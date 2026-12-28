@@ -167,27 +167,6 @@ CiliumNetworkPolicy/kturbine-checks/allow-check:
           - host
           - remote-node
           - kube-apiserver
-Role/kturbine/github-token-writer:
-  rules:
-    - apiGroups:
-        - ""
-      resources:
-        - secrets
-      resourceNames:
-        - brokered-kturbine-token
-      verbs:
-        - patch
-RoleBinding/kturbine/github-token-writer:
-  roleRef:
-    apiGroup: rbac.authorization.k8s.io
-    kind: Role
-    name: github-token-writer
-  subjects:
-    - kind: ServiceAccount
-      name: github-token-refresher
-      namespace: kturbine
-Secret/kturbine/brokered-kturbine-token:
-  type: Opaque
 # Only that they are there: what they say is in the manifests, and the second test compares the settings with the Agents.
 ConfigMap/kturbine/kturbine-settings: null
 Job/kturbine/kturbine-first-start: null
