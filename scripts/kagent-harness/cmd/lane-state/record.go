@@ -69,6 +69,9 @@ var (
 	stoppedRecordTime = 5 * time.Second
 )
 
+// unsavedTranscript stands in the report a failed turn saves before its transcript.
+const unsavedTranscript = "The run ended before its transcript was saved."
+
 const (
 	harnessClaude = "claude-code"
 	harnessCodex  = "codex"
@@ -93,6 +96,10 @@ type runRecord struct {
 	paced bool
 	// fast is a Codex run that asks for the model's fast tier.
 	fast bool
+
+	// models, efforts and tokens are for the run's row (row.go).
+	models, efforts []string
+	tokens          *runTokens
 
 	started, ended time.Time
 	outcome        string
@@ -406,6 +413,9 @@ func saveRunRecord(ctx context.Context, store *stateStore, record *runRecord, ru
 	if err := store.saveRecord(ctx, record, budget, reportOnly, notice); err != nil {
 		return fmt.Errorf("record the run: %w", err)
 	}
+	if err := store.saveRow(ctx, record); err != nil {
+		return fmt.Errorf("record the run's row: %w", err)
+	}
 	return nil
 }
 
@@ -434,6 +444,15 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		if err := s.makeFolder(ctx, collection); err != nil {
 			return fmt.Errorf("make %s: %w", collection, err)
 		}
+	}
+
+	reportFile := folder + "report-" + stamp + ".md"
+	if record.turnFailed && !reportOnly {
+		// kagent may have cancelled the turn. It then kills this process within
+		// seconds, before a long transcript is saved, so a report goes first. The
+		// whole report replaces it below, and its failure is the one that counts.
+		early := secrets.text(record.report("", 0, []string{unsavedTranscript}))
+		_ = s.put(ctx, reportFile, strings.NewReader(early), "text/markdown")
 	}
 
 	var problems []string
@@ -478,7 +497,7 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		}
 	}
 	report := secrets.text(record.report(transcript, saved, problems))
-	if err := s.put(ctx, folder+"report-"+stamp+".md", strings.NewReader(report), "text/markdown"); err != nil {
+	if err := s.put(ctx, reportFile, strings.NewReader(report), "text/markdown"); err != nil {
 		return fmt.Errorf("save the report: %w", err)
 	}
 	return nil

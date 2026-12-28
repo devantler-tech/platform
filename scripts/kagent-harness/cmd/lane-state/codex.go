@@ -233,11 +233,11 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		if record.droppedChildren != 0 {
 			invocation.readChild(sessions, "")
 		}
-		tokens := ""
 		if record.droppedChildren == 0 {
-			tokens = invocation.tokens.line(record.Session, invocation.turnID, record.Children)
+			record.tokens = invocation.tokens.sum(record.Session, invocation.turnID, record.Children)
 		}
-		terminal = append(invocation.note(record.Session, tokens), terminal...)
+		record.models, record.efforts = invocation.models, invocation.efforts
+		terminal = append(invocation.note(record.Session, record.tokens.line()), terminal...)
 	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }

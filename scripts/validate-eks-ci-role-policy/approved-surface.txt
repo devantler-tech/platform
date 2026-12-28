@@ -138,6 +138,8 @@ policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-deployment f1026106649da634546
 
 policies.kyverno.io/v1|GeneratingPolicy||auto-vpa-statefulset 285b96979fa7069fb566aa5a32218686345baaf195925928c556858ef1f16b37
 
+policies.kyverno.io/v1|MutatingPolicy||add-baseline-context f6a370ae4af4f5cbb5e811e28f8406f2b8484cae9586bc7e7e6720982aeecab7
+
 policies.kyverno.io/v1|MutatingPolicy||add-coroot-baseline-context b957bfc0da2db3be0b3f32b9d2f3687229b7a9761965a8097c51b05a8192c6da
 
 policies.kyverno.io/v1|MutatingPolicy||add-recommended-labels 509fbbb8fc73b59dec9ddd4a919a3637235e51b6040596a9b0a443b2ad284683
@@ -374,7 +376,7 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader 698a1771e0bd2faa5655beefe2b09b2fe41e548795e74c3ab10e8c855831a8e1
+rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader 19f76253ee4520e5db616a1cb463110f56e5f933f302c5c6b6d1a7402562b08e
 
 rbac.authorization.k8s.io/v1|Role|anthropic|anthropic-managed-resources 62a9b9eb5b1b46da4374926c995c296c8da6d12a67bb8a3ee4351a02aa166f51
 

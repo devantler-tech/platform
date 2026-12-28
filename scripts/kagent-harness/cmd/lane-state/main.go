@@ -162,6 +162,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return nil, err
 		}
+		record.Facts = append(record.Facts, signIn.fact)
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
@@ -348,6 +349,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}()
 	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
+	claudeUsage(record, terminal, slices.Contains(args, "--resume"))
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()

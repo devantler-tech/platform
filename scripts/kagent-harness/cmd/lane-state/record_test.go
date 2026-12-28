@@ -45,7 +45,7 @@ func (s *testStore) serveRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	s.runsServer.ServeHTTP(answer, r)
-	if r.Method == http.MethodPut && answer.status == http.StatusCreated {
+	if r.Method == http.MethodPut && answer.status == http.StatusCreated && !strings.HasPrefix(r.URL.Path, rowsFolder) {
 		s.recorded = append(s.recorded, r.URL.Path)
 		s.record("record " + r.URL.Path)
 	}
@@ -368,6 +368,24 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"F
 	_, report := store.recordFile(t, folder+"report-")
 	if strings.Contains(report, "door") || !strings.Contains(report, "Found: "+redacted+"\n") {
 		t.Fatalf("the report kept the private finding:\n%s", report)
+	}
+}
+
+// kagent closes Codex's input when it cancels a run and kills the run four
+// seconds later, before the transcript of a long run is uploaded.
+func TestARunKilledDuringItsTranscriptHasLeftItsReport(t *testing.T) {
+	recording(t)
+	claudeHome(t)
+	store := newTestStore(t)
+	if err := run(t.Context(), store.url, []string{"sh", "-ec", claudeTurn("error_during_execution")}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if first := path.Base(store.recorded[0]); !strings.HasPrefix(first, "report-") {
+		t.Fatalf("the report was not written before the transcripts: %v", store.recorded)
+	}
+	_, report := store.recordFile(t, runsFolder+today()+"/report-")
+	if strings.Contains(report, unsavedTranscript) || !strings.Contains(report, "- Transcript: transcript-") {
+		t.Fatalf("the finished record does not name its transcript:\n%s", report)
 	}
 }
 
