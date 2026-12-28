@@ -83,6 +83,27 @@ fi
 grep -qF "${address} has digest" "${scratch}/stderr" || fail 'a changed kept copy must name its address'
 [ ! -e "${scratch}/tool" ] || fail 'a changed kept copy must not stay'
 [ ! -s "${scratch}/calls" ] || fail 'a kept copy must not be downloaded'
+
+# BuildKit cannot reach the runner cache. The test stages verified inputs and
+# preserves the Dockerfile destinations and modes without a remote instruction.
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/native-mail-assets.shlib"
+assets="${scratch}/docker-build"
+mkdir "${assets}"
+printf 'FROM scratch\nADD --chmod=0444 --checksum=sha256:%s %s /target\n' \
+  "${actual_digest}" "${address}" >"${scratch}/Dockerfile"
+stage_native_mail_assets "${scratch}/Dockerfile" "${assets}" >"${assets}/Dockerfile" 2>"${scratch}/stderr" ||
+  fail 'a native mail build must stage a kept asset while its address is down'
+grep -qxF "COPY --chmod=0444 pinned-mail-assets/${actual_digest} /target" "${assets}/Dockerfile" ||
+  fail 'the native mail context must copy the verified file to its original target and mode'
+[ "$(cat "${assets}/pinned-mail-assets/${actual_digest}")" = tool ] || fail 'the exact file must reach the build context'
+[ ! -s "${scratch}/calls" ] || fail 'Docker build staging must not issue a cached request'
+mkdir "${scratch}/invalid-add"
+printf '  add %s /target\n' "${address}" >"${scratch}/Dockerfile"
+if stage_native_mail_assets "${scratch}/Dockerfile" "${scratch}/invalid-add" 2>"${scratch}/stderr"; then
+  fail 'an unpinned remote ADD must not reach BuildKit'
+fi
+
 rm -r "${PINNED_DOWNLOADS_KEPT}"
 
 # Main keeps each listed file under its digest, and keeps nothing after a lost download.

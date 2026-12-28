@@ -9,8 +9,6 @@
 # - runAsUser: 1000 + runAsGroup: 1000 (C-0013/C-0211 non-root user+group) — pod level
 # - fsGroup: 1000 + fsGroupChangePolicy: OnRootMismatch (C-0211) — pod level
 # - seLinuxOptions: {} (C-0211 CIS-5.7.3) — containers + initContainers
-# - hostUsers: false — only in namespaces that explicitly opt in after userns
-#   validation
 #
 # Together these complete the security context kubescape's CIS-5.7.3 (C-0211) checks
 # (non-root-containers, set-fsgroup-value, set-fsgroupchangepolicy-value,
@@ -61,40 +59,6 @@ metadata:
       conditional anchors so explicit chart values are never overwritten.
 spec:
   rules:
-    # User namespaces are default-off and enabled per namespace only after the
-    # workload and its volume types have been validated on the real-kernel
-    # Hetzner provider. The local Docker provider stays opted out because Talos
-    # runs nested there and idmapped-mount support is not guaranteed. A
-    # conditional anchor preserves an explicit workload choice.
-    - name: add-user-namespaces
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              operations:
-                - CREATE
-              namespaceSelector:
-                matchLabels:
-                  pod-security.devantler.tech/user-namespaces: enabled
-      # CNPG-managed pods (instances and their initdb/join jobs, all labelled
-      # cnpg.io/cluster) stay on host user namespaces even in an opted-in
-      # namespace: their Longhorn PVCs would need idmapped-mount support,
-      # which is unvalidated (#1807 sequences stateful workloads last). This
-      # lets mixed namespaces (stateless app + CNPG database) opt in safely.
-      exclude:
-        any:
-          - resources:
-              kinds:
-                - Pod
-              selector:
-                matchExpressions:
-                  - key: cnpg.io/cluster
-                    operator: Exists
-      mutate:
-        patchStrategicMerge:
-          spec:
-            +(hostUsers): false
     - name: add-pod-security-context
       match:
         any:
@@ -357,7 +321,7 @@ spec:
     # container with no seLinuxOptions.
     #
     # DEFAULT-OFF. This rule is gated on an explicit namespace opt-in label, the
-    # same mechanism add-user-namespaces uses, so merging it changes nothing until
+    # same mechanism the add-user-namespaces policy uses, so merging it changes nothing until
     # a namespace is labelled. Roll out one namespace at a time.
     #
     # Deliberately NOT injected here: fsGroup. It is a group field, so supplying it

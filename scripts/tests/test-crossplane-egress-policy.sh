@@ -462,6 +462,7 @@ assert_generated_policy_contract() {
         .generate.name, .generate.namespace,
         (.generate.generateExisting | tostring),
         (.generate.synchronize | tostring),
+        (.generate.orphanDownstreamOnPolicyDelete | tostring),
         (.match.any[0].resources.kinds | @json),
         (.exclude.any[0].resources.names | @json),
         (.generate.data.spec | @json)] |
@@ -470,10 +471,10 @@ assert_generated_policy_contract() {
   )"
   expected_contract="$(
     printf '%s\n' \
-      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
-      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
-      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
-      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
+      'ClusterPolicy//add-default-deny|generate-default-deny|cilium.io/v2|CiliumNetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{}],"enableDefaultDeny":{"egress":true,"ingress":true},"endpointSelector":{},"ingress":[{}]}' \
+      'ClusterPolicy//add-default-deny|generate-allow-dns|cilium.io/v2|CiliumNetworkPolicy|allow-dns|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"egress":[{"toEndpoints":[{"matchLabels":{"k8s-app":"kube-dns","k8s:io.kubernetes.pod.namespace":"kube-system"}}],"toPorts":[{"ports":[{"port":"53","protocol":"UDP"},{"port":"53","protocol":"TCP"}]}]}],"endpointSelector":{}}' \
+      'ClusterPolicy//add-default-deny|generate-allow-cnpg-operator|cilium.io/v2|CiliumNetworkPolicy|allow-cnpg-operator|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"endpointSelector":{"matchExpressions":[{"key":"k8s:cnpg.io/cluster","operator":"Exists"}]},"ingress":[{"fromEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/instance":"cloudnative-pg","k8s:app.kubernetes.io/name":"cloudnative-pg","k8s:io.kubernetes.pod.namespace":"cnpg-system"}}],"toPorts":[{"ports":[{"port":"8000","protocol":"TCP"},{"port":"5432","protocol":"TCP"}]}]}]}' \
+      'ClusterPolicy//add-default-deny|generate-default-deny-networkpolicy|networking.k8s.io/v1|NetworkPolicy|default-deny|{{request.object.metadata.name}}|true|true|true|["Namespace"]|["kube-system","kube-public","kube-node-lease"]|{"podSelector":{},"policyTypes":["Ingress","Egress"]}'
   )"
   [ "${actual_contract}" = "${expected_contract}" ] ||
     fail 'Kyverno generated Crossplane policies must remain the exact default-deny and DNS-only contract'
@@ -1010,6 +1011,41 @@ for target in network-policy-kind update-operation missing-namespace other-names
   assert_helm_rules_reject \
     "resolver-policy-${target}" "${changed_resolver_fixture}" \
     'an altered resolver policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
+# #4997: the user-namespaces policy only sets hostUsers on new Pods, in namespaces
+# that opt in. Its whole spec is the reviewed exception too.
+userns_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-user-namespaces.yaml")"
+assert_helm_rules_accept \
+  'userns-policy' "${userns_fixture}" \
+  'the complete reviewed user-namespaces policy must be accepted'
+for target in network-policy-kind extra-kind operations missing-namespace-selector missing-condition condition-side-effect label-patch host-users patch-side-effect second-mutation background autogen mutate-existing target-constraints variables beta-version; do
+  userns_candidate="${test_temp_root}/userns-${target}.yaml"
+  printf '%s\n' "${userns_fixture}" >"${userns_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${userns_candidate}" ;;
+    extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["services"]' "${userns_candidate}" ;;
+    operations) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${userns_candidate}" ;;
+    missing-namespace-selector) yq -i 'del(.spec.matchConstraints.namespaceSelector)' "${userns_candidate}" ;;
+    missing-condition) yq -i 'del(.spec.matchConditions[0])' "${userns_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[1].expression += " && http.Get(\"https://example.test\") != null"' "${userns_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/hostUsers"; "/metadata/labels/app")' "${userns_candidate}" ;;
+    host-users) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("value: false"; "value: true")' "${userns_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${userns_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${userns_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${userns_candidate}" ;;
+    autogen) yq -i 'del(.spec.autogen)' "${userns_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${userns_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${userns_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${userns_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${userns_candidate}" ;;
+  esac
+  changed_userns_fixture="$(cat "${userns_candidate}")"
+  [ "${changed_userns_fixture}" != "${userns_fixture}" ] || fail "userns/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "userns-policy-${target}" "${changed_userns_fixture}" \
+    'an altered user-namespaces policy cannot inherit the reviewed approval' \
     'reject-cel-policy-producers'
 done
 

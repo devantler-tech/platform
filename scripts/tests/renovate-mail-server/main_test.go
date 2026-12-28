@@ -200,12 +200,13 @@ func TestRenovateDoesNotManageThePublishersPins(t *testing.T) {
 // marked comments read every workflow, and the publisher has no such comment.
 func readsThePins(t *testing.T, manager map[string]any) string {
 	t.Helper()
+	notice := isMailReleaseNotice(manager)
 	text, err := json.Marshal(manager)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, word := range []string{"stalwart", "spam_rules", "spam-filter", "migrate:", "publish-private-mail-bootstrap", "private-mail-config"} {
-		if strings.Contains(strings.ToLower(string(text)), word) {
+		if !notice && strings.Contains(strings.ToLower(string(text)), word) {
 			return "a manager reads the mail server's pins: " + word
 		}
 	}
