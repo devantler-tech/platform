@@ -48,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: compare
-          image: ghcr.io/devantler-tech/kturbine:2.4.0@sha256:9f6eeede9353f0f9376333e00cf1362651e57544e4d2074b795b9ac3039b744f
+          image: ghcr.io/devantler-tech/kturbine:2.6.0@sha256:64fe1e2b8d29375be5c8055d6ff2eafe89d1ab10982a75f51b99a6cf176e7981
           imagePullPolicy: IfNotPresent
           command: [bash, /compare/compare.sh]
           args: [/etc/kturbine/settings.json, /compare/fix.json, /state]
