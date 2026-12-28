@@ -378,7 +378,7 @@ rbac.authorization.k8s.io/v1|RoleBinding|world-at-ruin|world-at-ruin-zone-trial-
 
 rbac.authorization.k8s.io/v1|Role|agentic-engineer|github-token-writer f0cd532df6903b26e2725bd40100eb6b1666a6339c2a1039767d20fedc6d8964
 
-rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader 19f76253ee4520e5db616a1cb463110f56e5f933f302c5c6b6d1a7402562b08e
+rbac.authorization.k8s.io/v1|Role|agentic-engineer|run-reader 3f5f5f7a4706764365fdf56c5702e07d8dec7ca207bfbb5308289eb7d8eda125
 
 rbac.authorization.k8s.io/v1|Role|anthropic|anthropic-managed-resources 62a9b9eb5b1b46da4374926c995c296c8da6d12a67bb8a3ee4351a02aa166f51
 
