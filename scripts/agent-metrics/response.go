@@ -19,8 +19,10 @@ var ErrNoData = errors.New("metrics response has no series")
 var errResponse = errors.New("metrics response is unavailable")
 
 type response struct {
-	Status string `json:"status"`
-	Data   struct {
+	Status    string            `json:"status"`
+	IsPartial bool              `json:"isPartial,omitempty"`
+	Warnings  []json.RawMessage `json:"warnings,omitempty"`
+	Data      struct {
 		ResultType string   `json:"resultType"`
 		Result     []series `json:"result"`
 	} `json:"data"`
@@ -51,7 +53,7 @@ func FilterQueryResponse(source io.Reader, namespace string, metricNames []strin
 	}
 
 	var reply response
-	if err := json.Unmarshal(body, &reply); err != nil || reply.Status != "success" {
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Status != "success" || reply.IsPartial || len(reply.Warnings) != 0 {
 		return nil, errResponse
 	}
 

@@ -19,7 +19,7 @@ func TestFilterQueryResponseProjectsApprovedFields(t *testing.T) {
 		{
 			name: "instant vector",
 			body: `{
-				"status":"success", "warnings":["example text"],
+				"status":"success", "infos":["example text"],
 				"data":{"resultType":"vector","result":[{
 					"metric":{"__name__":"test_cpu_seconds_total","namespace":"monitoring",
 						"pod":"example-pod","message":"example text"},
@@ -88,6 +88,8 @@ func TestFilterQueryResponseRejectsUnusableResults(t *testing.T) {
 		{"too many series", vector(entry + strings.Repeat(","+entry, maxSeries)), errResponse},
 		{"too many bytes", vector(entry) + strings.Repeat(" ", maxResponseBytes), errResponse},
 		{"upstream error", `{"status":"error","error":"example text"}`, errResponse},
+		{"partial result", strings.Replace(vector(entry), `"status":"success"`, `"status":"success","isPartial":true`, 1), errResponse},
+		{"upstream warning", strings.Replace(vector(entry), `"status":"success"`, `"status":"success","warnings":["example text"]`, 1), errResponse},
 		{"unsupported result", queryReply("string", `42,"example text"`), errResponse},
 		{"trailing object", vector(entry) + `{}`, errResponse},
 		{"empty result", vector(""), ErrNoData},
