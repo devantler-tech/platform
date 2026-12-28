@@ -7,7 +7,8 @@
 # leads, route changes and renewed certificates no longer reach the gateway.
 #
 # This job looks for that log line and evicts the pod, so that a new operator
-# repeats the check. Traffic is not affected: the agents and Envoy carry it, not
+# repeats the check. While RESTART is "false" it only reports the pod and fails.
+# Traffic is not affected: the agents and Envoy carry it, not
 # the operator.
 #
 # Cilium logs the same line when a Gateway API definition or its version is really
@@ -66,6 +67,10 @@ spec:
                 # kubectl keeps its cache under $HOME, and the root is read-only.
                 - name: HOME
                   value: /tmp
+                # "false" only reports a broken operator and fails the job. Set it to "true"
+                # once the reports from production are right (#6793).
+                - name: RESTART
+                  value: "false"
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
@@ -116,6 +121,11 @@ spec:
                     # A restart only helps when the API is really there and answers now.
                     if ! kc get --raw /apis/gateway.networking.k8s.io/v1 >/dev/null; then
                       echo "ERROR: $pod runs without its Gateway API controller, but the Gateway API does not answer; not restarting"
+                      result=1
+                      continue
+                    fi
+                    if [ "$RESTART" != true ]; then
+                      echo "ERROR: $pod runs without its Gateway API controller; restarts are switched off"
                       result=1
                       continue
                     fi
