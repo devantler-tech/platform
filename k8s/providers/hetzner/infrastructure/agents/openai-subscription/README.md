@@ -18,6 +18,20 @@ Set both schedules' `paused` to `true` in
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
 
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a paced Engineer run asks for the model's fast tier, which is quicker and uses more of the plan,
+  only while the week is far enough behind its pace (`LANE_PACE_FAST` in
+  [harness-openai.yaml](../harness-openai.yaml)). Every other run gets the ordinary tier, also when the week
+  cannot be read or the setting is missing. The API lane never asks for it.
+- **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
+  (`LANE_PACE_RESERVE`) until the last hours before the reset (`LANE_PACE_LEAD`). From then on runs may use
+  that too, because the reset would take it away.
+
 ## What keeps it in
 
 - **Billing:** the ModelConfig names no address, and its key is random and never valid, so a request that
@@ -38,6 +52,12 @@ lane too.
   spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
+
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness-openai.yaml](../harness-openai.yaml)). The API's Agents share the harness, but their runs are never sent on.
 
 ## What cannot be prevented
 
