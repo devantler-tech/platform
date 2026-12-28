@@ -14,6 +14,7 @@ resources:
   - cilium-network-policy.yaml
   - model-config.yaml
   - egress-policy-sign-in.yaml
+  - egress-policy-switch.yaml
   - external-secret-sign-in.yaml
 patches:
   - path: agent-agentic-engineer.yaml
@@ -48,6 +49,12 @@ patches:
         value:
           name: LANE_SWITCH_URL
           value: https://api.github.com/repos/devantler-tech/monorepo/issues/5270
+      # The same issue for an Agent without a role, which has no way to GitHub.
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_SWITCH_URL_WITHOUT_ROLE
+          value: http://lane-switch.kagent-credentials.svc.cluster.local:8082/claude
       - op: add
         path: /spec/env/-
         value:

@@ -73,11 +73,12 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 12
+  and (.spec.env | length) == 13
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
     "LANE_SWITCH_URL": $switch,
+    "LANE_SWITCH_URL_WITHOUT_ROLE": "http://lane-switch.kagent-credentials.svc.cluster.local:8082/claude",
     "CLAUDE_CODE_EFFORT_LEVEL": "medium",
     "LANE_FALLBACK_MODEL": "claude-opus-5-5",
     "LANE_SEND_BACK": "3",
@@ -221,8 +222,8 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
     .metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and
     (.data | keys) == ["system-prompt"] and (.data["system-prompt"] | contains("kagent-credential-injected"))'
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
-  jq -se --arg sign_in "${store}" '(add | sort) == [$sign_in]' >/dev/null ||
-  fail 'the subscription lane names another origin than its sign-in store'
+  jq -se --arg sign_in "${store}" '(add | sort) == ([$sign_in, "http://lane-switch.kagent-credentials.svc.cluster.local:8082"] | sort)' >/dev/null ||
+  fail 'the subscription lane names another origin than its sign-in store and its switch'
 # Several providers share a role store, so the stores live beside the lanes.
 yq -o=json -I=0 'select(.kind == "EgressPolicy")' "${work}/catalog.yaml" |
   jq -se --argjson role_stores "${role_stores}" '
