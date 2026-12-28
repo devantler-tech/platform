@@ -50,6 +50,28 @@ spec:
                 - -c
                 - |
                   set -euo pipefail
+                  export KUBECONFIG=/tmp/image-scan-kubeconfig
+                  umask 077
+                  cat >"${KUBECONFIG}" <<'YAML'
+                  apiVersion: v1
+                  kind: Config
+                  clusters:
+                    - name: cluster
+                      cluster:
+                        server: https://kubernetes.default.svc
+                        certificate-authority: /var/run/scan-api/ca.crt
+                  users:
+                    - name: checker
+                      user:
+                        tokenFile: /var/run/scan-api/token
+                  contexts:
+                    - name: scan
+                      context:
+                        cluster: cluster
+                        user: checker
+                  current-context: scan
+                  YAML
+
                   # 1 means that some surface has a gap; anything higher, that it could not check.
                   # A result that is replaced while it is being read ends in the latter, so try again.
                   for attempt in 1 2 3; do
@@ -95,7 +117,7 @@ spec:
                 - name: scratch
                   mountPath: /tmp
                 - name: api-access
-                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  mountPath: /var/run/scan-api
                   readOnly: true
           volumes:
             - name: config

@@ -31,7 +31,22 @@ func TestImageScanResultsCheck(t *testing.T) {
 	if job.Spec.Suspend == nil || !*job.Spec.Suspend {
 		t.Fatal("verify current production coverage before activation")
 	}
-	command := job.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Command
+	pod := job.Spec.JobTemplate.Spec.Template.Spec
+	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+		t.Fatal("only the explicit read-only API projection should be mounted")
+	}
+	container := pod.Containers[0]
+	seenProjection := false
+	for _, mount := range container.VolumeMounts {
+		if mount.Name == "api-access" {
+			seenProjection = mount.MountPath == "/var/run/scan-api" && mount.ReadOnly
+		}
+	}
+	if !seenProjection {
+		t.Fatal("the scanner does not mount its own API credentials read-only")
+	}
+
+	command := container.Command
 	if len(command) != 3 {
 		t.Fatalf("unexpected command: %v", command)
 	}
@@ -71,6 +86,15 @@ func TestImageScanResultsCheck(t *testing.T) {
 			out, _ := cmd.CombinedOutput()
 			if got := cmd.ProcessState.ExitCode(); got != tt.exit || !strings.Contains(string(out), "IMAGE_SCAN_RESULTS="+tt.state) {
 				t.Errorf("exit %d, output %q; want exit %d and state %s", got, out, tt.exit, tt.state)
+			}
+			kubeconfig, err := os.ReadFile(filepath.Join(dir, "tmp", "image-scan-kubeconfig"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range []string{"tokenFile: /var/run/scan-api/token", "certificate-authority: /var/run/scan-api/ca.crt"} {
+				if !strings.Contains(string(kubeconfig), entry) {
+					t.Errorf("checker configuration does not reference %q", entry)
+				}
 			}
 		})
 	}
