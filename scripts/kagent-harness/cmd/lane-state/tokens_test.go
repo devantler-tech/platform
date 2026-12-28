@@ -33,7 +33,7 @@ func TestCodexCountsTheTokensOfThisTurnOnly(t *testing.T) {
 			for _, params := range tc.updates {
 				tokens.read([]byte(params))
 			}
-			if got := tokens.line("root", "main", tc.children); got != tc.want {
+			if got := tokens.sum("root", "main", tc.children).line(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
