@@ -90,6 +90,19 @@ patches:
         value:
           name: LANE_SEND_BACK
           value: "3"
+      # One helper may write code for one Engineer at a time. The other Agents here share these
+      # variables but have none. More than one only after full runs showed that the memory of
+      # the worker stays under two thirds of its limit (scripts/kagent-harness/lane-helper-guard).
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_HELPERS
+          value: "1"
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_HELPERS_AGENT
+          value: agentic-engineer/agentic-engineer-claude-subscription
       - op: add
         path: /spec/env/-
         value:
