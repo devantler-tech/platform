@@ -591,3 +591,84 @@ At most 29 daily copies are kept. For each GB that one compressed copy takes, th
 top and grows with how much the database writes, and so do requests beyond the free million a month.
 Cloudflare rounds the account's use up to a whole GB-month. All buckets share the account's free
 10 GB-month, so do not count on it.
+
+## 11. Sending email
+
+A project can write to its customer's own mailbox, for example from a contact form, without a password and
+without changes to the customer's DNS. It sends as `<project>@send.devantler.tech`, and it can write to that
+one mailbox only. So a project that somebody takes over can't send spam in our name or in another project's.
+
+Mail to anybody else, such as receipts and invitations, must come from the customer's own domain. That isn't
+built yet ([platform#8949](https://github.com/devantler-tech/platform/issues/8949)).
+
+### On the platform
+
+Create `k8s/providers/hetzner/apps/mail-senders/<project>/` with two files, and list the folder under
+`resources` in `k8s/providers/hetzner/apps/kustomization.yaml`:
+
+```yaml
+# mail-sender.yaml
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: <project>
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: <the customer's mailbox>
+```
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mail-sender.yaml
+  - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project
+```
+
+`<project>` is the project's namespace. The first file is only read while the manifests are built and never
+reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
+AWS role, a mail tenant of its own at Amazon SES, and a network rule.
+
+This repository is public. If the mailbox is somebody's private address, agree with the customer on an address
+that may be seen, such as the one on their website.
+
+### In the project
+
+The pod shows Amazon who it is with a short-lived token. In `deploy/`, add a `ServiceAccount` named
+`mail-sender` with `automountServiceAccountToken: false`, set it as the pod's `serviceAccountName`, and mount
+the token in the container that sends:
+
+```yaml
+volumes:
+  - name: mail-identity
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: sts.amazonaws.com
+            expirationSeconds: 3600
+            path: token
+```
+
+Any AWS SDK then signs in by itself from `AWS_WEB_IDENTITY_TOKEN_FILE` (the mounted file), `AWS_ROLE_ARN`
+(`arn:aws:iam::939001610192:role/mail-sender-<project>`) and `AWS_REGION` (`eu-central-1`). Call `SendEmail` in
+the SES v2 API. Amazon refuses the mail unless all of these are set:
+
+| Field | Value |
+| --- | --- |
+| `TenantName` | `<project>` |
+| `ConfigurationSetName` | `mail-sender-<project>` |
+| `FromEmailAddress` | `<project>@send.devantler.tech` |
+| `FeedbackForwardingEmailAddress` | `postmaster@devantler.tech`, so that we see mail that bounces |
+| `Destination` | the mailbox in the declaration, and nobody else |
+
+Put the visitor's address in `ReplyToAddresses`, so that the customer can answer directly. An app that can
+only speak SMTP can't use this: SMTP needs a password that never expires.
+
+### Limits
+
+Amazon counts bounces and complaints for each project alone, and stops that project alone when there are too
+many. Limit how often the app sends as well, because Amazon has no limit on the number of messages for one project.

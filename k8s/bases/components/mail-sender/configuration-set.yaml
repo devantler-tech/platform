@@ -1,0 +1,15 @@
+# SES refuses a tenant's mail unless it names a configuration set that is linked to the tenant too. Each
+# project has its own, which takes its name from this resource, so nothing is shared between projects.
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: ConfigurationSet
+metadata:
+  name: mail-sender-PROJECT
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    region: eu-central-1
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

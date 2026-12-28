@@ -123,7 +123,8 @@ deliberate deletion of what production protects from pruning.
 1. Delete `k8s/bases/apps/tenants/<tenant>/` and its line in
    `k8s/bases/apps/tenants/kustomization.yaml`. Delete the tenant's directory under
    `k8s/providers/hetzner/apps/tenants/<tenant>/` and any `docker` overlay, and their lines in the
-   parent `kustomization.yaml`. For a kro `Tenant`, kro also removes the service account, role
+   parent `kustomization.yaml`. Delete `k8s/providers/hetzner/apps/mail-senders/<tenant>/` and its line as
+   well, if the project sends email: Crossplane then removes its sender at Amazon. For a kro `Tenant`, kro also removes the service account, role
    binding, network policy, `OCIRepository` and Flux `Kustomization` it generated.
 2. In the same pull request, delete **every** OpenBao policy and role file for the tenant under
    `k8s/providers/hetzner/apps/openbao/`, and its grants in the `openbao-crossplane` policy in the
@@ -306,7 +307,7 @@ Devantler Tech is not part of the project. The privacy notice covers it.
 | Backups of databases and volumes | expire by `D + 30 days` | steps 5 and 6 |
 | The project's GitHub repository, its packages and its issues | handed over at the end of the period | Transfer it to the customer, as the proposal promises the code. It holds the site's text and pictures, which can show people. If the customer does not want it, tell the maintainer, then delete it. GitHub can restore it for 90 days. Archiving keeps the data |
 | Accounts of the project's own users | deleted at `D` | They are in the project's database. If the project uses the shared sign-in service, delete its application and the users that belong to it alone |
-| Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity |
+| Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity. The project's own sender goes with step 3 |
 | Domain and DNS | handed over or deleted | A customer's own domain stays with the customer: tell them which records to remove. Delete the records of a name under our domain |
 | Visitor statistics | deleted at `D` | Remove its website, team and login from the Umami configuration, and check that Umami no longer shows the website. Offer the numbers with the export |
 | Uptime and scheduled-job checks | deleted at `D` | Remove them from devantler-tech/healthchecks. Alert rules go with step 3 |
