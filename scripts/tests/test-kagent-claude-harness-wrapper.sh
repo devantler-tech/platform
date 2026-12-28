@@ -138,6 +138,13 @@ for install in 'COPY --from=native-codex /kagent-codex /usr/local/bin/kagent-cod
   'COPY --chmod=0644 CODEX-HARNESS-NOTICE /usr/share/licenses/kagent/IMAGE-NOTICE'; do
   grep -Fxq "${install}" <<<"${codex_source}" || fail "the Codex image lacks: ${install}"
 done
+# The adapter refuses any Codex release but the one it was built for, so the build of the adapter and
+# the install read one value.
+grep -Eq '^ARG CODEX_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "${dockerfile}" || fail 'the Codex release is not pinned'
+for stage in native-codex codex; do
+  stage_source="$(awk -v stage="${stage}" '/^FROM / { active = ($NF == stage) } active' "${dockerfile}")"
+  grep -Fxq 'ARG CODEX_VERSION' <<<"${stage_source}" || fail "the ${stage} stage does not read the pinned Codex release"
+done
 grep -Eq '^FROM ghcr\.io/kagent-dev/kagent/golang-adk:[^@]+@sha256:[0-9a-f]{64} AS native$' "${dockerfile}" ||
   fail 'the native target is not built on the pinned kagent runtime'
 for target in codex claude native; do
@@ -995,9 +1002,28 @@ for case in engineer:agentic-engineer:proof: no-fallback:agentic-engineer:proof:
     *) ! grep -q '^LANE_PACE_' "${work}/${pace_case}/env" || fail "${pace_case} is paced" ;;
   esac
 done
+# An Engineer that is sent back to work gets the stop hook beside the hooks kagent gives.
+printf '%s' '{"hooks":{"PreToolUse":[{"matcher":"Bash"}],"Stop":[{"hooks":[]}]},"env":{"A":"b"}}' >"${work}/back.json"
+for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: person:agentic-engineer::; do
+  IFS=: read -r back_case role proof hooks <<<"${case}"
+  back_case="back-${back_case}"
+  LANE_SEND_BACK=3 LANE_AGENT_ROLE="${role}" LANE_MEMORY_STORE_ORIGIN="${state_origin}" KAGENT_SCHEDULED_INVOCATION="${proof}" \
+    call "${back_case}" "${sign_in}" -p --output-format stream-json --settings "${work}/back.json" --model x
+  [[ "${status}" == 0 ]] || fail "${back_case} did not run: $(cat "${work}/${back_case}/err")"
+  given="$(args "${back_case}" | sed 's/.*|--settings|\([^|]*\)|.*/\1/')"
+  if [[ -n "${hooks}" ]]; then
+    grep -qx LANE_SEND_BACK=3 "${work}/${back_case}/env" || fail "${back_case} lost its setting"
+    jq -e '(.hooks.Stop | length) == 2 and (.hooks.Stop[1].hooks[0].command | endswith("/lane-state --stop-hook"))
+      and (.hooks.PreToolUse | length) == 1 and (has("env") | not)' "${given}" >/dev/null || fail "${back_case} has the settings $(cat "${given}")"
+  else
+    ! grep -q '^LANE_SEND_BACK=' "${work}/${back_case}/env" || fail "${back_case} is sent back"
+    ! grep -q stop-hook "${given}" || fail "${back_case} has the stop hook"
+  fi
+  rm -f "${given}"
+done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled Engineer run has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
@@ -1008,13 +1034,19 @@ for case in \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
+  'second|agentic-engineer|proof|1|claude-opus-5-6||' \
+  'unnamed|agentic-engineer|proof|1|claude-opus-5-6||' \
   'person|agentic-engineer||1|claude-opus-5-6||'; do
   IFS='|' read -r name role proof helpers model fallback want <<<"${case}"
   mkdir -p "${work}/helpers-${name}"
   printf '%s\n' "${asked}" >"${work}/helpers-${name}/probe"
   # The run moves to its fallback once the allowance for its model is used up, and its helpers with it.
   [[ "${name}" != spent ]] || printf '%s\n' '[{"type":"system"},{"type":"result","is_error":true,"result":"Usage limit reached"}]' >"${work}/helpers-spent/probe"
-  LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+  agent=agentic-engineer-one allowed=lanes/agentic-engineer-one
+  [[ "${name}" != second ]] || agent=agentic-engineer-one-2
+  [[ "${name}" != unnamed ]] || allowed=""
+  OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
+    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
@@ -1410,7 +1442,7 @@ if [ "$1" = --resolve-binding ]; then
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
 [ -z "${STUB_ENV:-}" ] || env >"${STUB_ENV}"
-printf '%s' "${LANE_PACE_LEAD-unset}" >"${STUB_ARGS}.pace"
+printf '%s' "${LANE_PACE_LEAD-unset}${LANE_SEND_BACK+ back}" >"${STUB_ARGS}.pace"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1469,9 +1501,9 @@ without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: th
 unset GH_TOKEN KUBECONFIG
 # Only a turn the driver names as scheduled is paced, and only the Engineer's.
 # The API's lane has no sign-in and no weekly limit.
-for case in agentic-engineer:1:plan:6h agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+for case in 'agentic-engineer:1:plan:6h back' agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
   IFS=: read -r role scheduled plan want <<<"${case}"
-  LANE_PACE_LEAD=6h LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
+  LANE_PACE_LEAD=6h LANE_SEND_BACK=3 LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
     codex_call app-server --stdio >/dev/null
   [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
 done

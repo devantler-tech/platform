@@ -21,6 +21,18 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Propose review of a stable Stalwart 1.x release by updating the release notice in the operations guide.",
+      "managerFilePatterns": ["/^docs/operations/email-server-upgrade\\.md$/"],
+      "matchStrings": [
+        "(?:^|\\n)Stalwart release to review: `v(?<currentValue>1\\.[0-9]+\\.[0-9]+)`(?:\\n|$)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "stalwartlabs/stalwart",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
       "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
       "managerFilePatterns": ["/^scripts/tests/lib/khoist-chart\\.shlib$/"],
       "matchStrings": [
@@ -653,7 +665,7 @@
       "automerge": false
     },
     {
-      "description": "Hold the Dockerfile's mail server in the 0.16 generation. Production runs 1.2.1, which the publisher pins by version and digest with its CLI, rules and migration tool, and Renovate manages none of those: each is bound to a reviewed schema, so a new one is a change of its own. The Dockerfile builds 0.16.27, the way back, and an update of it to 1.x would publish that under the old name. When the 0.16 profile is retired the 1.x pins move to the Dockerfile, and the bounds become <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
+      "description": "Hold the Dockerfile's mail server in the 0.16 generation. The publisher pins the 1.x server, CLI, rules and migration tool by version and digest to match their reviewed schemas. The Dockerfile builds 0.16.27 for recovery. When the 0.16 profile is retired, move the 1.x pins to the Dockerfile and set the bounds to <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/stalwart"],
       "allowedVersions": "<1.0.0"
     },
@@ -661,6 +673,17 @@
       "description": "Hold the command line tool in the same generation as the mail server above, for the same reason and until the same change.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/cli"],
       "allowedVersions": "<1.1.0"
+    },
+    {
+      "description": "Show each stable Stalwart 1.x release promptly for manual review of its schema and publisher pins.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["stalwartlabs/stalwart"],
+      "matchFileNames": ["docs/operations/email-server-upgrade.md"],
+      "allowedVersions": "/^v?1\\.[0-9]+\\.[0-9]+$/",
+      "minimumReleaseAge": "0 days",
+      "dependencyDashboardApproval": false,
+      "automerge": false
     }
   ],
   "ignorePaths": [
