@@ -1,5 +1,5 @@
 # The OpenAI API: Agentic Engineer and Agent Improver on the provider's template
-# and the OpenAI providers' shared harness (../harness-openai.yaml). The model
+# and the OpenAI providers' shared harness (../harness-openai/harness.yaml). The model
 # and its workload identity are the provider's own (../model-proxy/); each
 # role's memory store (../role-stores/), GitHub, the read-only cluster view and
 # the shared context are the roles'.
