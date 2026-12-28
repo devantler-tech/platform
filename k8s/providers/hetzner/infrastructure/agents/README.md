@@ -17,10 +17,9 @@ how they reach what they may use, and the rules every run keeps. Every
 provider's template reads it. The ModelConfig reference is part of an AgentTemplate, so each provider
 has one template, which both roles' Agents use. A run restores its memory from a
 [store](role-stores/) and saves it after. While it runs, no other run can use that store. The
-Engineer has one store for its Claude providers, one for the second Engineer on the Claude
-subscription and one for its OpenAI providers, so all three can work at the same time. They don't
-see each other's notes, and the claim on GitHub keeps them off the same issue. The Improver has one
-store for all its providers. The Claude subscription and Codex harnesses also leave each
+Engineer has one store for its Claude providers and one for its OpenAI providers, so one of each
+can work at the same time. They don't see each other's notes, and the claim on GitHub keeps them
+off the same issue. The Improver has one store for all its providers. The Claude subscription and Codex harnesses also leave each
 run's record there, under `runs/<UTC date>/`, once the run has saved and
 released its memory: the run's transcript and its subagents' transcripts, gzipped
 (`transcript-<HHMMSS>.jsonl.gz`, `transcript-<HHMMSS>/agent-<id>.jsonl.gz`), and a

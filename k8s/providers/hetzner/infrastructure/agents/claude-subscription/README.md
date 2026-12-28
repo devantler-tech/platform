@@ -1,13 +1,11 @@
 # The Claude engineer lane on the subscription
 
 Claude Code in kagent, signed in with the subscription and never billed per token
-([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Three
-Agents, `agentic-engineer-claude-subscription`, `agentic-engineer-claude-subscription-2` and
-`agent-improver-claude-subscription`, share one template and one harness and run on
-their [kagent schedules](../../services/agent-schedules/).
-The first Engineer is offered a start every 30 minutes at `:20` and `:50` and the second at `:00` and
-`:30`, both except from 08:00 to 11:59 and from 19:00 to 21:59. Each has a memory of its own, so both can work at the same time.
-A start that finds its memory held ends after ten minutes. The Improver runs at 06:00 and 18:00
+([devantler-tech/monorepo#4940](https://github.com/devantler-tech/monorepo/issues/4940), ADR 0015). Two
+Agents, `agentic-engineer-claude-subscription` and `agent-improver-claude-subscription`, share one
+template and one harness and run on their [kagent schedules](../../services/agent-schedules/).
+The Engineer is offered a start every 30 minutes at `:20` and `:50`, except from 08:00 to 11:59 and from 19:00 to 21:59. A start
+that finds another run holding the memory ends after ten minutes. The Improver runs at 06:00 and 18:00
 (Europe/Copenhagen).
 
 ## Stop it
