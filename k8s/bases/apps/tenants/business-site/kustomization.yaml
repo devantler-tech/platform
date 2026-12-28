@@ -43,6 +43,8 @@ resources:
   - cron-job-customer-retention-grants.yaml
   - external-secret-customer-retention.yaml
   - cilium-network-policy-customer-retention.yaml
+  # The daily check that a customer can still download finished code (business-site#1992).
+  - cilium-network-policy-project-code-check.yaml
   - practice/
   - bookkeeper-sandbox/
   # The WebApp's one projected Secret: disclosure and the portal's inputs.
