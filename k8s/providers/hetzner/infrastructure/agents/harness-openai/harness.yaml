@@ -59,9 +59,10 @@ spec:
       value: 5h
     # A scheduled run of the Engineer that stops while the board has work it can start
     # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
-    # drops this for an Agent that pays per token.
+    # drops this for an Agent that pays per token. It is higher than for the Claude plan,
+    # because these runs stop sooner. A run older than two hours never goes on.
     - name: LANE_SEND_BACK
-      value: "3"
+      value: "6"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [
