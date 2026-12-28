@@ -721,12 +721,3 @@ misconfigurations:
       - k8s/bases/infrastructure/coroot/CorootNodeAgent.Dockerfile
     statement: >-
       The eBPF node agent runs as root by design, inheriting the upstream image's identity.
-
-  # A hosted project's mail sender is declared with the one mailbox it may write to.
-  - id: KSV-01010
-    paths:
-      - k8s/providers/hetzner/apps/mail-senders/*/mail-sender.yaml
-      - scripts/tests/mail-sender/*/mail-sender.yaml
-    statement: >-
-      The match is the customer's public mailbox address, not a credential. docs/TENANTS.md asks for
-      an address that may be seen, and the ConfigMap never reaches the cluster.
