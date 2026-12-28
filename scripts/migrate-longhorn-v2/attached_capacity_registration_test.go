@@ -262,3 +262,48 @@ func TestAttachedRegistrationSealsOnlyTheExpectedEmptyDisabledDisk(t *testing.T)
 		t.Fatal("a replaced registration owner was accepted")
 	}
 }
+
+// Longhorn moves a disk's free space about once a minute. That must not refuse
+// the step, but the later capacity check must see the new number.
+func TestAttachedSchedulingAcceptsOnlyAMovedFreeSpace(t *testing.T) {
+	worker := func() object {
+		return object{"metadata": object{"name": "worker", "uid": "the-worker-uid", "resourceVersion": "1"},
+			"spec": object{"allowScheduling": true, "disks": object{"longhorn-v2": object{"allowScheduling": true}}},
+			"status": object{"conditions": []any{object{"type": "Ready", "status": "True"}},
+				"diskStatus": object{"longhorn-v2": object{"diskUUID": "disk", "storageAvailable": float64(40), "storageScheduled": float64(9),
+					"healthDataLastCollectedAt": "2026-01-01T00:00:00Z"}}}}
+	}
+	checked := inventory{storageNodes: []object{{"metadata": object{"name": "other"}}, worker()}}
+	disk := func(o object) object { return valueObject(o, "status", "diskStatus", "longhorn-v2") }
+
+	moved := worker()
+	valueObject(moved, "metadata")["resourceVersion"] = "2"
+	disk(moved)["storageAvailable"], disk(moved)["healthDataLastCollectedAt"] = float64(3), "2026-01-01T00:10:00Z"
+	got, err := withCurrentStorageNode(checked, moved)
+	if err != nil || value(disk(got.storageNodes[1]), "storageAvailable") != float64(3) ||
+		text(got.storageNodes[1], "metadata", "resourceVersion") != "2" {
+		t.Fatalf("a moved free space was refused or hidden: %v", err)
+	}
+	if value(disk(checked.storageNodes[1]), "storageAvailable") != float64(40) || value(disk(moved), "storageAvailable") != float64(3) {
+		t.Fatal("the comparison changed one of the two reads")
+	}
+	for name, change := range map[string]func(object){
+		"another worker":   func(o object) { valueObject(o, "metadata")["name"] = "unknown" },
+		"no name":          func(o object) { delete(valueObject(o, "metadata"), "name") },
+		"replaced worker":  func(o object) { valueObject(o, "metadata")["uid"] = "another-uid" },
+		"changed settings": func(o object) { valueObject(o, "spec")["evictionRequested"] = true },
+		"new assignment":   func(o object) { disk(o)["storageScheduled"] = float64(10) },
+		"replaced disk":    func(o object) { disk(o)["diskUUID"] = "another-disk" },
+		"additional disk":  func(o object) { valueObject(o, "status", "diskStatus")["new"] = object{"storageAvailable": float64(1)} },
+		"unhealthy worker": func(o object) {
+			valueObject(o, "status")["conditions"] = []any{object{"type": "Ready", "status": "False"}}
+		},
+		"missing free space and disk": func(o object) { delete(valueObject(o, "status", "diskStatus"), "longhorn-v2") },
+	} {
+		changed := worker()
+		change(changed)
+		if _, err := withCurrentStorageNode(checked, changed); err == nil {
+			t.Errorf("accepted: %s", name)
+		}
+	}
+}
