@@ -10,6 +10,12 @@ metadata:
 spec:
   forProvider:
     region: eu-central-1
+    # Amazon stops writing to an address that bounces or complains. This is its default, but it has to be
+    # written out: without this block the provider (v2.11.0) crashes and never creates the set.
+    suppressionOptions:
+      suppressedReasons:
+        - BOUNCE
+        - COMPLAINT
   providerConfigRef:
     kind: ProviderConfig
     name: default

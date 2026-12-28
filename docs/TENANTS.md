@@ -633,6 +633,9 @@ transformers:
 reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
 AWS role, a mail tenant of its own at Amazon SES, and a network rule.
 
+A made-up project, [`mail-check`](../k8s/providers/hetzner/apps/mail-senders/mail-check/kustomization.yaml), has a
+sender too. It proves every evening that Amazon takes a project's own mail and refuses everything else.
+
 This repository is public. If the mailbox is somebody's private address, agree with the customer on an address
 that may be seen, such as the one on their website.
 
