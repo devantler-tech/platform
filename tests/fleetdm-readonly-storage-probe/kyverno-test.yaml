@@ -9,7 +9,6 @@ resources:
   - resources.yaml
 results:
   - policy: add-security-context
-    rule: add-pod-security-context
     resources:
       - fleetdm/fleetdm-mysql-recheck-123
       - fleetdm/fleetdm-mysql-recheck-124
