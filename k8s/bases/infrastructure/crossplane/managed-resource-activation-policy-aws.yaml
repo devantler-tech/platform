@@ -13,6 +13,11 @@
 # SES kinds; the IAM user kinds stay platform-owned, as the EKS CI role does.
 # They are activated here, a revision before anything uses them, so no later
 # apply waits on a CRD that does not exist yet.
+#
+# Each hosted project's own mail sender (platform#8949) adds the SES tenant, its
+# configuration set and the association that ties both to the project's address.
+# SES counts bounces and complaints against one tenant and can stop it alone.
+# Only Platform writes these kinds.
 ---
 apiVersion: apiextensions.crossplane.io/v1alpha1
 kind: ManagedResourceActivationPolicy
@@ -26,5 +31,8 @@ spec:
     - users.iam.aws.m.upbound.io
     - userpolicyattachments.iam.aws.m.upbound.io
     - accesskeys.iam.aws.m.upbound.io
+    - configurationsets.sesv2.aws.m.upbound.io
     - emailidentities.sesv2.aws.m.upbound.io
     - emailidentitymailfromattributes.sesv2.aws.m.upbound.io
+    - tenantresourceassociations.sesv2.aws.m.upbound.io
+    - tenants.sesv2.aws.m.upbound.io
