@@ -91,8 +91,8 @@ func declaredRecoveryImage(declaration, dockerfile, publisher io.Reader) (string
 	return image, nil
 }
 
-// publishedV1Server requires that the publisher builds the 1.x image, in both of its
-// jobs, from the server whose store format is proved here.
+// publishedV1Server requires that the publisher builds a 1.x image, in both of its jobs,
+// once from the server whose store format is proved here. It can also build the next one.
 func publishedV1Server(publisher io.Reader) error {
 	data, err := io.ReadAll(io.LimitReader(publisher, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
@@ -113,11 +113,8 @@ func publishedV1Server(publisher io.Reader) error {
 	for _, job := range []string{"verify", "publish"} {
 		found := 0
 		for _, profile := range workflow.Jobs[job].Strategy.Matrix.Include {
-			if profile.Image != recoveryV1Repository {
-				continue
-			}
-			if found++; profile.Server != recoveryV1Server {
-				return errors.New("binary-compatibility")
+			if profile.Image == recoveryV1Repository && profile.Server == recoveryV1Server {
+				found++
 			}
 		}
 		if found != 1 {

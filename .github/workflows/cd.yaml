@@ -182,7 +182,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.25"
+          KSAIL_VERSION: "7.225.82"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -212,7 +212,8 @@ jobs:
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
-          ksail --config ksail.prod.yaml workload validate
+          source scripts/tests/lib/ksail-validate.shlib
+          ksail_validate --config ksail.prod.yaml workload validate
 
   # Same reasoning as the authorization gate above, one property along. The
   # ordering contract — publish to an immutable staging reference, sign and

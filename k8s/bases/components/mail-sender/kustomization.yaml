@@ -1,0 +1,12 @@
+# One hosted project's mail sender (platform#8949): an AWS identity that only the project's own pods
+# can use, and that can only write from the project's address to the one mailbox it is declared for.
+# "Sending email" in docs/TENANTS.md shows the declaration. Everything here follows from it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - role.yaml
+  - tenant.yaml
+  - configuration-set.yaml
+  - tenant-resource-association.yaml
+  - tenant-resource-association-configuration-set.yaml
+  - cilium-clusterwide-network-policy.yaml

@@ -46,7 +46,7 @@ spec:
     # mutated pod (#3239). Helm merges these maps into the chart defaults, so
     # runAsNonRoot and the RuntimeDefault seccomp profile are kept. Both fields
     # are inert here: the Deployment templates set no fsGroup, and although
-    # Kyverno's add-imageuid-pod-security-context rule adds fsGroup 1000 with
+    # Kyverno's add-security-context policy adds fsGroup 1000 with
     # this same OnRootMismatch policy when each pod is created, none of the
     # three pods mounts a volume whose ownership that governs. The empty
     # seLinuxOptions object leaves SELinux type and MCS category selection to

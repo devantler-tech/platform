@@ -54,6 +54,7 @@ type snapshot struct {
 	BoundEntries               int       `json:"runtime_binding_entries"`
 	PortForwardEnabledAndBound bool      `json:"port_forward_enabled_and_bound"`
 	FullAcceptanceVerified     bool      `json:"full_platform_acceptance_verified"`
+	NightlyBackupStatus        string    `json:"nightly_backup_status"`
 }
 
 type envelope struct {
@@ -360,6 +361,7 @@ func observe(ctx context.Context, read readFunc, now time.Time) (snapshot, error
 	if readRuleBaseline(ctx, read, &s) != nil {
 		return s, errors.New("runtime-rule-readback")
 	}
+	s.NightlyBackupStatus = nightlyBackupStatus(ctx, read, now)
 	// This snapshot neither queries every raw log event nor triggers a detector.
 	// Presence of definitions and a binding is not end-to-end alert delivery.
 	return s, nil

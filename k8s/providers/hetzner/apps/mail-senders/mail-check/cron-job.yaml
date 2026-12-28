@@ -1,0 +1,145 @@
+# The pod's status holds the reason of a failed run, so nobody needs its log. The platform's check of
+# failed CronJobs reports it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mail-check
+  namespace: mail-check
+  annotations:
+    # The script is shell, not a Flux template: this layer substitutes ${…}.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "47 21 * * *"
+  timeZone: Europe/Copenhagen
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # A second try, so that one lost connection is no alarm.
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: mail-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mail-sender
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              terminationMessagePolicy: FallbackToLogsOnError
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  project=mail-check
+                  sender=$project@send.devantler.tech
+                  recipient=success@simulator.amazonses.com
+
+                  # Amazon gives the pod a key for this run only. It is never printed or put on a command line.
+                  key=$(curl --disable --silent --show-error --proto '=https' --max-time 20 \
+                    --header 'Accept: application/json' \
+                    --data-urlencode Action=AssumeRoleWithWebIdentity \
+                    --data-urlencode Version=2011-06-15 \
+                    --data-urlencode "RoleArn=arn:aws:iam::939001610192:role/mail-sender-$project" \
+                    --data-urlencode "RoleSessionName=$project" \
+                    --data-urlencode WebIdentityToken@/var/run/secrets/mail/token \
+                    https://sts.eu-central-1.amazonaws.com/ |
+                    jq -r '.AssumeRoleWithWebIdentityResponse.AssumeRoleWithWebIdentityResult.Credentials // empty
+                      | "user = \"\(.AccessKeyId):\(.SecretAccessKey)\"\nheader = \"X-Amz-Security-Token: \(.SessionToken)\""')
+                  if [ -z "$key" ]; then
+                    echo "FAILED: Amazon does not let the pod in."
+                    exit 1
+                  fi
+
+                  # send <jq change to the good mail>: prints Amazon's status and the kind of its answer.
+                  send() {
+                    mail=$(jq -nc --arg project "$project" --arg sender "$sender" --arg recipient "$recipient" "
+                      {
+                        TenantName: \$project,
+                        ConfigurationSetName: \"mail-sender-\(\$project)\",
+                        FromEmailAddress: \$sender,
+                        FeedbackForwardingEmailAddress: \"postmaster@devantler.tech\",
+                        Destination: {ToAddresses: [\$recipient]}
+                      } | $1 | .Content.Raw.Data = (
+                        \"From: \(.FromEmailAddress)\r\nTo: \(.Destination.ToAddresses[0])\r\nSubject: Mail check\r\n\r\nThis is a test.\r\n\"
+                        | @base64)")
+                    printf '%s\n' "$key" | curl --disable --silent --proto '=https' --max-time 20 --config - \
+                      --aws-sigv4 aws:amz:eu-central-1:ses --header 'Content-Type: application/json' \
+                      --data-binary "$mail" --output /dev/null \
+                      --write-out '%{http_code} %header{x-amzn-errortype}' \
+                      https://email.eu-central-1.amazonaws.com/v2/email/outbound-emails || true
+                  }
+
+                  failed=''
+                  answer=$(send .)
+                  case "$answer" in
+                    '200 '*) echo "OK: Amazon took the project's own mail." ;;
+                    *)
+                      echo "FAILED: Amazon did not take the project's own mail: $answer"
+                      failed=yes
+                      ;;
+                  esac
+
+                  # Only a clear refusal counts. Anything else, such as no answer, proves nothing.
+                  refused() {
+                    answer=$(send "$2")
+                    case "$answer" in
+                      '403 AccessDenied'*) echo "OK: refused $1." ;;
+                      *)
+                        echo "FAILED: not refused $1: $answer"
+                        failed=yes
+                        ;;
+                    esac
+                  }
+                  refused "without its tenant" 'del(.TenantName)'
+                  refused "from our own address" '.FromEmailAddress = "no-reply@devantler.tech"'
+                  refused "to somebody else" '.Destination.ToAddresses = ["success+else@simulator.amazonses.com"]'
+                  refused "with a copy to somebody else" '.Destination.CcAddresses = ["success+else@simulator.amazonses.com"]'
+                  refused "with bounces we never see" '.FeedbackForwardingEmailAddress = .FromEmailAddress'
+
+                  [ -z "$failed" ]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: mail-identity
+                  mountPath: /var/run/secrets/mail
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 50m
+                  memory: 64Mi
+          volumes:
+            - name: mail-identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      expirationSeconds: 3600
+                      path: token

@@ -248,7 +248,7 @@ spec:
       image:
         registry: ghcr.io
         repository: devantler-tech/platform-kyverno-background
-        tag: v1.19.2-downstream-cleanup.1-adb150c0a8c590b13d548a272d09535809f52702@sha256:5815de0e5745a0746bf215363351f80fcbae0535d34d976e94c6ec16af25460d
+        tag: v1.19.2-downstream-cleanup.1-28791913958ee253ed188b052cf290440675795c@sha256:6a27852f1f7061ac271bcd4f36a6f5a0d170d775db9ddb47e461b582c48438de
       replicas: ${kyverno_background_replicas:=1}
       # The chart auto-enables this controller's PDB whenever replicas > 1 and
       # defaults it to minAvailable: 1 -- the exact shape validate-pdb-drain-safe
@@ -392,7 +392,7 @@ spec:
         image:
           registry: ghcr.io
           repository: devantler-tech/platform-kyverno-migrate
-          tag: v1.19.2-migration.1-eed5caab082e10a1ee7c02ac636b66f257c4cfb3@sha256:ee142d6feae09ff8970286261a17ce6f6e9eb0c848a601db31c78933a189ef42
+          tag: v1.19.2-migration.1-28791913958ee253ed188b052cf290440675795c@sha256:eba201b426a3c461d72846530f7e61434290d568419d342ecd0a3d5b07af9a11
         # The kyverno-migrate-resources post-upgrade hook job sets seccompProfile
         # only at the container level; our require-seccomp-profile ClusterPolicy
         # checks pod-level securityContext, so set it here too (chart default is {})

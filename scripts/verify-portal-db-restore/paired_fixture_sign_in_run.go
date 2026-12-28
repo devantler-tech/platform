@@ -55,7 +55,7 @@ func (k client) runRestoredFixtureSignIn(run, source string, entry pairedFixture
 	}
 	resources := restoredSignInResources(plan, secret)
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(k.ctx), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(k.ctx), 3*time.Minute)
 		defer cancel()
 		cleanup := k
 		cleanup.ctx = ctx

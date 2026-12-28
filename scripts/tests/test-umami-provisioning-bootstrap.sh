@@ -201,7 +201,7 @@ jq -e '
   ] and
   (.containers[0] | has("envFrom") | not) and
   ([.containers[0].env[].name] | sort) == ["UMAMI_BASE", "UMAMI_PROVISION_JOB_NAME"] and
-  (.containers[0].env[] | select(.name == "UMAMI_BASE") | .value) == "http://umami-umami.umami.svc.cluster.local" and
+  (.containers[0].env[] | select(.name == "UMAMI_BASE") | .value) == "http://umami-umami-primary.umami.svc.cluster.local" and
   (.containers[0].env[] | select(.name == "UMAMI_PROVISION_JOB_NAME") | .valueFrom.fieldRef.fieldPath) ==
     "metadata.labels['"'"'batch.kubernetes.io/job-name'"'"']"
 ' <<<"${job_json}" >/dev/null ||
@@ -265,7 +265,7 @@ const script = process.env.PROVISIONER_SCRIPT;
 const jobDeadlineMs = Number(process.env.JOB_DEADLINE_SECONDS) * 1000;
 const fluxHealthWaitMs = 30 * 60 * 1000;
 const requiredSpareMs = 4 * 60 * 1000;
-const base = 'http://umami-umami.umami.svc.cluster.local';
+const base = 'http://umami-umami-primary.umami.svc.cluster.local';
 const passwordFile = '/secrets/umami-admin/password';
 const managed = 'managed-admin-password-from-openbao';
 const scheduledJob = 'umami-provision-tenants-29400000';

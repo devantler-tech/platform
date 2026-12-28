@@ -1,0 +1,13 @@
+# For the comparison: it repeats merged changes, whose answers are public. So its Agents
+# get the code from the engine and can look nothing up (#8829).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: kturbine-claude-closed
+  namespace: agentic-engineer
+spec:
+  modelConfig:
+    name: claude-subscription
+  systemPrompt: |
+    You solve one task in one repository. The task says where its code and modules are.
+    Work in your own copy and answer in the form the task asks for. You have no internet.

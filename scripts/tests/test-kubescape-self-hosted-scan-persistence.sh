@@ -135,9 +135,9 @@ readonly kubevuln_cpu_limit
 # instant. Both scans are high-volume writers to one SQLite-backed storage API;
 # keep their authored windows separated so detailed posture writes do not lose
 # the single-writer lock to vulnerability results. These value paths and their
-# CronJob mapping were verified against immutable chart 1.42.0; fail on a chart
+# CronJob mapping were verified against immutable chart 1.43.0; fail on a chart
 # bump so the new chart must be rendered and this contract deliberately renewed.
-# Chart 1.42.0 keeps both value paths and CronJob names; its schedulers run
+# Charts 1.42.0 and 1.43.0 render the same two CronJobs; their schedulers run
 # kubescape-ops-tool create-operator-command (kubectl until 1.41.0) to create
 # OperatorCommand objects from the same request body (kubescape/helm-charts#964).
 chart_version="$(yq -er '
@@ -145,7 +145,7 @@ chart_version="$(yq -er '
   select(tag == "!!str" and length > 0)
 ' "${helm_release}")" || fail 'the Kubescape chart version must be an exact string'
 readonly chart_version
-[[ "${chart_version}" == "1.42.0" ]] ||
+[[ "${chart_version}" == "1.43.0" ]] ||
   fail 'the Kubescape chart changed; revalidate both rendered scheduler CronJobs before updating this guard'
 
 posture_schedule="$(yq -er '
@@ -172,7 +172,7 @@ readonly vulnerability_schedule
 # render additionally proves that the reviewed chart maps each authored value to
 # the intended CronJob. Pin the archive bytes so a republished tag fails closed.
 readonly chart_repository='https://kubescape.github.io/helm-charts/'
-readonly chart_archive_sha256='be45f83398f28db8f2ff395e5d8ab411328041e9e2165a42e5fb92a4ba369079'
+readonly chart_archive_sha256='2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23'
 chart_dir="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-chart.XXXXXX")" ||
   fail 'could not create a temporary directory for the Kubescape chart'
 readonly chart_dir
@@ -410,6 +410,20 @@ rendered_kubevuln_image="$(yq ea -er '
 readonly rendered_kubevuln_image
 [[ "${rendered_kubevuln_image}" == "quay.io/kubescape/kubevuln:${kubevuln_tag}" ]] ||
   fail 'the rendered kubevuln Deployment does not use the conflict-safe image'
+
+# One program lists the packages in an image. If the node agent did it too, the
+# two would replace each other's lists (#6947).
+node_agent_lists="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "node-agent") |
+  .data["config.json"] | from_json | .sbomGenerationEnabled | tostring
+' "${rendered_chart}")" || fail 'the rendered node-agent configuration has no package-list setting'
+[[ "${node_agent_lists}" == 'false' ]] ||
+  fail 'the node agent must leave package lists to kubevuln'
+kubevuln_defers="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | from_json | has("nodeSbomGeneration") | tostring
+' "${rendered_chart}")" || fail 'the rendered cluster configuration is missing'
+[[ "${kubevuln_defers}" == 'false' ]] || fail 'kubevuln must keep listing packages itself'
 
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps

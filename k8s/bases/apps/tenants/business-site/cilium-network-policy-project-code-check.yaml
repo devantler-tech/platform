@@ -1,0 +1,36 @@
+# Platform-applied, additive to the tenant's own policies. The website's daily check that
+# a customer's finished code can still be downloaded reaches only our token broker,
+# GitHub's API, GitHub's archive downloads and DNS (business-site#1992). Its account is
+# admitted by restrict-business-site-ses-workload.yaml.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: business-site-project-code-check
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: business-site-project-code-check
+      io.cilium.k8s.policy.serviceaccount: business-site-ses
+  egress:
+    - toFQDNs:
+        - matchName: sts.platform.devantler.tech
+        - matchName: api.github.com
+        - matchName: codeload.github.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"

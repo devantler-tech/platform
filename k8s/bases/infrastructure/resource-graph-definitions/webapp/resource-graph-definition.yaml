@@ -227,6 +227,14 @@ spec:
                       port: ${schema.spec.port}
                     initialDelaySeconds: 3
                     periodSeconds: 5
+                  # Visits can still reach a replaced Pod for a few seconds.
+                  # Keep it answering until the gateway has dropped it. The
+                  # kubelet does the waiting, so the image needs no shell. The
+                  # app has the other 20 of the default 30 seconds to finish.
+                  lifecycle:
+                    preStop:
+                      sleep:
+                        seconds: 10
                   resources:
                     requests:
                       cpu: ${schema.spec.cpuRequest}

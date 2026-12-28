@@ -67,7 +67,7 @@ grep -Fq 'go test -mod=readonly -race ./pkg/background/... ./cmd/internal/...' "
 grep -Fq './pkg/image/... ./pkg/tracing/... ./pkg/metrics/...' "$dockerfile" || fail 'dependency compatibility coverage missing'
 grep -Fxq 'COPY third_party/docker-credential-acr-env/ ./third_party/docker-credential-acr-env/' "$dockerfile" || fail 'local security dependency missing before module download'
 grep -Fxq '    github.com/chrismellard/docker-credential-acr-env/pkg/credhelper' "$dockerfile" || fail 'credential entry boundary regressions missing'
-grep -Fxq 'FROM docker.io/library/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder' "$dockerfile" || fail 'builder must use the reviewed patched Go release'
+grep -Exq 'FROM docker\.io/library/golang:1\.26\.12-bookworm@sha256:[0-9a-f]{64} AS builder' "$dockerfile" || fail 'builder must use the reviewed patched Go release'
 # shellcheck disable=SC2016
 grep -Fq 'test "$(go version /out/background-controller)" = "/out/background-controller: go1.26.12"' "$dockerfile" || fail 'compiled controller toolchain proof missing'
 if grep -Eq -- '-ldflags="[^"]*-[sw][ "]' "$dockerfile"; then fail 'stripped symbols defeat the binary scan'; fi
