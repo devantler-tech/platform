@@ -9,8 +9,8 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,11 +29,9 @@ const (
 // settles backups and restores, and deleting a namespace takes its objects and
 // volumes with it.
 type proofCluster struct {
-	// A cancelled request returns while its handler still runs.
-	handling sync.Mutex
-	t        *testing.T
-	objects  map[string]map[string]any // request path to object
-	writes   int
+	t       *testing.T
+	objects map[string]map[string]any // request path to object
+	writes  int
 
 	writerPhase, backupPhase, restorePhase string
 	restoredReady, restoredVolume          string
@@ -55,18 +53,28 @@ func newProofCluster(t *testing.T, existing map[string]map[string]any) (*proofCl
 		restoredReady: "True", restoredVolume: "pv-copy", volumeCopies: 1,
 	}
 	maps.Copy(cluster.objects, existing)
-	server := httptest.NewServer(cluster)
-	t.Cleanup(server.Close)
-	kube, err := dynamic.NewForConfig(&rest.Config{Host: server.URL, QPS: -1})
+	kube, err := dynamic.NewForConfig(&rest.Config{Host: "http://cluster", Transport: cluster, QPS: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return cluster, kube
 }
 
+// RoundTrip answers without a network, so that the tests can run on synctest's
+// clock. It stands still while anything works: a busy machine uses up no limit.
+func (c *proofCluster) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		defer func() { _ = r.Body.Close() }()
+	}
+	answer := httptest.NewRecorder()
+	c.ServeHTTP(answer, r)
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	return answer.Result(), nil
+}
+
 func (c *proofCluster) ServeHTTP(writer http.ResponseWriter, r *http.Request) {
-	c.handling.Lock()
-	defer c.handling.Unlock()
 	path, status := r.URL.Path, http.StatusOK
 	var response any
 	fail := func(code int, reason metav1.StatusReason) {
@@ -247,11 +255,6 @@ func proofSpace(name string, ours bool) map[string]any {
 	return map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": metadata}
 }
 
-func fastProof() {
-	pollInterval, cleanupTimeout = time.Millisecond, 5*time.Second
-	stepTimeout, settleTimeout, goneTimeout = 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
-}
-
 func earlier(kind, name string) map[string]any {
 	object := item(kind, name, "default", "Completed")
 	object["metadata"] = map[string]any{"name": name, "uid": "uid", "labels": map[string]any{proofLabel: restoreValue}}
@@ -259,7 +262,6 @@ func earlier(kind, name string) map[string]any {
 }
 
 func TestProveRestore(t *testing.T) {
-	fastProof()
 	day := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -348,39 +350,41 @@ func TestProveRestore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			cluster, kube := newProofCluster(t, tt.existing)
-			if tt.change != nil {
-				tt.change(cluster, cancel)
-			}
-			now := tt.now
-			if now.IsZero() {
-				now = day
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				cluster, kube := newProofCluster(t, tt.existing)
+				if tt.change != nil {
+					tt.change(cluster, cancel)
+				}
+				now := tt.now
+				if now.IsZero() {
+					now = day
+				}
 
-			err := proveRestore(ctx, kube, now)
-			if tt.wantErr == "" && err != nil {
-				t.Fatal(err)
-			}
-			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
-				t.Fatalf("got %v, want %q", err, tt.wantErr)
-			}
-			if tt.untouched {
-				if cluster.writes != 0 {
-					t.Errorf("the refused run changed the cluster %d times", cluster.writes)
+				err := proveRestore(ctx, kube, now)
+				if tt.wantErr == "" && err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			for path := range cluster.objects {
-				if strings.HasPrefix(path, namespacePath) || strings.HasPrefix(path, veleroPath+"restores/") ||
-					(strings.HasPrefix(path, veleroPath+"backups/") && !tt.leftover) {
-					t.Errorf("%s is left behind", path)
+				if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+					t.Fatalf("got %v, want %q", err, tt.wantErr)
 				}
-			}
-			if cluster.backupSpec != nil && !cluster.backupDeleted && !tt.leftover {
-				t.Error("Velero was not asked to delete the backup data")
-			}
+				if tt.untouched {
+					if cluster.writes != 0 {
+						t.Errorf("the refused run changed the cluster %d times", cluster.writes)
+					}
+					return
+				}
+				for path := range cluster.objects {
+					if strings.HasPrefix(path, namespacePath) || strings.HasPrefix(path, veleroPath+"restores/") ||
+						(strings.HasPrefix(path, veleroPath+"backups/") && !tt.leftover) {
+						t.Errorf("%s is left behind", path)
+					}
+				}
+				if cluster.backupSpec != nil && !cluster.backupDeleted && !tt.leftover {
+					t.Error("Velero was not asked to delete the backup data")
+				}
+			})
 		})
 	}
 }
@@ -419,7 +423,10 @@ func TestOnlyTheBackupCanSupplyTheContent(t *testing.T) {
 
 // The proof must take the same route as the nightly backup, or it proves another one.
 func TestProofBackupFollowsTheNightlySchedule(t *testing.T) {
-	fastProof()
+	synctest.Test(t, testNightlyRoute)
+}
+
+func testNightlyRoute(t *testing.T) {
 	cluster, kube := newProofCluster(t, nil)
 	if err := proveRestore(t.Context(), kube, time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
