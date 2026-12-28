@@ -80,8 +80,7 @@ shared Harness openai | holds 'the Codex harness must receive the shared OCI plu
 ' --arg plugin "${plugin_oci}"
 shared Harness openai | holds 'the subscription is not paced against its week' '
   [.spec.env[] | select(.name | startswith("LANE_PACE_"))] ==
-    [{name: "LANE_PACE_LEAD", value: "6h"}, {name: "LANE_PACE_RESERVE", value: "5"},
-     {name: "LANE_PACE_SLACK", value: "5"}, {name: "LANE_PACE_FAST", value: "10"}]
+    [{name: "LANE_PACE_LEAD", value: "6h"}, {name: "LANE_PACE_RESERVE", value: "5"}]
 '
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
@@ -115,7 +114,7 @@ yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-
     def stores($provider): [.[] | select(.metadata.name | startswith("agentic-engineer-" + $provider)) |
       [.spec.egressPolicyRefs[].name | select(endswith("-lane-store"))]] | sort;
     stores("openai-") == [["agentic-engineer-openai-lane-store"], ["agentic-engineer-openai-lane-store"]] and
-    stores("claude-") == [["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
+    stores("claude-") == [["agentic-engineer-claude-2-lane-store"], ["agentic-engineer-lane-store"], ["agentic-engineer-lane-store"]]
   ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
 
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.

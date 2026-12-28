@@ -40,14 +40,6 @@ spec:
       value: 6h
     - name: LANE_PACE_RESERVE
       value: "5"
-    # How many percent of the week a run may be ahead of the line when the week starts. It
-    # shrinks evenly to nothing where the line ends.
-    - name: LANE_PACE_SLACK
-      value: "5"
-    # A run this many percent of the week behind the line asks for the model's fast tier.
-    # Every other run gets the ordinary one.
-    - name: LANE_PACE_FAST
-      value: "10"
     # A scheduled run of the Engineer that stops while the board has work it can start
     # goes on, this many times at most (cmd/lane-state/sendback.go). The start script
     # drops this for an Agent that pays per token.
