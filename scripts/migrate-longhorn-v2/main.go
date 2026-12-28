@@ -206,7 +206,8 @@ func main() {
 		_, authorization = authorizeUmamiArchiveDataResume(os.Getenv)
 	case umamiStandbyObservationOperation:
 		_, _, authorization = authorizeUmamiStandbyObservation(os.Getenv)
-	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation:
+	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation, switchCNPGPrimaryOperation,
+		returnCNPGPrimaryOperation:
 		_, authorization = authorizeCNPGStreamingCutover(os.Getenv, operation)
 	case providerCNPGStandbyObservation:
 		_, authorization = authorizeProviderCNPGStandby(os.Getenv)
@@ -1486,7 +1487,8 @@ func main() {
 		return
 	}
 	if operation == observeCNPGV1StandbyOperation || operation == replaceCNPGV1StandbyOperation || operation == resumeCNPGV1StandbyOperation ||
-		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation {
+		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation ||
+		operation == returnCNPGPrimaryOperation {
 		cutoverContext, stop := context.WithTimeout(ctx, 40*time.Minute)
 		defer stop()
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
@@ -1499,6 +1501,8 @@ func main() {
 			fmt.Println("CNPG_V1_STANDBY=VERIFIED recovery=VERIFIED originalStorage=RETAINED evictionAdmission=VERIFIED writes=0")
 		case switchCNPGPrimaryOperation:
 			fmt.Println("CNPG_V2_PRIMARY=VERIFIED originalStorage=RETAINED physicalHistory=VERIFIED writerRoute=VERIFIED")
+		case returnCNPGPrimaryOperation:
+			fmt.Println("CNPG_V1_PRIMARY=VERIFIED storage=UNCHANGED physicalHistory=VERIFIED writerRoute=VERIFIED")
 		default:
 			fmt.Println("CNPG_V2_STANDBY_REPLACEMENT=VERIFIED originalStorage=RETAINED replicas=3 physicalReplay=VERIFIED")
 		}
