@@ -36,6 +36,16 @@ func publicationFixture(t *testing.T) assetPublicationFixture {
 		}
 		write(filepath.Join(assetDir, name), string(data), 0755)
 	}
+	library := filepath.Join("..", "tests", "lib", "pinned-download.shlib")
+	data, err := os.ReadFile(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureLibrary := filepath.Join(f.root, "scripts", "tests", "lib", "pinned-download.shlib")
+	if err := os.MkdirAll(filepath.Dir(fixtureLibrary), 0755); err != nil {
+		t.Fatal(err)
+	}
+	write(fixtureLibrary, string(data), 0644)
 	pins, err := json.Marshal(map[string]string{
 		"version": "1.0.11", "url": "https://github.com/stalwartlabs/webui/releases/download/v1.0.11/webui.zip",
 		"sha256":         "c8ab5014a65262af4c57ecf7602ffb31a6f6c67b5c6cb9f85f8a043e03e2f3bc",
@@ -81,8 +91,8 @@ output='' url=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output) output=$2; shift 2 ;;
-    --max-time|--max-filesize|--proto|--proto-redir|--retry|--retry-delay) shift 2 ;;
-    --disable|--fail|--silent|--show-error|--location) shift ;;
+    --max-time|--max-filesize|--proto|--proto-redir|--retry|--retry-delay|--connect-timeout|--speed-limit|--speed-time|--retry-max-time) shift 2 ;;
+    --disable|--fail|--silent|--show-error|--location|--tlsv1.2|--retry-all-errors) shift ;;
     https://*) url=$1; shift ;;
     *) exit 64 ;;
   esac
@@ -107,7 +117,8 @@ func (f assetPublicationFixture) run(script string, extra ...string) ([]byte, er
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = f.root
 	cmd.Env = append(os.Environ(), "PATH="+f.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"RUNNER_TEMP="+f.runner, "ASSET_FIXTURE_ROOT="+f.root, "FAKE_DOWNLOAD_BAD=", "BASH_ENV=", "ENV=")
+		"RUNNER_TEMP="+f.runner, "ASSET_FIXTURE_ROOT="+f.root, "FAKE_DOWNLOAD_BAD=", "BASH_ENV=", "ENV=",
+		"PINNED_DOWNLOADS_KEPT="+filepath.Join(f.root, "kept"))
 	cmd.Env = append(cmd.Env, extra...)
 	return cmd.CombinedOutput()
 }
