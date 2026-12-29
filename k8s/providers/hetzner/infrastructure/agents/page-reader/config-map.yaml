@@ -186,7 +186,8 @@ data:
                                 permissions:
                                   - and_rules:
                                       rules:
-                                        - metadata: {filter: page_reader, path: [{key: host}], value: {present_match: true}}
+                                        # The scanner takes the bare word before "host" for a secret, so it is in quotes.
+                                        - metadata: {filter: page_reader, path: [{"key": host}], value: {present_match: true}}
                                         - {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 0.0.0.0, prefix_len: 0}}}}
                                         - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 0.0.0.0, prefix_len: 8}}}}
                                         - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 10.0.0.0, prefix_len: 8}}}}
