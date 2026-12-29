@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -156,11 +157,23 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return nil, false, err
 	}
+	if record.fast {
+		args = slices.Insert(slices.Clone(args), 1, "-c", `service_tier="priority"`)
+	}
+	args = slices.Insert(slices.Clone(args), 1, helperArguments(helpersAllowed(os.Getenv(helpersVariable)))...)
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second
 	if workspace != "" { // An Agent without a role has no memory.
-		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace, fmt.Sprintf("%s=%d", helpersStartedVariable, record.started.Unix()))
+		command.Env = append(command.Env, scratchFolder()...)
+	}
+	var back *sendBack
+	if workspace != "" {
+		var closeBack func()
+		back, closeBack = openSendBack(ctx, record)
+		defer closeBack()
+		command.Env = append(command.Env, back.environment()...)
 	}
 	input, err := command.StdinPipe()
 	if err != nil {
@@ -178,6 +191,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return nil, false, err
 	}
 	invocation := &codexInvocation{checkout: checkout, effort: effort}
+	answers := &lockedWriter{to: input}
 	if effort != "" {
 		invocation.efforts.add(effort)
 	}
@@ -185,7 +199,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = input.Close()
 	} else {
 		go func() {
-			err := invocation.send(stdin, input)
+			err := invocation.send(stdin, answers)
 			_ = input.Close()
 			if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
 				_ = writer.CloseWithError(err)
@@ -199,7 +213,7 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readCodex(stream, stdout, invocation, func() { _ = input.Close() }, record)
+	terminal, success, readErr := readCodex(stream, stdout, invocation, answers, func() { _ = input.Close() }, record, back)
 	// The root thread is known once the turn started; it is no subagent.
 	record.Session, _ = invocation.identity()
 	record.Children = slices.DeleteFunc(record.Children, func(thread string) bool { return thread == record.Session })
@@ -221,11 +235,11 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		if record.droppedChildren != 0 {
 			invocation.readChild(sessions, "")
 		}
-		tokens := ""
 		if record.droppedChildren == 0 {
-			tokens = invocation.tokens.line(record.Session, invocation.turnID, record.Children)
+			record.tokens = invocation.tokens.sum(record.Session, invocation.turnID, record.Children)
 		}
-		terminal = append(invocation.note(record.Session, tokens), terminal...)
+		record.models, record.efforts = invocation.models, invocation.efforts
+		terminal = append(invocation.note(record.Session, record.limits.line(), record.tokens.line()), terminal...)
 	}
 	return terminal, success, errors.Join(readErr, waitErr)
 }
@@ -327,15 +341,17 @@ func rolloutTurns(path string) []rolloutTurn {
 
 // note is a message frame with the lines the native harness ends its turns with
 // too (lane/model.go): the models, unless Codex named none, the reasoning
-// levels, and the tokens when they are known. Kagent keeps the text of a run and
+// levels, and the plan's week and the tokens when they are known. Kagent keeps the text of a run and
 // none of what is behind it.
-func (i *codexInvocation) note(threadID, tokens string) []byte {
+func (i *codexInvocation) note(threadID string, known ...string) []byte {
 	lines := i.efforts.line()
 	if m := i.models; len(m) != 0 && codexModelName.MatchString(m[0]) {
 		lines = "[lane] this turn was served by " + strings.Join(m, ", ") + "\n" + lines
 	}
-	if tokens != "" {
-		lines += "\n" + tokens
+	for _, line := range known {
+		if line != "" {
+			lines += "\n" + line
+		}
 	}
 	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": map[string]string{
 		"threadId": threadID, "turnId": i.turnID, "itemId": "lane-model",
@@ -350,19 +366,49 @@ func codexFrames(in io.Reader) *bufio.Scanner {
 	return frames
 }
 
-func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop func(), record *runRecord) ([]byte, bool, error) {
+// asksToRun says whether Codex asks before it runs a command or changes a file.
+// kagent's policy for a thread refuses instead of asking, and its driver ends the
+// turn on a question it does not know. Codex 0.180.0 asks all the same about a
+// command it takes for dangerous, like a forced rm. Such a question is answered
+// with the refusal the policy means: the model is told, and the turn goes on.
+func asksToRun(frame codexFrame) bool {
+	asks := frame.Method == "item/commandExecution/requestApproval" || frame.Method == "item/fileChange/requestApproval"
+	return asks && len(frame.ID) != 0 && string(frame.ID) != "null"
+}
+
+// lockedWriter keeps the driver's requests and our own answers apart.
+type lockedWriter struct {
+	mu sync.Mutex
+	to io.Writer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.to.Write(p)
+}
+
+func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, answers io.Writer, stop func(), record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var acknowledgedTurn string
 	var completed codexTurn
 	var terminal []byte
+	refused := 0
 	frames := codexFrames(in)
 	for frames.Scan() {
 		var frame codexFrame
 		if err := json.Unmarshal(frames.Bytes(), &frame); err != nil {
 			return nil, false, errors.New("invalid app-server frame")
 		}
+		if asksToRun(frame) {
+			refused++
+			if _, err := fmt.Fprintf(answers, `{"jsonrpc":"2.0","id":%s,"result":{"decision":"decline"}}`+"\n", frame.ID); err != nil {
+				return nil, false, fmt.Errorf("refuse a command Codex asked about: %w", err)
+			}
+			continue
+		}
 		invocation.read(frame)
 		if frame.Method == "account/rateLimits/updated" {
-			record.limits.readCodex(frame.Params)
+			back.guard(func() { record.limits.readCodex(frame.Params) })
 		}
 		rootThread, startID := invocation.identity()
 		if frame.Method == "" && startID != "" && string(frame.ID) == startID && len(frame.Result) != 0 {
@@ -371,6 +417,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 				return nil, false, errors.New("invalid app-server turn response")
 			}
 			acknowledgedTurn = result.Turn.ID
+			back.guard(func() { record.Session = rootThread })
 			if completed.ID != "" {
 				if completed.ID != acknowledgedTurn {
 					return nil, false, errors.New("app-server completed a different turn")
@@ -385,6 +432,7 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 				Item     struct {
 					Type          string
 					Text          string
+					Command       string
 					AgentThreadID string
 					// ReceiverThreadIDs are the subagents a call of the older tools is about.
 					ReceiverThreadIDs []string
@@ -392,6 +440,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 			}
 			if err := json.Unmarshal(frame.Params, &params); err != nil {
 				return nil, false, errors.New("invalid app-server notification")
+			}
+			if frame.Method == "item/completed" && params.Item.Type == "commandExecution" {
+				back.sawCommand(params.Item.Command)
 			}
 			// For the record: the threads the run spawned, and the root's last message.
 			for _, child := range append(params.Item.ReceiverThreadIDs, params.Item.AgentThreadID) {
@@ -434,6 +485,9 @@ func readCodex(in io.Reader, out io.Writer, invocation *codexInvocation, stop fu
 		return nil, false, errors.New("app-server ended without root turn completion")
 	}
 	record.Facts = append(record.Facts, "Codex turn status: "+completed.Status)
+	if refused != 0 {
+		record.Facts = append(record.Facts, fmt.Sprintf("Commands and edits Codex asked about, all refused: %d", refused))
+	}
 	// A turn the provider refused, such as one past the plan's usage limit,
 	// says so here rather than only in its transcript.
 	if completed.Status != "completed" && completed.Error != nil {

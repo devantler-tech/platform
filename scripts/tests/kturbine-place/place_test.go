@@ -113,7 +113,8 @@ func problems(docs []object, want map[string]object) []string {
 					got[field] = value
 				}
 			}
-			if reviewed, ok := want[key]; !ok || !reflect.DeepEqual(got, reviewed) {
+			// Without a value, only its name is reviewed here.
+			if reviewed, ok := want[key]; !ok || reviewed != nil && !reflect.DeepEqual(got, reviewed) {
 				say("%s is not the reviewed one", key)
 			}
 			if kind == "Namespace" {
@@ -240,5 +241,138 @@ func TestThePlaceIsClosed(t *testing.T) {
 		if len(problems(change(clone(t, docs)), want)) == 0 {
 			t.Errorf("not noticed: %s", what)
 		}
+	}
+}
+
+// The engine holds a task that another model or level answered. So its settings have to name what each Agent really
+// runs with.
+func TestTheSettingsNameTheAgentsModelAndLevel(t *testing.T) {
+	objects := map[string]object{}
+	for _, doc := range production(t) {
+		objects[name(doc)] = doc
+	}
+	get := func(kind, name string) object {
+		doc, ok := objects[kind+"/agentic-engineer/"+name]
+		if !ok {
+			t.Fatal("no", kind, name)
+		}
+		return doc
+	}
+	type options []struct {
+		Steps []struct{ Lane, Model, Effort string }
+	}
+	var settings struct {
+		Workflows map[string]struct{ Options options }
+		Repeat    struct {
+			Listen, URL string
+			Options     map[string]options
+		}
+		Lanes map[string]struct {
+			Agent, SubAgents string
+			Paid             any
+			Closed           bool
+		}
+	}
+	raw := text(objects["ConfigMap/kturbine/kturbine-settings"], "data", "settings.json")
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Lanes) == 0 || len(settings.Workflows) == 0 || len(settings.Repeat.Options) == 0 {
+		t.Fatal("no lanes, no workflows or no repeated tasks")
+	}
+	for lane, l := range settings.Lanes {
+		agent, ok := strings.CutPrefix(l.Agent, "agentic-engineer/kturbine-")
+		if !ok || l.SubAgents != "off" || l.Paid != nil {
+			t.Errorf("%s does not run on an Agent of KTurbine's own, alone and without a price per call", lane)
+			continue
+		}
+		// The answer to a repeated task is on GitHub. A closed lane is one whose Agent has no way there.
+		want := []string{"claude-sign-in", "lane-switch", "public-code"}
+		if l.Closed {
+			want[2] = "kturbine-code"
+		}
+		var ways []string
+		for _, ref := range list(get("Agent", "kturbine-"+agent), "spec", "egressPolicyRefs") {
+			ways = append(ways, text(ref, "name"))
+		}
+		if !slices.Equal(ways, want) {
+			t.Errorf("%s reaches %v, not %v", lane, ways, want)
+		}
+	}
+	code := list(get("EgressPolicy", "kturbine-code"), "spec", "destinations")
+	if at := settings.Repeat; len(code) != 1 || text(code[0], "origin") != at.URL || !strings.HasSuffix(at.URL, at.Listen) {
+		t.Errorf("the engine hands out the code at %s, but the closed Agents reach %v", at.URL, code)
+	}
+	all := map[string]options{}
+	for kind, workflow := range settings.Workflows {
+		all[kind] = workflow.Options
+	}
+	for kind, repeated := range settings.Repeat.Options {
+		all["repeated "+kind] = repeated
+		for _, option := range repeated {
+			for _, step := range option.Steps {
+				if !settings.Lanes[step.Lane].Closed {
+					t.Errorf("%s is repeated on %s, whose Agent can look the answer up", kind, step.Lane)
+				}
+			}
+		}
+	}
+	for kind, some := range all {
+		for _, option := range some {
+			for _, step := range option.Steps {
+				key := settings.Lanes[step.Lane].Agent
+				spec := at(get("Agent", strings.TrimPrefix(key, "agentic-engineer/")), "spec")
+				model := text(get("AgentTemplate", text(spec, "template", "ref", "name")), "spec", "modelConfig", "name")
+				if got := text(get("ModelConfig", model), "spec", "model"); got != step.Model {
+					t.Errorf("%s: %s runs %s, not %s", kind, key, got, step.Model)
+				}
+				efforts := map[string]string{}
+				for _, env := range list(get("Harness", text(spec, "harnessRef", "name")), "spec", "env") {
+					if text(env, "name") == "LANE_MODEL_EFFORTS" {
+						if err := json.Unmarshal([]byte(text(env, "value")), &efforts); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if efforts[key] != step.Effort {
+					t.Errorf("%s: %s runs at %q, not at %q", kind, key, efforts[key], step.Effort)
+				}
+			}
+		}
+	}
+}
+
+// The scanner cannot see that the engine's token is short-lived, so .trivyignore.yaml excepts its Jobs.
+func TestTheEnginesTokenIsShortLived(t *testing.T) {
+	jobs := 0
+	for _, doc := range production(t) {
+		if at(doc, "kind") != "Job" || at(doc, "metadata", "namespace") != "kturbine" {
+			continue
+		}
+		jobs++
+		pod := at(doc, "spec", "template", "spec")
+		if at(pod, "automountServiceAccountToken") != false {
+			t.Errorf("%s mounts a token by itself", name(doc))
+		}
+		tokens := 0
+		for _, volume := range list(pod, "volumes") {
+			if at(volume, "secret") != nil {
+				t.Errorf("%s mounts a Secret, but the engine needs none", name(doc))
+			}
+			for _, source := range list(volume, "projected", "sources") {
+				if token := at(source, "serviceAccountToken"); token != nil {
+					tokens++
+					if life, ok := at(token, "expirationSeconds").(float64); !ok || life > 3600 {
+						t.Errorf("%s: a token lives longer than an hour", name(doc))
+					}
+				}
+			}
+		}
+		if tokens != 1 {
+			t.Errorf("%s has %d tokens, want one", name(doc), tokens)
+		}
+	}
+	if jobs == 0 {
+		t.Error("there is no Job of the engine")
 	}
 }

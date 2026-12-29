@@ -178,6 +178,15 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		t.Fatalf("read-only storage preview profile is unqualified: %v", err)
 	}
 	delete(seen, storagePoolPreviewWorkflow)
+	// It shows KTurbine's network rules in a throwaway Kind cluster.
+	const agentPaths = ".github/workflows/validate-kturbine-agent-paths.yaml"
+	if data, err = os.ReadFile(filepath.Join(root, agentPaths)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPins(data); err != nil || !seen[agentPaths] {
+		t.Fatalf("the throwaway cluster for KTurbine is unqualified: %v", err)
+	}
+	delete(seen, agentPaths)
 	if len(seen) != len(workflowPinFixtures) {
 		t.Fatalf("actual caller inventory differs from exercised fixtures: %v", seen)
 	}

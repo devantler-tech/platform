@@ -2,10 +2,12 @@
 # sessions and the customer records the portal keeps. Not rebuildable, so it is
 # backed up off-cluster to R2 and Flux never prunes it.
 #
-# Two logins, as server/MIGRATIONS.md requires: `portal_migrator` owns the
-# `portal` database and runs the schema migrations; `portal_web` is the web
+# The portal has two logins, as server/MIGRATIONS.md requires: `portal_migrator` owns
+# the `portal` database and runs the schema migrations; `portal_web` is the web
 # runtime, with only the table privileges the migration job grants it. The
-# portal refuses to start if the runtime login could change the schema.
+# portal refuses to start if the runtime login could change the schema. The daily
+# check of closed customer sign-ins has its own login, `portal_customer_retention`,
+# which can only read what that check needs.
 #
 # Server TLS uses the long-lived CA in certificate-portal-db-ca.yaml instead of
 # CNPG's own rotating one, because the portal pins the CA at startup.
@@ -85,6 +87,15 @@ spec:
         inherit: false
         passwordSecret:
           name: business-site-portal-db-web
+      # The daily check of closed customer sign-ins. What it may read comes from
+      # cron-job-customer-retention-grants.yaml; it has nothing else.
+      - name: portal_customer_retention
+        ensure: present
+        login: true
+        inherit: false
+        connectionLimit: 4
+        passwordSecret:
+          name: business-site-portal-db-customer-retention
       - name: coroot_monitor
         ensure: present
         login: true
@@ -103,3 +114,6 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: business-site-portal-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${business_site_portal_db_archive:=business-site-portal-db}

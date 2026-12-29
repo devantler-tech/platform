@@ -340,7 +340,7 @@ func container(t *testing.T, pod map[string]any) map[string]any {
 func TestBulwarkUsesOnlyTheDeclaredMailAndSignInSettings(t *testing.T) {
 	objects := production(t)
 	c := container(t, podSpec(t, objects))
-	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.26.1@sha256:67c73c1c5b876cc5020fddf79fd6ac879dd1780cb0fb231caba38c0ab49610fd" {
+	if c["image"] != "ghcr.io/bulwarkmail/webmail:1.26.2@sha256:de0f392e522dcf52383f95a8743a031580e2225a8c7454764a5ed26026a1ba4c" {
 		t.Fatalf("Bulwark must run the reviewed, digest-pinned release, got %v", c["image"])
 	}
 	if c["envFrom"] != nil || c["command"] != nil || c["args"] != nil {

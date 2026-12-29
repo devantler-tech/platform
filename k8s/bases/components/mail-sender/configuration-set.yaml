@@ -1,0 +1,21 @@
+# SES refuses a tenant's mail unless it names a configuration set that is linked to the tenant too. Each
+# project has its own, which takes its name from this resource, so nothing is shared between projects.
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: ConfigurationSet
+metadata:
+  name: mail-sender-PROJECT
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    region: eu-central-1
+    # Amazon stops writing to an address that bounces or complains. This is its default, but it has to be
+    # written out: without this block the provider (v2.11.0) crashes and never creates the set.
+    suppressionOptions:
+      suppressedReasons:
+        - BOUNCE
+        - COMPLAINT
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

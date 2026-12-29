@@ -36,3 +36,9 @@ this diagnostic is one evidence source, never a platform all-clear.
 
 Run `go test ./scripts/observe-runtime-health` without cluster credentials for
 response, failure, target-discovery and dispatch-boundary controls.
+
+For the production deployment rule, use a fresh observation from the current
+nightly backup slot. The `nightly_backup_status` field reports `COMPLETED` only
+when the newest scheduled backup for that slot finished without errors. A
+missing run, an incomplete result or an unreadable response reports `MISSING`,
+`INCOMPLETE` or `UNKNOWN`, respectively. The observer publishes only the verdict.

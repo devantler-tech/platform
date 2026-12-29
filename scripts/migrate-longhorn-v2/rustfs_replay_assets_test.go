@@ -45,6 +45,10 @@ func TestRustFSReplaySizesScratchFromTheQualifiedExpandedBackup(t *testing.T) {
 	if _, err := rustFSReplayAssets(run, scope, helper); err == nil {
 		t.Fatal("an archive larger than the expanded claim was accepted")
 	}
+	scope.ExpandedClaimCapacity = "30Gi"
+	if _, err := rustFSReplayAssets(run, scope, helper); err != nil {
+		t.Fatalf("an archive that fits the grown claim was refused: %v", err)
+	}
 }
 
 func TestRustFSReplayAssetsRestoreOnlyTheScopedDataPod(t *testing.T) {

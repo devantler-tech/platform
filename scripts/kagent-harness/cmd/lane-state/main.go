@@ -27,6 +27,21 @@ func main() {
 		fmt.Println(resolvedBinding(binding))
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--stop-hook" {
+		// Exit code 2 would send the run back too, so a failure is only told.
+		if err := askStop(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lane-state: the stop hook could not ask:", err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--helper-guard" {
+		// Codex refuses the call only on exit code 2, and lets it through on any other failure.
+		if err := guardHelper(os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "lane-helper-guard:", err)
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--resolve-effort" {
 		effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
 		if err != nil {
@@ -61,10 +76,16 @@ func run(ctx context.Context, address string, args []string, stdin io.Reader, st
 	}
 	defer store.client.CloseIdleConnections()
 	record := &runRecord{}
+	before := folderNames()
 	terminal, err := runWithState(ctx, store, args, stdin, stdout, stderr, record)
 	// The record is saved once the run has saved its memory, released its lease
 	// and saved its sign-in (record.go).
 	recordErr := saveRunRecord(ctx, store, record, err, stderr)
+	// The agent service copies what is left once the last frame is out, and stops the
+	// process, so the clean-up comes before it. A run that is being stopped has no time.
+	if ctx.Err() == nil {
+		clearLeftovers(before, stderr)
+	}
 	if err == nil && recordErr != nil {
 		// A run reports success only once its record is saved.
 		return recordErr
@@ -155,6 +176,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		if signIn, err = openSignIn(ctx, signInOrigin, stderr); err != nil {
 			return nil, err
 		}
+		record.Facts = append(record.Facts, signIn.fact)
 		signIn.keep(ctx, cancelProcess)
 		defer func() { err = errors.Join(err, signIn.close(ctx)) }()
 	} else if codex {
@@ -218,6 +240,16 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 	if err != nil {
 		return nil, fmt.Errorf("read restored state: %w", err)
 	}
+	copies := &checkpoint{lease: lease, base: original}
+	current := original
+	if resumed, err := copies.resume(ctx, workspace, stderr); err != nil {
+		return nil, fmt.Errorf("restore the unfinished run's state: %w", err)
+	} else if resumed {
+		record.Facts = append(record.Facts, "Memory: goes on from the notes of a run that did not finish")
+		if current, err = writeArchive(workspace, archive); err != nil {
+			return nil, fmt.Errorf("read the unfinished run's state: %w", err)
+		}
+	}
 	// The record leaves out the private findings the run began and ended with.
 	restoredPrivate := privateLines(workspace)
 
@@ -231,10 +263,22 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 		}
 	}()
 	record.started = time.Now().UTC()
+	unfinished := runRecord{Harness: harnessClaude, Facts: slices.Clone(record.Facts), started: record.started}
+	switch {
+	case codex:
+		unfinished.Harness = harnessCodex
+	case session:
+		unfinished.Harness = harnessNative
+	}
+	kept := make(chan mostUse, 1)
+	go func() { kept <- copies.keep(keepCtx, workspace, current, unfinished, stderr) }()
 	terminal, success, processErr := runTurn(processCtx, args, stdin, stdout, stderr, workspace, record)
 	record.ended = time.Now().UTC()
 	record.turnFailed = !success
 	stopKeeping()
+	most := <-kept
+	most.lookAtFiles()
+	record.Facts = append(record.Facts, most.facts()...)
 	leaseErr := <-leaseResult
 	record.private = append(restoredPrivate, privateLines(workspace)...)
 	record.secrets = append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
@@ -268,6 +312,14 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 			return nil, fmt.Errorf("save state: %w", err)
 		}
 	}
+	if err := copies.void(ctx); err != nil {
+		if original == updated {
+			// The copy still fits this memory, so the next run would take notes this one
+			// gave up. Newer memory makes the copy void by itself.
+			return nil, fmt.Errorf("void the copy of the run's state: %w", err)
+		}
+		_, _ = fmt.Fprintf(stderr, "lane-state: the copy of this run's state was not voided: %v\n", err)
+	}
 
 	release = false
 	if err := unlock(); err != nil {
@@ -284,6 +336,7 @@ func runWithArchiveMode(ctx context.Context, store *stateStore, args []string, s
 }
 
 func keepLease(ctx context.Context, lease *stateLease) error {
+	held := time.Now()
 	renew := time.NewTicker(leaseRenewal)
 	defer renew.Stop()
 	for {
@@ -291,13 +344,20 @@ func keepLease(ctx context.Context, lease *stateLease) error {
 		case <-ctx.Done():
 			return nil
 		case <-renew.C:
+			asked := time.Now()
 			if _, err := lease.refresh(ctx, leaseTime); err != nil {
 				// The owning turn's cleanup cancels this tick as it ends.
 				if ctx.Err() != nil {
 					return nil
 				}
-				return err
+				// A store that does not answer may be back at the next renewal. The run
+				// ends before the lease can lapse, and at once if the store says it is gone.
+				if errors.Is(err, errLeaseGone) || time.Since(held)+2*leaseRenewal > leaseLasts {
+					return err
+				}
+				continue
 			}
+			held = asked
 		}
 	}
 }
@@ -319,7 +379,11 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		"LANE_MEMORY_DIR="+workspace,
 		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=0",
 	)
+	command.Env = append(command.Env, scratchFolder()...)
 	command.Stdin = stdin
+	back, closeBack := openSendBack(ctx, record)
+	defer closeBack()
+	command.Env = append(command.Env, back.environment()...)
 	// Let os/exec own both output pipes so WaitDelay covers inherited
 	// descriptors after an ordinary exit as well as after cancellation.
 	stream, writer := io.Pipe()
@@ -336,8 +400,9 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		_ = writer.Close()
 		waited <- err
 	}()
-	terminal, success, readErr := readTurn(stream, stdout, record)
+	terminal, success, readErr := readTurn(stream, stdout, record, back)
 	claudeFacts(record, terminal)
+	claudeUsage(record, terminal, slices.Contains(args, "--resume"))
 	if readErr != nil {
 		// Unblock the copier when the parser stopped before the child.
 		_ = stream.Close()
@@ -350,7 +415,7 @@ func runClaude(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	return terminal, success, errors.Join(readErr, waitErr)
 }
 
-func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bool, error) {
+func readTurn(stream io.Reader, stdout io.Writer, record *runRecord, back *sendBack) ([]byte, bool, error) {
 	var terminal []byte
 	var success bool
 	lines := bufio.NewScanner(stream)
@@ -371,11 +436,12 @@ func readTurn(stream io.Reader, stdout io.Writer, record *runRecord) ([]byte, bo
 		parsed := json.Unmarshal(line, &result) == nil
 		// Every frame names the session; the first that does names it for the record.
 		if parsed && record.Session == "" {
-			record.Session = result.Session
+			back.guard(func() { record.Session = result.Session })
 		}
 		if parsed && result.Type == "rate_limit_event" {
-			record.limits.readClaude(result.Limits)
+			back.guard(func() { record.limits.readClaude(result.Limits) })
 		}
+		back.sawClaude(line)
 		if parsed && result.Type == "result" && result.Origin.Kind != "task-notification" {
 			if terminal != nil {
 				return nil, false, errors.New("more than one terminal Claude result")

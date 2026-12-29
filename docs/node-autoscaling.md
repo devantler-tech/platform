@@ -42,10 +42,14 @@ Cluster Autoscaler (dynamic workers, managed by KSail)
   generates the worker config secret (`cluster-autoscaler-config`), and
   manages the Talos snapshot lifecycle. Node pool configuration lives in
   `ksail.prod.yaml`, not in Flux manifests.
-- **Storage architecture** — autoscaler nodes are **compute-only** (no
-  Longhorn storage). Static KSail workers are the Longhorn storage nodes and
-  keep replicas on their root filesystem under `/var/lib/longhorn`. Pods on
-  autoscaler nodes access Longhorn PVCs via the CSI driver (network).
+- **Storage architecture** — ⚠️ the three servers in the
+  `autoscale-longhorn-v1` and `autoscale-longhorn-v2` pools **hold data**: every
+  copy of every Longhorn V2 volume is on them. Never drain or delete one of them as
+  if it were spare capacity. Replace at most one at a time, and only after every
+  volume has all its copies back (#5582, #6351). The static KSail workers keep only
+  the remaining Longhorn V1 copies, on their root filesystem under
+  `/var/lib/longhorn`. The servers in the other pools are **compute-only**: their
+  pods reach Longhorn volumes over the network through the CSI driver.
   The Hetzner Cluster Autoscaler [does not support volume attachment](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/cloudprovider/hetzner/README.md).
 
 ### Elastic V2 retirement components (inactive)
@@ -297,7 +301,11 @@ baseline:
    PodDisruptionBudgets) and deletes its Hetzner server; the autoscaler then
    re-provisions any still-needed capacity from the new snapshot on demand.
    This runs only when the version actually changes — a no-op `cluster update`
-   leaves autoscaler nodes untouched. See the KSail
+   leaves autoscaler nodes untouched. A change to the image extensions counts as a
+   new version. ⚠️ **Don't change the version or the extensions while production
+   pins a KSail release without the fix for devantler-tech/ksail#9151:** older
+   releases delete the storage servers one after another without waiting until their
+   copies are rebuilt. See the KSail
    [Autoscaler Node Upgrades](https://ksail.devantler.tech/providers/hetzner/#autoscaler-node-upgrades)
    docs.
 

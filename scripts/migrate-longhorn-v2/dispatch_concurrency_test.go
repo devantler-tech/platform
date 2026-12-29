@@ -249,6 +249,9 @@ func validateMigrationDispatchSourceSteps(workflow object) error {
 				return errors.New("the dispatch must check out its original reviewed source")
 			}
 		case "Run the confirmed migration preparation":
+			if text(step, "env", "HCLOUD_TOKEN") != "${{ (inputs.operation == 'replace-cnpg-v1-standby' || inputs.operation == 'resume-cnpg-v1-standby') && secrets.HCLOUD_TOKEN || '' }}" {
+				return errors.New("only the database member replacements may receive the provider credential in the generic step")
+			}
 			for _, operation := range []string{observeKubescapeReplayOperation, kubescapeReplayRestoreOperation, observeKubescapeResumeOperation, resumeKubescapeReplayOperation} {
 				if !strings.Contains(text(step, "if"), "inputs.operation != '"+operation+"'") {
 					return errors.New("Kubescape replay can bypass its dedicated artifact-bound step")
@@ -654,7 +657,7 @@ func TestMigrationDispatchRejectsUnboundReadersAndReboundWriters(t *testing.T) {
 			bound[binding] = original
 		}
 	}
-	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_DIGEST"} {
+	for _, binding := range []string{"LONGHORN_RUNTIME_INVENTORY_SOURCE", "LONGHORN_FLEETDM_OBSERVATION_SOURCE", "LONGHORN_CNPG_PROOF_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_SOURCE", "LONGHORN_RUSTFS_OBSERVATION_SOURCE", "LONGHORN_RUSTFS_STAGE_DIGEST", "HCLOUD_TOKEN"} {
 		original := env[binding]
 		env[binding] = "${{ github.sha }}"
 		if validateMigrationDispatchSourceSteps(workflow) == nil {

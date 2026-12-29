@@ -3,7 +3,7 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl github-cli jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
+apk add --no-cache bubblewrap coreutils curl flock github-cli jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
 # npm runs no package's install scripts unless a command asks for them, for example with
 # npm rebuild --ignore-scripts=false <package>.
 ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
@@ -18,6 +18,12 @@ node --version
 npm --version
 perl -v
 shasum -a 256 /etc/alpine-release
+# The monorepo's submodule-init.sh locks with options that only util-linux's flock has.
+flock -E 75 -w 1 /etc/alpine-release true
+# Most of the monorepo's submodules have SSH addresses. A sandbox has no ssh, and its gateway
+# signs in over https only.
+printf '[url "https://github.com/"]\n\tinsteadOf = git@github.com:\n' >>/etc/gitconfig
+test "$(git ls-remote --get-url git@github.com:devantler-tech/platform.git)" = https://github.com/devantler-tech/platform.git
 case "$(timeout --version) $(date --version)" in
   *'GNU coreutils'*' '*'GNU coreutils'*) ;;
   *)

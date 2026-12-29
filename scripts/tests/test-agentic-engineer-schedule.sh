@@ -105,11 +105,14 @@ jq -es '
   map([.name,.agent,.schedule,.paused]) == [
     ["agentic-engineer-claude-api","agentic-engineer-claude-api","5 0 * * *","false"],
     ["agent-improver-claude-api","agent-improver-claude-api","0 12 * * 1","false"],
-    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","20,50 0-18,22,23 * * *","false"],
+    ["agentic-engineer-claude-subscription","agentic-engineer-claude-subscription","20,50 0-7,12-18,22,23 * * *","false"],
+    ["agentic-engineer-claude-subscription-2","agentic-engineer-claude-subscription-2","0,30 0-7,12-18,22,23 * * *","false"],
     ["agent-improver-claude-subscription","agent-improver-claude-subscription","0 6,18 * * *","false"],
-    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 * * * *","false"],
-    ["agent-improver-openai-api","agent-improver-openai-api","0 1,7,13,19 * * *","false"],
-    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","10,40 0-19,22,23 * * *","false"],
+    ["agentic-engineer-openai-api","agentic-engineer-openai-api","20 */2 * * *","false"],
+    ["agent-improver-openai-api","agent-improver-openai-api","0 1,13 * * *","false"],
+    ["agentic-engineer-openai-subscription","agentic-engineer-openai-subscription","10,40 * * * *","false"],
+    ["agentic-engineer-openai-subscription-2","agentic-engineer-openai-subscription-2","25,55 * * * *","false"],
+    ["agentic-engineer-openai-subscription-3","agentic-engineer-openai-subscription-3","15,45 * * * *","true"],
     ["agent-improver-openai-subscription","agent-improver-openai-subscription","5 3,15 * * *","false"]
   ] and all(.[]; .name as $name | .agent as $agent |
     (if ($agent | startswith("agent-improver-")) then "Agent Improver" else "Agentic Engineer" end) as $role |
@@ -124,7 +127,10 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
-catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents")"
+# KTurbine's agents are not Engineers: only its engine starts them, and what they may reach is a short list of
+# their own (test-claude-engineer-lane.sh and kturbine-place). So no rule below looks at them.
+catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
+  yq 'select(.kind != "Agent" or (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not))')"
 catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
 [[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
@@ -142,14 +148,37 @@ yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${cat
       "authentication": {"header":"Authorization","prefix":"Bearer ","secretKeyRef":{"name":"github-upstream-pat","key":"token"}}
     }]]
   ' >/dev/null || fail 'the Agents no longer keep Botantler as default alongside the separate upstream PAT origin'
+# Every Agent can download what our builds and tests need, without a credential, and the chart part of
+# that list is exactly the HTTPS repositories our manifests name.
+chart_origins="$(grep -rlE '^kind: HelmRepository$' "${root}/k8s" | while IFS= read -r file; do
+  yq -N 'select(.kind == "HelmRepository") | .spec.url' "${file}"
+done | sed -nE 's#^(https://[^/]+).*#\1#p' | sort -u | jq -Rnc '[inputs]')"
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es --argjson charts "${chart_origins}" '
+    ($charts | length > 0) and
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "packages")) and
+    ([.[] | select(.kind == "EgressPolicy" and .metadata.name == "packages") | .spec.destinations[]] |
+      all(.[]; keys == ["origin"]) and
+      (map(.origin) | sort) == ($charts + ["https://ghcr.io", "https://pkg-containers.githubusercontent.com",
+        "https://proxy.golang.org", "https://registry.npmjs.org", "https://storage.googleapis.com",
+        "https://sum.golang.org"] | sort))
+  ' >/dev/null || fail 'the packages policy is missing from an Agent, holds a credential, or differs from the reviewed hosts and the HelmRepository URLs'
+# Every Agent can look at our public websites after a release, and at nothing where somebody signs in.
+yq -N -o=json -I=0 'select(.metadata.namespace == "agentic-engineer")' <<<"${catalog}" |
+  jq -es '
+    all(.[] | select(.kind == "Agent"); any(.spec.egressPolicyRefs[]; .name == "public-sites")) and
+    [.[] | select(.kind == "EgressPolicy" and .metadata.name == "public-sites") | .spec.destinations] ==
+      [[{"origin":"https://devantler.tech"}, {"origin":"https://ksail.devantler.tech"}]]
+  ' >/dev/null || fail 'the public-sites policy is missing from an Agent, holds a credential, or names another host'
 yq -N 'select(.kind == "ConfigMap" and .metadata.namespace == "kagent-credentials" and .metadata.name == "model-proxy") | .data["envoy.yaml"]' <<<"${catalog}" |
   yq -N -o=json '.' | jq -e '
     ([.static_resources.listeners[] | select(.name == "github-upstream") |
       .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[] | .route // empty] | unique) ==
-      [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"}] and
+      [{"cluster":"github-upstream","host_rewrite_literal":"api.github.com"},
+        {"cluster":"github-upstream","host_rewrite_literal":"api.github.com","prefix_rewrite":"/repos/devantler-tech/monorepo/issues/5270"}] and
     [.static_resources.listeners[] | select(.name == "github-upstream") |
       .filter_chains[].filters[].typed_config.route_config.virtual_hosts[].routes[-1] |
-      [.match.prefix, .direct_response.status]] == [["/", 403]] and
+      [.match.prefix, .direct_response.status]] == [["/", 403], ["/", 403]] and
     [.static_resources.clusters[] | select(.name == "github-upstream") |
       .load_assignment.endpoints[].lb_endpoints[].endpoint.address.socket_address] ==
       [{"address":"api.github.com","port_value":443}] and
@@ -576,12 +605,13 @@ while IFS='|' read -r stuck_agent stuck_session; do
     grep -q "^[^|]*|${stuck_agent}|" || fail "the stuck run ${stuck_session} names an Agent with no schedule"
 done < <(yq '.spec.template.spec.containers[0].env[] | select(.name == "STUCK_RUNS") | .value' "${job}")
 
-# The CronJob frees a run that kagent left RUNNING past its deadline (#7977). It runs the shared
+# The CronJob frees a run that kagent left RUNNING past its deadline (#7977) or that went silent (#9066). It runs the shared
 # ConfigMap's second script with the schedule Job's identity, network label and no credential.
 release_job="$(yq -o=json -I=0 'select(.kind == "CronJob" and .metadata.name == "release-expired-runs")' "${work}/manifests.yaml")"
 jq -e --arg map "${config_map}" '
   .metadata.namespace == "agentic-engineer" and .spec.concurrencyPolicy == "Forbid" and
   (.spec.jobTemplate.spec.template | .metadata.labels.app == "agentic-engineer-schedule" and
+    .metadata.labels["reads-reports"] == "true" and
     (.spec | .serviceAccountName == "schedule" and .automountServiceAccountToken == false and
       .restartPolicy == "Never" and all(.volumes[]; has("projected") | not) and
       any(.volumes[]; .name == "schedule" and .configMap.name == $map) and
@@ -591,6 +621,35 @@ grace="$(jq -er '.spec.jobTemplate.spec.template.spec.containers[0].env[] | sele
 if ! [[ "${grace}" =~ ^[0-9]+$ ]] || ((grace < 600)); then
   fail "the grace period ${grace} would release a run kagent is still stopping"
 fi
+# release_env <name>: one value the CronJob gives its script.
+release_env() {
+  jq -er --arg name "$1" '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == $name).value' <<<"${release_job}"
+}
+silent="$(release_env SILENT_SECONDS)"
+# A run saves its report every ten minutes. Under three missed saves a slow store would look like
+# a dead run.
+if ! [[ "${silent}" =~ ^[0-9]+$ ]] || ((silent < 1800)); then
+  fail "${silent} seconds without a report would release a healthy run"
+fi
+# Only the exact value true frees a silent run. The scenarios below test it on.
+[[ "$(release_env FREE_SILENT_RUNS)" =~ ^(true|false)$ ]] || fail 'FREE_SILENT_RUNS is neither true nor false'
+free_silent=true
+report_stores="$(release_env REPORT_STORES)"
+[[ "$(xargs -n1 <<<"${report_stores}" | sort)" == "$(yq -r '.rules[].resourceNames[]' "${root}/k8s/providers/hetzner/infrastructure/agents/role-stores/role-run-reader.yaml" | sed 's/-lane-store-reader$//' | sort)" ]] ||
+  fail 'the release does not ask exactly the role stores that keep reports'
+# Both ends admit only a day's list and its reports: no transcript, no row and no write.
+for policy in allow-schedule-reads-reports allow-reports-from-schedule; do
+  NAME="${policy}" yq -o=json -I=0 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == strenv(NAME))' "${work}/manifests.yaml" |
+    jq -e '
+      (.spec.egress // .spec.ingress) as $rules |
+      {app: "agentic-engineer-schedule", "reads-reports": "true"} as $job |
+      {"app.kubernetes.io/component": "role-state-store"} as $store |
+      ([.spec.endpointSelector.matchLabels, ($rules[0] | (.toEndpoints // .fromEndpoints)[].matchLabels)] | sort) == ([$job, $store] | sort) and
+      ($rules | length) == 1 and
+      $rules[0].toPorts == [{ports: [{port: "8081", protocol: "TCP"}], rules: {http: [{method: "^GET$",
+        path: "^/runs/[0-9]{4}-[0-9]{2}-[0-9]{2}/(report-[0-9]{6}[.]md)?$"}]}}]
+    ' >/dev/null || fail "the policy ${policy} admits more than the job reading reports"
+done
 NAME="${config_map}" yq -r \
   'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME)) | .data."release-expired-runs.sh"' \
   "${work}/manifests.yaml" >"${work}/release.sh"
@@ -608,13 +667,52 @@ release() {
   : >"${dir}/requests"
   : >"${dir}/flags"
   env -i PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" GRACE_SECONDS="${grace}" \
+    FREE_SILENT_RUNS="${free_silent}" SILENT_SECONDS="${silent}" REPORT_STORES="${report_stores}" \
     sh -e "${work}/release.sh" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
-# execution <id> <state> <deadline> <session>: one execution of run-1 as the API returns it.
+# execution <id> <state> <deadline> <session> [created]: one execution of run-1 as the API returns it.
 execution() {
-  jq -cn --arg id "$1" --arg state "SCHEDULED_RUN_EXECUTION_STATE_$2" --arg deadline "$3" --arg session "$4" \
-    '{id: $id, scheduledRunId: "run-1", state: $state, deadline: $deadline, sessionId: $session, taskId: ""}'
+  jq -cn --arg id "$1" --arg state "SCHEDULED_RUN_EXECUTION_STATE_$2" --arg deadline "$3" --arg session "$4" --arg created "${5:-}" \
+    '{id: $id, scheduledRunId: "run-1", state: $state, deadline: $deadline, sessionId: $session, taskId: ""} +
+      if $created == "" then {} else {createdAt: $created} end'
+}
+# The stub reads the stores from the scenario's stores/<store>/<date>/report-<HHMMSS>.md. A folder
+# that is not there is rclone's 404, and a file named <store>.broken makes that store answer 500.
+cat >"${work}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+url="${*: -1}"
+[[ "${url}" =~ ^http://([a-z0-9-]+)-lane-store-reader\.agentic-engineer\.svc\.cluster\.local:8081/runs/([0-9]{4}-[0-9]{2}-[0-9]{2})/(report-[0-9]{6}\.md)?$ ]] || {
+  printf 'unexpected address %s\n' "${url}" >&2
+  exit 1
+}
+store="${STUB_DIR}/stores/${BASH_REMATCH[1]}"
+folder="${store}/${BASH_REMATCH[2]}"
+file="${BASH_REMATCH[3]}"
+[[ ! -e "${store}.unreachable" ]] || exit 7
+if [[ -n "${file}" ]]; then
+  [[ -s "${folder}/${file}" ]] || exit 22
+  cat "${folder}/${file}"
+elif [[ -e "${store}.broken" ]]; then
+  printf 'Internal Server Error\n500'
+elif [[ -d "${folder}" ]]; then
+  for file in "${folder}"/*; do printf '<a href="./%s">%s</a>\n' "${file##*/}" "${file##*/}"; done
+  printf '\n200'
+else
+  printf 'Not Found\n404'
+fi
+STUB
+chmod +x "${work}/bin/curl"
+# ago <seconds> [format]: a time in the past, as kagent and the reports write it.
+ago() { jq -rn --argjson ago "$1" --arg format "${2:-%Y-%m-%dT%H:%M:%SZ}" 'now - $ago | strftime($format)'; }
+# report <scenario> <store> <started, seconds ago> <saved, seconds ago> <Agent>: one saved report.
+report() {
+  local folder
+  folder="${work}/$1/stores/$2/$(ago "$3" %Y-%m-%d)"
+  mkdir -p "${folder}"
+  printf '# kagent run\n\n- Agent: %s\n- Started: %s\n- Ended: %s\n- Outcome: unfinished\n\n## Final message\n\n- Ended: 2020-01-01T00:00:00Z\n' \
+    "$5" "$(ago "$3")" "$(ago "$4")" >"${folder}/report-$(ago "$3" %H%M%S).md"
 }
 long_ago=2026-12-01T00:00:00.123456Z
 just_expired="$(jq -rn --argjson grace "${grace}" 'now - ($grace / 2) | todate')"
@@ -653,6 +751,73 @@ jq -cs '{executions: .}' <(execution e-ahead RUNNING 2999-01-01T00:00:00Z sessio
 [[ "$(calls none-expired DeleteSession)" == 0 ]] || fail 'the release deleted a session of a run inside its deadline'
 printf 'fail' >"${dir}/list-1.json"
 [[ "$(release none-expired)" != 0 ]] || fail 'the release passed although it could not list the schedules'
+
+# A run is also released before its deadline, when its Agent has saved no report for too long
+# (#9066). Each case is a run created two hours ago, or as many seconds ago as its third argument.
+own="$(schedule "${want}" | jq -r '"\(.agent.namespace)/\(.agent.name)"')"
+hour=3600
+silent_case() {
+  dir="$(scenario "$1")"
+  jq -c '{scheduledRuns: [.], page: {nextPageToken: ""}}' <<<"$(schedule "${want}")" >"${dir}/list-1.json"
+  jq -cs '{executions: .}' <(execution e-1 RUNNING 2999-01-01T00:00:00Z session-1 "$(ago "${2:-7200}" '%Y-%m-%dT%H:%M:%S.123456Z')") >"${dir}/executions.json"
+  printf '{}' >"${dir}/delete-session.json"
+}
+# released <scenario> <0 or 1>: how many sessions the release deletes in it.
+released() {
+  [[ "$(release "$1")" == 0 ]] || fail "the release failed for $1: $(cat "${work}/$1/out")"
+  [[ "$(calls "$1" DeleteSession)" == "$2" ]] ||
+    fail "$1: expected $2 released runs, got $(calls "$1" DeleteSession): $(cat "${work}/$1/out")"
+}
+silent_case cut-off
+report cut-off agentic-engineer 7100 $((silent + 60)) "${own}"
+released cut-off 1
+grep -qx "Silent run session-1 of ${scenario_name}: deleted" "${dir}/out" || fail "a silent run was not reported: $(cat "${dir}/out")"
+# Off, the same run is only named.
+silent_case switched-off
+report switched-off agentic-engineer 7100 $((silent + 60)) "${own}"
+for free_silent in false ''; do
+  released switched-off 0
+  grep -qx "Silent run session-1 of ${scenario_name}: left alone, because FREE_SILENT_RUNS is off" "${dir}/out" ||
+    fail "the switched-off release did not name the silent run: $(cat "${dir}/out")"
+done
+free_silent=true
+# The timer behind the report goes on during a long command, so its last save is the newest thing
+# a healthy run shows: at most ten minutes old, or twenty when one save failed.
+silent_case long-command
+report long-command agentic-engineer 7100 1200 "${own}"
+released long-command 0
+# Two runs of one Agent: the fresh report may belong to the run that is asked about.
+silent_case two-runs
+report two-runs agentic-engineer 7100 $((2 * silent)) "${own}"
+report two-runs agent-improver 3500 300 "${own}"
+released two-runs 0
+# Nothing says that these runs are dead: no report yet, only one from before the run or of another
+# Agent, and a run that started a moment ago.
+silent_case no-report
+released no-report 0
+silent_case older-report
+report older-report agentic-engineer $((3 * hour)) $((2 * hour + 60)) "${own}"
+released older-report 0
+silent_case other-agent
+report other-agent agentic-engineer 7100 $((2 * silent)) agentic-engineer/another
+released other-agent 0
+silent_case just-started 600
+released just-started 0
+# An answer that is missing or can't be read releases nothing, whichever store it comes from.
+for broken in broken unreachable empty no-time no-agent; do
+  silent_case "${broken}"
+  report "${broken}" agentic-engineer 7100 $((2 * silent)) "${own}"
+  file="$(find "${dir}/stores" -name 'report-*.md')"
+  case "${broken}" in
+    empty) : >"${file}" ;;
+    no-time) sed -i 's/^- Ended: .*/- Ended: soon/' "${file}" ;;
+    no-agent) sed -i '/^- Agent: /d' "${file}" ;;
+    *) : >"${dir}/stores/agent-improver.${broken}" ;;
+  esac
+  released "${broken}" 0
+  grep -qx "Run session-1 of ${scenario_name}: its reports cannot be read, so it is left alone" "${dir}/out" ||
+    fail "${broken}: a run that could not be judged was not reported: $(cat "${dir}/out")"
+done
 
 completed=1
 printf 'agentic-engineer schedule: PASS\n'

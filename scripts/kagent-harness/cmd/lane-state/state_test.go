@@ -227,9 +227,9 @@ func TestBusyStoreStartsTheAgentOnceReleased(t *testing.T) {
 // lease it waits for: a role's long run must not let its later firings take
 // every worker (platform#6903). The wait still spans a few retries, so a run
 // that is saving as this one starts is not refused.
-func TestTheWaitIsShortAndTheLeaseIsNot(t *testing.T) {
-	if leaseTime != "Second-14400" {
-		t.Fatalf("leaseTime=%s, want four hours", leaseTime)
+func TestTheWaitAndTheLeaseAreShort(t *testing.T) {
+	if leaseTime != "Second-1800" || leaseLength < 6*leaseRenewal {
+		t.Fatalf("leaseTime=%s leaseRenewal=%s, want half an hour of several renewals", leaseTime, leaseRenewal)
 	}
 	if leaseWait != 10*time.Minute || leaseWait < 3*leaseRetry {
 		t.Fatalf("leaseWait=%s leaseRetry=%s, want a ten-minute wait of several retries", leaseWait, leaseRetry)
@@ -488,19 +488,30 @@ func TestArchiveCannotReadOrWriteOutsideState(t *testing.T) {
 }
 
 type testStore struct {
-	url                    string
-	folder                 string
-	object                 string
-	name                   string
-	log                    *eventLog
-	archive                []byte
-	stagedArchive          []byte
-	corruptStaging         bool
-	owner                  string
-	token                  string
-	locked                 bool
-	endless                bool
-	failWrite              bool
+	url           string
+	folder        string
+	object        string
+	name          string
+	log           *eventLog
+	archive       []byte
+	stagedArchive []byte
+	// checkpoint is the copy a run keeps while it works (checkpoint.go).
+	checkpoint []byte
+	// failVoid refuses that many attempts to void the copy.
+	failVoid int
+	// failCopyReads refuses that many attempts to read the copy.
+	failCopyReads  int
+	corruptStaging bool
+	owner          string
+	token          string
+	locked         bool
+	endless        bool
+	failWrite      bool
+	// timedWrites also takes a write under a lease that ends by itself, as the save
+	// of a renewed sign-in in the middle of a run. A run's last save never needs it.
+	timedWrites bool
+	// failRenewals leaves that many renewals without an answer.
+	failRenewals           int
 	partialWriteBytes      int64
 	afterSavedBeforeUnlock func()
 	// timeouts lists the Timeout of each LOCK the store accepts, in order.
@@ -514,6 +525,7 @@ type testStore struct {
 	runsServer http.Handler
 	recorded   []string
 	failRecord bool
+	failReport bool // Refuse report uploads while accepting rows.
 	badListing bool
 	mu         sync.Mutex
 	// delay holds a method's answer back; a request its client gave up on
@@ -548,6 +560,10 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, runsFolder) {
 		s.serveRuns(w, r)
+		return
+	}
+	if s.object == stateObject && r.URL.Path == checkpointObject {
+		s.serveCheckpoint(w, r)
 		return
 	}
 	staging := s.object == stateObject && r.URL.Path == stagedSnapshotObject
@@ -586,7 +602,7 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(archive)
 	case http.MethodPut:
-		if !s.endless || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
+		if !s.locked || (!s.endless && !s.timedWrites) || (!staging && r.URL.Path != s.object) || r.Header.Get("If") != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
 			return
 		}
@@ -629,6 +645,35 @@ func (s *testStore) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *testStore) serveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case !s.locked:
+		w.WriteHeader(http.StatusForbidden)
+	case r.Method == http.MethodGet && s.failCopyReads > 0:
+		s.failCopyReads--
+		w.WriteHeader(http.StatusInternalServerError)
+	case r.Method == http.MethodGet && s.checkpoint == nil:
+		w.WriteHeader(http.StatusNotFound)
+	case r.Method == http.MethodGet:
+		_, _ = w.Write(s.checkpoint)
+	case r.Method == http.MethodPut && r.Header.Get("If") == "("+s.token+")":
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if string(data) == voidCheckpoint && s.failVoid > 0 {
+			s.failVoid--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		s.checkpoint = data
+		w.WriteHeader(http.StatusCreated)
+	default:
+		w.WriteHeader(http.StatusLocked)
+	}
+}
+
 func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != s.folder {
 		w.WriteHeader(http.StatusNotFound)
@@ -637,6 +682,11 @@ func (s *testStore) lock(w http.ResponseWriter, r *http.Request) {
 	if precondition := r.Header.Get("If"); precondition != "" {
 		if !s.locked || precondition != "("+s.token+")" {
 			w.WriteHeader(http.StatusLocked)
+			return
+		}
+		if s.failRenewals > 0 {
+			s.failRenewals--
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 	} else {

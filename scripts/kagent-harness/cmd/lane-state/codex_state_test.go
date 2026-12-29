@@ -144,6 +144,7 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		talk      = `{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"root","turnId":"main","item":{"type":"agentMessage","id":"i","text":"done"}}}`
 		noModel   = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"}}}`
 		counted   = `{"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{"threadId":"root","turnId":"main","tokenUsage":{"total":{"inputTokens":10},"last":{"inputTokens":10,"cachedInputTokens":6,"outputTokens":2}}}}`
+		limited   = `{"jsonrpc":"2.0","method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":12.5,"windowDurationMins":10080,"resetsAt":1799021457}}}}`
 		oddModel  = `{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"root"},"model":"two words"}}`
 		started   = `{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"main"}}}`
 		completed = `{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main","status":"completed"}}}`
@@ -166,6 +167,7 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 		"an odd name in a rollout": {[]string{opened, started, worked}, rollout + `{"type":"turn_context","payload":{"model":"two words"}}`, completed, "[lane] this turn was served by model-a, a model of a subagent that was not found\n[lane] this turn ran at xhigh, unknown effort"},
 		"a subagent without one":   {[]string{opened, started, worked}, "", completed, "[lane] this turn was served by model-a, a model of a subagent that was not found\n[lane] this turn ran at xhigh, unknown effort"},
 		"its tokens":               {[]string{opened, started, counted}, "", completed, "[lane] this turn was served by model-a\n[lane] this turn ran at xhigh effort\n[lane] this turn used 4 input, 6 cached, 0 written, 2 output tokens"},
+		"its plan's week":          {[]string{opened, started, counted, limited}, "", completed, "[lane] this turn was served by model-a\n[lane] this turn ran at xhigh effort\n[lane] the plan's week is 12.5% used and ends 2027-01-04T00:10:57Z\n[lane] this turn used 4 input, 6 cached, 0 written, 2 output tokens"},
 		"a subagent's are missing": {[]string{opened, started, counted, worked}, rollout, completed, "[lane] this turn was served by model-a, model-c\n[lane] this turn ran at xhigh, low effort"},
 		"none named":               {[]string{noModel, started, talk}, "", completed, "[lane] this turn ran at xhigh effort"},
 		"only the subagent's":      {[]string{noModel, started, worked}, "", completed, "[lane] this turn ran at xhigh, unknown effort"},
@@ -216,5 +218,49 @@ func TestCodexNamesTheModelsOfATurn(t *testing.T) {
 				t.Fatalf("got %+v", note)
 			}
 		})
+	}
+}
+
+// kagent's driver ends a run on a question it does not know, so a question
+// whether a command may run gets its refusal here and never reaches the driver.
+func TestAQuestionWhetherACommandMayRunIsRefused(t *testing.T) {
+	store := newTestStore(t)
+	answers := filepath.Join(t.TempDir(), "answers")
+	t.Setenv("TEST_CODEX_ANSWERS", answers)
+	script := `
+		IFS= read -r start
+		for question in \
+			'"id":"a","method":"item/commandExecution/requestApproval"' \
+			'"id":7,"method":"item/fileChange/requestApproval"'
+		do
+			printf '%s\n' '{"jsonrpc":"2.0",'"$question"',"params":{"threadId":"root","turnId":"main","itemId":"call"}}'
+			IFS= read -r answer
+			printf '%s\n' "$answer" >>"$TEST_CODEX_ANSWERS"
+		done
+		printf '%s\n' '{"jsonrpc":"2.0","id":8,"method":"mcpServer/elicitation/request","params":{"threadId":"root"}}'
+	` + strings.Replace(emitNativeCompletion, "IFS= read -r request\n", "", 1)
+	var output strings.Builder
+	args := []string{"--codex-stdio", "sh", "-ec", script}
+	// The driver keeps its side open until the turn has ended.
+	stdin, driver := io.Pipe()
+	t.Cleanup(func() { _ = driver.Close() })
+	go func() { _, _ = io.WriteString(driver, nativeStart) }()
+	if err := run(t.Context(), store.url, args, stdin, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"jsonrpc":"2.0","id":"a","result":{"decision":"decline"}}` + "\n" + `{"jsonrpc":"2.0","id":7,"result":{"decision":"decline"}}` + "\n"
+	if string(got) != want {
+		t.Errorf("answered %q, want %q", got, want)
+	}
+	if strings.Contains(output.String(), "requestApproval") {
+		t.Error("the driver got a question it ends the run on")
+	}
+	// The driver knows how to answer this one.
+	if !strings.Contains(output.String(), "mcpServer/elicitation/request") || !strings.Contains(output.String(), "turn/completed") {
+		t.Errorf("the driver did not get the rest: %s", output.String())
 	}
 }

@@ -293,15 +293,29 @@ if kyverno_passes "autogen rule the policy never generates" "${root}"; then
   expect_fail "autogen rule the policy never generates" "${root}" 1 "prioritise-hcloud-volume-pods generates no such rule"
 fi
 
-# Kyverno generates no autogen rule for any rule of a policy where one rule filters by
-# selector or mutates with a JSON patch, as add-security-context does both, even for a base
-# rule that matches plain Pods.
-root="$(copy autogen-policy-filtered add-baseline-context)"
-yq -i '.results += [{"policy": "add-security-context", "rule": "autogen-add-baseline-context-optin-namespaces", "kind": "Deployment", "resources": ["observability/operator-deploy"], "result": "skip"}]' \
-  "${root}/tests/add-baseline-context/kyverno-test.yaml"
+# Kyverno generates no autogen rule for any rule of a policy where one rule mutates with a
+# JSON patch, even for a base rule that matches plain Pods. The copy drops the annotation
+# that switches autogen off for this policy, and its selector.
+root="$(copy autogen-policy-json-patch prioritise-database-pods)"
+yq -i 'del(.metadata.annotations."pod-policies.kyverno.io/autogen-controllers") |
+  del(.spec.rules[0].match.any[0].resources.selector) |
+  .spec.rules[0].mutate = {"patchesJson6902": "- {op: add, path: /spec/priorityClassName, value: hcloud-volume-workload}"}' \
+  "${root}/k8s/providers/hetzner/infrastructure/cluster-policies/prioritise-database-pods.yaml"
+yq -i '.results = [{"policy": "prioritise-database-pods", "rule": "autogen-prioritise-database-instances", "kind": "Pod", "resources": ["observability/no-claim"], "result": "skip"}]' \
+  "${root}/tests/prioritise-database-pods/kyverno-test.yaml"
+if kyverno_passes "autogen rule of a policy that mutates with a JSON patch" "${root}"; then
+  expect_fail "autogen rule of a policy that mutates with a JSON patch" "${root}" 1 "prioritise-database-pods gets no autogen rules because a rule mutates with patchesJson6902"
+fi
+
+# The same holds for a rule that filters by selector. The copy drops the annotation that
+# switches autogen off for this policy, so the selector is the only reason left.
+root="$(copy autogen-policy-filtered prioritise-database-pods)"
+yq -i 'del(.metadata.annotations."pod-policies.kyverno.io/autogen-controllers")' \
+  "${root}/k8s/providers/hetzner/infrastructure/cluster-policies/prioritise-database-pods.yaml"
+yq -i '.results += [{"policy": "prioritise-database-pods", "rule": "autogen-prioritise-database-instances", "kind": "Pod", "resources": ["observability/no-claim"], "result": "skip"}]' \
+  "${root}/tests/prioritise-database-pods/kyverno-test.yaml"
 if kyverno_passes "autogen rule of a policy that filters by selector" "${root}"; then
   expect_fail "autogen rule of a policy that filters by selector" "${root}" 1 "a match or exclude filters by name, names, selector"
-  expect_fail "autogen rule of a policy that mutates with a JSON patch" "${root}" 1 "add-security-context gets no autogen rules because a rule mutates with patchesJson6902"
 fi
 
 # A policy may itself name a rule `autogen-*`, and kyverno evaluates that rule under its own
