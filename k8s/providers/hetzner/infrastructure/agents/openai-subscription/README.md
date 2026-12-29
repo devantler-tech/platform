@@ -20,7 +20,7 @@ the runs and each ends at once.
 Each Engineer has its own line in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml). Its last value, `paused`, is the
 switch: `true` leaves the Engineer and its memory in place and starts no more runs, and `false` starts them again.
-Pause the highest number first. The third is paused until the workers are spread over their servers (#8969). A fourth Engineer needs an Agent, a store and a line in
+Pause the highest number first. A fourth Engineer needs an Agent, a store and a line in
 [the store table](../harness-openai-2/kustomization.yaml) like the third.
 
 ## Stop it
