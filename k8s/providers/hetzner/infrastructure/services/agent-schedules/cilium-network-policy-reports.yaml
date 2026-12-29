@@ -1,0 +1,49 @@
+# The CronJob that frees dead runs reads when each run last saved its report. It
+# gets the list of a day's files and the reports, and nothing else of a run: no
+# transcript and no row.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-schedule-reads-reports
+  namespace: agentic-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app: agentic-engineer-schedule
+      reads-reports: "true"
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/component: role-state-store
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
+          rules:
+            http:
+              - method: "^GET$"
+                path: '^/runs/[0-9]{4}-[0-9]{2}-[0-9]{2}/(report-[0-9]{6}[.]md)?$'
+---
+# The stores' side of the same rule (role-store/cilium-network-policy-store.yaml has the rest).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-reports-from-schedule
+  namespace: agentic-engineer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: role-state-store
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: agentic-engineer-schedule
+            reads-reports: "true"
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
+          rules:
+            http:
+              - method: "^GET$"
+                path: '^/runs/[0-9]{4}-[0-9]{2}-[0-9]{2}/(report-[0-9]{6}[.]md)?$'

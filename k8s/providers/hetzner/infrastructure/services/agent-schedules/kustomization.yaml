@@ -170,11 +170,14 @@ configMapGenerator:
       - |
           release-expired-runs.sh=#!/bin/sh
           set -eu
-          # Free a scheduled run that kagent left RUNNING past its deadline.
+          # Free a scheduled run that kagent still calls RUNNING although it is
+          # dead: past its deadline, or silent for a long time.
           # kagent cancels a run at its deadline, but a run whose actor no
           # longer answers cannot be cancelled, so it would keep its session
           # busy and every later firing of its schedule refused
-          # (platform#7977, kagent-dev/kagent#4080). Deleting the session with
+          # (platform#7977, kagent-dev/kagent#4080). A run that was cut off while
+          # it saved something is in the same state hours before its deadline
+          # (platform#9066). Deleting the session with
           # `force` ends its turn; that is what freed the runs of 18 December.
           # Flux substitutes braced variables in this manifest, so the script
           # uses none.
@@ -184,21 +187,73 @@ configMapGenerator:
             grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
           }
+          # Print when an Agent last saved a report, in epoch seconds, counting
+          # only the reports of runs that started after $2 (YYYYMMDDHHMMSS). A run
+          # saves its report every ten minutes on a timer of its own, also during
+          # a long command (scripts/kagent-harness/cmd/lane-state/checkpoint.go).
+          # Every store is asked, and an answer that is missing or can't be read
+          # fails, because then nobody knows whether the run is alive.
+          last_saved() {
+            saved=''
+            for store in $REPORT_STORES; do
+              for day in $3; do
+                runs="http://$store-lane-store-reader.agentic-engineer.svc.cluster.local:8081/runs/$day"
+                reply=$(curl -s --max-time 20 -w '\n%{http_code}' "$runs/") || return 1
+                case "$(printf '%s\n' "$reply" | tail -n 1)" in
+                  200) ;;
+                  404) continue ;;
+                  *) return 1 ;;
+                esac
+                for start in $(printf '%s\n' "$reply" | sed -n 's/.*href="[.]\/report-\([0-9]\{6\}\)[.]md".*/\1/p'); do
+                  [ "$(printf '%s' "$day" | tr -d -)$start" -ge "$2" ] || continue
+                  report=$(curl -fsS --max-time 20 "$runs/report-$start.md" 2>/dev/null) || return 1
+                  # The run's own words come after the first heading: never read them.
+                  head=$(printf '%s\n' "$report" | sed '/^## /,$d')
+                  agent=$(printf '%s\n' "$head" | sed -n 's/^- Agent: //p' | head -n 1)
+                  case "$agent" in
+                    "$1") ;;
+                    '' | unknown) return 1 ;;
+                    *) continue ;;
+                  esac
+                  ended=$(printf '%s\n' "$head" | sed -n 's/^- Ended: //p' | head -n 1 |
+                    jq -eR 'fromdateiso8601' 2>/dev/null) || return 1
+                  if [ -z "$saved" ] || [ "$ended" -gt "$saved" ]; then saved=$ended; fi
+                done
+              done
+            done
+            printf '%s' "$saved"
+          }
           # One page holds the recent executions, newest first. A run is
-          # released only while kagent itself still calls it RUNNING, it has a
-          # session, and its own deadline passed more than the grace period
-          # ago, so a run kagent is still able to stop is never touched.
+          # released only while kagent itself still calls it RUNNING and it has a
+          # session. Its own deadline must have passed more than the grace period
+          # ago, so a run kagent is still able to stop is never touched. Before
+          # that, its Agent must have saved a report since the run was created, and
+          # none of those reports in the last SILENT_SECONDS.
           release() {
             history=$(jq -cn --arg id "$1" '{scheduledRunId: $id, page: {limit: 20}}' |
               call ListScheduledRunExecutions)
-            printf '%s\n' "$history" | jq -r --arg id "$1" --argjson grace "$GRACE_SECONDS" '
+            printf '%s\n' "$history" | jq -r --arg id "$1" --argjson grace "$GRACE_SECONDS" \
+              --argjson silent "$SILENT_SECONDS" '
               (.executions // [])[] |
               select(.scheduledRunId == $id and .state == "SCHEDULED_RUN_EXECUTION_STATE_RUNNING" and
                 ((.sessionId // "") | test("^[A-Za-z0-9-]+$")) and
-                ((.deadline // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$")) and
-                ((.deadline | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) + $grace < now)) |
-              .sessionId' |
-              while read -r session; do
+                ((.deadline // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"))) |
+              ((.createdAt // "") | sub("[.][0-9]+Z$"; "Z") | try fromdateiso8601 catch null) as $created |
+              if (.deadline | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) + $grace < now then
+                [.sessionId, "Expired"]
+              elif $created != null and $created + $silent < now then
+                [.sessionId, "Silent", ($created | strftime("%Y%m%d%H%M%S")),
+                  ([range($created - $created % 86400; now; 86400) | strftime("%Y-%m-%d")] | join(" "))]
+              else empty end | @tsv' |
+              while IFS="$(printf '\t')" read -r session reason since days; do
+                if [ "$reason" = Silent ]; then
+                  if ! last=$(last_saved "$3" "$since" "$days"); then
+                    printf 'Run %s of %s: its reports cannot be read, so it is left alone\n' "$session" "$2"
+                    continue
+                  fi
+                  [ -n "$last" ] || continue
+                  [ $((last + SILENT_SECONDS)) -lt "$(date +%s)" ] || continue
+                fi
                 if error=$(jq -cn --arg session "$session" '{sessionId: $session, force: true}' |
                   grpcurl -plaintext -max-time 120 -d @ \
                     "$api" kagent.api.v1.SessionService/DeleteSession 2>&1 >/dev/null); then
@@ -213,7 +268,7 @@ configMapGenerator:
                     *) outcome="delete failed ($code)" ;;
                   esac
                 fi
-                printf 'Expired run %s of %s: %s\n' "$session" "$2" "$outcome"
+                printf '%s run %s of %s: %s\n' "$reason" "$session" "$2" "$outcome"
               done
           }
           # Every schedule of the caller, across pages.
@@ -223,10 +278,11 @@ configMapGenerator:
               call ListScheduledRuns)
             rows=$(printf '%s\n' "$page" | jq -r '(.scheduledRuns // [])[] |
               select(((.id // "") | test("^[A-Za-z0-9-]+$")) and
-                ((.config.name // "") | test("^[A-Za-z0-9-]+$"))) | [.id, .config.name] | @tsv')
-            while read -r id name; do
+                ((.config.name // "") | test("^[A-Za-z0-9-]+$"))) |
+              [.id, .config.name, "\(.agent.namespace // "")/\(.agent.name // "")"] | @tsv')
+            while read -r id name agent; do
               [ -n "$id" ] || continue
-              release "$id" "$name"
+              release "$id" "$name" "$agent"
             done <<EOF_ROWS
           $rows
           EOF_ROWS
@@ -235,6 +291,7 @@ configMapGenerator:
           done
 resources:
   - service-account-schedule.yaml
+  - cilium-network-policy-reports.yaml
   - cilium-network-policy-schedule.yaml
   - job-schedule-agents.yaml
   - cron-job-release-expired-runs.yaml
