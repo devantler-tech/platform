@@ -62,6 +62,13 @@ spec:
           # the kagent-invocation audience when verifying these tokens.
           serviceAccount:
             authority: platform-prod
+      sessions:
+        # Every scheduled run is a session of its own, and nobody returns to a
+        # finished one: the run's transcript and notes are in its lane's store.
+        # kagent keeps a finished session's files in Substrate's snapshot
+        # storage until this time has passed. Its default of seven days keeps
+        # more runs than that storage is sized for. Running work never expires.
+        idleTtl: 86400s
       runtimeDefaults:
         # Every agent runtime needs CPU and memory limits. Claude Code working
         # a Git checkout needs more than the 1 CPU / 1 GiB default.
