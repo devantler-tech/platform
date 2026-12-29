@@ -110,9 +110,9 @@ func observeUmamiReplacementReady(ctx context.Context, journal *umamiStandbyRepl
 		return errors.New("the original Umami storage is not verified as detached")
 	}
 	var replacement cnpgRecoveredStorage
-	// While the name is fenced, the operator retries with growing pauses of up to several
+	// While the name is fenced, the operator retries with growing pauses of up to 17
 	// minutes. The new copy starts only after its next try.
-	if err := waitReadyWithin(ctx, 20*time.Minute, func(ctx context.Context) error {
+	if err := waitReadyWithin(ctx, 35*time.Minute, func(ctx context.Context) error {
 		original := observeUmamiOriginalDetached
 		if journal.record.NameRelease != nil {
 			original = func(ctx context.Context, j *umamiStandbyReplacementJournal) error {

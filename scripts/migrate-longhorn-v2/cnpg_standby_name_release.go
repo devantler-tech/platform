@@ -358,11 +358,17 @@ func releaseUmamiStaleJoin(ctx context.Context, j *umamiStandbyReplacementJourna
 
 func releaseUmamiOriginalClaimName(ctx context.Context, j *umamiStandbyReplacementJournal) error {
 	c, original, release := j.c, j.record.Original, j.record.NameRelease
-	// The operator can still count a member that was removed a moment ago.
-	if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
-		return verifyUmamiNameReleaseArchive(ctx, j)
+	// The operator can still count a member that was removed a moment ago. One complete
+	// check of the archive, the restore proof and all storage takes several minutes.
+	var lastProof error
+	if err := waitReadyWithin(ctx, 12*time.Minute, func(ctx context.Context) error {
+		proof := verifyUmamiNameReleaseArchive(ctx, j)
+		if ctx.Err() == nil {
+			lastProof = proof
+		}
+		return proof
 	}); err != nil {
-		return err
+		return errors.Join(err, lastProof)
 	}
 	if err := proveUmamiNameFence(ctx, j); err != nil {
 		return err
