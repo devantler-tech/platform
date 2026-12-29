@@ -710,6 +710,7 @@ jobs:
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
+              - 'scripts/tests/test-metrics-report.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -2979,6 +2980,14 @@ jobs:
       - name: 📡 Validate Crossplane sync alert delivery
         if: needs.changes.outputs.k8s == 'true'
         run: bash scripts/tests/test-crossplane-sync-alerter.sh
+
+      - name: 📈 Validate the daily metrics report
+        if: needs.changes.outputs.k8s == 'true'
+        # The agents may see figures of our own programs only. A question that reaches further,
+        # or a missing answer that reads as healthy, passes schema validation (monorepo#4750).
+        run: |
+          shellcheck scripts/tests/test-metrics-report.sh
+          bash scripts/tests/test-metrics-report.sh
 
       - name: 🖥️ Validate the stranded autoscaler node alert
         if: needs.changes.outputs.k8s == 'true'
