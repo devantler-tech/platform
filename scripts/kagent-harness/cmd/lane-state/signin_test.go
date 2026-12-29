@@ -23,6 +23,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	codexRequirements = filepath.Join(dir, "requirements.toml")
+	// The end of a run clears dataFolder/work, so a test must never see the real one: agents
+	// run these tests inside a run.
+	dataFolder = filepath.Join(dir, "no-data-folder")
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

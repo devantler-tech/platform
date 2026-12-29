@@ -1,19 +1,21 @@
 --- a/go/harness/codex/internal/driver/process.go
 +++ b/go/harness/codex/internal/driver/process.go
-@@ -122,0 +123,6 @@
+@@ -122,0 +123,8 @@
++	// The report of the run names its session.
++	command.Env = append(command.Env, "LANE_KAGENT_SESSION="+turn.ContextID)
 +	// The lane paces only a turn the schedule asked for, never a person's. The
 +	// last value wins in os/exec, so nothing inherited says it for this turn.
 +	command.Env = append(command.Env, "LANE_TURN_SCHEDULED=")
 +	if strings.HasPrefix(turn.Prompt, "Scheduled run of the devantler-tech ") {
 +		command.Env = append(command.Env, "LANE_TURN_SCHEDULED=1")
 +	}
-@@ -256,5 +255,0 @@
+@@ -256,5 +257,0 @@
 -		case waitErr := <-wait:
 -			if waitErr != nil {
 -				return runtime.Outcome{}, fmt.Errorf("codex App Server exited: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
 -			}
 -			return runtime.Outcome{}, fmt.Errorf("codex App Server exited without a terminal event")
-@@ -263 +258,13 @@
+@@ -263 +260,13 @@
 -				return runtime.Outcome{}, fmt.Errorf("codex protocol stream closed without a terminal event")
 +				// Process exit can be ready while the reader's last frames
 +				// remain buffered. Drain them before judging the exit.
