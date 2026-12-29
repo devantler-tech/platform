@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 const (
@@ -27,7 +28,7 @@ func authorizeCNPGStreamingCutover(getenv func(string) string, operation string)
 	}
 	database := grant.Database.Name
 	switch operation {
-	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, switchCNPGPrimaryOperation:
+	case observeCNPGV1StandbyOperation, replaceCNPGV1StandbyOperation, switchCNPGPrimaryOperation, returnCNPGPrimaryOperation:
 		grant.Original, grant.Spare, err = authorizeCNPGStandbyTarget(getenv, operation, database)
 	case resumeCNPGV1StandbyOperation:
 		grant.Resume, err = authorizeCNPGStandbyResume(getenv, operation, database)
@@ -47,6 +48,14 @@ func runCNPGStreamingCutover(ctx context.Context, c client, getenv func(string) 
 	if err != nil {
 		return err
 	}
+	// These steps can have to release a reused claim name, which proves every API server's
+	// address at the provider. Refuse before the first change, not in the middle.
+	switch operation {
+	case replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation:
+		if strings.TrimSpace(getenv("HCLOUD_TOKEN")) == "" {
+			return errors.New("the database member replacement needs the provider credential before its first change")
+		}
+	}
 	owner := umamiReplacementOwner{Source: getenv("GITHUB_SHA"), Run: getenv("GITHUB_RUN_ID")}
 	c.cnpgStreamingCutover = grant.Database
 	switch operation {
@@ -64,6 +73,8 @@ func runCNPGStreamingCutover(ctx context.Context, c client, getenv func(string) 
 		return runUmamiNameRecovery(ctx, c, grant.Recovery, owner)
 	case switchCNPGPrimaryOperation:
 		return runCNPGV2Switchover(ctx, c, grant.Database, owner.Source, owner.Run, grant.Original, grant.Spare)
+	case returnCNPGPrimaryOperation:
+		return runCNPGPrimaryReturn(ctx, c, grant.Database, owner.Source, grant.Original, grant.Spare)
 	}
 	return errors.New("the PostgreSQL V1 cutover operation is not recognized")
 }

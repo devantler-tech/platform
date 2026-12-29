@@ -9,7 +9,15 @@ import (
 	"time"
 )
 
-const rustFSExpandedSize = "20Gi"
+// The serving claim was grown in place twice.
+const (
+	rustFSExpandedSize = "20Gi"
+	rustFSGrownSize    = "30Gi"
+)
+
+func rustFSReviewedExpansion(size string) bool {
+	return size == rustFSExpandedSize || size == rustFSGrownSize
+}
 
 type rustFSReplayObservation struct {
 	CopyJournal, Claim, Pod benchmarkResource
@@ -19,7 +27,7 @@ type rustFSReplayObservation struct {
 
 func rustFSReplayClaimCapacity(claim object, stage rustFSStageRecord) (string, string, error) {
 	size := text(claim, "status", "capacity", "storage")
-	if (size != rustFSSize && size != rustFSExpandedSize) || !rustFSAdoptedClaimAtCapacity(claim, stage, size) {
+	if (size != rustFSSize && !rustFSReviewedExpansion(size)) || !rustFSAdoptedClaimAtCapacity(claim, stage, size) {
 		return "", "", errRustFSReplayScope
 	}
 	return size, strconv.FormatUint(providerVolumeBytes(size), 10), nil

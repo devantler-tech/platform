@@ -1,6 +1,7 @@
 ---
 # The memory ceiling for Crossplane and its three AWS providers, which run on the
-# control planes (#7922). A same-named Deployment elsewhere keeps the common one.
+# control planes, and for six small providers that may (#7922). A same-named Deployment
+# elsewhere, and any other provider, keeps the common one.
 # Its own directory: test-auto-vpa-generating-policy-exclusion.sh copies the
 # auto-vpa-generating-policy-deployment fixture and needs one resource there.
 apiVersion: cli.kyverno.io/v1alpha1
@@ -46,5 +47,54 @@ results:
     resources:
       - crossplane-system/crossplane
     generatedResource: generated-vpa-crossplane.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-anthropic-0123456789ab
+    generatedResource: generated-vpa-anthropic.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-cloudflare-0123456789ab
+    generatedResource: generated-vpa-cloudflare.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-healthchecks-0123456789ab
+    generatedResource: generated-vpa-healthchecks.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-stalwart-0123456789ab
+    generatedResource: generated-vpa-stalwart.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-umami-0123456789ab
+    generatedResource: generated-vpa-umami.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/loafoe-provider-zitadel-0123456789ab
+    generatedResource: generated-vpa-zitadel.yaml
+    kind: Deployment
+    result: pass
+  - policy: auto-vpa-deployment
+    rule: auto-vpa-deployment
+    resources:
+      - crossplane-system/devantler-tech-provider-other-0123456789ab
+    generatedResource: generated-vpa-other.yaml
     kind: Deployment
     result: pass

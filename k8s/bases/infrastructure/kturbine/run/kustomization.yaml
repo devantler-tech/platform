@@ -11,3 +11,4 @@ resources:
   - config-map.yaml
   - job.yaml
   - compare/
+  - market/

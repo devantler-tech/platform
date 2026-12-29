@@ -31,6 +31,22 @@ spec:
             runAsGroup: 2000
             seccompProfile:
               type: RuntimeDefault
+          # Prefer a worker, but allow a control plane when no worker has room:
+          # without that, losing one server can leave this provider with nowhere
+          # to run (#7922). Setting a preference here also keeps
+          # prefer-baseline-nodes from steering the pod to the baseline workers.
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: DoesNotExist
           containers:
             - name: package-runtime
               # The one server the provider sends its API keys to. No ProviderConfig

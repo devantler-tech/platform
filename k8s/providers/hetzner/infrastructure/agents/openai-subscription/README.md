@@ -1,23 +1,31 @@
 # The OpenAI subscription
 
 Codex in kagent, signed in with the ChatGPT plan and never billed per token (devantler-tech/monorepo#4853,
-ADR 0015). Three Agents, `agentic-engineer-openai-subscription`, `agentic-engineer-openai-subscription-2` and
+ADR 0015). Four Agents, the Engineers `agentic-engineer-openai-subscription`, `-2` and `-3` and
 `agent-improver-openai-subscription`, share one template. They use the OpenAI providers' harness, `openai`
-([harness.yaml](../harness-openai/harness.yaml)); the second Engineer uses the same one with
-[a store table of its own](../harness-openai-2/kustomization.yaml). They run
+([harness.yaml](../harness-openai/harness.yaml)); the second and third Engineer use the same one with
+[a store table of their own](../harness-openai-2/kustomization.yaml). They run
 on their [kagent schedules](../../services/agent-schedules/). The maintainer chose to run it on
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-The first Engineer is offered a start every 30 minutes at `:10` and `:40` and the second at `:25` and `:55`, all
-day. Each has a memory of its own, so both can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
+Each Engineer is offered a start every 30 minutes, all day: the first at `:10` and `:40`, the second at `:25` and
+`:55`, the third at `:15` and `:45`. Each has a memory of its own, so all three can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
 plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
 (`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
 the runs and each ends at once.
 
+## Change how many Engineers work
+
+Each Engineer has its own line in
+[job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml). Its last value, `paused`, is the
+switch: `true` leaves the Engineer and its memory in place and starts no more runs, and `false` starts them again.
+Pause the highest number first. The third is paused until the workers are spread over their servers (#8969). A fourth Engineer needs an Agent, a store and a line in
+[the store table](../harness-openai-2/kustomization.yaml) like the third.
+
 ## Stop it
 
-Set both schedules' `paused` to `true` in
+Set all these schedules' `paused` to `true` in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
@@ -34,10 +42,11 @@ lane too.
   cannot be read or the setting is missing. The API lane never asks for it.
 - **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
   (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
-- **A week planned as four days:** the line ends 72 hours before the reset, a run may be up to 15 points ahead of
-  it when the week starts, and one 5 points behind it asks for the fast tier. OpenAI often starts a new week early:
-  of 25 weeks since September, 16 were cut short, most after one to four days, and what such a week leaves unused
-  is lost. Using a week early loses nothing. It only leaves less at the end of a week that does last seven days.
+- **A week planned as one day, for now:** the line ends 144 hours before the reset, a run may be up to 15 points
+  ahead of it when the week starts, and one a single point behind it asks for the fast tier. OpenAI often starts a
+  new week early, over these holidays about every day, and what such a week leaves unused is lost. Using a week
+  early loses nothing. It only leaves less at the end of a week that does last seven days. Once a week has lasted
+  three days again, go back to four days: `LANE_PACE_LEAD` `72h` and `LANE_PACE_FAST` `5`.
   The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
 
 ## What keeps it in
@@ -69,6 +78,23 @@ lane too.
 As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
 run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
 ([harness.yaml](../harness-openai/harness.yaml)). The API's Agents share the harness, but their runs are never sent on.
+
+## Helpers
+
+With `LANE_HELPERS` in [harness.yaml](../harness-openai/harness.yaml), a scheduled run of an Engineer may have that
+many helpers (Codex's subagents) at work at the same time, from 1 to 3. Without it, or with another value, there are none.
+The API's Agents and the Agent Improver never have any.
+
+- **What the harness enforces:** no more helpers than the number, none from a helper, and none more than three hours into a
+  run. A helper's commands that start `gh`, `curl`, `wget` or `agent-claim.sh`, that push with Git, or that name the
+  role's memory are refused. The Engineer keeps every claim, push and merge.
+- **What it cannot enforce:** a helper has the same shell, files and network as its run, because Codex reads files with the
+  shell. A helper that hides a command gets past the check, and reaches nothing the run itself does not reach. Which folder
+  a helper changes is an instruction, not a limit.
+- **What it costs:** a helper uses the plan at the run's own model, effort and speed, and shares the run's memory limit.
+  So the run is told to let one full build or test suite run at a time, and its report names the memory at its peak.
+
+Both rules, for the run and for its helpers, are in `scripts/kagent-harness/cmd/lane-state/helpers.go`.
 
 ## What cannot be prevented
 
