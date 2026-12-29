@@ -72,6 +72,7 @@ expect 2 'missing settings'
 
 # Every production deployment installs KSail in the shared action, so the guard there also
 # covers the recovery and a manual run. It must use the release that deployment installs.
+# shellcheck disable=SC2016 # These are yq variables.
 yq -e '
   .runs.steps | to_entries as $steps |
   ($steps[] | select(.value.run | test("(?m)^bash scripts/guard-attached-disk-settings\.sh \. \"\$\{KSAIL_VERSION\}\"$")) | .key) as $guard |
