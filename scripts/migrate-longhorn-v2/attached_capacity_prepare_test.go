@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -228,5 +229,35 @@ func TestAttachedPreparationNamesTheRefusedCheckWithoutWriting(t *testing.T) {
 	}
 	if len(commands) == 0 || strings.Contains(err.Error(), "private server detail") {
 		t.Fatalf("the refusal read nothing or exposed a command's output: %v", err)
+	}
+}
+
+func TestVolumeConfigurationRefusalNamesItsReason(t *testing.T) {
+	entry := func(id, phase string) string {
+		return `{"metadata":{"id":"` + id + `","namespace":"runtime","type":"VolumeConfigs.block.talos.dev","phase":"` + phase + `"}}`
+	}
+	many := strings.Builder{}
+	for i := range 129 {
+		many.WriteString(entry("system-"+strconv.Itoa(i), "running"))
+	}
+	for reason, payload := range map[string]string{
+		"volume configuration unreadable":       "",
+		"volume configuration too large":        strings.Repeat(" ", 512<<10+1),
+		"too many volume configurations":        many.String(),
+		"malformed volume configuration":        entry("EPHEMERAL", "tearingDown"),
+		"unexpected extra volume configuration": entry("u-private-name", "running"),
+	} {
+		t.Run(reason, func(t *testing.T) {
+			probe := temporaryPreparation{preparation: preparation{c: client{run: func(context.Context, []byte, string, ...string) ([]byte, error) {
+				if payload == "" {
+					return nil, errors.New("private server detail")
+				}
+				return []byte(payload), nil
+			}}}}
+			configs, err := probe.readRetainedVolumeConfigs(t.Context(), "10.0.0.1")
+			if configs != nil || !errors.Is(err, errInventory) || !strings.HasSuffix(err.Error(), ": "+reason) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("the refusal did not name only its reason: %v", err)
+			}
+		})
 	}
 }

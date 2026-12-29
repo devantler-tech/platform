@@ -104,7 +104,11 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	phase = "volume-configuration"
 	probe := temporaryPreparation{preparation: preparation{c: a.c}}
 	configs, err := probe.readRetainedVolumeConfigs(ctx, before.Address)
-	if err != nil || configs["EPHEMERAL"] == nil || configs[temporaryRawID(selection)] == nil {
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errAttachedCapacityPreparation, err)
+	}
+	phase = "volume-configuration-missing"
+	if configs["EPHEMERAL"] == nil || configs[temporaryRawID(selection)] == nil {
 		return "", errAttachedCapacityPreparation
 	}
 	phase = "system-volumes"
@@ -177,17 +181,30 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 	node, err := a.c.get(ctx, "node", "", binding.Name, false)
 	worker := journal{Target: binding.Name, NodeUID: binding.NodeUID, ProviderID: binding.ProviderID, MachineUUID: binding.MachineUUID}
 	address, nodeErr := verifyNode(node, worker, true)
-	if err != nil || nodeErr != nil || address != observation.Address || !recoveryAttachedNodeMatches(observation.Plan, node) ||
-		a.c.verifyHost(ctx, observation.Address, node) != nil {
-		return nil, errAttachedCapacityPreparation
+	if err != nil || nodeErr != nil || address != observation.Address || !recoveryAttachedNodeMatches(observation.Plan, node) {
+		return nil, fmt.Errorf("%w: server identity", errAttachedCapacityPreparation)
+	}
+	if a.c.verifyHost(ctx, observation.Address, node) != nil {
+		return nil, fmt.Errorf("%w: server hardware", errAttachedCapacityPreparation)
 	}
 	result := map[string]object{}
 	for _, id := range []string{"STATE", "EPHEMERAL", temporaryRawID(binding.Selection)} {
 		volume, err := a.c.talosVolume(ctx, observation.Address, id)
-		if err != nil || text(volume, "spec", "phase") != "ready" ||
-			!isolationUID.MatchString(strings.ToLower(text(volume, "spec", "partitionUUID"))) ||
-			text(volume, "spec", "parentLocation") == "" || text(volume, "spec", "parentLocation") == observation.DevicePath {
-			return nil, errAttachedCapacityPreparation
+		refusal := ""
+		switch {
+		case err != nil:
+			refusal = "unreadable"
+		case text(volume, "spec", "phase") != "ready":
+			refusal = "not ready"
+		case !isolationUID.MatchString(strings.ToLower(text(volume, "spec", "partitionUUID"))):
+			refusal = "no partition identity"
+		case text(volume, "spec", "parentLocation") == "":
+			refusal = "no parent disk"
+		case text(volume, "spec", "parentLocation") == observation.DevicePath:
+			refusal = "on the new disk"
+		}
+		if refusal != "" {
+			return nil, fmt.Errorf("%w: volume %s %s", errAttachedCapacityPreparation, id, refusal)
 		}
 		result[id] = valueObject(volume, "spec")
 	}
@@ -197,12 +214,12 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 	}
 	native, closeReader, err := factory(ctx, observation.Address)
 	if err != nil || native == nil || closeReader == nil {
-		return nil, errAttachedCapacityPreparation
+		return nil, fmt.Errorf("%w: boot reader", errAttachedCapacityPreparation)
 	}
 	boot, err := native.BootID(ctx)
 	closeErr := closeReader()
 	if err != nil || closeErr != nil || boot != binding.BootID || !commandContextActive(ctx) {
-		return nil, errAttachedCapacityPreparation
+		return nil, fmt.Errorf("%w: boot identity", errAttachedCapacityPreparation)
 	}
 	return result, nil
 }
