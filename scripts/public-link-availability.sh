@@ -51,7 +51,7 @@ failed_urls=$(jq -esc --argjson scan_status "$scan_status" '
   end
 ' "$report" 2>/dev/null) || unknown 'incomplete link report'
 
-outcomes=$(jq -r '.[]' <<< "$failed_urls" |
+outcomes=$(jq -r '.[]' <<<"$failed_urls" |
   while IFS= read -r url; do
     digest=$(printf '%s' "$url" | sha256sum)
     label=${url%%[?#]*}
@@ -62,8 +62,8 @@ outcomes=$(jq -r '.[]' <<< "$failed_urls" |
 
 if [[ $mode == record ]]; then
   jq -n --arg day "$day" --argjson outcomes "$outcomes" \
-    '{day: $day, finished_at: (now | floor), hashes: ($outcomes | map(.hash))}' > "$baseline"
-  printf 'First reading recorded %s unavailable links.\n' "$(jq 'length' <<< "$outcomes")"
+    '{day: $day, finished_at: (now | floor), hashes: ($outcomes | map(.hash))}' >"$baseline"
+  printf 'First reading recorded %s unavailable links.\n' "$(jq 'length' <<<"$outcomes")"
   exit 0
 fi
 
@@ -77,12 +77,12 @@ persistent=$(jq -ec --arg day "$day" --argjson started_at "$started_at" \
      any($previous.hashes[]; type != "string" or (test("^[0-9a-f]{64}$") | not))
   then error("missing or unmatched first reading")
   else [ .[] | .hash as $hash | select($previous.hashes | index($hash)) ] end
-' <<< "$outcomes" 2>/dev/null) || unknown 'first reading is missing, invalid, or less than 30 minutes old'
+' <<<"$outcomes" 2>/dev/null) || unknown 'first reading is missing, invalid, or less than 30 minutes old'
 
 if [[ $persistent == '[]' ]]; then
   printf 'No public link was unavailable in both readings.\n'
   exit 0
 fi
 
-jq -r '.[].label | "Unavailable in both readings \(.)"' <<< "$persistent"
+jq -r '.[].label | "Unavailable in both readings \(.)"' <<<"$persistent"
 exit 1

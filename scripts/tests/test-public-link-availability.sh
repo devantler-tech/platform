@@ -20,7 +20,7 @@ fixture() {
          [select($outage != 200) | result("https://example.org/page?setting=fixture"; $outage)])},
       timeout_map: (if $timeout == 0 then {} else
         {"README.md": [result("https://example.com/slow"; null)]} end) }
-  ' > "$report"
+  ' >"$report"
 }
 
 check() {
@@ -29,7 +29,7 @@ check() {
   output=$(bash "$script_dir/public-link-availability.sh" compare "$exit_code" "$report" "$baseline" \
     "$day" "$started_at" 2>&1) || status=$?
   if [[ "$status" != "$expected_status" || "$output" != *"$expected_output"* ||
-        "$output" == *'setting=fixture'* ]]; then
+    "$output" == *'setting=fixture'* ]]; then
     printf 'FAIL expected exit %s and %s\n%s\n' "$expected_status" "$expected_output" "$output" >&2
     exit 1
   fi
@@ -44,7 +44,7 @@ if grep -q 'example\.' "$baseline"; then
 fi
 
 check 2 'less than 30 minutes old'
-jq --argjson started_at "$started_at" '.finished_at = ($started_at - 1800)' "$baseline" > "$fixture_dir/old.json"
+jq --argjson started_at "$started_at" '.finished_at = ($started_at - 1800)' "$baseline" >"$fixture_dir/old.json"
 mv "$fixture_dir/old.json" "$baseline"
 
 check 1 'Unavailable in both readings https://example.com/slow'
@@ -55,10 +55,10 @@ fixture 429 0
 check 0 'No public link was unavailable in both readings.'
 check 2 'link scan did not complete' 1
 
-printf '{"total": 4, "successful": 3, "errors": 1, "timeouts": 0, "error_map": {}, "timeout_map": {}}\n' > "$report"
+printf '{"total": 4, "successful": 3, "errors": 1, "timeouts": 0, "error_map": {}, "timeout_map": {}}\n' >"$report"
 check 2 'incomplete link report'
 fixture 200 0
-jq '.day = "2000-01-01"' "$baseline" > "$fixture_dir/old.json"
+jq '.day = "2000-01-01"' "$baseline" >"$fixture_dir/old.json"
 mv "$fixture_dir/old.json" "$baseline"
 check 2 'first reading is missing, invalid'
 printf 'PASS persistent errors, timeouts, recovery, rate limiting, missing evidence and window checks\n'
