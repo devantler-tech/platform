@@ -66,7 +66,7 @@ func runCNPGPrimaryReturn(ctx context.Context, c client, database cnpgSource, so
 	if err := requestCNPGPrimaryReturn(ctx, c, database, source, target, current.Writer); err != nil {
 		return err
 	}
-	return waitReadyWithin(ctx, 10*time.Minute, func(ctx context.Context) error {
+	return waitReadyWithin(ctx, 25*time.Minute, func(ctx context.Context) error {
 		return verifyCNPGPrimaryReturned(ctx, c, database, source, target, profile.Instances, current)
 	})
 }
