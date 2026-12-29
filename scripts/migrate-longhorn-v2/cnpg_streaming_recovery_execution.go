@@ -59,6 +59,9 @@ func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamS
 	if err := verifyKeeperCopyHostname(ctx, c, node); err != nil {
 		return err
 	}
+	if err := verifyCNPGStreamingRoom(ctx, c, node, assets.CopyPod, assets.ReplayPod); err != nil {
+		return err
+	}
 	activation := temporaryV2Activation{c: c, source: source, owner: run, pools: c.inventoryPools}
 	capacity, err := activation.observeRecoveryStorage(ctx, &binding.Capacity)
 	if err != nil {

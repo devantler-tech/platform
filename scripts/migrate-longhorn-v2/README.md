@@ -360,7 +360,8 @@ backup source. A completed backup and independent replay are separate checks.
 `backup-v2-database-stream` uses that confirmation on the same live source.
 Select the same database, leave `node` empty, and confirm with
 `backup-v2-database-stream:<database>:<confirmation>:<worker>`. The worker
-must be one of the three permanent production workers. The workflow qualifies
+must be one of the three permanent production workers, with room to schedule the
+Pods; without it the workflow stops before its first change. The workflow qualifies
 one 5 GiB V2 claim for the streamed backup. It verifies the backup manifest and
 WAL before removing the credentialed copy Pod. It then qualifies a second
 5 GiB V2 claim for an isolated PostgreSQL replay and mounts the backup
@@ -383,6 +384,8 @@ It also takes a run whose copy Pod was made but never released, once that Pod
 has ended: the journal is still qualified and the gate still closed, so nothing
 was copied. It takes a run whose copy failed after its release, too: the copy only
 reads the database, and the journal says that it was released and not verified.
+It takes a copy Pod that no server ever took as well: that Pod cannot have run and
+never ends by itself, and its claim has no volume.
 It removes the Pod first and waits until the volume is detached. The volume is
 kept, empty or with a part of the data; removing it needs its own decision.
 The standby's Pod may have been replaced since the failed run. Its cluster, name,
