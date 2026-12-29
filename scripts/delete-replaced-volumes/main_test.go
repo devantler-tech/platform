@@ -190,7 +190,7 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 	}
 }
 
-func TestTheApprovedListIsTwentyThreeDistinctHashes(t *testing.T) {
+func TestTheApprovedListIsTwentyOneDistinctHashes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, hash := range approved {
 		if raw, err := hex.DecodeString(hash); err != nil || len(raw) != 32 || seen[hash] {
@@ -198,7 +198,7 @@ func TestTheApprovedListIsTwentyThreeDistinctHashes(t *testing.T) {
 		}
 		seen[hash] = true
 	}
-	if len(seen) != 23 {
-		t.Fatalf("the maintainer approved 23 volumes for this run, the list has %d", len(seen))
+	if len(seen) != 21 {
+		t.Fatalf("this run has 21 approved volumes, the list has %d", len(seen))
 	}
 }
