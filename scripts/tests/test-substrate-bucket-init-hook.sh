@@ -7,7 +7,8 @@
 # prod deploy twice on it). The release's post-renderer makes the Job a post-install and
 # post-upgrade hook that Helm deletes once it succeeds. This renders the pinned chart with the
 # release's values, applies the release's post-renderers the way Flux does, and asks the
-# controller's own Helm SDK where it sorts the Job.
+# controller's own Helm SDK where it sorts the Job. It also proves that every program of the
+# release reads the storage login from its Secret.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,8 +49,10 @@ yq -o=json 'select(.kind == "OCIRepository" and .metadata.name == "substrate")' 
 [[ -s "${work}/release.json" && -s "${work}/source.json" ]] || fail 'the substrate HelmRelease or its OCIRepository is missing'
 jq -e '.spec.postRenderStrategy == "nohooks"' "${work}/release.json" >/dev/null ||
   fail 'the release must post-render only its manifest stream, which this test and the guard model'
-jq -e '[.spec.valuesFrom[].targetPath] | sort == ["rustfs.accessKey", "rustfs.secretKey"]' "${work}/release.json" >/dev/null ||
-  fail 'the release takes values from a Secret this test does not stand in for'
+jq -e '(.spec.valuesFrom // []) == []' "${work}/release.json" >/dev/null ||
+  fail 'the release must not copy values out of a Secret; reference the Secret instead'
+login_text="$(jq -r '.spec.values.rustfs | select(.accessKey == .secretKey) | .secretKey // ""' "${work}/release.json")"
+[[ "${login_text}" == 'set-by-post-renderer' ]] || fail 'both rustfs login values must be the text the post-renderers replace'
 
 # Pull the pinned chart anonymously; a workstation's credential helper is not needed for a public chart.
 mkdir -p "${work}/docker" "${work}/chart"
@@ -62,9 +65,7 @@ export HELM_CACHE_HOME="${work}/helm/cache" HELM_CONFIG_HOME="${work}/helm/confi
 chart="$(find "${work}/chart" -name '*.tgz' -print -quit)"
 [[ -n "${chart}" ]] || fail 'the pulled chart archive is missing'
 
-# The Secret-held keys render as placeholders, as in the post-renderer guard.
-jq '.spec.values | .rustfs.accessKey = "placeholder" | .rustfs.secretKey = "placeholder"' \
-  "${work}/release.json" >"${work}/values.json"
+jq '.spec.values' "${work}/release.json" >"${work}/values.json"
 "${CONTROLLER_HELM}" template substrate "${chart}" --namespace "${namespace}" --is-upgrade \
   --values "${work}/values.json" >"${work}/chart.yaml"
 
@@ -102,7 +103,28 @@ post_render() { # <out> <jq filter over one renderer's patches>
   normalized "${dir}/resources.yaml" >"${work}/$1.json"
 }
 post_render after '.'
-post_render baseline '.patches |= map(select(.target.kind != "Job"))'
+post_render baseline '.patches |= map(select(.patch | contains("helm.sh/hook:") | not))'
+
+# Every program reads the storage login from its Secret, and restarts when it changes.
+assert_login_reference() { # <render> <kind/name> <container> <id variable> <key variable>
+  jq -e --arg key "${2%%/*}/${namespace}/${2#*/}" --arg container "$3" --arg id "$4" --arg secret "$5" '
+    def ref($field): {valueFrom: {secretKeyRef: {name: "rustfs-credentials", key: $field}}};
+    [.[$key].spec.template.spec | (.containers + (.initContainers // []))[] | select(.name == $container)] as $match
+    | ($match | length) == 1 and ($match[0].image // "") != ""
+      and ([$match[0].env[] | select(.name == $id) | del(.name)] == [ref("AWS_ACCESS_KEY_ID")])
+      and ([$match[0].env[] | select(.name == $secret) | del(.name)] == [ref("AWS_SECRET_ACCESS_KEY")])
+      and (.[$key].kind == "Job"
+        or .[$key].metadata.annotations["secret.reloader.stakater.com/reload"] == "rustfs-credentials")
+  ' "$1" >/dev/null || fail "$2 must read the storage login from rustfs-credentials"
+}
+assert_login_reference "${work}/after.json" Deployment/rustfs rustfs RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY
+assert_login_reference "${work}/after.json" Deployment/ate-api-server objectstore-plugin AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+assert_login_reference "${work}/after.json" "Job/${job}" create-bucket AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+# The chart must still use the text somewhere, or the next check could not find a leftover.
+grep -Fq "${login_text}" "${work}/chart.yaml" || fail 'the chart no longer renders the login values; retire their patches'
+if grep -Fq "${login_text}" "${work}/after.json"; then
+  fail 'a program of this release still takes the storage login as a value'
+fi
 
 assert_v2_writer() {
   jq -e --arg deployment "Deployment/${namespace}/rustfs" --arg old "PersistentVolumeClaim/${namespace}/rustfs-data" '
