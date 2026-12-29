@@ -1,0 +1,27 @@
+---
+# A check Pod of KTurbine gives up on a silent name server after two seconds. Its fetch Pod, which downloads
+# modules, and every other Pod keep their settings.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: set-kturbine-check-dns-timeout
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/set-kturbine-check-dns-timeout.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: set-kturbine-check-dns-timeout
+    resources:
+      - kturbine-checks/check
+      - kturbine-checks/check-with-search-domain
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: set-kturbine-check-dns-timeout
+    resources:
+      - kturbine-checks/check-with-own-options
+      - kturbine-checks/fetch
+      - kturbine-checks/unlabelled
+      - other/check-elsewhere
+    kind: Pod
+    result: skip

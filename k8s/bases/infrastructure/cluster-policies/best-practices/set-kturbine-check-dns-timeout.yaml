@@ -1,0 +1,51 @@
+# KTurbine's check Pods may not ask for names: a question can carry data out. The network drops it
+# without an answer, so each lookup waited until the resolver gave up, up to 40 seconds. A test package
+# with many lookups came close to Go's limit of ten minutes and passed one time and failed the next.
+#
+# These Pods now give up on a name server after two seconds and one try. They still ask the cluster's own
+# name server, so the proof that a Pod makes before each check stays real: an answer within two seconds
+# still stops the check. Nothing gets reachable.
+#
+# Match CREATE only: a Pod's DNS settings can't change later. A Pod with resolver options of its own
+# keeps them, so applying this twice gives the same object.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: set-kturbine-check-dns-timeout
+  annotations:
+    policies.kyverno.io/title: Let Lookups In KTurbine's Checks Fail Fast
+    policies.kyverno.io/category: Reliability
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      A check Pod gives up on a silent name server after two seconds instead of
+      waiting through every try and search domain.
+spec:
+  # Pods only: the engine makes them itself.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the pods this policy is about.
+  matchConditions:
+    - name: kturbine-check
+      expression: >-
+        object.metadata.?namespace.orValue('') == 'kturbine-checks' &&
+        object.metadata.?labels[?'kturbine/step'].orValue('') == 'check'
+    - name: no-resolver-options-of-its-own
+      expression: size(object.spec.?dnsConfig.?options.orValue([])) == 0
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.spec.dnsConfig) ? [] : [JSONPatch{op: "add", path: "/spec/dnsConfig", value: {}}]) +
+          [JSONPatch{op: "add", path: "/spec/dnsConfig/options", value: [{"name": "timeout", "value": "2"},
+          {"name": "attempts", "value": "1"}]}]

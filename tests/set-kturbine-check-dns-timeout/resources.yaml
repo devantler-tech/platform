@@ -1,0 +1,83 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: check
+  namespace: kturbine-checks
+  labels:
+    kturbine/step: check
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: check-with-search-domain
+  namespace: kturbine-checks
+  labels:
+    kturbine/step: check
+spec:
+  dnsConfig:
+    searches:
+      - example.internal
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: check-with-own-options
+  namespace: kturbine-checks
+  labels:
+    kturbine/step: check
+spec:
+  dnsConfig:
+    options:
+      - name: ndots
+        value: "2"
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fetch
+  namespace: kturbine-checks
+  labels:
+    kturbine/step: fetch
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unlabelled
+  namespace: kturbine-checks
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: check-elsewhere
+  namespace: other
+  labels:
+    kturbine/step: check
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.10

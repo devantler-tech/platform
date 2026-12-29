@@ -162,6 +162,8 @@ policies.kyverno.io/v1|MutatingPolicy||insert-pod-antiaffinity ef976cedf339ad263
 
 policies.kyverno.io/v1|MutatingPolicy||propagate-reloader-to-flagger-primary 9bcb9ae4f604fc0d667909f81d4d4556d9becceea92e5064eeed8652102bfb45
 
+policies.kyverno.io/v1|MutatingPolicy||set-kturbine-check-dns-timeout 3204fdd511fe007f0f839ac0ebaa746373da53129e10640380a9f6a956e160ed
+
 policies.kyverno.io/v1|MutatingPolicy||set-observability-dns-ndots a388fe5ddc7630682171ce9cf1a394e0ca1d8161f1197b76e79aa04f3c43dc18
 
 policies.kyverno.io/v1|MutatingPolicy||spread-pods 7ff80e3abf8054927bb8066013ffec76bc468a054e5700915aeafe1c419813ce
