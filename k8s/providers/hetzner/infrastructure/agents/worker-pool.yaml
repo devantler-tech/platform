@@ -1,7 +1,10 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run, so seven let two Engineers and the Improver of two providers overlap and
-# still leave room for the golden actor a deploy needs for each Agent template it
-# changes (platform#7663). The two servers they may use have room for eight.
+# run. Six for now, three on each of the two servers they may use, so that the
+# servers' own programs keep their share while the storage volumes move
+# (platform#5582). Go back to seven when that is done: seven let two Engineers and
+# the Improver of two providers overlap and still leave room for the golden actor a
+# deploy needs for each Agent template it changes (platform#7663). The two servers
+# have room for eight.
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -19,7 +22,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 7
+  replicas: 6
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
@@ -57,7 +60,7 @@ spec:
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
     # that was created, and the operator never removes a field it did not set. That
-    # preference put all seven workers on one server. Setting the field replaces it.
+    # preference put all workers on one server. Setting the field replaces it.
     # The scheduler's default spread then weighs more than its wish to fill busy
     # servers (talos/cluster/pack-pods-onto-busy-nodes.yaml) and divides the workers.
     nodeAffinity:
