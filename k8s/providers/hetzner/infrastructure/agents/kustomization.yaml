@@ -34,6 +34,8 @@ resources:
   # The agents only KTurbine can call.
   - kturbine/
   - github-upstream/
+  # Reads public web pages for the roles.
+  - page-reader/
 replacements:
   # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
   - source:
@@ -81,3 +83,7 @@ patches:
         path: /spec/egressPolicyRefs/-
         value:
           name: public-sites
+      - op: add
+        path: /spec/egressPolicyRefs/-
+        value:
+          name: page-reader
