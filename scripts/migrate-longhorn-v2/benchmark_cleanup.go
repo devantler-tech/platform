@@ -47,6 +47,10 @@ const scratchDeleteAttempts = 3
 var scratchDeleteRetryKinds = map[string]bool{"pod": true, "persistentvolumeclaim": true}
 
 func removeScratch(ctx context.Context, c client, source, kind, namespace, path string, original object) error {
+	return removeScratchWithPropagation(ctx, c, source, kind, namespace, path, original, "Foreground")
+}
+
+func removeScratchWithPropagation(ctx context.Context, c client, source, kind, namespace, path string, original object, propagation string) error {
 	for attempt := 1; ; attempt++ {
 		current, err := c.get(ctx, kind, namespace, text(original, "metadata", "name"), false)
 		if err != nil {
@@ -55,7 +59,7 @@ func removeScratch(ctx context.Context, c client, source, kind, namespace, path 
 		if text(current, "metadata", "uid") != text(original, "metadata", "uid") {
 			return errors.New("scratch resource was replaced; refusing deletion")
 		}
-		err = c.deleteObserved(ctx, source, path, current)
+		err = c.deleteObservedWithPropagation(ctx, source, path, current, propagation)
 		if err == nil {
 			break
 		}

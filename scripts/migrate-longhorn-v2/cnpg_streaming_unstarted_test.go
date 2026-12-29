@@ -134,6 +134,14 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 	}{
 		{name: "ended while waiting", edit: func(*live) {}, want: true},
 		{name: "copy Pod and claim already removed", want: true, edit: func(l *live) { l.pod, l.claim = nil, nil }},
+		{name: "removal held by the fence", want: true, edit: func(l *live) {
+			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
+			valueObject(l.pod, "metadata")["finalizers"] = []any{"foregroundDeletion"}
+		}},
+		{name: "removal held by something else", edit: func(l *live) {
+			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
+			valueObject(l.pod, "metadata")["finalizers"] = []any{"foregroundDeletion", "example.com/other"}
+		}},
 		{name: "copy Pod still runs", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Running" }},
 		{name: "copy Pod succeeded", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Succeeded" }},
 		{name: "copy Pod was made again", edit: func(l *live) { valueObject(l.pod, "metadata")["uid"] = claimUID }},
@@ -205,6 +213,78 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 			err = errors.Join(err, journal.verifyUnstartedStorage(ctx), journal.waitForUnstartedVolumeDetached(ctx))
 			if (err == nil) != test.want {
 				t.Fatalf("clean-up check returned %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestStreamingPodsAreRemovedPastTheirFence(t *testing.T) {
+	const path = "/api/v1/namespaces/kagent/pods/lh-cnpg-stream-1234-copy"
+	source := strings.Repeat("a", 40)
+	record := cnpgStreamingRecoveryRecord{Version: 1, Run: "1234", Source: source, Database: "kagent-db", Phase: "copy-verified",
+		Cluster: benchmarkResource{Name: "kagent-db", Namespace: "kagent"}, Resources: map[string]benchmarkResource{}}
+	recordWaitingCopy(&record)
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := object{cnpgStreamingRecoveryOwner: "1234:" + source}
+	cm := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": object{"name": "lh-cnpg-stream-kagent-db", "namespace": "longhorn-system",
+		"uid": "d827f800-8471-40c6-815a-7e59617ee620", "resourceVersion": "17", "annotations": owner}, "data": object{"record": string(encoded)}}
+	for _, test := range []struct {
+		name, want string
+		held       bool
+	}{
+		{name: "after a verified copy", want: "delete"},
+		{name: "after a copy that only waited", want: "delete"},
+		{name: "after a removal its fence held", want: "patch", held: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := object{"name": "lh-cnpg-stream-1234-copy", "namespace": "kagent", "uid": waitingCopyUID, "resourceVersion": "5", "annotations": owner}
+			if test.held {
+				meta["deletionTimestamp"], meta["finalizers"] = "2026-12-29T08:50:45Z", []any{"foregroundDeletion"}
+			}
+			pod := object{"apiVersion": "v1", "kind": "Pod", "metadata": meta, "status": object{"phase": "Succeeded"}}
+			writes, gone := []string{}, false
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if program == "git" {
+					return []byte(source + "\trefs/heads/main\n"), nil
+				}
+				switch args[2] {
+				case "get":
+					if args[3] == "configmap" {
+						return json.Marshal(cm)
+					}
+					if gone {
+						return nil, nil
+					}
+					return json.Marshal(pod)
+				case "delete":
+					var options object
+					if json.Unmarshal(data, &options) != nil || text(options, "propagationPolicy") != "Background" ||
+						text(options, "preconditions", "uid") != waitingCopyUID || !slices.Contains(args, "--raw="+path) {
+						t.Fatalf("the fence would hold this removal: %s %q", data, args)
+					}
+				case "patch":
+					var changes []object
+					if json.Unmarshal(data, &changes) != nil || !strings.Contains(string(data), waitingCopyUID) ||
+						text(changes[len(changes)-1], "op") != "remove" || text(changes[len(changes)-1], "path") != "/metadata/finalizers" {
+						t.Fatalf("unexpected change: %s", data)
+					}
+				default:
+					t.Fatalf("unexpected call: %q", args)
+				}
+				writes, gone = append(writes, args[2]), true
+				return nil, nil
+			}}
+			if strings.HasPrefix(test.name, "after a verified") {
+				journal := cnpgStreamingRecoveryJournal{c: c, identity: benchmarkIdentity(cm), record: record}
+				err = journal.retireStageAsset(t.Context(), "copy-pod", "pod", "/api/v1", "pods")
+			} else {
+				err = c.removeUnstartedCopy(t.Context(), source, path, pod)
+			}
+			if err != nil || !slices.Equal(writes, []string{test.want}) {
+				t.Fatalf("removal = %v, writes %v, want one %s", err, writes, test.want)
 			}
 		})
 	}
