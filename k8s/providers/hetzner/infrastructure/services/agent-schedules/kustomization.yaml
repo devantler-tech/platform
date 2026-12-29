@@ -291,7 +291,8 @@ configMapGenerator:
           done
 resources:
   - service-account-schedule.yaml
-  - cilium-network-policy-reports.yaml
+  - cilium-network-policy-schedule-reports.yaml
   - cilium-network-policy-schedule.yaml
+  - cilium-network-policy-store-reports.yaml
   - job-schedule-agents.yaml
   - cron-job-release-expired-runs.yaml

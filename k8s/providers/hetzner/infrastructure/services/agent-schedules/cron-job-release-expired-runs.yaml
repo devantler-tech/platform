@@ -44,7 +44,7 @@ spec:
             # The schedule Job's network policy selects this label: kagent's
             # API and DNS, nothing else.
             app: agentic-engineer-schedule
-            # And this one the reports of the runs (cilium-network-policy-reports.yaml).
+            # And this one the reports of the runs (cilium-network-policy-schedule-reports.yaml).
             reads-reports: "true"
         spec:
           restartPolicy: Never
