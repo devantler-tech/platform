@@ -54,7 +54,7 @@ FROM go-toolchain AS go
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
 RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/checkpoint.go ./lane-state/codex.go ./lane-state/effort.go ./lane-state/leftovers.go \
+    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/checkpoint.go ./lane-state/codex.go ./lane-state/effort.go ./lane-state/helpers.go ./lane-state/leftovers.go \
     ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/row.go ./lane-state/sendback.go \
     ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go ./lane-state/usage.go
 

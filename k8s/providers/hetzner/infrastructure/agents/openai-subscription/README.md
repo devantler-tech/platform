@@ -70,6 +70,22 @@ As with the Claude subscription (*End of a run* in [its README](../claude-subscr
 run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
 ([harness.yaml](../harness-openai/harness.yaml)). The API's Agents share the harness, but their runs are never sent on.
 
+## Helpers
+
+With `LANE_HELPERS` in [harness.yaml](../harness-openai/harness.yaml), a scheduled run of an Engineer may have that
+many helpers (Codex's subagents) at work at the same time, from 1 to 3. Without it, or with another value, there are none.
+The API's Agents and the Agent Improver never have any.
+
+- **What the harness enforces:** no more helpers than the number, none from a helper, and none more than three hours into a
+  run. A helper's commands that start `gh`, `curl`, `wget` or `agent-claim.sh`, that push with Git, or that name the
+  role's memory are refused. The Engineer keeps every claim, push and merge.
+- **What it cannot enforce:** a helper has the same shell, files and network as its run, because Codex reads files with the
+  shell. A helper that hides a command gets past the check, and reaches nothing the run itself does not reach. Which folder
+  a helper changes is an instruction, not a limit.
+- **What it costs:** a helper uses the plan at the run's own model, effort and speed, and shares the run's memory limit.
+
+Both rules, for the run and for its helpers, are in `scripts/kagent-harness/cmd/lane-state/helpers.go`.
+
 ## What cannot be prevented
 
 - The sign-in is in the run's files while the run is under way, so a command the run is talked into can read

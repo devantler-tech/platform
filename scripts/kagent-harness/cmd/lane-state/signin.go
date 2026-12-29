@@ -190,7 +190,7 @@ func openSignIn(ctx context.Context, address string, notice io.Writer) (session 
 	if err := writeNew(session.path, stored); err != nil {
 		return session, fmt.Errorf("restore the sign-in: %w", err)
 	}
-	if err := writeNew(codexRequirements, []byte(signInRequirements)); err != nil {
+	if err := writeNew(codexRequirements, []byte(requirements())); err != nil {
 		return session, fmt.Errorf("select the sign-in: %w", err)
 	}
 	return session, nil

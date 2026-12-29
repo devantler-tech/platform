@@ -34,6 +34,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--helper-guard" {
+		// Codex refuses the call only on exit code 2, and lets it through on any other failure.
+		if err := guardHelper(os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "lane-helper-guard:", err)
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--resolve-effort" {
 		effort, err := agentEffort(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), os.Getenv(effortsVariable))
 		if err != nil {
