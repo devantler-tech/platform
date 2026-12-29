@@ -162,7 +162,7 @@ expect 415 /site.example/picture
 # A redirect comes back through the page reader, where the next address is checked as well.
 [[ "$(ask /site.example/away | tail -n 1)" == '30'?' http://203.0.113.20:8080/inside.example/page' ]] ||
   fail 'a redirect leads around the page reader'
-[[ "$(ask /site.example/old/page | tail -n 1)" == '302 http://203.0.113.20:8080/site.example/page' ]] ||
+[[ "$(ask /site.example/old/page -L)" == 'a page|'*$'\n200 ' ]] ||
   fail 'a redirect to a page nearby is lost'
 printf 'page reader reads a public page: OK\n'
 
