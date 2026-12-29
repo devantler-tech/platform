@@ -45,7 +45,7 @@ spec:
     # no run is open to divide them evenly again.
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
-      platform.devantler.tech/spread-again: "2026-12-29"
+      platform.devantler.tech/spread-again: "2026-12-30"
     serviceAccountName: agentic-engineer-worker
     # Leave the memory of prod-worker-2 and -3 to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several
