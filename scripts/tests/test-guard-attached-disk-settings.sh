@@ -70,4 +70,17 @@ fresh
 rm -r "$scratch/repo/talos"
 expect 2 'missing settings'
 
+# Every production deployment installs KSail in the shared action, so the guard there also
+# covers the recovery and a manual run. It must use the release that deployment installs.
+yq -e '
+  .runs.steps | to_entries as $steps |
+  ($steps[] | select(.value.run | test("(?m)^bash scripts/guard-attached-disk-settings\.sh \. \"\$\{KSAIL_VERSION\}\"$")) | .key) as $guard |
+  ($steps[] | select(.value.run == "./scripts/run-ksail-prod.sh cluster update") | .key) as $update |
+  $guard < $update and (.runs.steps[$guard] | has("if") | not) and
+    (.runs.steps[$guard].env | has("KSAIL_VERSION"))
+' "$root/.github/actions/deploy-prod/action.yml" >/dev/null || {
+  echo 'a production deployment can update the servers without the guard' >&2
+  exit 1
+}
+
 echo 'attached-disk settings guard: all cases passed'
