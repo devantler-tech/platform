@@ -121,10 +121,27 @@ func validUmamiNameReleaseProgress(previous, next umamiStandbyReplacementRecord)
 	name := next.Original.Consumer.Name
 	umami := next.Original.Database.Name == "umami-db"
 	if release == nil || !validBenchmarkOwner(release.Owner.Run, release.Owner.Source) ||
-		release.Owner.Run == next.Run || umami && release.Owner.Source == next.Source ||
-		(next.Continuation != nil && (release.Owner.Run == next.Continuation.Run || umami && release.Owner.Source == next.Continuation.Source)) ||
-		release.Join.Namespace != next.Original.Consumer.Namespace || release.Join.Name != name+"-join" ||
-		!isolationUID.MatchString(release.Join.UID) {
+		release.Join.Namespace != next.Original.Consumer.Namespace || !isolationUID.MatchString(release.Join.UID) ||
+		release.Join.UID == next.Original.Consumer.UID {
+		return false
+	}
+	eviction := umamiReplacementOwner{Run: next.Run, Source: next.Source}
+	if next.Continuation != nil {
+		eviction = *next.Continuation
+	}
+	switch release.Join.Name {
+	case name + "-join":
+		if release.Owner.Run == next.Run || release.Owner.Run == eviction.Run ||
+			umami && (release.Owner.Source == next.Source || release.Owner.Source == eviction.Source) {
+			return false
+		}
+	case name:
+		// The run that evicted the member can watch the operator reuse its name, and
+		// release that name itself.
+		if release.Owner != eviction && (release.Owner.Run == next.Run || release.Owner.Run == eviction.Run) {
+			return false
+		}
+	default:
 		return false
 	}
 	if previous.Phase == umamiReplacementEvictionPending {
@@ -217,16 +234,27 @@ func runUmamiNameRecovery(ctx context.Context, c client, input umamiStandbyNameR
 	}
 	original := journal.record.Original
 	join := benchmarkResource{Name: original.Consumer.Name + "-join", Namespace: original.Consumer.Namespace, UID: input.joinUID}
-	if _, _, err = readUmamiNameReleaseState(ctx, &journal, join, true); err != nil {
+	member, err := c.get(ctx, "pod", original.Consumer.Namespace, original.Consumer.Name, true)
+	if err != nil {
 		return err
 	}
-	next := journal.record
+	if member != nil && text(member, "metadata", "uid") == input.joinUID {
+		join = benchmarkIdentity(member)
+	}
+	return startUmamiNameRecovery(ctx, &journal, join)
+}
+
+func startUmamiNameRecovery(ctx context.Context, j *umamiStandbyReplacementJournal, join benchmarkResource) error {
+	if _, _, err := readUmamiNameReleaseState(ctx, j, join, true); err != nil {
+		return err
+	}
+	next := j.record
 	next.Phase = umamiNameFencePending
-	next.NameRelease = &umamiStandbyNameRelease{Owner: owner, Join: join}
-	if err = journal.transition(ctx, next); err != nil {
+	next.NameRelease = &umamiStandbyNameRelease{Owner: j.executor(), Join: join}
+	if err := j.transition(ctx, next); err != nil {
 		return err
 	}
-	return finishUmamiNameRecovery(ctx, &journal)
+	return finishUmamiNameRecovery(ctx, j)
 }
 
 func verifyCompletedUmamiNameRecovery(ctx context.Context, j *umamiStandbyReplacementJournal) error {
@@ -300,6 +328,9 @@ func releaseUmamiStaleJoin(ctx context.Context, j *umamiStandbyReplacementJourna
 	if err := proveUmamiNameFence(ctx, j); err != nil {
 		return err
 	}
+	if cnpgReusedMember(original, release.Join) {
+		return releaseCNPGReusedMember(ctx, j)
+	}
 	job, err := c.get(ctx, "jobs.batch", release.Join.Namespace, release.Join.Name, true)
 	if err != nil {
 		return err
@@ -327,7 +358,10 @@ func releaseUmamiStaleJoin(ctx context.Context, j *umamiStandbyReplacementJourna
 
 func releaseUmamiOriginalClaimName(ctx context.Context, j *umamiStandbyReplacementJournal) error {
 	c, original, release := j.c, j.record.Original, j.record.NameRelease
-	if err := verifyUmamiNameReleaseArchive(ctx, j); err != nil {
+	// The operator can still count a member that was removed a moment ago.
+	if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
+		return verifyUmamiNameReleaseArchive(ctx, j)
+	}); err != nil {
 		return err
 	}
 	if err := proveUmamiNameFence(ctx, j); err != nil {

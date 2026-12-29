@@ -1489,7 +1489,7 @@ func main() {
 	if operation == observeCNPGV1StandbyOperation || operation == replaceCNPGV1StandbyOperation || operation == resumeCNPGV1StandbyOperation ||
 		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation ||
 		operation == returnCNPGPrimaryOperation {
-		cutoverContext, stop := context.WithTimeout(ctx, 40*time.Minute)
+		cutoverContext, stop := context.WithTimeout(ctx, 60*time.Minute)
 		defer stop()
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		if err := runCNPGStreamingCutover(cutoverContext, c, os.Getenv, operation); err != nil {

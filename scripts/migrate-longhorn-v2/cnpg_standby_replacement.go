@@ -78,10 +78,24 @@ func observeUmamiStandbyRebuild(ctx context.Context, journal *umamiStandbyReplac
 	if journal.record.Phase != umamiReplacementEvictionPending {
 		return errors.New("the recorded Umami eviction cannot be observed at this phase")
 	}
+	var reused benchmarkResource
 	if err := waitReadyWithin(ctx, 8*time.Minute, func(ctx context.Context) error {
+		if journal.record.Original.StreamingRecovery != nil {
+			member, err := readCNPGNewMember(ctx, journal)
+			if err != nil {
+				return err
+			}
+			if cnpgReusedMember(journal.record.Original, member) {
+				reused = member
+				return nil
+			}
+		}
 		return observeUmamiOriginalDetached(ctx, journal)
 	}); err != nil {
 		return err
+	}
+	if reused != (benchmarkResource{}) {
+		return startUmamiNameRecovery(ctx, journal, reused)
 	}
 	next := journal.record
 	next.Phase = umamiReplacementOriginalDetached
@@ -96,7 +110,9 @@ func observeUmamiReplacementReady(ctx context.Context, journal *umamiStandbyRepl
 		return errors.New("the original Umami storage is not verified as detached")
 	}
 	var replacement cnpgRecoveredStorage
-	if err := waitReadyWithin(ctx, 12*time.Minute, func(ctx context.Context) error {
+	// While the name is fenced, the operator retries with growing pauses of up to several
+	// minutes. The new copy starts only after its next try.
+	if err := waitReadyWithin(ctx, 20*time.Minute, func(ctx context.Context) error {
 		original := observeUmamiOriginalDetached
 		if journal.record.NameRelease != nil {
 			original = func(ctx context.Context, j *umamiStandbyReplacementJournal) error {
