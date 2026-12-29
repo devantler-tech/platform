@@ -16,7 +16,7 @@ import (
 const retireUnstartedCNPGStreamOperation = "retire-unstarted-v2-database-stream"
 
 var cnpgUnstartedPattern = regexp.MustCompile(`^retire-unstarted-v2-database-stream:(substrate-db|kagent-db):([1-9][0-9]{0,18}):([a-f0-9]{40}):([a-f0-9]{64})$`)
-var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before its copy")
+var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before or during its copy")
 
 type cnpgUnstartedConfirmation struct {
 	database, run, source, journalDigest string
@@ -64,7 +64,14 @@ func cnpgCopyPodRecorded(record cnpgStreamingRecoveryRecord) bool {
 	return record.Resources["copy-pod"] != (benchmarkResource{})
 }
 
-// cnpgUnstartedVolume names the volume behind the claim of a copy Pod that only waited,
+// cnpgCopyReleased reports a run whose copy was let start and then failed. The copy only
+// reads the database, so the run's assets can go; its volume holds a part of the data.
+func cnpgCopyReleased(record cnpgStreamingRecoveryRecord) bool {
+	return record.Phase == "copy-released" && cnpgCopyPodRecorded(record) &&
+		record.Resources["backup-pv"] != (benchmarkResource{}) && record.Resources["backup-longhorn"] != (benchmarkResource{})
+}
+
+// cnpgUnstartedVolume names the volume behind the claim of a copy Pod that did not finish,
 // with its two identities when the journal already has them. The volume is kept.
 func cnpgUnstartedVolume(record cnpgStreamingRecoveryRecord) (string, map[string]benchmarkResource, bool) {
 	handle := "pvc-" + record.Resources["backup"].UID
@@ -101,7 +108,7 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != prior.run+":"+prior.source ||
 		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
 		record.Version != 1 || !record.validSourceBinding() || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||
-		record.Phase != "qualified" || record.PendingResource != "" ||
+		record.Phase != "qualified" && !cnpgCopyReleased(record) || record.PendingResource != "" ||
 		!inventoryTarget.MatchString(record.Node) || !stageResourceMatches(record.Cluster, prior.database, namespace) ||
 		!stageResourceMatches(record.Standby, record.Standby.Name, namespace) ||
 		!benchmarkDynamicVolume.MatchString(record.SourcePV.Name) || !stageResourceMatches(record.SourcePV, record.SourcePV.Name, "") ||
@@ -269,7 +276,7 @@ func (c client) removeUnstartedCopy(ctx context.Context, source, path string, po
 
 // sameUnstartedSource reports whether the live standby still serves from the
 // recorded storage. Its Pod may have been replaced since: every restart does that,
-// and nothing was copied from the original Pod.
+// and no copy of the original Pod is used again.
 func sameUnstartedSource(binding cnpgStreamSource, record cnpgStreamingRecoveryRecord) bool {
 	return binding.Cluster == record.Cluster && binding.PV == record.SourcePV && binding.Volume == record.SourceLH &&
 		binding.Member.Name == record.Standby.Name && binding.Member.Namespace == record.Standby.Namespace &&
@@ -349,7 +356,11 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 			return nil, errCNPGUnstartedRecovery
 		}
 	case "gate":
-		if len(valueObject(actual, "data")) != 1 || text(actual, "data", "state") != "hold" {
+		state := "hold"
+		if cnpgCopyReleased(j.record) {
+			state = j.record.Run + ":" + j.record.Source
+		}
+		if len(valueObject(actual, "data")) != 1 || text(actual, "data", "state") != state {
 			return nil, errCNPGUnstartedRecovery
 		}
 	}
@@ -402,7 +413,7 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedStorage(ctx context.Context
 	return j.c.verifyV2StageHasNoCSIAttachment(ctx, handle, handle, errCNPGUnstartedRecovery)
 }
 
-// readUnstartedVolume proves that the volume of a copy Pod that only waited is the one
+// readUnstartedVolume proves that the volume of a copy Pod that did not finish is the one
 // made for its claim, and that removing the claim keeps it.
 func (j cnpgStreamingRecoveryJournal) readUnstartedVolume(ctx context.Context) (object, error) {
 	claim := j.record.Resources["backup"]

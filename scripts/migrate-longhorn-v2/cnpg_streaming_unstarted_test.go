@@ -26,7 +26,7 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 	}{
 		{name: "before copy", want: true},
 		{name: "uncertain create", edit: func(r *cnpgStreamingRecoveryRecord) { r.PendingResource = "copy-pod" }},
-		{name: "copy started", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
+		{name: "copy released without its Pod", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
 		{name: "another Pod recorded as the copy", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
 		{name: "copy only waited", edit: recordWaitingCopy, want: true},
 		{name: "copy only waited, volume recorded", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -37,9 +37,24 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 			recordWaitingCopy(r)
 			r.Phase = "copy-released-requested"
 		}},
-		{name: "copy released", edit: func(r *cnpgStreamingRecoveryRecord) {
+		{name: "copy released without its volume", edit: func(r *cnpgStreamingRecoveryRecord) {
 			recordWaitingCopy(r)
 			r.Phase = "copy-released"
+		}},
+		{name: "copy released, then failed", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-released"
+		}},
+		{name: "copy ended well", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-closed"
+		}},
+		{name: "copy verified", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-verified"
 		}},
 		{name: "volume without a copy", edit: recordCopyVolume},
 		{name: "another volume recorded", edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -127,12 +142,24 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 	const handle = "pvc-" + claimUID
 	source := strings.Repeat("a", 40)
 	type live struct{ pod, claim, pv, volume, gate, attachment object }
+	opened := func(l *live) { valueObject(l.gate, "data")["state"] = "1234:" + source }
 	for _, test := range []struct {
-		name string
-		edit func(*live)
-		want bool
+		name     string
+		edit     func(*live)
+		want     bool
+		released bool
 	}{
 		{name: "ended while waiting", edit: func(*live) {}, want: true},
+		{name: "failed after its release", edit: opened, want: true, released: true},
+		{name: "released, but the gate is closed", edit: func(*live) {}, released: true},
+		{name: "released and still running", released: true, edit: func(l *live) {
+			opened(l)
+			valueObject(l.pod, "status")["phase"] = "Running"
+		}},
+		{name: "released and succeeded", released: true, edit: func(l *live) {
+			opened(l)
+			valueObject(l.pod, "status")["phase"] = "Succeeded"
+		}},
 		{name: "copy Pod and claim already removed", want: true, edit: func(l *live) { l.pod, l.claim = nil, nil }},
 		{name: "removal held by the fence", want: true, edit: func(l *live) {
 			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
@@ -145,7 +172,7 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 		{name: "copy Pod still runs", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Running" }},
 		{name: "copy Pod succeeded", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Succeeded" }},
 		{name: "copy Pod was made again", edit: func(l *live) { valueObject(l.pod, "metadata")["uid"] = claimUID }},
-		{name: "gate opened", edit: func(l *live) { valueObject(l.gate, "data")["state"] = "1234:" + source }},
+		{name: "gate opened", edit: opened},
 		{name: "volume would go with its claim", edit: func(l *live) { valueObject(l.pv, "spec")["persistentVolumeReclaimPolicy"] = "Delete" }},
 		{name: "volume of another claim", edit: func(l *live) { valueObject(l.pv, "spec", "claimRef")["uid"] = waitingCopyUID }},
 		{name: "claim uses another volume", edit: func(l *live) { valueObject(l.claim, "spec")["volumeName"] = "pvc-" + waitingCopyUID }},
@@ -201,6 +228,10 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 					"gate":   {Name: prefix + "-gate", Namespace: ns, UID: "8610ac21-5601-443b-ae64-b9993a889c42"},
 				}}}
 			recordWaitingCopy(&journal.record)
+			if test.released {
+				recordCopyVolume(&journal.record)
+				journal.record.Phase = "copy-released"
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
 			var err error
