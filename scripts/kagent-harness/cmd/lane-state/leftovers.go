@@ -140,6 +140,17 @@ func (m *mostUse) lookAtFiles() {
 	}
 }
 
+// lookAtMemory notices a peak between two reports. A test or a build can need several times
+// what the run needs before and after it. The programs are only counted at a new peak.
+func (m *mostUse) lookAtMemory() {
+	if m.memory != nil && memoryInUse() <= m.memory.used {
+		return
+	}
+	if use := readMemory(); use != nil && (m.memory == nil || use.used > m.memory.used) {
+		m.memory = use
+	}
+}
+
 // look takes a new look, and returns what an unfinished run's report says about it.
 func (m *mostUse) look() (facts []string) {
 	if use := readMemory(); use != nil {

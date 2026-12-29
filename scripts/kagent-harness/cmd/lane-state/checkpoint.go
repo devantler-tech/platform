@@ -29,6 +29,10 @@ const checkpointObject = stateFolder + "checkpoint.tar"
 // run keeps writing.
 var checkpointEvery = 10 * time.Minute
 
+// A run that passes its memory limit is ended at once, so its reports must know the peaks
+// between two looks too.
+var memoryEvery = 15 * time.Second
+
 // A larger copy is neither saved nor read.
 var checkpointLimit int64 = 256 << 20
 
@@ -88,10 +92,15 @@ func (c *checkpoint) keep(ctx context.Context, workspace string, current [sha256
 	seen, kept := current, current
 	look := time.NewTicker(checkpointEvery)
 	defer look.Stop()
+	peak := time.NewTicker(memoryEvery)
+	defer peak.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return most
+		case <-peak.C:
+			most.lookAtMemory()
+			continue
 		case <-look.C:
 		}
 		digest, err := writeArchiveWithPrefix(workspace, archive, header)

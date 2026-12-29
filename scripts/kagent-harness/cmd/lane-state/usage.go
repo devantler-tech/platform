@@ -23,13 +23,21 @@ type memoryUse struct {
 	largest        []string
 }
 
-// readMemory reads the memory in use now. It is nil where the kernel does not tell.
-func readMemory() *memoryUse {
+// memoryInUse is how many KiB are in use now, or -1 where the kernel does not tell.
+func memoryInUse() int64 {
 	total, free := statusValue(filepath.Join(procFolder, "meminfo"), "MemTotal"), statusValue(filepath.Join(procFolder, "meminfo"), "MemFree")
 	if total <= 0 || free < 0 || free > total {
+		return -1
+	}
+	return total - free
+}
+
+// readMemory reads the memory in use now. It is nil where the kernel does not tell.
+func readMemory() *memoryUse {
+	use := &memoryUse{at: time.Now().UTC(), used: memoryInUse()}
+	if use.used < 0 {
 		return nil
 	}
-	use := &memoryUse{at: time.Now().UTC(), used: total - free}
 	byName := map[string]int64{}
 	folders, _ := filepath.Glob(filepath.Join(procFolder, "[0-9]*"))
 	for _, folder := range folders {
