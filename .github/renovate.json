@@ -81,7 +81,9 @@
     {
       "customType": "regex",
       "description": "Update the Cosign and Syft release tags and their Linux x86_64 attachment digests together.",
-      "managerFilePatterns": ["/^\\.github/scripts/setup-supply-chain-tools\\.sh$/"],
+      "managerFilePatterns": [
+        "/^\\.github/scripts/setup-supply-chain-tools\\.sh$/"
+      ],
       "matchStrings": [
         "# renovate: datasource=github-release-attachments depName=(?<depName>sigstore/cosign)\\r?\\nCOSIGN_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nCOSIGN_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
         "# renovate: datasource=github-release-attachments depName=(?<depName>anchore/syft)\\r?\\nSYFT_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nSYFT_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
