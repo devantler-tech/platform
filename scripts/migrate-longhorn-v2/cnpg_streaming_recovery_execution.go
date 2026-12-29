@@ -47,7 +47,7 @@ func copyCNPGStreamingRecovery(ctx context.Context, c client, database, run, sou
 }
 
 func runCNPGStreamingRecovery(ctx context.Context, c client, binding cnpgStreamSource, run, source, dispatch, node string) error {
-	ctx, cancel := context.WithTimeout(ctx, 32*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 50*time.Minute)
 	defer cancel()
 	assets, err := renderCNPGStreamingRecoveryAssets(binding, run, source, node)
 	if err != nil {
@@ -209,9 +209,15 @@ func (j *cnpgStreamingRecoveryJournal) copyFromV2Standby(ctx context.Context, bi
 	if err := j.waitForStageCompletion(ctx, "copy-pod", cnpgStreamCopyWaiting, cnpgStreamCopyVerified, 12*time.Minute); err != nil {
 		return err
 	}
-	current, err = readCNPGStreamingRecoverySource(ctx, j.c, j.record.Database, j.record.Source)
-	if err != nil || !cnpgSameStreamSource(current, binding) {
-		return errors.Join(err, errCNPGStreamingRecoverySource)
+	// One failed read must not throw away a finished copy, nor a finished replay below.
+	if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
+		current, err := readCNPGStreamingRecoverySource(ctx, j.c, j.record.Database, j.record.Source)
+		if err != nil || !cnpgSameStreamSource(current, binding) {
+			return errors.Join(err, errCNPGStreamingRecoverySource)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if err := j.setStageGate(ctx, copyState, "hold-replay", "copy-closed"); err != nil {
 		return err
@@ -313,7 +319,10 @@ func (j *cnpgStreamingRecoveryJournal) replayV2Backup(ctx context.Context, asset
 	if err := j.waitForStageCompletion(ctx, "replay-pod", cnpgStreamReplayWaiting, cnpgStreamReplayVerified, 10*time.Minute); err != nil {
 		return err
 	}
-	if _, err := observeServingCNPGMigration(ctx, j.c, j.record.Database, j.record.Source); err != nil {
+	if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
+		_, err := observeServingCNPGMigration(ctx, j.c, j.record.Database, j.record.Source)
+		return err
+	}); err != nil {
 		return err
 	}
 	if err := j.setStageGate(ctx, replayState, "finished", "replay-closed"); err != nil {
