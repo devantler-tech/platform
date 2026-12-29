@@ -94,6 +94,10 @@ spec:
                 # saves, so one slow or refused save frees nothing.
                 - name: SILENT_SECONDS
                   value: "1800"
+                # Whether a silent run is freed. Off, the job only logs which run it
+                # would free. Turn it on, and then remove it, with platform#9066.
+                - name: FREE_SILENT_RUNS
+                  value: "false"
                 # The role stores that keep the reports. The job asks all of them.
                 - name: REPORT_STORES
                   value: >-

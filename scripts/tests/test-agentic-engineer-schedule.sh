@@ -631,6 +631,9 @@ silent="$(release_env SILENT_SECONDS)"
 if ! [[ "${silent}" =~ ^[0-9]+$ ]] || ((silent < 1800)); then
   fail "${silent} seconds without a report would release a healthy run"
 fi
+# Only the exact value true frees a silent run. The scenarios below test it on.
+[[ "$(release_env FREE_SILENT_RUNS)" =~ ^(true|false)$ ]] || fail 'FREE_SILENT_RUNS is neither true nor false'
+free_silent=true
 report_stores="$(release_env REPORT_STORES)"
 [[ "$(xargs -n1 <<<"${report_stores}" | sort)" == "$(yq -r '.rules[].resourceNames[]' "${root}/k8s/providers/hetzner/infrastructure/agents/role-stores/role-run-reader.yaml" | sed 's/-lane-store-reader$//' | sort)" ]] ||
   fail 'the release does not ask exactly the role stores that keep reports'
@@ -664,7 +667,7 @@ release() {
   : >"${dir}/requests"
   : >"${dir}/flags"
   env -i PATH="${work}/bin:${PATH}" STUB_DIR="${dir}" GRACE_SECONDS="${grace}" \
-    SILENT_SECONDS="${silent}" REPORT_STORES="${report_stores}" \
+    FREE_SILENT_RUNS="${free_silent}" SILENT_SECONDS="${silent}" REPORT_STORES="${report_stores}" \
     sh -e "${work}/release.sh" >"${dir}/out" 2>&1 || status=$?
   printf '%s' "${status}"
 }
@@ -769,6 +772,15 @@ silent_case cut-off
 report cut-off agentic-engineer 7100 $((silent + 60)) "${own}"
 released cut-off 1
 grep -qx "Silent run session-1 of ${scenario_name}: deleted" "${dir}/out" || fail "a silent run was not reported: $(cat "${dir}/out")"
+# Off, the same run is only named.
+silent_case switched-off
+report switched-off agentic-engineer 7100 $((silent + 60)) "${own}"
+for free_silent in false ''; do
+  released switched-off 0
+  grep -qx "Silent run session-1 of ${scenario_name}: left alone, because FREE_SILENT_RUNS is off" "${dir}/out" ||
+    fail "the switched-off release did not name the silent run: $(cat "${dir}/out")"
+done
+free_silent=true
 # The timer behind the report goes on during a long command, so its last save is the newest thing
 # a healthy run shows: at most ten minutes old, or twenty when one save failed.
 silent_case long-command

@@ -253,6 +253,10 @@ configMapGenerator:
                   fi
                   [ -n "$last" ] || continue
                   [ $((last + SILENT_SECONDS)) -lt "$(date +%s)" ] || continue
+                  if [ "$FREE_SILENT_RUNS" != true ]; then
+                    printf 'Silent run %s of %s: left alone, because FREE_SILENT_RUNS is off\n' "$session" "$2"
+                    continue
+                  fi
                 fi
                 if error=$(jq -cn --arg session "$session" '{sessionId: $session, force: true}' |
                   grpcurl -plaintext -max-time 120 -d @ \
