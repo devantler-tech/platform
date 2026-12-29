@@ -215,6 +215,14 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 	source := strings.Repeat("a", 40)
 	type live struct{ pod, claim, pv, volume, gate, attachment object }
 	opened := func(l *live) { valueObject(l.gate, "data")["state"] = "1234:" + source }
+	// As left behind by a copy Pod that no server had room for.
+	unplaced := func(l *live) {
+		valueObject(l.pod, "status")["phase"] = "Pending"
+		valueObject(l.claim, "status")["phase"] = "Pending"
+		delete(valueObject(l.claim, "metadata", "annotations"), "volume.kubernetes.io/selected-node")
+		delete(valueObject(l.claim, "spec"), "volumeName")
+		l.pv, l.volume = nil, nil
+	}
 	for _, test := range []struct {
 		name     string
 		edit     func(*live)
@@ -232,6 +240,24 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 			opened(l)
 			valueObject(l.pod, "status")["phase"] = "Succeeded"
 		}},
+		{name: "no server took the copy Pod", want: true, edit: unplaced},
+		{name: "no server took the copy Pod, which is removed", want: true, edit: func(l *live) { unplaced(l); l.pod = nil }},
+		{name: "no server took the copy Pod, all is removed", want: true, edit: func(l *live) { unplaced(l); l.pod, l.claim = nil, nil }},
+		{name: "a server just took the copy Pod", edit: func(l *live) {
+			unplaced(l)
+			valueObject(l.pod, "spec")["nodeName"] = "prod-worker-2"
+		}},
+		{name: "a server is chosen for the claim", edit: func(l *live) {
+			unplaced(l)
+			valueObject(l.claim, "metadata", "annotations")["volume.kubernetes.io/selected-node"] = "prod-worker-2"
+		}},
+		{name: "the claim lost its volume", edit: func(l *live) { l.pv, l.volume = nil, nil }},
+		{name: "only the storage volume is left", edit: func(l *live) {
+			volume := l.volume
+			unplaced(l)
+			l.volume = volume
+		}},
+		{name: "released without a volume", edit: func(l *live) { unplaced(l); opened(l) }, released: true},
 		{name: "copy Pod and claim already removed", want: true, edit: func(l *live) { l.pod, l.claim = nil, nil }},
 		{name: "removal held by the fence", want: true, edit: func(l *live) {
 			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
