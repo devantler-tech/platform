@@ -105,6 +105,9 @@ static_resources:
                           direct_response:
                             status: 200
                             body_format: {text_format_source: {inline_string: "not text"}, content_type: image/png}
+                        - match: {path: /old/page}
+                          direct_response: {status: 302}
+                          response_headers_to_add: [{header: {key: location, value: ../page}}]
                         - match: {path: /away}
                           redirect: {host_redirect: inside.example, path_redirect: /page}
                         - match: {prefix: /}
@@ -159,6 +162,8 @@ expect 415 /site.example/picture
 # A redirect comes back through the page reader, where the next address is checked as well.
 [[ "$(ask /site.example/away | tail -n 1)" == '30'?' http://203.0.113.20:8080/inside.example/page' ]] ||
   fail 'a redirect leads around the page reader'
+[[ "$(ask /site.example/old/page | tail -n 1)" == '302 http://203.0.113.20:8080/site.example/page' ]] ||
+  fail 'a redirect to a page nearby is lost'
 printf 'page reader reads a public page: OK\n'
 
 # Public names that lead inside, a certificate for another name, and addresses that are not public names.

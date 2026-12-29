@@ -141,6 +141,12 @@ data:
                                     target = string.sub(target, 2)
                                   elseif string.match(target, "^/") then
                                     target = "/" .. page["host"] .. target
+                                  else
+                                    -- Counted from the page that was asked for.
+                                    local from = string.match(page["address"], "^[^?]*")
+                                    if from == "/" .. page["host"] then from = from .. "/" end
+                                    if string.sub(target, 1, 1) ~= "?" then from = string.match(from, "^.*/") end
+                                    target = from .. target
                                   end
                                   headers:replace("location", target)
                                 end

@@ -63,7 +63,7 @@ which Envoy puts on the provider's model calls. On the OpenAI port it also reads
 no other endpoint of the project is reachable, though a model call can still name the project's
 stored files or earlier responses by ID. The Anthropic port reaches only the Messages API.
 
-The [page reader](page-reader/) lets the roles read public web pages, and nothing else:
+The [page reader](page-reader/) reads public web pages for the roles once they are allowed to use it:
 [how it works](../../../../../docs/operations/page-reader.md).
 
 The [kagent](../../../../bases/infrastructure/controllers/kagent/) and
