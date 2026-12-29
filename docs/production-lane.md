@@ -38,6 +38,24 @@ A change that must wait keeps the `blocked` label and one note that names the op
 
 A finished change without a hold may be queued by any agent at any hour.
 
+## Measuring queue timing
+
+Read completed merge-group CI jobs over a UTC window that covers the backlog you want to examine.
+
+```bash
+./scripts/production-queue-timing.sh 2026-12-21T06:00:00Z 2026-12-21T08:00:00Z
+```
+
+The report shows the median and 90th percentile for successful deployment and final-check runner waits,
+successful deployment duration, and the gap from one successful deployment ending to the next starting.
+Runner wait uses the job timestamps from GitHub Actions. A gap can also contain time spent on a failed
+deployment, recovery, or an empty queue. The report counts unsuccessful deployment jobs separately.
+
+The command exits `0` when the observed 90th percentile deployment gap is under five minutes, `1` when
+it meets or exceeds five minutes, and `2` when evidence is unavailable or there are too few timings.
+The window selects runs by creation time, includes retries and excludes the ending timestamp. If GitHub
+cannot return the full window, use a smaller one. The command only reads Actions metadata.
+
 ## When a change leaves the queue or a deploy fails
 
 **Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo
