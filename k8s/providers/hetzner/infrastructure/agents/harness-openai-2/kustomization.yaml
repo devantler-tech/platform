@@ -16,10 +16,10 @@ patches:
         path: /spec/substrate/snapshotPolicy/location
         value: gs://ate-snapshots/openai-2/
       - op: test
-        path: /spec/env/8/name
+        path: /spec/env/9/name
         value: LANE_MEMORY_STORE_BINDINGS
       - op: replace
-        path: /spec/env/8/value
+        path: /spec/env/9/value
         value: >-
           [
             {"agent":"agentic-engineer/agentic-engineer-openai-subscription-2","role":"agentic-engineer","origin":"http://agentic-engineer-openai-2-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},

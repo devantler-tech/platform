@@ -121,9 +121,9 @@ func imageCodexTurn(t *testing.T, args []string, model, name, signIn string, str
 		}
 		provider = fmt.Sprintf("requires_openai_auth = true\nbase_url = %q", model+"/v1")
 	}
-	requirements := strings.Replace(signInRequirements, "requires_openai_auth = true", provider, 1)
+	settings := strings.Replace(requirements(), "requires_openai_auth = true", provider, 1)
 	// The image's link in /etc/codex names this file. The other tests use another.
-	if err := writeNew("/tmp/codex-requirements.toml", []byte(requirements)); err != nil {
+	if err := writeNew("/tmp/codex-requirements.toml", []byte(settings)); err != nil {
 		t.Fatal(err)
 	}
 	requests, driver := io.Pipe()

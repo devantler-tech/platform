@@ -140,11 +140,16 @@ func cnpgStreamingRecoveryPod(metadata object, image, node string, command, volu
 			"restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
 			"hostUsers": true, "dnsPolicy": "None", "dnsConfig": object{"nameservers": []any{"127.0.0.1"}},
 			"activeDeadlineSeconds": float64(1100), "nodeSelector": object{"kubernetes.io/hostname": node},
+			// Cluster policies add this preference and the container's security
+			// defaults to a Pod that lacks them. The admission check refuses a
+			// changed Pod, so this one declares them itself.
+			"affinity": storageBaselineNodePreference(),
 			"securityContext": object{"runAsNonRoot": true, "runAsUser": float64(26), "runAsGroup": float64(26), "fsGroup": float64(26),
 				"fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": object{"type": "RuntimeDefault"}},
 			"volumes": volumes, "containers": []any{object{
 				"name": "postgres", "image": image, "imagePullPolicy": "IfNotPresent", "command": command, "volumeMounts": mounts,
 				"securityContext": object{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+					"runAsNonRoot": true, "seccompProfile": object{"type": "RuntimeDefault"},
 					"capabilities": object{"drop": []any{"ALL"}}, "seLinuxOptions": object{}},
 				"resources": object{"requests": object{"cpu": "50m", "memory": "128Mi"}, "limits": object{"cpu": "1", "memory": "512Mi"}},
 			}},

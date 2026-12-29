@@ -23,7 +23,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:ec399a8e33a7b7a096b374bd27e4c63c05fa1400b8a3ab948cc75f2ac7585323
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:91c875bef877b52516b4843e7eca4a935c50bfbbd0c4f40f908e372e262b89c9
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -63,6 +63,12 @@ spec:
     # because these runs stop sooner. A run older than two hours never goes on.
     - name: LANE_SEND_BACK
       value: "6"
+    # How many helpers (Codex's subagents) a scheduled run of the Engineer may have at work
+    # at the same time, never more than three (cmd/lane-state/helpers.go). The start script
+    # drops this for an Agent that pays per token. They share the run's memory limit, so the
+    # number rises only after the runs' reports show room (devantler-tech/platform#8900).
+    - name: LANE_HELPERS
+      value: "1"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

@@ -86,6 +86,10 @@ shared Harness openai | holds 'the subscription is not paced against its week' '
 shared Harness openai | holds "a run holds the plan's sign-in although it could use a copy" '
   [.spec.env[] | select(.name == "LANE_SIGN_IN_SHARE").value] == ["5h"]
 '
+# The maintainer allowed up to three, and a run's memory limit is shared by all of them.
+shared Harness openai | holds 'the Engineers have another number of helpers' '
+  [.spec.env[] | select(.name == "LANE_HELPERS").value] == ["1"]
+'
 # The plan's addresses, reached with the sign-in the run holds: the gateway adds nothing.
 # shellcheck disable=SC2016 # $store is a jq argument.
 object EgressPolicy openai-sign-in | holds 'the plan or its store is reached another way, or with a credential' \
