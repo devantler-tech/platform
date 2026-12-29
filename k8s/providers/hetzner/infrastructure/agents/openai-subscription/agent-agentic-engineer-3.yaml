@@ -1,0 +1,19 @@
+# The third Engineer on the subscription, with a memory of its own, so that three
+# runs can work at the same time (devantler-tech/monorepo#5687).
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: agentic-engineer-openai-subscription-3
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: openai-subscription
+  harnessRef:
+    name: openai-2
+  egressPolicyRefs:
+    - name: openai-sign-in
+    - name: github
+    - name: cluster-reader
+    - name: agentic-engineer-openai-3-lane-store
