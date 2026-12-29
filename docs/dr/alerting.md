@@ -92,7 +92,7 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
 | Alertmanager `LonghornDiskSpaceCritical` | `longhorn-disk-space-critical` | Storage disk space is critically low |
-| Any other Alertmanager alert, such as `ImagePullFailing` or `SnapshotStorageSpaceLow` | `platform-alert` | Platform alert requires investigation |
+| Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
 
@@ -237,9 +237,8 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
 - **The agents' snapshot storage fills up.** Substrate keeps the copy that every new Agent version starts from, and
   the state of every run, in `ate-system/rustfs-data-v2`. When it is full, no new version gets its copy, and a
   deployment that changes an Agent can't finish. That happened on 29 December 2026 without any warning (#9030).
-  `providers/hetzner/infrastructure/coroot/cron-job-stranded-autoscaler-node-alerter.yaml` now reads its fill level
-  every 15 minutes and raises `SnapshotStorageSpaceLow` at 70%, which opens the `platform-alert` issue. Without a
-  figure the run fails, and two failed runs in a row open the `cronjob-failure` issue. When it fires:
+  `bases/infrastructure/substrate/cron-job-snapshot-storage-space.yaml` reads its fill level every hour and fails at
+  70%, or when it can't read it. The first failed run opens the `cronjob-failure` issue. When it fires:
   1. Look at what recent runs store: an agent that leaves large files in its sandbox stores them with every run.
   2. Look at how long finished runs are kept: `idleTtl` in the kagent release.
   3. Give the volume more room last (`persistent-volume-claim-rustfs-v2.yaml`).

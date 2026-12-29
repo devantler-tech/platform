@@ -98,10 +98,6 @@ case "$url" in
     [ ! -e "${CASE_DIR}/disk-unreachable" ] || exit 7
     cat "${CASE_DIR}/disks.json" >"$output"
     cat "${CASE_DIR}/disk-code" ;;
-  http://coroot-prometheus.observability.*/api/v1/query)
-    [ ! -e "${CASE_DIR}/store-unreachable" ] || exit 7
-    cat "${CASE_DIR}/store.json" >"$output"
-    cat "${CASE_DIR}/store-code" ;;
   */api/v1/pods\?fieldSelector=*\&limit=20)
     cat "${CASE_DIR}/pods.json" >"$output"
     cat "${CASE_DIR}/pods-code" ;;
@@ -137,10 +133,6 @@ disks() { # Longhorn node...
   printf '%s\n' "$@" | jq -s '{kind:"NodeList",metadata:{},items:.}'
 }
 
-store() { # used-share
-  jq -nc --arg v "$1" '{status:"success",data:{resultType:"vector",result:[{metric:{},value:[0,$v]}]}}'
-}
-
 list() { # kind item...
   local kind="$1"
   shift
@@ -172,8 +164,6 @@ new_case() { # name node...
   mkdir -p "${case_dir}/tmp"
   printf '200' >"${case_dir}/code"
   printf '200' >"${case_dir}/disk-code"
-  printf '200' >"${case_dir}/store-code"
-  store 0.3 >"${case_dir}/store.json"
   printf '200' >"${case_dir}/pods-code"
   printf '200' >"${case_dir}/events-code"
   list PodList "$(pod apps/web web-6d5f8b7c9d-x2k4p Deployment 90000)" >"${case_dir}/pods.json"
@@ -188,14 +178,11 @@ new_case() { # name node...
 run_case() {
   result=0
   PATH="${work_dir}/bin:${PATH}" CASE_DIR="${case_dir}" DECLARED_POOLS="${pools:-autoscale-cx43 autoscale-cx53}" DISK_FREE_PERCENT=40 \
-    DISK_CRITICAL_PERCENT=20 STORE_USED_PERCENT="${store_limit}" \
+    DISK_CRITICAL_PERCENT=20 \
     IMAGE_WAIT_SECONDS="${image_wait}" IMAGE_RECENT_SECONDS="${image_recent}" \
     KUBERNETES_SERVICE_HOST=api.example.invalid KUBERNETES_SERVICE_PORT_HTTPS=443 \
     sh "${case_dir}/sensor.sh" >"${case_dir}/output.log" 2>&1 || result=$?
 }
-
-store_limit="$(yq -r "${container} | .env[] | select(.name == \"STORE_USED_PERCENT\") | .value" "${manifest}")"
-[ "${store_limit}" -gt 0 ] && [ "${store_limit}" -le 80 ] || fail 'the snapshot storage alert must fire while there is still room (#9034)'
 
 baseline=("$(node prod-control-plane-2 cp)" "$(node prod-worker-1)")
 
@@ -304,43 +291,6 @@ run_case
 head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels | {alertname, node}] == [{alertname: "LonghornDiskSpaceLow", node: "node-a"}]' >/dev/null ||
   fail 'a disk that is not Ready must not hide a low disk elsewhere'
 grep -q 'without usable data: node-b/longhorn-v2' "${case_dir}/output.log" || fail 'the unusable disk must be named'
-
-# ---- The agents' snapshot storage (#9034) ----
-new_case store-below "${baseline[@]}"
-store "0.$((store_limit - 1))9" >"${case_dir}/store.json"
-run_case
-[ "$result" = 0 ] || fail "a store below its limit must succeed: $(cat "${case_dir}/output.log")"
-[ ! -e "${case_dir}/alerts.jsonl" ] || fail 'a store below its limit must stay quiet'
-grep -q "has used $((store_limit - 1))% of its volume" "${case_dir}/output.log" || fail 'the log must show the figure'
-
-new_case store-full "${baseline[@]}" "$(node autoscale-cx33-3132cc6ce1a4b0c9)"
-store "0.${store_limit}" >"${case_dir}/store.json"
-disks "$(block node-a 30)" >"${case_dir}/disks.json"
-run_case
-[ "$result" = 0 ] || fail "a full store must be delivered: $(cat "${case_dir}/output.log")"
-head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode", "LonghornDiskSpaceLow", "SnapshotStorageSpaceLow"]
-  and .[2].labels == {alertname: "SnapshotStorageSpaceLow", severity: "warning", namespace: "ate-system", volume: "rustfs-data-v2"}
-  and (.[2].endsAt | fromdate) > now' >/dev/null || fail "a store at its limit must alert beside the others: $(cat "${case_dir}/alerts.jsonl")"
-grep -q "SnapshotStorageSpaceLow: ate-system (rustfs-data-v2)" "${case_dir}/output.log" || fail 'the log must name the volume'
-
-# No figure fails the run, after the other alerts were delivered.
-for problem in http-error unreachable no-series two-series failed-query not-a-number too-large; do
-  new_case "store-${problem}" "${baseline[@]}" "$(node autoscale-cx33-3132cc6ce1a4b0c9)"
-  case "$problem" in
-    http-error) printf '503' >"${case_dir}/store-code" ;;
-    unreachable) touch "${case_dir}/store-unreachable" ;;
-    no-series) store 0.3 | jq '.data.result = []' >"${case_dir}/store.json" ;;
-    two-series) store 0.3 | jq '.data.result += .data.result' >"${case_dir}/store.json" ;;
-    failed-query) store 0.3 | jq '.status = "error"' >"${case_dir}/store.json" ;;
-    not-a-number) store NaN >"${case_dir}/store.json" ;;
-    too-large) store 1.5 >"${case_dir}/store.json" ;;
-  esac
-  run_case
-  [ "$result" != 0 ] || fail "${problem}: a store without a figure must fail the Job"
-  head -n1 "${case_dir}/alerts.jsonl" | jq -e '[.[].labels.alertname] == ["StrandedAutoscalerNode"]' >/dev/null ||
-    fail "${problem}: a store without a figure must not hide the stranded node"
-  grep -q "ERROR: .*snapshot storage" "${case_dir}/output.log" || fail "${problem}: the log must name the store"
-done
 
 # Broken reads must fail, never report "nothing stranded".
 for problem in http-error wrong-kind paginated empty no-control-plane no-pools; do

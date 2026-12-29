@@ -10,6 +10,7 @@
 # Helm chart it deploys) and reaches the cluster only through Flux after pull-request
 # review — so the PR review IS the C-0026 "approve" step. The current CronJobs and
 # why each is legitimate:
+#   * ate-system/snapshot-storage-space           — fails when the agents' snapshot storage fills up (platform)
 #   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
 #                                                   publisher keeps succeeding (platform)
 #   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
@@ -89,7 +90,7 @@ spec:
     Velero maintenance OOM, nightly Velero backup result) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
     raft-snapshot backup, the Umami database-login rotation, the mail server
-    drift check, and the Umami admin password rotation.
+    drift check, the fill level of the agents' snapshot storage, and the Umami admin password rotation.
     Namespace-scoped to the infrastructure namespaces that run these, so a CronJob
     in any unexpected namespace still surfaces for review.
   posture:
@@ -101,6 +102,7 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values:
+            - ate-system
             - healthchecks
             - kube-system
             - kubescape
