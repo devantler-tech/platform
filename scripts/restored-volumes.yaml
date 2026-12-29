@@ -12,6 +12,7 @@ before-mail:
   - agentic-engineer/agentic-engineer-claude-2-lane-store
   - agentic-engineer/agentic-engineer-lane-store
   - agentic-engineer/agentic-engineer-openai-2-lane-store
+  - agentic-engineer/agentic-engineer-openai-3-lane-store
   - agentic-engineer/agentic-engineer-openai-lane-store
   - agentic-engineer/portfolio-memory
   - ate-system/rustfs-data-v2

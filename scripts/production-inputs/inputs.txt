@@ -70,6 +70,7 @@ scripts/validate-eks-ci-role-policy/approved-surface.txt
 
 # Scripts the deploy runs, the libraries they source and the data they read.
 scripts/admit-coroot-baseline-context.sh
+scripts/attached-disk-settings.sha256
 scripts/check-flux-orphaned-objects.sh
 scripts/check-flux-prune-failures.sh
 scripts/check-production-servers.sh
@@ -83,6 +84,7 @@ scripts/dr-restore-databases.sh
 scripts/dr-restore-stalwart.sh
 scripts/dr-restore-umami.sh
 scripts/dr-restore-volumes.sh
+scripts/guard-attached-disk-settings.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
