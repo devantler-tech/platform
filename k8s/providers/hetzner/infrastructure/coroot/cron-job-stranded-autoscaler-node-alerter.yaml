@@ -1,5 +1,6 @@
 # Alerts on an autoscaler node whose pool no longer exists, on a Longhorn disk that
-# is filling up, and on a workload that cannot download its image.
+# is filling up, on the agents' snapshot storage filling up, and on a workload that cannot
+# download its image.
 #
 # WHY THIS EXISTS
 #
@@ -29,6 +30,13 @@
 # written again while the space keeps falling, so a second alert with its own issue
 # fires below DISK_CRITICAL_PERCENT (#8777).
 #
+# It also reports when the agents' snapshot storage has used STORE_USED_PERCENT of its
+# volume (#9034). Every new Agent version starts from a copy there, so a full store stops
+# the deployment that changes an Agent, and finished runs lose their state (#9030). The
+# figure is the file system's own, from the metrics the database disk check reads too.
+# Longhorn's size of the volume also counts snapshots and deleted files, so it can't tell.
+# The alert has no route of its own and reaches the "platform-alert" issue.
+#
 # It also reports a workload that has waited 15 minutes to download an image
 # (#8667). The clock and the alert belong to the workload, not to one pod, so
 # replacing the pod neither restarts the clock nor sends the alert again. The
@@ -45,7 +53,7 @@
 #
 # TIME BUDGET. Every curl call caps both each attempt (--max-time) and its whole
 # retry sequence (--retry-max-time), because curl restarts --max-time on each
-# retry. Worst case is about 45s for each of the two node reads and 30s per
+# retry. Worst case is about 45s for each of the two node reads and the storage read, and 30s per
 # Alertmanager peer, well inside the 300s Job deadline, so one unreachable peer
 # cannot use up the time the healthy peer needs. The image check runs last: a run
 # it cannot finish fails, after the node and disk alerts were delivered.
@@ -120,6 +128,9 @@ spec:
                   value: "40"
                 - name: DISK_CRITICAL_PERCENT
                   value: "20"
+                # Early enough to act: the store keeps growing until old copies expire.
+                - name: STORE_USED_PERCENT
+                  value: "70"
                 # How long a workload may wait for an image before it is reported.
                 - name: IMAGE_WAIT_SECONDS
                   value: "900"
@@ -248,6 +259,36 @@ spec:
                     fi
                   fi
 
+                  # The agents' snapshot storage. No figure is a failed read, never an empty
+                  # store. It is reported like a failed disk read, after the alerts.
+                  PROM="http://coroot-prometheus.observability.svc.cluster.local.:9090"
+                  store="[]"
+                  store_error=""
+                  code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors \
+                    --max-time 15 --retry-max-time 30 -o /tmp/store.json -w '%{http_code}' \
+                    --get --data-urlencode 'query=max(container_resources_disk_used_bytes{container_id=~"/k8s/ate-system/rustfs-.+",mount_point="/data"} / container_resources_disk_size_bytes)' \
+                    "$PROM/api/v1/query") || code=000
+                  if [ "$code" != "200" ]; then
+                    store_error="Prometheus returned HTTP $code for the agents' snapshot storage"
+                  elif ! used=$(jq -re '
+                      if .status == "success" and (.data.result | type) == "array" and (.data.result | length) == 1
+                      then .data.result[0].value[1] | tonumber * 100 | select(. >= 0 and . <= 100) | floor
+                      else empty end' /tmp/store.json 2>/dev/null); then
+                    store_error="no usable figure for the agents' snapshot storage"
+                  else
+                    echo "the agents' snapshot storage has used $used% of its volume"
+                    if [ "$used" -ge "$STORE_USED_PERCENT" ]; then
+                      store=$(jq -nc --arg used "$used" --arg e "$ENDS" '
+                        [ { labels: { alertname: "SnapshotStorageSpaceLow", severity: "warning", namespace: "ate-system", volume: "rustfs-data-v2" },
+                            annotations: {
+                              summary: "The agents\u0027 snapshot storage has used \($used)% of ate-system/rustfs-data-v2",
+                              description: "When it is full, no new Agent version gets its starting copy, and a deployment that changes an Agent cannot finish.",
+                              runbook: "docs/dr/alerting.md: The agents\u0027 snapshot storage fills up."
+                            },
+                            endsAt: $e } ]')
+                    fi
+                  fi
+
                   # A node is stranded when its name has the autoscaler prefix
                   # and its pool (the name without the trailing -<hex> suffix)
                   # is not declared. A name that does not have the <pool>-<hex>
@@ -276,7 +317,7 @@ spec:
                           } ]' "$NODES")
 
                   stranded=$(printf '%s' "$alerts" | jq -r 'length')
-                  alerts=$(printf '%s\n%s\n' "$alerts" "$low" | jq -cs 'add')
+                  alerts=$(printf '%s\n%s\n%s\n' "$alerts" "$low" "$store" | jq -cs 'add')
                   n=$(printf '%s' "$alerts" | jq -r 'length')
                   if [ "$stranded" -eq 0 ]; then
                     echo "checked $total node(s); every autoscaler node belongs to a declared pool ($DECLARED_POOLS)"
@@ -302,13 +343,16 @@ spec:
                   }
 
                   if [ "$n" -gt 0 ]; then
-                    printf '%s' "$alerts" | jq -r '.[] | "\(.labels.alertname): \(.labels.node) (\(.labels.pool // .labels.disk))"'
+                    printf '%s' "$alerts" | jq -r '.[] | "\(.labels.alertname): \(.labels.node // .labels.namespace) (\(.labels.pool // .labels.disk // .labels.volume))"'
                     post_alerts "$alerts"
                   elif [ -z "$disk_error" ]; then
                     echo "every Longhorn block disk has at least $DISK_FREE_PERCENT% free space"
                   fi
                   if [ -n "$disk_error" ]; then
                     echo "ERROR: $disk_error"
+                  fi
+                  if [ -n "$store_error" ]; then
+                    echo "ERROR: $store_error"
                   fi
 
                   # ---- Images a workload cannot download (#8667) ----
@@ -428,7 +472,7 @@ spec:
                   if [ -n "$image_error" ]; then
                     echo "ERROR: $image_error"
                   fi
-                  [ -z "$disk_error$image_error" ]
+                  [ -z "$disk_error$store_error$image_error" ]
           volumes:
             - name: scratch
               emptyDir:
