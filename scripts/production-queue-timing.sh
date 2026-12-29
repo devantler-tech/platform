@@ -57,7 +57,7 @@ job_samples=$(mktemp)
 trap 'rm -- "$job_samples"' EXIT
 
 while IFS=$'\t' read -r run_id attempts; do
-  for ((attempt=1; attempt<=attempts; attempt++)); do
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
     gh api --paginate --slurp "repos/$repository/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" |
       jq -c "$complete_inventory"'
         def timings:
@@ -80,9 +80,9 @@ while IFS=$'\t' read -r run_id attempts; do
           unsuccessful_deploy: any($deploys[]; .name == "🚀 Deploy to Prod" and
                                              .conclusion != "skipped" and .conclusion != "success")
         } end
-      ' >> "$job_samples" || unknown "could not read timing for run $run_id attempt $attempt"
+      ' >>"$job_samples" || unknown "could not read timing for run $run_id attempt $attempt"
   done
-done < <(jq -r '.[] | [.id, .attempts] | @tsv' <<< "$runs")
+done < <(jq -r '.[] | [.id, .attempts] | @tsv' <<<"$runs")
 
 readout=$(jq -sr '
   def percentile($fraction): sort | .[((length * $fraction | ceil) - 1)];

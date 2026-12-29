@@ -5,7 +5,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_dir=$(mktemp -d)
 trap 'rm -r -- "$fixture_dir"' EXIT
 
-cat > "$fixture_dir/gh" <<'STUB'
+cat >"$fixture_dir/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
