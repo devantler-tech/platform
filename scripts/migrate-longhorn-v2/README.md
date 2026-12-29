@@ -389,6 +389,14 @@ The standby's Pod may have been replaced since the failed run. Its cluster, name
 volume and database system must be the recorded ones, and the Pod fence must be the
 recorded object at generation 1, which means nobody has changed it.
 
+`replace-cnpg-v1-standby` rebuilds one standby on V2 and keeps its V1 volume. The
+operator can give the released name to the new member at once, which then joins on
+the old V1 claim. The run handles that itself: it fences the name, stops that member,
+releases the claim and lets the operator make a fresh member on V2. If the run stops
+in between, `recover-cnpg-v1-standby-name` continues it with
+`recover-cnpg-v1-standby-name:<member>:<run>:<source>:<journal-uid>:<evicting-run>:<source>:<member-pod-or-join-job-uid>`,
+followed by `:<previous-run>` when an earlier run already began the release.
+
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
 two identified missing V1 copies only when both surviving copies, the complete

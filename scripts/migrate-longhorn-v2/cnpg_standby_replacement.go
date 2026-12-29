@@ -78,10 +78,24 @@ func observeUmamiStandbyRebuild(ctx context.Context, journal *umamiStandbyReplac
 	if journal.record.Phase != umamiReplacementEvictionPending {
 		return errors.New("the recorded Umami eviction cannot be observed at this phase")
 	}
+	var reused benchmarkResource
 	if err := waitReadyWithin(ctx, 8*time.Minute, func(ctx context.Context) error {
+		if journal.record.Original.StreamingRecovery != nil {
+			member, err := readCNPGNewMember(ctx, journal)
+			if err != nil {
+				return err
+			}
+			if cnpgReusedMember(journal.record.Original, member) {
+				reused = member
+				return nil
+			}
+		}
 		return observeUmamiOriginalDetached(ctx, journal)
 	}); err != nil {
 		return err
+	}
+	if reused != (benchmarkResource{}) {
+		return startUmamiNameRecovery(ctx, journal, reused)
 	}
 	next := journal.record
 	next.Phase = umamiReplacementOriginalDetached
