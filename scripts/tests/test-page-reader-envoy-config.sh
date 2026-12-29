@@ -107,7 +107,7 @@ static_resources:
                             body_format: {text_format_source: {inline_string: "not text"}, content_type: image/png}
                         - match: {path: /old/page}
                           direct_response: {status: 302}
-                          response_headers_to_add: [{header: {key: location, value: ../page}}]
+                          response_headers_to_add: [{header: {key: location, value: ../page}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
                         - match: {path: /away}
                           redirect: {host_redirect: inside.example, path_redirect: /page}
                         - match: {prefix: /}
