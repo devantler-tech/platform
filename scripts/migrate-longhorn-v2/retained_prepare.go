@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -52,8 +53,11 @@ func (p temporaryPreparation) readVolumeConfigs(ctx context.Context, address, ad
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	payload, err := p.c.run(ctx, nil, "talosctl", "--nodes="+address, "get", "volumeconfig", "--output=json")
-	if err != nil || !commandContextActive(ctx) || len(payload) > 512<<10 {
-		return nil, errInventory
+	if err != nil || !commandContextActive(ctx) {
+		return nil, fmt.Errorf("%w: volume configuration unreadable", errInventory)
+	}
+	if len(payload) > 512<<10 {
+		return nil, fmt.Errorf("%w: volume configuration too large", errInventory)
 	}
 	configs := map[string]object{}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
@@ -64,15 +68,18 @@ func (p temporaryPreparation) readVolumeConfigs(ctx context.Context, address, ad
 			break
 		}
 		id := text(config, "metadata", "id")
-		if err != nil || id == "" || configs[id] != nil || len(configs) >= 128 ||
+		if len(configs) >= 128 {
+			return nil, fmt.Errorf("%w: too many volume configurations", errInventory)
+		}
+		if err != nil || id == "" || configs[id] != nil ||
 			text(config, "metadata", "namespace") != string(block.NamespaceName) ||
 			text(config, "metadata", "type") != string(block.VolumeConfigType) ||
 			text(config, "metadata", "phase") != "running" {
-			return nil, errInventory
+			return nil, fmt.Errorf("%w: malformed volume configuration", errInventory)
 		}
 		if (strings.HasPrefix(id, "r-") || strings.HasPrefix(id, "u-")) &&
 			id != "r-longhorn" && id != longhornmigration.RetainedStageRawID && id != additionalRawID {
-			return nil, errInventory
+			return nil, fmt.Errorf("%w: unexpected extra volume configuration", errInventory)
 		}
 		configs[id] = config
 	}
