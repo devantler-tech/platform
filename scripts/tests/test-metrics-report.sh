@@ -110,6 +110,12 @@ if grep -oE 'container_[a-z0-9_]+' "${CASE}/queries" | sort -u |
   grep -vxE 'container_(id|info|restarts_total|oom_kills_total|net_tcp_failed_connects_total|http_inbound_requests_total|resources_(cpu_(usage|throttled)_seconds_total|memory_(rss|limit)_bytes|disk_(used|size)_bytes))'; then
   fail 'a question uses a metric that nobody reviewed'
 fi
+# A limit can change during the day, so the highest usage may not be divided by the highest limit.
+for used in memory_rss_bytes disk_used_bytes; do
+  grep -F "container_resources_${used}{" "${CASE}/queries" | grep -F ' / (max by ' |
+    grep -E '^max by \(namespace\) \(label_replace\(max_over_time\(\(100 \* .*\)\[1d:1m\]\)' >/dev/null ||
+    fail "the share of ${used} must be compared at each moment"
+done
 pass 'every question is limited to the listed namespaces and reviewed metrics'
 
 new_case hostile
