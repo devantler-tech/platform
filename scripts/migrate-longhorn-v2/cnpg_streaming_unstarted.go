@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"regexp"
 	"strings"
@@ -199,7 +200,11 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 			}
 		}
 		kind, path := asset.reference()
-		if err := c.deleteObserved(ctx, source, path, observed); err != nil {
+		remove := func() error { return c.deleteObserved(ctx, source, path, observed) }
+		if asset.key == "copy-pod" {
+			remove = func() error { return c.removeUnstartedCopy(ctx, source, path, observed) }
+		}
+		if err := remove(); err != nil {
 			return err
 		}
 		if err := waitReadyWithin(ctx, 2*time.Minute, func(ctx context.Context) error {
@@ -239,6 +244,27 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 		}
 		return nil
 	})
+}
+
+// cnpgCopyHeldByItsFence reports a copy Pod whose foreground deletion was accepted, but
+// whose last finalizer the Pod fence did not let the garbage collector remove.
+func cnpgCopyHeldByItsFence(pod object) bool {
+	return value(pod, "metadata", "deletionTimestamp") != nil &&
+		reflect.DeepEqual(value(pod, "metadata", "finalizers"), []any{"foregroundDeletion"})
+}
+
+// removeUnstartedCopy removes the ended copy Pod. The fence lets the executor finish what
+// it denied the garbage collector; nothing is owned by this Pod.
+func (c client) removeUnstartedCopy(ctx context.Context, source, path string, pod object) error {
+	if !cnpgCopyHeldByItsFence(pod) {
+		return c.deleteObservedWithPropagation(ctx, source, path, pod, cnpgStreamingPodPropagation)
+	}
+	if err := sourceCurrent(ctx, c.run, source); err != nil {
+		return err
+	}
+	return c.patch(ctx, "pods", text(pod, "metadata", "namespace"), pod,
+		object{"op": "test", "path": "/metadata/finalizers", "value": []any{"foregroundDeletion"}},
+		object{"op": "remove", "path": "/metadata/finalizers"})
 }
 
 // sameUnstartedSource reports whether the live standby still serves from the
@@ -285,7 +311,13 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 	if err != nil || actual == nil {
 		return nil, err
 	}
-	if !recoveredNativeObject(actual, asset.api, asset.kind, asset.namespace) ||
+	present := actual
+	if asset.key == "copy-pod" && cnpgCopyHeldByItsFence(actual) {
+		present = maps.Clone(actual)
+		present["metadata"] = maps.Clone(valueObject(actual, "metadata"))
+		delete(valueObject(present, "metadata"), "deletionTimestamp")
+	}
+	if !recoveredNativeObject(present, asset.api, asset.kind, asset.namespace) ||
 		benchmarkIdentity(actual) != j.record.Resources[asset.key] ||
 		text(actual, "metadata", "annotations", cnpgStreamingRecoveryOwner) != j.record.Run+":"+j.record.Source {
 		return nil, errCNPGUnstartedRecovery

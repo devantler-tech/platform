@@ -359,6 +359,10 @@ func (j cnpgStreamingRecoveryJournal) retireCopyPolicies(ctx context.Context) er
 	return j.retireStageAsset(ctx, "copy-isolation", "networkpolicy", "/apis/networking.k8s.io/v1", "networkpolicies")
 }
 
+// The Pod fence lets only the executor change these Pods. A foreground deletion ends
+// with an update by the garbage collector, which the fence denies, so the Pod would stay.
+const cnpgStreamingPodPropagation = "Background"
+
 func (j cnpgStreamingRecoveryJournal) retireStageAsset(ctx context.Context, key, kind, api, resource string) error {
 	if _, err := j.current(ctx); err != nil {
 		return err
@@ -373,5 +377,10 @@ func (j cnpgStreamingRecoveryJournal) retireStageAsset(ctx context.Context, key,
 		(kind == "pod" && text(actual, "status", "phase") != "Succeeded") {
 		return errors.Join(err, errCNPGStreamingRecoveryStage)
 	}
-	return removeScratch(ctx, j.c, j.record.Source, kind, id.Namespace, api+"/namespaces/"+id.Namespace+"/"+resource+"/"+id.Name, actual)
+	propagation := "Foreground"
+	if kind == "pod" {
+		propagation = cnpgStreamingPodPropagation
+	}
+	return removeScratchWithPropagation(ctx, j.c, j.record.Source, kind, id.Namespace,
+		api+"/namespaces/"+id.Namespace+"/"+resource+"/"+id.Name, actual, propagation)
 }
