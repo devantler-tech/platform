@@ -77,7 +77,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 14
+  and (.spec.env | length) == 16
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson | .LANE_MODEL_EFFORTS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
@@ -88,6 +88,8 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "LANE_SEND_BACK": "3",
     "LANE_PACE_LEAD": "6h",
     "LANE_PACE_SLACK": "15",
+    "LANE_HELPERS": "1",
+    "LANE_HELPERS_AGENT": "agentic-engineer/agentic-engineer-claude-subscription",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
