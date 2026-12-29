@@ -683,7 +683,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NEVER_STARTED originalClaims=UNCHANGED\n", prior.run)
+		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NEVER_STARTED scratchVolume=RETAINED_IF_MADE originalClaims=UNCHANGED\n", prior.run)
 		return
 	}
 	if operation == observeCorootKeeperOperation {

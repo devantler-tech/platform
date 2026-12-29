@@ -74,6 +74,11 @@ func renderCNPGStreamingRecoveryAssets(binding cnpgStreamSource, run, source, no
 		// Cilium can add an implicit host ingress allow to default-deny Pods.
 		// Deny ingress explicitly on this client while it holds replication credentials.
 		"ingressDeny": []any{object{"fromEntities": []any{"all"}}},
+		// Every namespace gets an allow-dns policy for all of its Pods. This client
+		// connects by address, so names stay closed to it.
+		"egressDeny": []any{object{"toEndpoints": []any{object{"matchLabels": object{
+			nsLabel: "kube-system", "k8s-app": "kube-dns",
+		}}}}},
 		"egress": []any{object{"toEndpoints": []any{object{"matchLabels": object{
 			nsLabel: namespace, "cnpg.io/cluster": cluster.Name, "cnpg.io/instanceName": member.Name,
 		}}}, "toPorts": postgresPort}},
