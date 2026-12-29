@@ -252,7 +252,9 @@ func waitForUmamiV2Primary(ctx context.Context, c client, source, target string,
 	if !admitted {
 		return verified, errors.New("the selected V2 writer profile is unverified")
 	}
-	err := waitReadyWithin(ctx, 10*time.Minute, func(ctx context.Context) error {
+	// Standbys show the new timeline only after their next restart point, which can take
+	// about a quarter of an hour.
+	err := waitReadyWithin(ctx, 25*time.Minute, func(ctx context.Context) error {
 		current, err := observeCNPGMigration(ctx, c, database.Name, source)
 		if err != nil {
 			return err
