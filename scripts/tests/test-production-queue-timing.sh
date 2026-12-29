@@ -10,10 +10,15 @@ cat >"$fixture_dir/gh" <<'STUB'
 set -euo pipefail
 case "$*" in
   *'/actions/workflows/ci.yaml/runs '*)
-    printf '%s\n' '[{"total_count":2,"workflow_runs":[{"id":10,"run_attempt":1,"status":"completed","head_branch":"gh-readonly-queue/main/pr-5-a","created_at":"2026-12-21T07:25:22Z"},{"id":20,"run_attempt":1,"status":"completed","head_branch":"gh-readonly-queue/main/pr-6-b","created_at":"2026-12-21T07:30:22Z"}]}]'
+    attempts=1
+    if [[ "$TIMING_FIXTURE" == partial ]]; then attempts=2; fi
+    printf '[{"total_count":2,"workflow_runs":[{"id":10,"run_attempt":%s,"status":"completed","head_branch":"gh-readonly-queue/main/pr-5-a","created_at":"2026-12-21T07:25:22Z"},{"id":20,"run_attempt":1,"status":"completed","head_branch":"gh-readonly-queue/main/pr-6-b","created_at":"2026-12-21T07:30:22Z"}]}]' "$attempts"
     ;;
   *'/runs/10/attempts/1/jobs?'*)
     printf '%s\n' '[{"total_count":2,"jobs":[{"id":101,"name":"🚀 Deploy to Prod","status":"completed","conclusion":"success","created_at":"2026-12-21T07:35:54Z","started_at":"2026-12-21T07:36:02Z","completed_at":"2026-12-21T07:51:12Z"},{"id":102,"name":"CI - Required Checks","status":"completed","conclusion":"success","created_at":"2026-12-21T07:51:13Z","started_at":"2026-12-21T07:51:17Z","completed_at":"2026-12-21T07:51:32Z"}]}]'
+    ;;
+  *'/runs/10/attempts/2/jobs?'*)
+    printf '%s\n' '[{"total_count":1,"jobs":[{"id":103,"name":"CI - Required Checks","status":"completed","conclusion":"success","created_at":"2026-12-21T07:51:40Z","started_at":"2026-12-21T07:51:44Z","completed_at":"2026-12-21T07:51:55Z"}]}]'
     ;;
   *'/runs/20/attempts/1/jobs?'*)
     start=2026-12-21T07:52:07Z
@@ -50,5 +55,6 @@ check() {
 
 check healthy 0 'successful_deploy_gap_seconds samples=1 p50=55 p90=55'
 check delayed 1 'ABOVE_TARGET deploy_gap_p90_seconds>=300'
+check partial 0 'merge_group_attempts=3 unsuccessful_deploy_jobs=0'
 check incomplete 2 'UNKNOWN could not read timing for run 20 attempt 1'
 check forbidden 2 'UNKNOWN could not read timing for run 20 attempt 1'

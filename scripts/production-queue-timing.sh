@@ -59,7 +59,7 @@ trap 'rm -- "$job_samples"' EXIT
 while IFS=$'\t' read -r run_id attempts; do
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     gh api --paginate --slurp "repos/$repository/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" |
-      jq -c "$complete_inventory"'
+      jq -c --argjson attempt "$attempt" "$complete_inventory"'
         def timings:
           (.created_at | fromdateiso8601) as $created |
           (.started_at | fromdateiso8601) as $start |
@@ -71,12 +71,15 @@ while IFS=$'\t' read -r run_id attempts; do
         [ .[] | select(.name == "CI - Required Checks") ] as $checks |
         [ .[] | select(.name == "🚀 Deploy to Prod" or .name == "🚀 Nothing to deploy to Prod" or
                        (.conclusion == "skipped" and (.name | contains("Nothing to deploy to Prod")))) ] as $deploys |
-        if ($checks | length) != 1 or ($deploys | length) != 1 or
+        # A partial rerun only lists the jobs selected for that attempt.
+        # The first attempt still establishes the complete job pair.
+        if length == 0 or ($checks | length) > 1 or ($deploys | length) > 1 or
+           ($attempt == 1 and (($checks | length) != 1 or ($deploys | length) != 1)) or
            any(($checks + $deploys)[]; .status != "completed" or (.conclusion | type) != "string")
         then error("required or deployment job could not be identified")
         else {
-          check: ($checks[] | select(.conclusion == "success") | timings) // null,
-          deploy: ($deploys[] | select(.name == "🚀 Deploy to Prod" and .conclusion == "success") | timings) // null,
+          check: (($checks[] | select(.conclusion == "success") | timings) // null),
+          deploy: (($deploys[] | select(.name == "🚀 Deploy to Prod" and .conclusion == "success") | timings) // null),
           unsuccessful_deploy: any($deploys[]; .name == "🚀 Deploy to Prod" and
                                              .conclusion != "skipped" and .conclusion != "success")
         } end
