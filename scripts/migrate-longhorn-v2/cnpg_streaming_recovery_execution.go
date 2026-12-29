@@ -310,7 +310,7 @@ func (j *cnpgStreamingRecoveryJournal) replayV2Backup(ctx context.Context, asset
 	if err := j.setStageGate(ctx, "hold-replay", replayState, "replay-released"); err != nil {
 		return err
 	}
-	if err := j.waitForStageCompletion(ctx, "replay-pod", cnpgStreamReplayWaiting, cnpgStreamReplayVerified, 5*time.Minute); err != nil {
+	if err := j.waitForStageCompletion(ctx, "replay-pod", cnpgStreamReplayWaiting, cnpgStreamReplayVerified, 10*time.Minute); err != nil {
 		return err
 	}
 	if _, err := observeServingCNPGMigration(ctx, j.c, j.record.Database, j.record.Source); err != nil {

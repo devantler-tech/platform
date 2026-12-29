@@ -381,8 +381,10 @@ recomputes it from the live journal before it checks for an unused
 scratch claim and removes the recorded recovery assets.
 It also takes a run whose copy Pod was made but never released, once that Pod
 has ended: the journal is still qualified and the gate still closed, so nothing
-was copied. It removes the Pod first and waits until the volume is detached. The
-empty volume is kept; removing it needs its own decision.
+was copied. It takes a run whose copy failed after its release, too: the copy only
+reads the database, and the journal says that it was released and not verified.
+It removes the Pod first and waits until the volume is detached. The volume is
+kept, empty or with a part of the data; removing it needs its own decision.
 The standby's Pod may have been replaced since the failed run. Its cluster, name,
 volume and database system must be the recorded ones, and the Pod fence must be the
 recorded object at generation 1, which means nobody has changed it.
