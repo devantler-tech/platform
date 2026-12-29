@@ -20,7 +20,7 @@ the runs and each ends at once.
 Each Engineer has its own line in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml). Its last value, `paused`, is the
 switch: `true` leaves the Engineer and its memory in place and starts no more runs, and `false` starts them again.
-Pause the highest number first. A fourth Engineer needs an Agent, a store and a line in
+Pause the highest number first. The third is paused until the workers are spread over their servers (#8969). A fourth Engineer needs an Agent, a store and a line in
 [the store table](../harness-openai-2/kustomization.yaml) like the third.
 
 ## Stop it
@@ -42,10 +42,11 @@ lane too.
   cannot be read or the setting is missing. The API lane never asks for it.
 - **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
   (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
-- **A week planned as four days:** the line ends 72 hours before the reset, a run may be up to 15 points ahead of
-  it when the week starts, and one 5 points behind it asks for the fast tier. OpenAI often starts a new week early:
-  of 25 weeks since September, 16 were cut short, most after one to four days, and what such a week leaves unused
-  is lost. Using a week early loses nothing. It only leaves less at the end of a week that does last seven days.
+- **A week planned as one day, for now:** the line ends 144 hours before the reset, a run may be up to 15 points
+  ahead of it when the week starts, and one a single point behind it asks for the fast tier. OpenAI often starts a
+  new week early, over these holidays about every day, and what such a week leaves unused is lost. Using a week
+  early loses nothing. It only leaves less at the end of a week that does last seven days. Once a week has lasted
+  three days again, go back to four days: `LANE_PACE_LEAD` `72h` and `LANE_PACE_FAST` `5`.
   The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
 
 ## What keeps it in
