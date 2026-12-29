@@ -88,3 +88,34 @@ func TestStreamingRecoverySeparatesCredentialedCopyFromIsolatedReplay(t *testing
 		t.Fatal("the copy accepted a different database's replication credential")
 	}
 }
+
+// Cluster policies fill in these fields on a Pod that lacks them. The admission
+// check refuses a filled-in Pod, so both Pods have to declare them.
+func TestStreamingRecoveryPodsLeaveNothingForClusterPoliciesToAdd(t *testing.T) {
+	assets, err := renderCNPGStreamingRecoveryAssets(cnpgStreamingRecoverySourceFixture(t), "78901", strings.Repeat("a", 40), "prod-worker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, pod := range map[string]object{"copy": assets.CopyPod, "replay": assets.ReplayPod} {
+		// prefer-baseline-nodes
+		if !reflect.DeepEqual(value(pod, "spec", "affinity"), storageBaselineNodePreference()) {
+			t.Errorf("the %s Pod leaves its node preference to a cluster policy", name)
+		}
+		// add-user-namespaces
+		if value(pod, "spec", "hostUsers") == nil {
+			t.Errorf("the %s Pod leaves hostUsers to a cluster policy", name)
+		}
+		// add-security-context and add-baseline-context
+		for _, field := range []string{"seccompProfile", "runAsNonRoot", "runAsUser", "runAsGroup", "fsGroup", "fsGroupChangePolicy"} {
+			if value(pod, "spec", "securityContext", field) == nil {
+				t.Errorf("the %s Pod leaves securityContext.%s to a cluster policy", name, field)
+			}
+		}
+		container := value(pod, "spec", "containers").([]any)[0].(object)
+		for _, field := range []string{"allowPrivilegeEscalation", "readOnlyRootFilesystem", "runAsNonRoot", "capabilities", "seccompProfile", "seLinuxOptions"} {
+			if value(container, "securityContext", field) == nil {
+				t.Errorf("the %s container leaves securityContext.%s to a cluster policy", name, field)
+			}
+		}
+	}
+}
