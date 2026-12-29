@@ -38,8 +38,14 @@ spec:
     # default 500 ms objective without a fault. Over 3 days 99.9% finished within
     # 2.5 s, so a real slowdown still opens an incident (platform#7944). The
     # operator copies annotations to the Deployment, where Coroot reads them.
+    #
+    # A new value in spread-again replaces every worker. Workers that finish a run
+    # still hold their server's memory, so a roll-out while runs are open can put
+    # most new workers on one server, and nothing moves them later. Change it once
+    # no run is open to divide them evenly again.
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
+      platform.devantler.tech/spread-again: "2026-12-29"
     serviceAccountName: agentic-engineer-worker
     # Leave the memory of prod-worker-2 and -3 to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several
