@@ -1014,6 +1014,40 @@ for target in network-policy-kind update-operation missing-namespace other-names
     'reject-cel-policy-producers'
 done
 
+# The KTurbine resolver policy only adds how long a check Pod waits for a name
+# server. Its whole spec is the reviewed exception too.
+check_dns_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/set-kturbine-check-dns-timeout.yaml")"
+assert_helm_rules_accept \
+  'check-dns-policy' "${check_dns_fixture}" \
+  'the complete reviewed KTurbine resolver policy must be accepted'
+for target in network-policy-kind update-operation missing-scope other-namespace condition-side-effect label-patch name-server patch-side-effect second-mutation controllers background mutate-existing target-constraints variables beta-version; do
+  check_dns_candidate="${test_temp_root}/check-dns-${target}.yaml"
+  printf '%s\n' "${check_dns_fixture}" >"${check_dns_candidate}"
+  case "${target}" in
+    network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${check_dns_candidate}" ;;
+    update-operation) yq -i '.spec.matchConstraints.resourceRules[0].operations += ["UPDATE"]' "${check_dns_candidate}" ;;
+    missing-scope) yq -i 'del(.spec.matchConditions[0])' "${check_dns_candidate}" ;;
+    other-namespace) yq -i '.spec.matchConditions[0].expression |= sub("kturbine-checks"; "crossplane-system")' "${check_dns_candidate}" ;;
+    condition-side-effect) yq -i '.spec.matchConditions[1].expression += " && http.Get(\"https://example.test\") != null"' "${check_dns_candidate}" ;;
+    label-patch) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/dnsConfig/options"; "/metadata/labels")' "${check_dns_candidate}" ;;
+    name-server) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("/spec/dnsConfig/options"; "/spec/dnsConfig/nameservers")' "${check_dns_candidate}" ;;
+    patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${check_dns_candidate}" ;;
+    second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${check_dns_candidate}" ;;
+    controllers) yq -i 'del(.spec.autogen)' "${check_dns_candidate}" ;;
+    background) yq -i '.spec.evaluation.background.enabled = true' "${check_dns_candidate}" ;;
+    mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled = true' "${check_dns_candidate}" ;;
+    target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${check_dns_candidate}" ;;
+    variables) yq -i '.spec.variables = [{"name":"effect","expression":"true"}]' "${check_dns_candidate}" ;;
+    beta-version) yq -i '.apiVersion = "policies.kyverno.io/v1beta1"' "${check_dns_candidate}" ;;
+  esac
+  changed_check_dns_fixture="$(cat "${check_dns_candidate}")"
+  [ "${changed_check_dns_fixture}" != "${check_dns_fixture}" ] || fail "check-dns/${target} control did not change its policy"
+  assert_helm_rules_reject \
+    "check-dns-policy-${target}" "${changed_check_dns_fixture}" \
+    'an altered KTurbine resolver policy cannot inherit the reviewed approval' \
+    'reject-cel-policy-producers'
+done
+
 # #4997: the baseline policy only adds two inert security-context fields to new
 # Pods, in namespaces that opt in. Its whole spec is the reviewed exception too.
 baseline_fixture="$(cat "${root_dir}/k8s/bases/infrastructure/cluster-policies/best-practices/add-baseline-context.yaml")"
