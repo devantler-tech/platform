@@ -22,7 +22,8 @@ type AttachedDiskIdentity struct {
 }
 
 // ListAttachedDisk observes one candidate without preparing or formatting it.
-// Two complete metadata and holder reads must agree within one boot. Provider
+// Two complete metadata and holder reads must agree within one boot. The receipt digest
+// binds this disk, its server and the boot, so a later run can compare it. Provider
 // ownership, source-census completeness, raw open descriptors, existing-volume
 // preservation and recovery-key qualification remain the caller's obligations.
 func (n Native) ListAttachedDisk(ctx context.Context, providerID string, sources []string, minimum uint64) (AttachedDiskReport, AttachedDiskIdentity, error) {
@@ -56,7 +57,7 @@ func (n Native) ListAttachedDisk(ctx context.Context, providerID string, sources
 	if err != nil || beforeBoot != afterBoot || !active(ctx) {
 		return AttachedDiskReport{}, AttachedDiskIdentity{}, errNative
 	}
-	encoded, err := json.Marshal([]string{"attached-disk-observation/v1", n.Target, beforeBoot, first.Digest})
+	encoded, err := json.Marshal([]string{"attached-disk-observation/v2", n.Target, beforeBoot, first.DiskDigest})
 	if err != nil {
 		return AttachedDiskReport{}, AttachedDiskIdentity{}, errNative
 	}
