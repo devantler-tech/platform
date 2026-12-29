@@ -95,7 +95,7 @@ spec:
     # currently blocked by the user_data limit, ksail#5015.)
     autoscaler:
       node:
-        enabled: true
+        enabled: Enabled
         expander: [LeastNodes, LeastWaste]
         maxNodesTotal: 9
         scaleDownUnneededTime: "10m"

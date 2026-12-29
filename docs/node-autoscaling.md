@@ -5,7 +5,7 @@ Automatic horizontal and vertical scaling of Hetzner worker nodes via the
 with the Hetzner Cloud provider.
 
 KSail natively installs and manages the Cluster Autoscaler when
-`spec.cluster.autoscaler.node.enabled: true` is set in the ksail config.
+`spec.cluster.autoscaler.node.enabled: Enabled` is set in the KSail config.
 
 ---
 
