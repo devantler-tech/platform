@@ -55,7 +55,7 @@ jobs:
           asset="$RUNNER_TEMP/lychee.tar.gz"
           extracted="$RUNNER_TEMP/link-checker"
           mkdir "$extracted"
-          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+          curl --fail --silent --show-error --location --retry 2 --retry-all-errors --retry-max-time 180 --max-time 120 \
             https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-musl.tar.gz \
             --output "$asset"
           printf '%s  %s\n' '73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5' "$asset" |
