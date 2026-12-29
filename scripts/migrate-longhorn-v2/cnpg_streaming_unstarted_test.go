@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
@@ -25,7 +27,26 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 		{name: "before copy", want: true},
 		{name: "uncertain create", edit: func(r *cnpgStreamingRecoveryRecord) { r.PendingResource = "copy-pod" }},
 		{name: "copy started", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
-		{name: "copy recorded", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
+		{name: "another Pod recorded as the copy", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
+		{name: "copy only waited", edit: recordWaitingCopy, want: true},
+		{name: "copy only waited, volume recorded", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+		}},
+		{name: "copy about to be released", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			r.Phase = "copy-released-requested"
+		}},
+		{name: "copy released", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			r.Phase = "copy-released"
+		}},
+		{name: "volume without a copy", edit: recordCopyVolume},
+		{name: "another volume recorded", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Resources["backup-pv"] = r.SourcePV
+		}},
 		{name: "changed scope", edit: func(r *cnpgStreamingRecoveryRecord) { r.Cluster.Namespace = "kagent" }},
 		{name: "unexpected object", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["backup"] = r.SourcePV }},
 		{name: "duplicate identity", edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -86,6 +107,116 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+const waitingCopyUID = "6a5f2f4e-0b1c-4f7e-9f0d-3f1f8f9d2b11"
+
+func recordWaitingCopy(r *cnpgStreamingRecoveryRecord) {
+	r.Resources["copy-pod"] = benchmarkResource{Name: "lh-cnpg-stream-" + r.Run + "-copy", Namespace: r.Cluster.Namespace, UID: waitingCopyUID}
+}
+
+func recordCopyVolume(r *cnpgStreamingRecoveryRecord) {
+	handle := "pvc-" + r.Resources["backup"].UID
+	r.Resources["backup-pv"] = benchmarkResource{Name: handle, UID: "2c0c8a56-6d5c-4c57-8f1e-7a2f0c9b3d21"}
+	r.Resources["backup-longhorn"] = benchmarkResource{Name: handle, Namespace: "longhorn-system", UID: "91d3b7de-58f4-4d6a-b0c3-5b8e2d7f6a31"}
+}
+
+func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
+	const ns, prefix, claimUID = "ate-system", "lh-cnpg-stream-1234", "fc234cb1-e992-4d08-9eb3-06c0882afc90"
+	const handle = "pvc-" + claimUID
+	source := strings.Repeat("a", 40)
+	type live struct{ pod, claim, pv, volume, gate, attachment object }
+	for _, test := range []struct {
+		name string
+		edit func(*live)
+		want bool
+	}{
+		{name: "ended while waiting", edit: func(*live) {}, want: true},
+		{name: "copy Pod and claim already removed", want: true, edit: func(l *live) { l.pod, l.claim = nil, nil }},
+		{name: "copy Pod still runs", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Running" }},
+		{name: "copy Pod succeeded", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Succeeded" }},
+		{name: "copy Pod was made again", edit: func(l *live) { valueObject(l.pod, "metadata")["uid"] = claimUID }},
+		{name: "gate opened", edit: func(l *live) { valueObject(l.gate, "data")["state"] = "1234:" + source }},
+		{name: "volume would go with its claim", edit: func(l *live) { valueObject(l.pv, "spec")["persistentVolumeReclaimPolicy"] = "Delete" }},
+		{name: "volume of another claim", edit: func(l *live) { valueObject(l.pv, "spec", "claimRef")["uid"] = waitingCopyUID }},
+		{name: "claim uses another volume", edit: func(l *live) { valueObject(l.claim, "spec")["volumeName"] = "pvc-" + waitingCopyUID }},
+		{name: "volume still attached", edit: func(l *live) { valueObject(l.volume, "status")["state"] = "attached" }},
+		{name: "attachment remains", edit: func(l *live) {
+			l.attachment = object{"spec": object{"source": object{"persistentVolumeName": handle}}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := func(name, namespace, uid string) object {
+				return object{"name": name, "namespace": namespace, "uid": uid, "resourceVersion": "18",
+					"annotations": object{cnpgStreamingRecoveryOwner: "1234:" + source, "volume.kubernetes.io/selected-node": "prod-worker-1"}}
+			}
+			l := live{
+				pod: object{"apiVersion": "v1", "kind": "Pod", "metadata": meta(prefix+"-copy", ns, waitingCopyUID), "status": object{"phase": "Failed"},
+					"spec": object{"volumes": []any{object{"persistentVolumeClaim": object{"claimName": prefix + "-backup"}}}}},
+				claim: object{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta(prefix+"-backup", ns, claimUID),
+					"spec": object{"storageClassName": "longhorn-v2", "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+						"volumeName": handle, "resources": object{"requests": object{"storage": "5Gi"}}},
+					"status": object{"phase": "Bound"}},
+				pv: object{"apiVersion": "v1", "kind": "PersistentVolume", "metadata": object{"name": handle, "uid": "2c0c8a56-6d5c-4c57-8f1e-7a2f0c9b3d21", "resourceVersion": "9"},
+					"spec": object{"persistentVolumeReclaimPolicy": "Retain", "storageClassName": "longhorn-v2",
+						"csi":      object{"driver": "driver.longhorn.io", "volumeHandle": handle},
+						"claimRef": object{"name": prefix + "-backup", "namespace": ns, "uid": claimUID}}},
+				volume: object{"apiVersion": "longhorn.io/v1beta2", "kind": "Volume",
+					"metadata": object{"name": handle, "namespace": "longhorn-system", "uid": "91d3b7de-58f4-4d6a-b0c3-5b8e2d7f6a31", "resourceVersion": "9"},
+					"spec":     object{"dataEngine": "v2", "size": "5368709120"}, "status": object{"state": "detached"}},
+				gate: object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta(prefix+"-gate", ns, "8610ac21-5601-443b-ae64-b9993a889c42"),
+					"data": object{"state": "hold"}},
+			}
+			test.edit(&l)
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" {
+					t.Fatalf("the check wrote something: %q %q", program, args)
+				}
+				found := map[string]object{"pods": l.pod, "persistentvolumeclaims": l.claim, "persistentvolume": l.pv, "volumes.longhorn.io": l.volume,
+					"configmaps": l.gate, "volumeattachments.storage.k8s.io": l.attachment}[args[3]]
+				if args[4] == "--output=json" {
+					items := []object{}
+					if found != nil {
+						items = append(items, found)
+					}
+					return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": items})
+				}
+				if found == nil {
+					return nil, nil
+				}
+				return json.Marshal(found)
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+				Cluster: benchmarkResource{Namespace: ns}, Resources: map[string]benchmarkResource{
+					"backup": {Name: prefix + "-backup", Namespace: ns, UID: claimUID},
+					"gate":   {Name: prefix + "-gate", Namespace: ns, UID: "8610ac21-5601-443b-ae64-b9993a889c42"},
+				}}}
+			recordWaitingCopy(&journal.record)
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			var err error
+			for _, asset := range cnpgUnstartedAssets(journal.record) {
+				if slices.Contains([]string{"copy-pod", "backup", "gate"}, asset.key) {
+					_, assetErr := journal.readUnstartedAsset(ctx, asset)
+					err = errors.Join(err, assetErr)
+				}
+			}
+			err = errors.Join(err, journal.verifyUnstartedStorage(ctx), journal.waitForUnstartedVolumeDetached(ctx))
+			if (err == nil) != test.want {
+				t.Fatalf("clean-up check returned %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupRemovesTheWaitingCopyFirst(t *testing.T) {
+	record := cnpgStreamingRecoveryRecord{Run: "1234", Resources: map[string]benchmarkResource{}}
+	before := cnpgUnstartedAssets(record)
+	recordWaitingCopy(&record)
+	assets := cnpgUnstartedAssets(record)
+	if assets[0].key != "copy-pod" || !slices.Equal(assets[1:], before) {
+		t.Fatalf("removal order = %v", assets)
 	}
 }
 

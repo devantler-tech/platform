@@ -156,23 +156,34 @@ func (j *cnpgStreamingRecoveryJournal) copyFromV2Standby(ctx context.Context, bi
 		return errors.Join(err, errCNPGStreamingRecoveryStage)
 	}
 	var pv, volume benchmarkResource
-	err = waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+	step, held := "", "no completed check"
+	ready := func(ctx context.Context) error {
+		step = "its Pod"
 		pod, err := j.stagePod(ctx, created, "copy-pod")
 		if err != nil {
 			return err
 		}
+		step = "its storage"
 		pv, volume, err = j.stageStorage(ctx, pod, "backup", disks)
 		if err != nil {
 			return err
 		}
+		step = "its first message"
 		if err := j.stageLog(ctx, "copy-pod", cnpgStreamCopyWaiting); err != nil {
 			return err
 		}
-		_, err = observeCNPGStreamingCopyNetwork(ctx, j.c, pod, binding, j.record.Run)
+		_, err = observeCNPGStreamingCopyNetwork(ctx, j.c, pod, binding, j.record.Run, &step)
+		return err
+	}
+	err = waitReadyWithin(ctx, 5*time.Minute, func(ctx context.Context) error {
+		err := ready(ctx)
+		if err != nil && ctx.Err() == nil {
+			held = step // A check the deadline cut short says nothing about its subject.
+		}
 		return err
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("the database copy was never released, held by %s: %w", held, err)
 	}
 	if err := j.recordV2Backing(ctx, "backup", pv, volume); err != nil {
 		return err
@@ -188,8 +199,8 @@ func (j *cnpgStreamingRecoveryJournal) copyFromV2Standby(ctx context.Context, bi
 	if err != nil {
 		return err
 	}
-	if _, err := observeCNPGStreamingCopyNetwork(ctx, j.c, pod, binding, j.record.Run); err != nil {
-		return err
+	if _, err := observeCNPGStreamingCopyNetwork(ctx, j.c, pod, binding, j.record.Run, &step); err != nil {
+		return fmt.Errorf("the database copy was never released, held by %s: %w", step, err)
 	}
 	copyState := j.record.Run + ":" + j.record.Source
 	if err := j.setStageGate(ctx, "hold", copyState, "copy-released"); err != nil {
