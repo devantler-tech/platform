@@ -72,14 +72,32 @@ expect 2 'missing settings'
 
 # Every production deployment installs KSail in the shared action, so the guard there also
 # covers the recovery and a manual run. It must use the release that deployment installs.
-# shellcheck disable=SC2016 # These are yq variables.
-yq -e '
-  .runs.steps | to_entries as $steps |
-  ($steps[] | select(.value.run | test("(?m)^bash scripts/guard-attached-disk-settings\.sh \. \"\$\{KSAIL_VERSION\}\"$")) | .key) as $guard |
-  ($steps[] | select(.value.run == "./scripts/run-ksail-prod.sh cluster update") | .key) as $update |
-  $guard < $update and (.runs.steps[$guard] | has("if") | not) and
-    (.runs.steps[$guard].env | has("KSAIL_VERSION"))
-' "$root/.github/actions/deploy-prod/action.yml" >/dev/null || {
+wired() {
+  yq -o=json '.runs.steps' "$1" | jq -e '
+    to_entries
+    | map(select(.value.run // "" | split("\n")
+        | index("bash scripts/guard-attached-disk-settings.sh . \"${KSAIL_VERSION}\""))) as $guards
+    | map(select(.value.run // "" | contains("run-ksail-prod.sh cluster update"))) as $updates
+    | ($guards | length) == 1 and ($updates | length) == 1
+      and $guards[0].key < $updates[0].key
+      and ($guards[0].value | has("if") | not)
+      and ($guards[0].value.env | has("KSAIL_VERSION"))
+  ' >/dev/null
+}
+action="$root/.github/actions/deploy-prod/action.yml"
+guard_step='(.runs.steps[] | select(.run == "*guard-attached-disk-settings.sh*"))'
+for change in \
+  "del($guard_step)" \
+  "$guard_step.if = \"false\"" \
+  "del($guard_step.env.KSAIL_VERSION)" \
+  '.runs.steps |= reverse'; do
+  yq "$change" "$action" >"$scratch/action.yml"
+  if cmp -s <(yq . "$action") "$scratch/action.yml" || wired "$scratch/action.yml"; then
+    echo "a deployment without the guard was accepted: $change" >&2
+    exit 1
+  fi
+done
+wired "$action" || {
   echo 'a production deployment can update the servers without the guard' >&2
   exit 1
 }
