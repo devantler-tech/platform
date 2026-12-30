@@ -1117,7 +1117,7 @@ func TestRehearsalWorkflowGuards(t *testing.T) {
 		return string(output), err
 	}
 	guard := scripts["Require the confirmed first-attempt main dispatch"]
-	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, mailboxBackupConfirm: true, rehearsalConfirm + "x": false, "": false} {
+	for confirm, want := range map[string]bool{rehearsalConfirm: true, "verify-email-data-recovery": true, recoveryPreflightConfirm: true, mailboxBackupConfirm: true, nightlyCopyConfirm: true, rehearsalConfirm + "x": false, "": false} {
 		env := confirmedInvocation()
 		env["CONFIRM"], env["PATH"] = confirm, os.Getenv("PATH")
 		if _, err := run(guard, env); (err == nil) != want {

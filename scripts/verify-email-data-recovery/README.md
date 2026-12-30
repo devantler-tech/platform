@@ -137,6 +137,21 @@ written to a new volume encrypted with a new diagnostic key. The in-cluster
 restore uses the running cluster's repository credential, so this workflow does
 not show that an independently held copy of that password opens the backup.
 
+## Check the nightly copy
+
+`verify-email-nightly-copy` needs no app password. It restores the newest copy that the
+normal schedule made of the serving claim, at most 36 hours old, into the same isolation,
+and opens it with the server that production runs. It signs in to no serving account: it
+reads the company mailbox as the copy's own recovery administrator. Every message's
+identity, folders, flags and size must be readable, and the bytes of the newest 50 of at
+most 4 MiB each. The census must read every category and agree with the number of messages.
+
+It writes no message, makes no backup and only reads the serving objects. It shows that
+the nightly copy restores, opens and is readable, not that it equals the serving store:
+only the proof above, with its app password, compares the two. It prints one line with the
+copy's age and the durations, and never a count:
+`EMAIL_NIGHTLY_COPY=<PASS|FAILED|UNVERIFIED> stage=<step> ... cleanup=<...>`.
+
 ## Rehearse the migration to 1.2.1
 
 Production runs 1.2.1 since 30 November 2026, so the rehearsal refuses now at

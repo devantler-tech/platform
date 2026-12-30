@@ -637,6 +637,7 @@ run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/cp "$i
 reader
 ready
 native TestNativeRecoveryPopulatedCensus "container:$name" --env EMAIL_RECOVERY_NATIVE_COPY=1
+native TestNativeNightlyCopy "container:$name"
 docker stop "$name" >/dev/null
 docker rm "$name" >/dev/null
 
