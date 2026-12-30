@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -54,6 +55,8 @@ func fixture() []runtime.Object {
 	out := append(volume(bound, "old-data", "Bound", "detached"), volume(released, "data", "Released", "detached")...)
 	out = append(out, volume(live, "data", "Bound", "attached")...)
 	return append(out,
+		object("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "", guardName, string(guard[0].uid), nil),
+		object("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicy", "", guardName, string(guard[1].uid), nil),
 		object("v1", "PersistentVolumeClaim", "shop", "old-data", bound, map[string]any{"spec": map[string]any{"volumeName": "pvc-" + bound}}),
 		object("v1", "PersistentVolumeClaim", "shop", "data", live, map[string]any{"spec": map[string]any{"volumeName": "pvc-" + live}}),
 		object("apps/v1", "Deployment", "shop", "shop", "d", mounts("data")))
@@ -69,6 +72,7 @@ func mounts(claim string) map[string]any {
 // volume with the policy Delete goes away with its storage.
 func cluster(objects ...runtime.Object) *fake.FakeDynamicClient {
 	kinds := map[schema.GroupVersionResource]string{
+		policies: "ValidatingAdmissionPolicyList", bindings: "ValidatingAdmissionPolicyBindingList",
 		claims: "PersistentVolumeClaimList", volumes: "PersistentVolumeList", attachments: "VolumeAttachmentList", longhorn: "VolumeList",
 	}
 	for i, kind := range []string{"PodList", "DeploymentList", "StatefulSetList", "DaemonSetList", "JobList", "CronJobList"} {
@@ -103,6 +107,34 @@ func cluster(objects ...runtime.Object) *fake.FakeDynamicClient {
 		return false, nil, nil
 	})
 	return kube
+}
+
+// guarded refuses the reclaim policy Delete while the leftover rule exists, and once more
+// after its removal, as an API server does that has not noticed it yet.
+func guarded(kube *fake.FakeDynamicClient) (refusals *int) {
+	refusals = new(int)
+	kube.PrependReactor("patch", "persistentvolumes", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		_, err := kube.Tracker().Get(bindings, "", guardName)
+		if err == nil || *refusals == 0 {
+			*refusals++
+			return true, nil, apierrors.NewForbidden(volumes.GroupResource(), action.(clienttesting.PatchAction).GetName(), nil)
+		}
+		return false, nil, nil
+	})
+	return refusals
+}
+
+func TestRemovesTheLeftoverRuleBeforeTheVolumes(t *testing.T) {
+	kube := cluster(fixture()...)
+	refusals := guarded(kube)
+	if deleted, err := try(kube); err != nil || deleted != 2 || *refusals != 1 {
+		t.Fatalf("deleted %d after %d refusals: %v", deleted, *refusals, err)
+	}
+	for _, g := range guard {
+		if _, err := kube.Tracker().Get(g.resource, "", guardName); !apierrors.IsNotFound(err) {
+			t.Fatalf("the leftover %s is still there", g.resource.Resource)
+		}
+	}
 }
 
 func try(kube *fake.FakeDynamicClient) (int, error) {
@@ -174,6 +206,7 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 		"scheduled job":      {append(fixture(), object("batch/v1", "CronJob", "shop", "nightly", "c", job)), "cronjobs names the claim"},
 		"volume attachment":  {append(fixture(), object("storage.k8s.io/v1", "VolumeAttachment", "", "a", "a", map[string]any{"spec": map[string]any{"source": map[string]any{"persistentVolumeName": "pvc-" + released}}})), "is attached"},
 		"storage without PV": {append(fixture()[1:2], fixture()[2:]...), "outlived"},
+		"another rule":       {edit("ValidatingAdmissionPolicy", guardName, func(u *unstructured.Unstructured) { u.SetUID("other") }), "not the reviewed one"},
 		"owned claim": {edit("PersistentVolumeClaim", "old-data", func(u *unstructured.Unstructured) {
 			_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{"apiVersion": "v1", "kind": "Cluster", "name": "db", "uid": "o"}}, "metadata", "ownerReferences")
 		}), "an operator owns"},
@@ -190,7 +223,7 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 	}
 }
 
-func TestTheApprovedListIsTwentyOneDistinctHashes(t *testing.T) {
+func TestTheApprovedListIsNineDistinctHashes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, hash := range approved {
 		if raw, err := hex.DecodeString(hash); err != nil || len(raw) != 32 || seen[hash] {
@@ -198,7 +231,7 @@ func TestTheApprovedListIsTwentyOneDistinctHashes(t *testing.T) {
 		}
 		seen[hash] = true
 	}
-	if len(seen) != 21 {
-		t.Fatalf("this run has 21 approved volumes, the list has %d", len(seen))
+	if len(seen) != 9 {
+		t.Fatalf("this run has 9 approved volumes, the list has %d", len(seen))
 	}
 }
