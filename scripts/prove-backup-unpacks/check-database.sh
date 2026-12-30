@@ -20,7 +20,10 @@ server=$!
 ready=
 for _ in $(seq 150); do
   kill -0 "$server" 2>/dev/null || exit 11
-  if psql -d postgres -Atqc 'SELECT 1' >/dev/null 2>&1; then ready=yes; break; fi
+  if psql -d postgres -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    ready=yes
+    break
+  fi
   sleep 2
 done
 [ -n "$ready" ] || exit 11
