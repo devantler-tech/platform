@@ -101,6 +101,20 @@ misconfigurations:
       DNS, CSI, cloud-controller-manager and their namespace-local VerticalPodAutoscalers,
       PodDisruptionBudgets and Gateway material, plus kube-system's own default LimitRange.
       Application trees remain covered by this check.
+  # A hosted site's own domain is declared beside the site, but its certificate belongs with the
+  # shared Gateway: a project may never read the private key, and only kube-system may answer on
+  # plain HTTP. Each file is named, so anything else added to the component is still reported.
+  - id: KSV-0037
+    paths:
+      - k8s/bases/components/hosted-domain/certificate.yaml
+      - k8s/bases/components/hosted-domain/cilium-network-policy-solver.yaml
+      - k8s/bases/components/hosted-domain/cron-job.yaml
+      - k8s/bases/components/hosted-domain/http-route-redirect.yaml
+      - k8s/bases/components/hosted-domain/issuer.yaml
+      - k8s/bases/components/hosted-domain/reference-grant.yaml
+    statement: >-
+      Gateway material for a customer's domain: the certificate, its issuer and check, the solver's
+      network rule, the redirect and the grant that names one Secret. No application runs from here.
 
   # KSV-0109 matches identifier text rather than secret material at each site below. Keep the
   # dispositions separate so each path carries the reason that was checked against its content.

@@ -1,0 +1,84 @@
+# cronjob-failure-alert already reports persistent failures to the operator.
+# Read only the public leaf certificate. No API credentials or DNS are needed.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hosted-unconfigured
+  namespace: kube-system
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  schedule: "7,37 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: hosted-domain-check
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: DOMAIN
+                  value: invalid
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  cert=/run/certificate/tls.crt
+                  test -s "$cert" || { echo "Waiting for a certificate."; exit 1; }
+                  # Warn even when the previous certificate is still Ready.
+                  openssl x509 -in "$cert" -noout -checkend 1209600
+                  for name in "$DOMAIN" "www.$DOMAIN"; do
+                    openssl x509 -in "$cert" -noout -checkhost "$name" |
+                      grep -q ' does match certificate$' || { echo "Certificate name mismatch."; exit 1; }
+                  done
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 32Mi
+              volumeMounts:
+                - name: certificate
+                  mountPath: /run/certificate
+                  readOnly: true
+          volumes:
+            - name: certificate
+              secret:
+                secretName: hosted-unconfigured
+                # A missing Secret must fail the check, not prevent it starting.
+                optional: true
+                items:
+                  - key: tls.crt
+                    path: tls.crt

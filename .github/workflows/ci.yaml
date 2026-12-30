@@ -546,6 +546,8 @@ jobs:
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
+              - 'scripts/tests/hosted-domain/**'
+              - 'scripts/tests/test-hosted-domain*.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
               # mirror may only stop depending on OWNING the snapshot while
@@ -2221,6 +2223,10 @@ jobs:
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
+          shellcheck scripts/tests/test-hosted-domain*.sh
+          bash scripts/tests/test-hosted-domain.sh
+          bash scripts/tests/test-hosted-domain-solver.sh
+          bash scripts/tests/test-hosted-domain-monitor.sh
 
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
