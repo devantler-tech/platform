@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,10 +61,15 @@ func (c *rehearsalCluster) bind(namespace, claim string) {
 	pvc := c.objects[cleanupKey("PersistentVolumeClaim", namespace, claim)]
 	name, uid := "pvc-"+claim, text(child(pvc, "metadata"), "uid")
 	child(pvc, "spec")["volumeName"], pvc["status"] = name, object{"phase": "Bound"}
+	// Longhorn makes as many copies as the storage class says.
+	replicas, err := strconv.Atoi(text(child(c.objects[cleanupKey("StorageClass", "", namespace)], "parameters"), "numberOfReplicas"))
+	if err != nil {
+		c.t.Error("the volume has no storage class")
+	}
 	csi := object{"driver": "driver.longhorn.io", "volumeHandle": name}
 	setScratchKeyRefs(csi, namespace)
 	c.objects[cleanupKey("PersistentVolume", "", name)] = object{"metadata": object{"name": name, "uid": "pv-" + claim}, "spec": object{"claimRef": object{"namespace": namespace, "name": claim, "uid": uid}, "persistentVolumeReclaimPolicy": "Delete", "csi": csi}}
-	c.objects[cleanupKey("volumes.longhorn.io", "longhorn-system", name)] = object{"metadata": object{"name": name, "uid": "volume-" + claim}, "spec": object{"encrypted": true, "numberOfReplicas": float64(3), "dataEngine": "v2"}}
+	c.objects[cleanupKey("volumes.longhorn.io", "longhorn-system", name)] = object{"metadata": object{"name": name, "uid": "volume-" + claim}, "spec": object{"encrypted": true, "numberOfReplicas": float64(replicas), "dataEngine": "v2"}}
 }
 
 func (c *rehearsalCluster) call(_ context.Context, input []byte, args ...string) ([]byte, error) {

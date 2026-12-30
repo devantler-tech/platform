@@ -25,6 +25,15 @@ var (
 // migrates tells whether the run may make the steps and the volume of a migration.
 func (i invocation) migrates() bool { return i.rehearsal && !i.copyOnly }
 
+// replicas is how many copies the restored volume has. What only reads a nightly copy needs
+// one; the proof and the rehearsal use the storage as the serving volume does.
+func (i invocation) replicas() int {
+	if i.copyOnly {
+		return 1
+	}
+	return 3
+}
+
 func (i invocation) permitsMutation(kind, namespace, name string) bool {
 	if i.readOnly || !recoveryRunPattern.MatchString(i.run) || !recoveryRevisionPattern.MatchString(i.revision) || i.namespace != "email-data-recovery-"+i.run {
 		return false

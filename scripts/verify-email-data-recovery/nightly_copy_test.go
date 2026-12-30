@@ -70,6 +70,9 @@ func TestNightlyCopyReportsWhatItCannotRead(t *testing.T) {
 // The check may make only what it reads the copy with.
 func TestNightlyCopyScope(t *testing.T) {
 	i := newNightlyCopy(t).driver.i
+	if i.replicas() != 1 || rehearsalInvocation(t).replicas() != 3 || resourceTestInvocation(t).replicas() != 3 {
+		t.Fatal("only the check of the nightly copy may use a volume with one replica")
+	}
 	for _, ref := range [][3]string{{"Pod", i.namespace, "reader"}, {"PersistentVolumeClaim", i.namespace, "data"}, {"DataDownload", "velero", i.namespace + "-download"}} {
 		if !i.permitsMutation(ref[0], ref[1], ref[2]) {
 			t.Fatalf("the check cannot make %v", ref)

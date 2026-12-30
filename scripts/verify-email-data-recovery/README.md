@@ -141,7 +141,7 @@ not show that an independently held copy of that password opens the backup.
 
 `verify-email-nightly-copy` needs no app password. It restores the newest copy that the
 normal schedule made of the serving claim, at most 36 hours old, into the same isolation,
-and opens it with the server that production runs. It signs in to no serving account: it
+on a volume with a single replica, and opens it with the server that production runs. It signs in to no serving account: it
 reads the company mailbox as the copy's own recovery administrator. Every message's
 identity, folders, flags and size must be readable, and the bytes of the newest 50 of at
 most 4 MiB each. The census must read every category and agree with the number of messages.
