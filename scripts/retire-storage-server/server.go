@@ -1,0 +1,310 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+var (
+	nodes       = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+	pods        = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	attachments = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
+	deployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	backups     = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}
+	restores    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "restores"}
+
+	// finished are the phases in which a backup or restore no longer runs.
+	finished = []string{"Completed", "PartiallyFailed", "Failed", "FailedValidation"}
+)
+
+// drain moves the programs off an emptied server. It asks for each one through the eviction
+// API, so a program keeps the number of copies its owner requires.
+func (o operation) drain(ctx context.Context) error {
+	if err := o.emptied(ctx); err != nil {
+		return err
+	}
+	if err := o.idleBackups(ctx); err != nil {
+		return err
+	}
+	if remaining, err := o.programs(ctx); err != nil {
+		return err
+	} else if bare := slices.ContainsFunc(remaining, func(pod unstructured.Unstructured) bool {
+		return len(pod.GetOwnerReferences()) == 0
+	}); bare {
+		return errors.New("a program on the server would not start again by itself")
+	}
+	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
+		[]byte(`{"spec":{"unschedulable":true}}`), metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("close the server for new programs: %w", err)
+	}
+	for {
+		remaining, err := o.programs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, pod := range remaining {
+			if err := o.evict(ctx, pod); err != nil {
+				return err
+			}
+		}
+		used, err := o.inUse(ctx)
+		if err != nil {
+			return err
+		}
+		if len(remaining) == 0 && used == 0 {
+			return nil
+		}
+		if err := o.wait(ctx); err != nil {
+			return fmt.Errorf("the server is closed for new programs, but %d programs and %d volumes are still on it: %w",
+				len(remaining), used, err)
+		}
+	}
+}
+
+func (o operation) evict(ctx context.Context, pod unstructured.Unstructured) error {
+	if pod.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	eviction := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy/v1", "kind": "Eviction",
+		"metadata":      map[string]any{"name": pod.GetName(), "namespace": pod.GetNamespace()},
+		"deleteOptions": map[string]any{"preconditions": map[string]any{"uid": string(pod.GetUID())}},
+	}}
+	_, err := o.kube.Resource(pods).Namespace(pod.GetNamespace()).Create(ctx, eviction, metav1.CreateOptions{}, "eviction")
+	// Too many requests means that another copy has to be ready first: the next round asks again.
+	if err != nil && !apierrors.IsTooManyRequests(err) && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		return fmt.Errorf("move a program off the server: %w", err)
+	}
+	return nil
+}
+
+// programs lists what a drain has to move: not the programs that run on every server, nor
+// Longhorn's own instance manager, which ends with the server.
+func (o operation) programs(ctx context.Context) ([]unstructured.Unstructured, error) {
+	list, err := o.kube.Resource(pods).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + o.node})
+	if err != nil {
+		return nil, fmt.Errorf("list the programs on the server: %w", err)
+	}
+	return slices.DeleteFunc(list.Items, func(pod unstructured.Unstructured) bool {
+		phase := text(pod, "status", "phase")
+		_, static := pod.GetAnnotations()["kubernetes.io/config.mirror"]
+		return text(pod, "spec", "nodeName") != o.node || phase == "Succeeded" || phase == "Failed" || static ||
+			slices.ContainsFunc(pod.GetOwnerReferences(), func(owner metav1.OwnerReference) bool {
+				return owner.Kind == "DaemonSet" || owner.Kind == "InstanceManager"
+			})
+	}), nil
+}
+
+// inUse counts what still ties a volume to the server.
+func (o operation) inUse(ctx context.Context) (int, error) {
+	count, err := o.serving(ctx)
+	if err != nil {
+		return 0, err
+	}
+	list, err := o.kube.Resource(attachments).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, fmt.Errorf("list the attached volumes: %w", err)
+	}
+	for _, attachment := range list.Items {
+		if text(attachment, "spec", "nodeName") == o.node {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (o operation) idleBackups(ctx context.Context) error {
+	for _, resource := range []schema.GroupVersionResource{backups, restores} {
+		list, err := o.kube.Resource(resource).Namespace("velero").List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return fmt.Errorf("list the %s: %w", resource.Resource, err)
+		}
+		if resource == backups && len(list.Items) == 0 {
+			return errors.New("the list of backups is empty")
+		}
+		for _, item := range list.Items {
+			if !slices.Contains(finished, text(item, "status", "phase")) {
+				return errors.New("a backup or restore is running")
+			}
+		}
+	}
+	return nil
+}
+
+// undeclared requires that the autoscaler no longer has the server's pool. It would buy a
+// new server for the pool otherwise.
+func (o operation) undeclared(ctx context.Context) error {
+	list, err := o.kube.Resource(deployments).Namespace("kube-system").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("read the autoscaler: %w", err)
+	}
+	pool, found := oldServer.FindStringSubmatch(o.node)[1], 0
+	for _, deployment := range list.Items {
+		containers, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "containers")
+		for _, raw := range containers {
+			container, _ := raw.(map[string]any)
+			command, _, _ := unstructured.NestedStringSlice(container, "command")
+			args, _, _ := unstructured.NestedStringSlice(container, "args")
+			for _, word := range append(command, args...) {
+				if !strings.HasPrefix(word, "--nodes=") {
+					continue
+				}
+				found++
+				if strings.HasSuffix(word, ":"+pool) {
+					return errors.New("the autoscaler still has the pool of this server")
+				}
+			}
+		}
+	}
+	if found == 0 {
+		return errors.New("no pool of the autoscaler is found")
+	}
+	return nil
+}
+
+type server struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Protection struct {
+		Delete  bool `json:"delete"`
+		Rebuild bool `json:"rebuild"`
+	} `json:"protection"`
+}
+
+// remove deletes an emptied and drained server at Hetzner, then what the cluster still
+// remembers of it. Disks that were attached to it stay at Hetzner.
+func (o operation) remove(ctx context.Context) error {
+	if o.token == "" {
+		return errors.New("the Hetzner credential is missing")
+	}
+	if err := o.emptied(ctx); err != nil {
+		return err
+	}
+	if err := o.undeclared(ctx); err != nil {
+		return err
+	}
+	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read the server: %w", err)
+	}
+	if !flag(*node, "spec", "unschedulable") {
+		return errors.New("the server is not drained")
+	}
+	remaining, err := o.programs(ctx)
+	if err != nil {
+		return err
+	}
+	used, err := o.inUse(ctx)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 || used > 0 {
+		return fmt.Errorf("%d programs and %d volumes are still on the server", len(remaining), used)
+	}
+	target, err := o.server(ctx, text(*node, "spec", "providerID"))
+	if err != nil {
+		return err
+	}
+	address := "/servers/" + strconv.FormatInt(target.ID, 10)
+	if target.Protection.Delete || target.Protection.Rebuild {
+		if err := o.call(ctx, http.MethodPost, address+"/actions/change_protection",
+			map[string]bool{"delete": false, "rebuild": false}, nil); err != nil {
+			return err
+		}
+	}
+	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
+		return err
+	}
+	for {
+		err := o.call(ctx, http.MethodGet, address, nil, nil)
+		if errors.Is(err, errGone) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err := o.wait(ctx); err != nil {
+			return fmt.Errorf("the server is not confirmed gone: %w", err)
+		}
+	}
+	uid := node.GetUID()
+	if err := o.kube.Resource(nodes).Delete(ctx, o.node, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid},
+	}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("the server is deleted, but the cluster still lists it: %w", err)
+	}
+	if err := o.kube.Resource(storageNodes).Namespace(longhornNamespace).
+		Delete(ctx, o.node, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("the server is deleted, but Longhorn still lists it: %w", err)
+	}
+	return nil
+}
+
+// server finds the one server that has both the name and the number the cluster knows.
+func (o operation) server(ctx context.Context, provider string) (server, error) {
+	var found struct {
+		Servers []server `json:"servers"`
+	}
+	if err := o.call(ctx, http.MethodGet, "/servers?name="+url.QueryEscape(o.node), nil, &found); err != nil {
+		return server{}, err
+	}
+	if len(found.Servers) != 1 || found.Servers[0].Name != o.node ||
+		provider != "hcloud://"+strconv.FormatInt(found.Servers[0].ID, 10) {
+		return server{}, errors.New("the server at Hetzner is not the one in the cluster")
+	}
+	return found.Servers[0], nil
+}
+
+var errGone = errors.New("not found at Hetzner")
+
+func (o operation) call(ctx context.Context, method, address string, body, into any) error {
+	var content io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		content = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, o.hetzner+address, content)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+o.token)
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := o.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("ask Hetzner: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNotFound {
+		return errGone
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("hetzner answered %d to %s", response.StatusCode, method)
+	}
+	if into == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(into); err != nil {
+		return fmt.Errorf("read Hetzner's answer: %w", err)
+	}
+	return nil
+}
