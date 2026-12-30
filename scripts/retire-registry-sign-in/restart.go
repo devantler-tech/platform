@@ -17,6 +17,9 @@ var restartable = map[string]string{
 	restartPrefix + "worker-1": "prod-worker-1",
 	restartPrefix + "worker-2": "prod-worker-2",
 	restartPrefix + "worker-3": "prod-worker-3",
+	restartPrefix + "worker-4": "prod-worker-4",
+	restartPrefix + "worker-5": "prod-worker-5",
+	restartPrefix + "worker-6": "prod-worker-6",
 }
 
 // openable maps each reviewed opening to its one server.
@@ -24,6 +27,9 @@ var openable = map[string]string{
 	openPrefix + "worker-1": "prod-worker-1",
 	openPrefix + "worker-2": "prod-worker-2",
 	openPrefix + "worker-3": "prod-worker-3",
+	openPrefix + "worker-4": "prod-worker-4",
+	openPrefix + "worker-5": "prod-worker-5",
+	openPrefix + "worker-6": "prod-worker-6",
 }
 
 // These errors share exit code 3 with errAfterWrite: someone has to look.

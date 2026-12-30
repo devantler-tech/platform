@@ -30,8 +30,8 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - key: storage.platform.devantler.tech/migration-pool
-                    operator: In
-                    values: [v1]
+                    operator: NotIn
+                    values: [v2]
       restartPolicy: Never
       serviceAccountName: kturbine
       # It starts the Pods of a check with its own token, mounted below with a short lifetime.
