@@ -79,20 +79,20 @@ spec:
                 name: any
                 labels:
                   platform.devantler.tech/replica-floor: exempt
-          # Keep the original sandbox cache through a claim switch or Helm rollback.
-          # Retirement follows a verified V2 recovery copy.
+          # The original cache claim is retired (#5582). The chart always renders it, and it
+          # would come back empty. The live one carries Helm's keep annotation: a reviewed
+          # operation deletes it.
           - target:
               version: v1
               kind: PersistentVolumeClaim
-              name: rustfs-data
+              name: ^rustfs-data$
               namespace: ate-system
             patch: |
               apiVersion: v1
               kind: PersistentVolumeClaim
               metadata:
                 name: any
-                annotations:
-                  helm.sh/resource-policy: keep
+              $patch: delete
           # Adopt the V2 claim after the guarded data copy has verified it.
           # Restart RustFS without a second writer sharing its data directory.
           - target:

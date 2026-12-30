@@ -131,9 +131,9 @@ assert_v2_writer() {
     .[$deployment].spec.strategy == {"type":"Recreate"} and
     ([.[$deployment].spec.template.spec.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName]
       == ["rustfs-data-v2"]) and
-    .[$old].metadata.annotations["helm.sh/resource-policy"] == "keep"
+    (has($old) | not)
   ' "$1" >/dev/null ||
-    fail 'RustFS must render one V2 data mount under Recreate and retain the original claim'
+    fail 'RustFS must render one V2 data mount under Recreate and leave out the retired claim'
 }
 
 assert_v2_writer "${work}/after.json"
