@@ -84,4 +84,7 @@ jq -se --slurpfile sample "$work/challenge.json" '
   (["/", "/.well-known/acme-challenge/", "/.well-known/acme-challenge/token/extra",
     "/.well-known/acme-challenge/token?query"] | all(.[]; test($http.path) | not))
 ' "$work/controller.json" "$work/project.json" >/dev/null ||
-  { echo "HTTP-01 controller, challenge or network contract changed" >&2; exit 1; }
+  {
+    echo "HTTP-01 controller, challenge or network contract changed" >&2
+    exit 1
+  }

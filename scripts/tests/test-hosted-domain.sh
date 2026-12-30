@@ -7,7 +7,10 @@ trap 'rm -rf "$work"' EXIT
 base=scripts/tests/hosted-domain
 fixtures=tests/restrict-hosted-domains
 policies=k8s/bases/infrastructure/cluster-policies/best-practices
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
 
 kubectl kustomize k8s/providers/hetzner/infrastructure | yq -N -o=json '
   select(.kind == "Gateway" or .kind == "ClusterRole" or .kind == "ValidatingPolicy" or

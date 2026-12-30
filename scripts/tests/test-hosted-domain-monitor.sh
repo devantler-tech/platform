@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kubectl kustomize scripts/tests/hosted-domain/corner-bakery |
-  yq -N -o=json 'select(.kind == "CronJob" and .metadata.name == "hosted-corner-bakery")' > "$work/job"
+  yq -N -o=json 'select(.kind == "CronJob" and .metadata.name == "hosted-corner-bakery")' >"$work/job"
 jq -es '
   length == 1 and (.[0] |
     .metadata.namespace == "kube-system" and
@@ -47,5 +47,8 @@ refused 'only www'
 issue 13 "DNS:$DOMAIN,DNS:www.$DOMAIN"
 refused 'a renewal due within two weeks'
 issue 90 "DNS:$DOMAIN,DNS:www.$DOMAIN"
-check || { cat "$work/log"; exit 1; }
+check || {
+  cat "$work/log"
+  exit 1
+}
 echo 'The certificate monitor accepts both names and warns before expiry.'
