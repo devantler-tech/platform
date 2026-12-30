@@ -30,8 +30,8 @@ fail() {
   echo "$1" >&2
   exit 1
 }
-[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == off ]] ||
-  fail 'The operator sign-in must stay as it is until the maintainer turns the switch on'
+[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == on ]] ||
+  fail 'The committed switch must make GitHub the portal operator sign-in'
 
 both='["SECOND_FACTOR_TYPE_OTP","SECOND_FACTOR_TYPE_U2F"]'
 export instance_policy='{"allowUsernamePassword":true,"allowExternalIdp":true,"forceMfa":true,"ignoreUnknownUsernames":true,
@@ -65,6 +65,7 @@ connect() {
       jq -e '.userId == "operator-1" and (.states | length == 2)' <<<"$body" >/dev/null || fail 'Wrong second-step lookup'
       if [[ -s $scratch/writes ]] && grep -q Remove "$scratch/writes"; then cat "$scratch/factors-after.json"; else cat "$scratch/factors.json"; fi
       ;;
+    zitadel.user.v2.UserService/ListIDPLinks) cat "$scratch/links.json" ;;
     zitadel.user.v2.UserService/Remove*)
       jq -e '.userId == "operator-1"' <<<"$body" >/dev/null || fail 'A second step was removed from another account'
       printf '%s %s\n' "${1##*/}" "$body" >>"$scratch/writes"
@@ -105,6 +106,8 @@ operator operators >"$scratch/operators-users.json"
 printf '{"result":[{"state":"AUTH_FACTOR_STATE_READY","u2f":{"id":"key-1","name":"laptop"}}]}\n' >"$scratch/factors.json"
 printf '{}\n' >"$scratch/factors-after.json"
 export shared_customer_idp=shared-github
+export admin_github_id=1001
+printf '{"result":[{"idpId":"shared-github","userId":"1001","userName":"someone"}]}\n' >"$scratch/links.json"
 
 # --- The second step after a password ------------------------------------------------
 for switch in unset off; do
@@ -199,4 +202,37 @@ unset shared_customer_idp
 refused on || fail 'On needs the shared GitHub provider'
 [[ ! -s $scratch/writes ]] || fail 'Without the shared GitHub provider nothing may change'
 
-echo 'PASS: both second steps stay on offer, and the operator sign-in changes only with its switch'
+# --- The portal operator: whose GitHub account it is -----------------------------------
+# Each case is checked with a second step present, so a removal would show up in the writes.
+printf '{"result":[{"state":"AUTH_FACTOR_STATE_READY","u2f":{"id":"key-1","name":"laptop"}}]}\n' >"$scratch/factors.json"
+export shared_customer_idp=shared-github
+policy "$(jq -c --argjson f "$both" '. + {secondFactors: $f}' <<<"$declared")" >"$scratch/operators.json"
+for case in \
+  'a second link|{"result":[{"idpId":"shared-github","userId":"1001"},{"idpId":"shared-github","userId":"2002"}]}' \
+  'a link to another provider as well|{"result":[{"idpId":"shared-github","userId":"1001"},{"idpId":"other","userId":"1001"}]}' \
+  'another GitHub user ID|{"result":[{"idpId":"shared-github","userId":"2002"}]}' \
+  'another provider|{"result":[{"idpId":"other","userId":"1001"}]}' \
+  'no link|{"result":[]}' \
+  'no link list|{}' \
+  'an unreadable link list|no answer'; do
+  printf '%s\n' "${case#*|}" >"$scratch/links.json"
+  refused on || fail "The setup must stop on ${case%%|*}"
+  [[ ! -s $scratch/writes ]] || fail "Nothing may change on ${case%%|*}"
+  grep -q 'ListIDPLinks {"userId":"operator-1"}' "$scratch/calls" || fail 'The links of the operator account must be read'
+  if grep -q 'ListAuthenticationFactors' "$scratch/calls"; then fail "The second steps must not be touched on ${case%%|*}"; fi
+done
+printf '{"result":[{"idpId":"shared-github","userId":"1001","userName":"someone"}]}\n' >"$scratch/links.json"
+(
+  unset admin_github_id
+  printf '{"result":[{"idpId":"shared-github","userId":""}]}\n' >"$scratch/links.json"
+  refused on || fail 'On needs the declared GitHub user ID'
+  [[ ! -s $scratch/writes ]] || fail 'Without the declared GitHub user ID nothing may change'
+)
+printf '{"result":[{"idpId":"shared-github","userId":"1001","userName":"someone"}]}\n' >"$scratch/links.json"
+run on
+grep -q '^RemoveU2F ' "$scratch/writes" || fail 'With the one declared link the second step is removed'
+run off
+[[ $(cat "$scratch/writes") == 'operators DELETE /management/v1/policies/login ' ]] || fail 'Off must still reset the policy that on declared'
+if grep -q 'ListIDPLinks\|ListAuthenticationFactors' "$scratch/calls"; then fail 'Off must not look at the operator links or second steps'; fi
+
+echo 'PASS: both second steps stay on offer, and GitHub is the operator sign-in only for the one declared GitHub account'

@@ -34,8 +34,9 @@
 # - the ways to sign in: an authenticator app and a device or security key both
 #   stay on offer as the second step after a password, on the shared sign-in and
 #   for customers, so neither is ever the only choice. With
-#   PORTAL_OPERATOR_GITHUB_ONLY on (it lands off), GitHub is the portal
-#   operator's whole sign-in, as it is for the administrator;
+#   PORTAL_OPERATOR_GITHUB_ONLY on, GitHub is the portal operator's whole
+#   sign-in, as it is for the administrator, and every run confirms that the
+#   account is linked to the declared GitHub account and to nothing else;
 # - the maintainer's administration roles: IAM_OWNER of the instance and owner
 #   of the Customers organization. The retired portalWorkspace Action is
 #   removed wherever a run finds it;
@@ -215,9 +216,9 @@ spec:
                   value: "on"
                 # Makes GitHub the portal operator's whole sign-in (see "Ways to
                 # sign in" in the script). Off keeps the second step after
-                # GitHub. Only the maintainer turns it on.
+                # GitHub. Turned on by the maintainer; only he changes it.
                 - name: PORTAL_OPERATOR_GITHUB_ONLY
-                  value: "off"
+                  value: "on"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
               volumeMounts:
@@ -1548,13 +1549,13 @@ spec:
 
                   # The portal operator signs in with GitHub and then confirms with a second step,
                   # as the instance's policy asks of every organization without its own.
-                  # PORTAL_OPERATOR_GITHUB_ONLY lands off, which leaves that as it is. On makes
+                  # PORTAL_OPERATOR_GITHUB_ONLY off leaves that as it is. On, as committed, makes
                   # GitHub the operator's whole sign-in, as it is for the administrator: the
                   # operators' organization gets a policy with the shared GitHub provider and no
                   # password, password reset or passkey sign-in, and the operator's second steps are
                   # removed, because ZITADEL asks for one for as long as the account has one. Off
                   # again resets that policy, and the next sign-in asks the operator to add a
-                  # second step. Only the maintainer turns it on.
+                  # second step. Only the maintainer changes the switch.
                   operator_github_only=${PORTAL_OPERATOR_GITHUB_ONLY:-off}
                   case $operator_github_only in on | off) ;; *) fail "PORTAL_OPERATOR_GITHUB_ONLY must be on or off" ;; esac
                   operators=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg u "$portal_operator_id" \
@@ -1573,6 +1574,16 @@ spec:
                       fail "the portal operators organization must be isolated"
                     if [[ $operator_github_only == on ]]; then
                       [[ -n ${shared_customer_idp:-} ]] || fail "PORTAL_OPERATOR_GITHUB_ONLY needs the shared GitHub provider"
+                      # GitHub is the whole sign-in, so each run first confirms whose GitHub account
+                      # it is: one link, to the shared provider, for the declared GitHub user ID.
+                      # Anything else stops the run before a second step is removed. It is not
+                      # repaired here; the maintainer looks at it.
+                      operator_links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                        "$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')")
+                      jq -e --arg i "$shared_customer_idp" --arg g "${admin_github_id:-}" '
+                        ($i | length > 0) and ($g | length > 0) and (.result | type == "array" and length == 1) and
+                        (.result[0] | .idpId == $i and .userId == $g)' <<<"$operator_links" >/dev/null ||
+                        fail "the portal operator must have exactly one sign-in link, to the declared GitHub account; nothing was changed"
                       # The policy first: without it the next sign-in would ask for a new second step.
                       ensure_login_policy "$portal_operators_org_id" "$operator_policy" "$shared_customer_idp" IDP_OWNER_TYPE_SYSTEM
                       operator_request=$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')
