@@ -5,7 +5,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source_dir="${BUSINESS_SITE_SOURCE:?set BUSINESS_SITE_SOURCE to the reviewed business-site checkout}"
 revision=7896a5d068e3153255eced1dcafc2862e266aa6e
-fail() { printf 'FAIL: client work portal: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: client work portal: %s\n' "$1" >&2
+  exit 1
+}
 export GIT_NO_LAZY_FETCH=1
 [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$revision" ]] || fail "expected business-site at $revision"
 

@@ -7,7 +7,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-fail() { printf 'FAIL: client work: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: client work: %s\n' "$1" >&2
+  exit 1
+}
 
 kubectl kustomize scripts/client-work/rehearsal | yq -o=json -I=0 '.' |
   jq -es 'if length == 5 and (map(.kind) | unique | length) == 5

@@ -6,7 +6,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture="$root/scripts/tests/client-work/testdata/egress/client_work_test.go"
 revision=445801a7dd04c63b6556b54045036c011db0d83c
-fail() { printf 'FAIL: client work egress: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: client work egress: %s\n' "$1" >&2
+  exit 1
+}
 for tool in git go kubectl yq jq tar docker; do
   command -v "$tool" >/dev/null || fail "$tool is required"
 done

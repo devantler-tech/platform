@@ -6,7 +6,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-fail() { printf 'FAIL: client guest: %s\n' "$1" >&2; exit 1; }
+fail() {
+  printf 'FAIL: client guest: %s\n' "$1" >&2
+  exit 1
+}
 kubectl kustomize "$root/scripts/client-work/rehearsal" | yq -o=json -I=0 '.' |
   jq -es 'map(select(.kind == "SandboxTemplate")) |
     if length == 1 and .[0].metadata == {name:"client-turn",namespace:"client-work"}
