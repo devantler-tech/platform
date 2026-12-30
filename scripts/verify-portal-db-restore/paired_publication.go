@@ -41,8 +41,14 @@ func verifyPairedPublication(version, source string, api func(string) ([]byte, e
 		return pairedPublication{}, refusal{"release-input"}
 	}
 	tag := "v" + version
-	tagCommit := pairedPublicationObject(api, "commits/tags/"+tag)
-	if str(tagCommit, "sha") != source || value(tagCommit, "commit", "verification", "verified") != true {
+	// Read the Git objects: the commits API also lists every changed file, so a
+	// large release would exceed the read limit.
+	tagRef := pairedPublicationObject(api, "git/ref/tags/"+tag)
+	if str(tagRef, "ref") != "refs/tags/"+tag || str(tagRef, "object", "type") != "commit" || str(tagRef, "object", "sha") != source {
+		return pairedPublication{}, refusal{"signed-source"}
+	}
+	signed := pairedPublicationObject(api, "git/commits/"+source)
+	if str(signed, "sha") != source || value(signed, "verification", "verified") != true {
 		return pairedPublication{}, refusal{"signed-source"}
 	}
 	runs := pairedPublicationObject(api, "actions/workflows/publish-runtime.yaml/runs?event=release&branch="+tag+"&status=success&per_page=2")
