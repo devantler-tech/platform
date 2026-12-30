@@ -4,7 +4,7 @@ name: Watch Control Plane Price
 # The control planes run on an expensive server type because the cheaper ones were sold out (#7976).
 # Once a day this asks Hetzner whether a cheaper type that is large enough can be ordered, and
 # writes one comment on that issue when it can. It only reads from Hetzner and changes no server.
-# Move the control planes with resize-control-planes.yaml, then delete this workflow, its script and
+# Move the control planes with resize-permanent-servers.yaml, then delete this workflow, its script and
 # its test together with the change that closes the issue.
 "on":
   schedule:

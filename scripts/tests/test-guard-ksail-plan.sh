@@ -34,7 +34,7 @@ jq -n --arg versions "${FAKE_SERVERS-v0.1.0 v0.1.0}" \
 FAKE
 chmod +x "${tmp_dir}/bin/ksail" "${tmp_dir}/bin/kubectl"
 export PATH="${tmp_dir}/bin:${PATH}" FAKE_UPDATES="${tmp_dir}/updates"
-unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE
+unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE KSAIL_PLANNED_RESIZE_ROLE
 
 # Two commits: main pinned KSail 7.0.0 and then 7.1.0.
 git_test() { git -C "${tmp_dir}/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
@@ -331,10 +331,33 @@ done
 guard "$(plan rollingRecreate "${type}" cx33 cx43)" "${config}${talos}"
 [[ "${code}" != 0 ]] || fail 'the resize went on with a waiting Talos upgrade'
 stops 'the same resize in a deploy' "$(plan rollingRecreate "${type}" cx33 cx43)"
-resize_workflow="${repo_root}/.github/workflows/resize-control-planes.yaml"
+
+# The same for the workers. One worker too many is what a stopped run leaves behind.
+export KSAIL_PLANNED_RESIZE_ROLE=workers
+worker_type=provider.hetzner.workerServerType
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+[[ "${code}" == 0 ]] || fail 'the planned worker resize was stopped'
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43 inPlaceChanges workers 4 3)"
+[[ "${code}" == 0 ]] || fail 'the resize could not go on after it stopped with one worker too many'
+guard "$(plan inPlaceChanges cluster.workers 4 3)"
+[[ "${code}" == 0 ]] || fail 'the last old worker could not be removed'
+for other in "rollingRecreate ${worker_type} cx33 cx53" "rollingRecreate ${type} cx33 cx43" "recreateRequired ${worker_type} cx33 cx43" \
+  'inPlaceChanges workers 5 3' 'inPlaceChanges workers 2 3' 'inPlaceChanges controlPlanes 4 3' 'inPlaceChanges machine.config aa bb'; do
+  # shellcheck disable=SC2086 # four words
+  guard "$(plan rollingRecreate "${worker_type}" cx33 cx43 ${other})"
+  [[ "${code}" != 0 ]] || fail "the worker resize went on with: ${other}"
+done
+stops 'the same worker resize in a deploy' "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+stops 'fewer workers in a deploy' "$(plan inPlaceChanges workers 4 3)"
+export KSAIL_PLANNED_RESIZE_ROLE=storage
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+[[ "${code}" != 0 ]] || fail 'a resize of an unknown kind of server went on'
+unset KSAIL_PLANNED_RESIZE_ROLE
+
+resize_workflow="${repo_root}/.github/workflows/resize-permanent-servers.yaml"
 # shellcheck disable=SC2016 # yq's variables, not the shell's
 yq -e '[.jobs.resize.steps[].run // ""] as $runs
-  | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
+  | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" KSAIL_PLANNED_RESIZE_ROLE=\"${ROLE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
   | ($runs | to_entries | map(select(.value | contains("cluster update --yes"))) | .[0].key) as $update
   | $guard < $update' "${resize_workflow}" >/dev/null || fail 'the resize does not read the plan first'
 
