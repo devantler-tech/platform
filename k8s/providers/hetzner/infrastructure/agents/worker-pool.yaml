@@ -1,10 +1,8 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run. Four until the old storage servers are empty (platform#5582): more than one
-# worker on such a server made its memory guard end the network program again and
-# again (platform#9011). A deploy that changes an Agent template needs a free worker.
-# Then go back to seven: seven let two Engineers and the Improver of two providers
-# overlap and still leave room for the golden actor a deploy needs for each Agent
-# template it changes (platform#7663).
+# run. Four until the old storage servers are gone (platform#5582). A deploy that
+# changes an Agent template needs a free worker. Then go back to seven: seven let two
+# Engineers and the Improver of two providers overlap and still leave room for the
+# golden actor a deploy needs for each Agent template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -52,10 +50,12 @@ spec:
     # scheduler divide them. The number of permanent workers is fixed, so the
     # autoscaler takes none of them away.
     #
-    # Keep workers off the V2 storage server. Most of its disk belongs to
-    # Longhorn, and a run writes its checkouts and build files to what is left. One
-    # long run filled it, and the server then evicted that run together with other
-    # services (platform#8267). Drop this rule when that server pool goes.
+    # Keep workers off the old storage servers. They are being removed (platform#5582),
+    # and a server can only go once no run is on it. Drop this rule when they are gone.
+    #
+    # Any change to this template replaces every worker, and so does a new
+    # spread-again value. kagent stops a run 20 minutes after its worker is told to go,
+    # long before the hour the pod gets (platform#9115). A higher count stops nothing.
     #
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
@@ -76,7 +76,7 @@ spec:
           - matchExpressions:
               - key: storage.platform.devantler.tech/migration-pool
                 operator: NotIn
-                values: [v2]
+                values: [v1, v2]
     # The CPU request decides a worker's share when its server is busy. With 250m a
     # run waited behind the other services, and checks that start many small programs
     # took so long that they were cut off (monorepo#5721). With 350m all workers and
