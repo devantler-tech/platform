@@ -74,8 +74,8 @@ resources:
   - mail-alert-publisher/
 components:
   - ../../../../bases/components/annotations-transformers
-  # Stage two of the signed runtime: V1 off, and the chart owns no StorageClass.
-  - ../../../../bases/components/longhorn-v2-engine-settings
+  # Last stage of the signed runtime: Longhorn runs the V2 engine only and needs no iSCSI.
+  - ../../../../bases/components/longhorn-v2-only
   # Cross-controller alert (#3437): the detector runs in Coroot's namespace and
   # Velero owns the namespace-scoped pod status read. Both controllers are present in this
   # full production composition.
