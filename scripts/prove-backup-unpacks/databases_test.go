@@ -128,11 +128,11 @@ func TestProveDatabases(t *testing.T) {
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.exits = map[string]int64{first: 13, second: 12} },
 		},
 		{
-			name: "Velero cannot copy the files", wantErr: "could not copy the files", wantRestored: []string{first, second},
+			name: "Velero cannot copy the files", wantErr: "the files could not be copied", wantRestored: []string{first, second},
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.copyPhase = "Failed" },
 		},
 		{
-			name: "a copy with missing bytes is no proof", wantErr: "did not copy every byte", wantRestored: []string{first, second},
+			name: "a copy with missing bytes is no proof", wantErr: "not every byte was copied", wantRestored: []string{first, second},
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.copyDone = 9 },
 		},
 		{

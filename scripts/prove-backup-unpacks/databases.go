@@ -163,7 +163,7 @@ func (c databaseCopy) restoreAndCheck(ctx context.Context, kube dynamic.Interfac
 		case "Completed":
 			return true, nil
 		case "Failed", "Canceled":
-			return false, errors.New("Velero could not copy the files")
+			return false, errors.New("the files could not be copied")
 		}
 		return false, nil
 	})
@@ -173,7 +173,7 @@ func (c databaseCopy) restoreAndCheck(ctx context.Context, kube dynamic.Interfac
 	total, _, _ := unstructured.NestedInt64(copied.Object, "status", "progress", "totalBytes")
 	done, _, _ := unstructured.NestedInt64(copied.Object, "status", "progress", "bytesDone")
 	if total == 0 || total != done {
-		return errors.New("Velero did not copy every byte")
+		return errors.New("not every byte was copied")
 	}
 	_, err = waitFor(ctx, kube, pods, databaseNamespace, databaseName, databaseTimeout, checkPassed)
 	return err
