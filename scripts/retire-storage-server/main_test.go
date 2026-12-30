@@ -508,7 +508,7 @@ func TestRemove(t *testing.T) {
 		}
 	}))
 	defer hetzner.Close()
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err != nil {
 		t.Fatal(err)
 	}

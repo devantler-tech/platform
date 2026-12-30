@@ -140,6 +140,19 @@ func TestRemoveLeavesTheLoadBalancersFirst(t *testing.T) {
 	}
 }
 
+// An empty server that hangs while it shuts down must not block the deploys.
+func TestRemoveDeletesAServerThatDoesNotTurnOff(t *testing.T) {
+	kube := client(cluster(true))
+	hetzner, calls := provider(t, "never off")
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
+	if err := o.step(context.Background(), "remove"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); !slices.Contains(got, "shutdown") || slices.Index(got, "shutdown") > slices.Index(got, http.MethodDelete) {
+		t.Errorf("Hetzner was asked %v", got)
+	}
+}
+
 // Somebody else may keep a server out of the load balancers for a reason.
 func TestReopenLeavesALabelOfSomebodyElse(t *testing.T) {
 	objects := cluster(true)
@@ -161,6 +174,7 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 		failing  string
 		closed   bool
 		asked    bool // to delete the server
+		linger   time.Duration
 		want     string
 	}{
 		"a program that cannot move": {eviction: errors.New("two budgets"), want: "two budgets"},
@@ -170,7 +184,7 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 		"a refused deletion":         {failing: http.MethodDelete + " locked", closed: true, asked: true, want: "not deleted"},
 		"a refused shutdown":         {failing: "shutdown locked", want: "not deleted"},
 		"an unclear shutdown":        {failing: "shutdown", closed: true, want: "500"},
-		"a server that stays on":     {failing: "never off", closed: true, want: "not off yet"},
+		"no time for the shutdown":   {failing: "never off", linger: 150 * time.Millisecond, closed: true, want: "not deleted yet"},
 		"no answer after it":         {failing: "busy after the deletion", closed: true, asked: true, want: "not confirmed gone"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -186,7 +200,7 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 			hetzner, calls := provider(t, test.failing)
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
-			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: test.linger}
 			err := o.step(ctx, "remove")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("remove = %v, want %q", err, test.want)

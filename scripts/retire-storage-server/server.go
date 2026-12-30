@@ -297,7 +297,7 @@ func (o operation) ready(ctx context.Context) (server, error) {
 }
 
 // leave takes the server out of the load balancers and gives open connections time to end.
-// Every server passes on requests from outside, also one without a program. When one is deleted
+// Every server passes on requests from outside, also one that is closed for new programs. When one is deleted
 // while requests still come through it, they get no answer until the connection times out.
 func (o operation) leave(ctx context.Context) error {
 	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
@@ -411,9 +411,11 @@ func (o operation) checked(ctx context.Context) (server, error) {
 
 func (s server) address() string { return "/servers/" + strconv.FormatInt(s.ID, 10) }
 
-// off shuts the server down, so that it closes its last connections itself.
+// off shuts the server down, so that it closes its last connections itself: the load balancer
+// leaves them open when it drops a server. A server that does not turn off in time is deleted
+// as it is. It is empty, and left like this it would block every deploy.
 func (o operation) off(ctx context.Context, address string) error {
-	asked := false
+	asked, late := false, time.Time{}
 	for {
 		var found struct {
 			Server struct {
@@ -431,13 +433,16 @@ func (o operation) off(ctx context.Context, address string) error {
 			} else if err != nil {
 				return fmt.Errorf("shut the server down: %w", err)
 			}
-			asked = true
+			asked, late = true, time.Now().Add(o.linger)
+		}
+		if asked && time.Now().After(late) {
+			return nil
 		}
 		if ended := o.wait(ctx); ended != nil {
 			if !asked {
 				return errors.Join(errKept, ended, err)
 			}
-			return fmt.Errorf("the server was told to shut down, but is not off yet. Run this step again: %w", errors.Join(ended, err))
+			return fmt.Errorf("the server was told to shut down, but is not deleted yet. Run this step again: %w", errors.Join(ended, err))
 		}
 	}
 }
@@ -452,9 +457,9 @@ func (o operation) remove(ctx context.Context, target server) error {
 	if err := o.off(ctx, address); err != nil {
 		return err
 	}
-	// The server is off now, so it stays closed for programs whatever happens here.
+	// The server was shut down, so it stays closed for programs whatever happens here.
 	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
-		return fmt.Errorf("the server is off, but not deleted. Run this step again: %w", err)
+		return fmt.Errorf("the server was shut down, but is not deleted. Run this step again: %w", err)
 	}
 	// From here on Hetzner has accepted the deletion, so a failed question changes nothing.
 	for {

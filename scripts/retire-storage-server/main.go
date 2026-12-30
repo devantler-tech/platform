@@ -44,7 +44,8 @@ type operation struct {
 	now func() time.Time
 	// pause is the wait between two looks at something that takes time.
 	pause time.Duration
-	// linger is how long open connections get to end once no load balancer uses the server.
+	// linger is how long open connections get to end once no load balancer uses the server, and
+	// then how long the server gets to turn off.
 	linger time.Duration
 }
 
@@ -75,7 +76,7 @@ func run() error {
 	defer cancel()
 	o := operation{
 		kube: kube, hetzner: "https://api.hetzner.cloud/v1", token: os.Getenv("HCLOUD_TOKEN"),
-		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second, linger: 2 * time.Minute,
+		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second, linger: 5 * time.Minute,
 	}
 	if err := o.step(ctx, os.Args[1]); err != nil {
 		return err
