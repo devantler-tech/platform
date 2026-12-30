@@ -18,7 +18,6 @@ Three further documents record one-off work rather than a standing procedure:
 
 | Document                                                           | What it is                                                                   |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| [cnpg-storageclass-migration.md](./cnpg-storageclass-migration.md) | Runbook for moving a database to the `longhorn-wffc` storage class.          |
 | [openbao-raft-ha-migration.md](./openbao-raft-ha-migration.md)     | Record of the move from one OpenBao server to three.                         |
 | [spire-server-ha.md](./spire-server-ha.md)                         | A design that is not implemented; SPIRE is currently switched off.           |
 
