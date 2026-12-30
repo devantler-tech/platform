@@ -8,7 +8,7 @@
 // moves: first one unimportant volume, then all others, then OpenBao's. A database standby comes
 // before its main copy, and the active OpenBao pod is last. A move-engine operation handles one
 // volume of a fixed list whose engine runs on another server: Longhorn then moves the engine while
-// the volume stays in use.
+// the volume stays in use. copy-mail-files only backs up mail, before its move.
 //
 // A volume is changed only when it is healthy with three running copies on three servers, no
 // instance manager is being upgraded, and it is exactly as it was just read. Afterwards its engine
@@ -485,6 +485,8 @@ func (o operation) run(ctx context.Context, name string) (bool, error) {
 		return true, o.clear(ctx, func(claim string) bool { return !strings.HasPrefix(claim, "openbao/") })
 	case name == "clear-openbao-engine-servers":
 		return true, o.clear(ctx, func(claim string) bool { return strings.HasPrefix(claim, "openbao/") })
+	case name == "copy-mail-files":
+		return true, o.copyMail(ctx)
 	case movable[name] != "":
 		return true, o.move(ctx, movable[name])
 	}

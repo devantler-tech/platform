@@ -5,13 +5,13 @@ set -euo pipefail
 # their SBOMs. Update each version AND its SHA-256 together in the same PR,
 # using the named release's published checksums. A version-only Renovate bump
 # fails closed; a downloaded checksum never replaces a reviewed local pin.
-# renovate: datasource=github-releases depName=sigstore/cosign extractVersion=^v(?<version>.+)$
-COSIGN_VERSION="3.1.7"
 # cosign_checksums.txt: cosign-linux-amd64
+# renovate: datasource=github-release-attachments depName=sigstore/cosign
+COSIGN_VERSION="v3.1.7"
 COSIGN_SHA256="51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"
-# renovate: datasource=github-releases depName=anchore/syft extractVersion=^v(?<version>.+)$
-SYFT_VERSION="1.58.0"
-# syft_1.58.0_checksums.txt: syft_1.58.0_linux_amd64.tar.gz
+# syft_<version>_checksums.txt: syft_<version>_linux_amd64.tar.gz
+# renovate: datasource=github-release-attachments depName=anchore/syft
+SYFT_VERSION="v1.58.0"
 SYFT_SHA256="8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
 # Not tracked by Renovate: this Trivy runs the paired scanner-exception checks,
 # so it must be the release MegaLinter runs in CI (CI_TRIVY_VERSION in
@@ -65,11 +65,11 @@ if [[ ${1:-} == trivy-boundary ]]; then
   exit 0
 fi
 
-release_asset_download sigstore/cosign "v${COSIGN_VERSION}" cosign-linux-amd64 \
+release_asset_download sigstore/cosign "${COSIGN_VERSION}" cosign-linux-amd64 \
   "${download_dir}/cosign"
 verify_digest cosign "${COSIGN_SHA256}" "${download_dir}/cosign"
 
-release_asset_download anchore/syft "v${SYFT_VERSION}" "syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+release_asset_download anchore/syft "${SYFT_VERSION}" "syft_${SYFT_VERSION#v}_linux_amd64.tar.gz" \
   "${download_dir}/syft.tar.gz"
 verify_digest syft "${SYFT_SHA256}" "${download_dir}/syft.tar.gz"
 

@@ -72,11 +72,24 @@
     },
     {
       "customType": "regex",
-      "description": "Bump pinned CLI versions in the shared installers under .github/scripts. Same pair as the workflow manager below, in shell assignment syntax: '# renovate: ...\\n<NAME>_VERSION=\"<ver>\"'. Those installers also pin the asset's SHA-256 on the next line, which no datasource can supply — a bump here therefore fails the install with the digest to write rather than installing unverified bytes.",
+      "description": "Bump pinned CLI versions marked with extractVersion in shared shell installers.",
       "managerFilePatterns": ["/^\\.github/scripts/.+\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) extractVersion=(?<extractVersion>\\S+)\\s+[A-Z][A-Z0-9_]*_VERSION=\"(?<currentValue>[^\"]+)\""
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Cosign and Syft release tags and their Linux x86_64 attachment digests together.",
+      "managerFilePatterns": [
+        "/^\\.github/scripts/setup-supply-chain-tools\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=github-release-attachments depName=(?<depName>sigstore/cosign)\\r?\\nCOSIGN_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nCOSIGN_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
+        "# renovate: datasource=github-release-attachments depName=(?<depName>anchore/syft)\\r?\\nSYFT_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nSYFT_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
@@ -382,6 +395,13 @@
       "description": "Major versions — automerged. CI (full system-test, kubescape NSA scan, manifest validation) is the trust gate.",
       "matchUpdateTypes": ["major"],
       "automerge": true
+    },
+    {
+      "description": "Review the release and its published checksum before changing the binaries used for production signing and SBOMs.",
+      "matchDatasources": ["github-release-attachments"],
+      "matchFileNames": [".github/scripts/setup-supply-chain-tools.sh"],
+      "matchPackageNames": ["anchore/syft", "sigstore/cosign"],
+      "automerge": false
     },
     {
       "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",

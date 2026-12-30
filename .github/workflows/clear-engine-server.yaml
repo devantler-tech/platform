@@ -8,7 +8,7 @@ name: Clear Engine Server
   workflow_dispatch:
     inputs:
       operation:
-        description: Show the volumes, clear those whose engine stays in place, or move one engine
+        description: Show the volumes, clear those whose engine stays in place, move one engine, or back up mail
         required: true
         type: choice
         default: observe-engine-servers
@@ -20,6 +20,7 @@ name: Clear Engine Server
           - move-engine-fleet-database
           - move-engine-openai-sign-in
           - move-engine-substrate-files
+          - copy-mail-files
           - move-engine-mail
       confirm:
         description: Type the selected operation exactly
