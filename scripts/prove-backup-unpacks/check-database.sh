@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs in the PostgreSQL image, on a restored copy of a database (databases.go).
 # Each step has its own exit code. The output stays in the cluster.
+# Kubernetes turns two dollar signs in a container's command into one, so none stand together here.
 set -euo pipefail
 export PGHOST=/tmp PGUSER=postgres PGDATA=/restored/pgdata
 [ -s "$PGDATA/PG_VERSION" ] || exit 10
@@ -33,7 +34,7 @@ pg_amcheck --all --install-missing --heapallindexed >/dev/null || exit 12
 # index lacks rows that the index still names, so look the other way too.
 psql -d "$DATABASE" -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL' || exit 13
 CREATE EXTENSION IF NOT EXISTS pageinspect;
-DO $$
+DO $check$
 DECLARE pair record; missing bigint;
 BEGIN
   FOR pair IN
@@ -57,7 +58,7 @@ BEGIN
     SELECT count(*) INTO missing FROM wanted w LEFT JOIN present p USING (page, item) WHERE p.page IS NULL;
     IF missing > 0 THEN RAISE EXCEPTION 'an index names rows that its table does not hold'; END IF;
   END LOOP;
-END $$;
+END $check$;
 SQL
 # Every value of every table can be read.
 pg_dump -d "$DATABASE" --no-sync >/dev/null || exit 14

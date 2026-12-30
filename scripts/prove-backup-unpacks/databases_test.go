@@ -312,3 +312,21 @@ func TestOnlyTheBackupCanSupplyTheDatabase(t *testing.T) {
 		t.Error("the check must refuse a volume that holds no database")
 	}
 }
+
+// Kubernetes expands a container's command: "$$" becomes "$", and "$(NAME)"
+// becomes the value of a variable the container sets. The script must reach the
+// container as it was written and tested.
+func TestKubernetesLeavesTheCheckAsWritten(t *testing.T) {
+	spec := databaseCopy{}.checkPod()["spec"].(map[string]any)
+	container := spec["containers"].([]any)[0].(map[string]any)
+	for _, argument := range container["command"].([]any) {
+		if strings.Contains(argument.(string), "$$") {
+			t.Error("the command holds $$, which Kubernetes would shorten to $")
+		}
+		for _, variable := range container["env"].([]any) {
+			if name := variable.(map[string]any)["name"].(string); strings.Contains(argument.(string), "$("+name+")") {
+				t.Errorf("the command holds $(%s), which Kubernetes would replace", name)
+			}
+		}
+	}
+}
