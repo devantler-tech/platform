@@ -26,7 +26,7 @@ func obj(t *testing.T, text string) object {
 }
 
 func fixture(t *testing.T) (object, object, object) {
-	return obj(t, `{"metadata":{"name":"wedding-db","namespace":"wedding-app","uid":"00000000-0000-0000-0000-000000000001","generation":8},"spec":{"instances":3,"imageName":"ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie","storage":{"size":"2Gi","storageClass":"longhorn-wffc"},"plugins":[{"name":"barman-cloud.cloudnative-pg.io","enabled":true,"isWALArchiver":true,"parameters":{"barmanObjectName":"wedding-db-dedicated","serverName":"wedding-db-20260909"}}]},"status":{"readyInstances":3,"currentPrimary":"wedding-db-1","conditions":[{"type":"Ready","status":"True"},{"type":"ContinuousArchiving","status":"True"}]}}`),
+	return obj(t, `{"metadata":{"name":"wedding-db","namespace":"wedding-app","uid":"00000000-0000-0000-0000-000000000001","generation":8},"spec":{"instances":3,"imageName":"ghcr.io/cloudnative-pg/postgresql:18.4-system-trixie","storage":{"size":"2Gi","storageClass":"longhorn-v2"},"plugins":[{"name":"barman-cloud.cloudnative-pg.io","enabled":true,"isWALArchiver":true,"parameters":{"barmanObjectName":"wedding-db-dedicated","serverName":"wedding-db-20260909"}}]},"status":{"readyInstances":3,"currentPrimary":"wedding-db-1","conditions":[{"type":"Ready","status":"True"},{"type":"ContinuousArchiving","status":"True"}]}}`),
 		obj(t, `{"metadata":{"name":"wedding-db-dedicated","namespace":"wedding-app","uid":"00000000-0000-0000-0000-000000000002","generation":1},"spec":{"configuration":{"destinationPath":"s3://wedding-db-backups/cnpg/wedding-db","endpointURL":"https://00000000000000000000000000000000.r2.cloudflarestorage.com","s3Credentials":{"accessKeyId":{"name":"wedding-db-backup-r2-dedicated","key":"ACCESS_KEY_ID"},"secretAccessKey":{"name":"wedding-db-backup-r2-dedicated","key":"SECRET_ACCESS_KEY"},"region":{"name":"wedding-db-backup-r2-dedicated","key":"REGION"}}}}}`),
 		obj(t, `{"metadata":{"name":"wedding-db-dedicated-proof-12345","namespace":"wedding-app"},"spec":{"cluster":{"name":"wedding-db"},"method":"plugin","pluginConfiguration":{"name":"barman-cloud.cloudnative-pg.io"}},"status":{"phase":"completed","backupId":"20261001T074121","pluginMetadata":{"clusterUID":"00000000-0000-0000-0000-000000000001","name":"barman-cloud.cloudnative-pg.io"}}}`)
 }
@@ -98,7 +98,7 @@ func TestRestoreBackupDNSInterception(t *testing.T) {
 }
 
 func TestRefuseUnsafeSources(t *testing.T) {
-	for _, mutation := range []string{"shared-reference", "shared-key", "shared-bucket", "unhealthy", "wrong-server", "wrong-backup", "duplicate-plugin", "deleting", "endpoint-injection"} {
+	for _, mutation := range []string{"shared-reference", "shared-key", "shared-bucket", "unhealthy", "wrong-server", "wrong-backup", "duplicate-plugin", "deleting", "endpoint-injection", "old-storage-class"} {
 		t.Run(mutation, func(t *testing.T) {
 			c, s, b := fixture(t)
 			switch mutation {
@@ -119,6 +119,8 @@ func TestRefuseUnsafeSources(t *testing.T) {
 				c["spec"].(map[string]any)["plugins"] = append(p, p[0])
 			case "deleting":
 				c["metadata"].(map[string]any)["deletionTimestamp"] = "2026-10-01T08:00:00Z"
+			case "old-storage-class":
+				c["spec"].(map[string]any)["storage"].(map[string]any)["storageClass"] = "longhorn-wffc"
 			case "endpoint-injection":
 				s["spec"].(map[string]any)["configuration"].(map[string]any)["endpointURL"] = "https://attacker.example/"
 			}
@@ -356,4 +358,27 @@ func TestRawNamespaceDeleteCarriesUID(t *testing.T) {
 }
 func fmtConfig(server string) string {
 	return "apiVersion: v1\nkind: Config\nclusters:\n- name: fake\n  cluster:\n    server: " + server + "\ncontexts:\n- name: admin@prod\n  context:\n    cluster: fake\n    user: fake\nusers:\n- name: fake\n  user: {}\n"
+}
+
+// The live class keeps a volume after its claim is gone. A restore on it would leave a copy
+// of the guests' data behind, so it uses the class that deletes the volume.
+func TestRestoreUsesAClassThatDeletesItsVolume(t *testing.T) {
+	c, s, b := fixture(t)
+	source, err := validateSource(c, s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := resources("12345", source)
+	if got := restoreproof.String(items[len(items)-1], "spec", "storage", "storageClass"); got != restoreStorageClass {
+		t.Fatalf("the restore uses the class %q", got)
+	}
+	class, err := os.ReadFile("../../k8s/providers/hetzner/infrastructure/controllers/longhorn/storage-class-longhorn-backup-v2.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"name: " + restoreStorageClass, "reclaimPolicy: Delete", "dataEngine: v2"} {
+		if !strings.Contains(string(class), line+"\n") {
+			t.Errorf("the class does not have %q", line)
+		}
+	}
 }
