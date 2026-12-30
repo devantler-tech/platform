@@ -11,7 +11,7 @@ bash scripts/render-talos-storage-pool-layout.sh >"$scratch/rendered.yaml"
 cmp ksail.prod.yaml "$scratch/rendered.yaml"
 
 mkdir -p "$scratch/invalid/scripts/migrate-longhorn-v2"
-cp scripts/migrate-longhorn-v2/{staging-layout.yaml,retained-staging-layout.yaml} "$scratch/invalid/scripts/migrate-longhorn-v2/"
+cp scripts/migrate-longhorn-v2/{staging-layout,retained-staging-layout,attached-disk-layout,retained-longhorn-layout}.yaml "$scratch/invalid/scripts/migrate-longhorn-v2/"
 yq '(.spec.cluster.autoscaler.node.pools[] | select(.name == "autoscale-longhorn-v2")).name = "autoscale-longhorn-v1"' \
   ksail.prod.yaml >"$scratch/invalid/ksail.prod.yaml"
 if (cd -- "$scratch/invalid" && bash "$root/scripts/render-talos-storage-pool-layout.sh") >"$scratch/invalid.out" 2>/dev/null; then
@@ -37,7 +37,7 @@ set -euo pipefail
 [[ $# == 9 && "$1" == --config && -s "$2" && "$3 $4 $5" == "cluster update --kubeconfig" &&
   "$6" == "$KUBECONFIG" && "$7 $8 $9" == "--dry-run --output json" ]]
 [[ "$(yq -er '.spec.cluster.talos.config' "$2")" == "$TALOSCONFIG" ]]
-[[ "$(yq '.spec.cluster.autoscaler.node.pools[] | select(.name == "autoscale-longhorn-v2") | .talosPatches | length' "$2")" == 1 ]]
+[[ "$(yq '.spec.cluster.autoscaler.node.pools[] | select(.name == "autoscale-longhorn-v2") | .talosPatches | length' "$2")" == 2 ]]
 if [[ -n "${KS_TEST_FAILURE:-}" ]]; then
   printf '%s\n' "$KS_TEST_FAILURE" >&2
   exit 73

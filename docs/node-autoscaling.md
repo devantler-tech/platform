@@ -50,6 +50,10 @@ Cluster Autoscaler (dynamic workers, managed by KSail)
   the remaining Longhorn V1 copies, on their root filesystem under
   `/var/lib/longhorn`. The servers in the other pools are **compute-only**: their
   pods reach Longhorn volumes over the network through the CSI driver.
+  A new worker gives about 30 % of its system disk to programs and the rest to
+  Longhorn (`talos/workers/reserve-ephemeral-space.yaml`), whatever its server type.
+  Servers in the `autoscale-cx53` and `autoscale-arc-runners` pools keep all but
+  104 GiB for programs. Changing these sizes never resizes a running server.
   The Hetzner Cluster Autoscaler [does not support volume attachment](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/cloudprovider/hetzner/README.md).
 
 ### Elastic V2 retirement components (inactive)
