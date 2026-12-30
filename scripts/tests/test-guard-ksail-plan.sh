@@ -47,7 +47,26 @@ for version in 7.0.0 7.1.0; do
 done
 # queue_event <base> [<head>]
 queue_event() { printf '{"merge_group":{"base_sha":"%s","head_sha":"%s"}}' "$1" "${2-$(git_test rev-parse HEAD)}" >"${tmp_dir}/event"; }
-pin() { printf 'spec:\n  cluster:\n    connection:\n      context: test-context\n    kubernetesVersion: %s\n    talos:\n      version: %s\n' "$1" "$2" >"${tmp_dir}/repo/ksail.prod.yaml"; }
+pin() {
+  cat >"${tmp_dir}/repo/ksail.prod.yaml" <<CONFIG
+spec:
+  cluster:
+    connection:
+      context: test-context
+    kubernetesVersion: $1
+    talos:
+      version: $2
+    autoscaler:
+      node:
+        pools:
+          - name: ${3:-autoscale-longhorn-v1}
+            talosPatches:
+              - |
+                ---
+                kind: RawVolumeConfig
+                name: ${4:-longhorn-attached}
+CONFIG
+}
 pin v1.36.4 v0.1.0
 
 fail() {
@@ -97,6 +116,21 @@ goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inP
 lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","oldValue":"1","newValue":"2","category":"in-place","reason":"Talos supports adding/removing worker nodes via provider"}],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
 goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
+# A commit that does not declare the extra disk, or declares it for another pool. Any change
+# makes KSail rewrite every server, so only an update that changes nothing may go on.
+for declared in 'autoscale-longhorn-v1 longhorn' 'autoscale-longhorn-v2 longhorn-attached'; do
+  read -r pool volume <<<"${declared}"
+  pin v1.36.4 v0.1.0 "${pool}" "${volume}"
+  goes "an empty plan with ${declared}" "${none}"
+  for field in machine.config autoscalerWorkerTemplate cluster.localRegistry.credentials; do
+    stops "${field} with ${declared}" "$(plan inPlaceChanges "${field}" aa bb)"
+    grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail "the missing disk was not the reason: ${field}"
+  done
+done
+printf 'spec:\n  cluster:\n    kubernetesVersion: v1.36.4\n    talos:\n      version: v0.1.0\n' >"${tmp_dir}/repo/ksail.prod.yaml"
+stops 'a change without any pool' "$(plan inPlaceChanges machine.config aa bb)"
+grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing pool was not the reason'
+pin v1.36.4 v0.1.0
 stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 grep -Fq 'ksail#9151' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
 stops 'a skipped Kubernetes downgrade' "${none}" "${config}ℹ cluster is at v1.37.0 which is newer than pinned version v1.36.4; skipping downgrade\n"

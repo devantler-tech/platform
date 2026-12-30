@@ -4136,6 +4136,12 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      - name: 🔒 Verify the Coroot log privacy counts
+        if: matrix.suite == 'native-storage'
+        timeout-minutes: 5
+        run: |
+          shellcheck scripts/tests/test-coroot-log-privacy-check.sh
+          bash scripts/tests/test-coroot-log-privacy-check.sh
       # The long independent proofs of this suite run beside the shorter ones; the job still
       # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair

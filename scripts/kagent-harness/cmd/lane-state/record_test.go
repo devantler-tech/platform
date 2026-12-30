@@ -25,6 +25,7 @@ const (
 	signInToken    = "sk-ant-oat01-NotARealTokenButShapedLikeOne_0123456789"
 	keyShapedValue = "sk-ant-api03-AlsoNotReal-abcdefABCDEF"
 	recordAgent    = "agentic-engineer/agentic-engineer-claude-subscription"
+	recordSession  = "019a4620-b570-4f70-8ca9-c4f3e51a0ce1"
 	// A line of the role's private findings, as Markdown and as JSON writes it.
 	privateFinding     = `Weak spot: the "door" & <gate> is open`
 	privateFindingJSON = `Weak spot: the \"door\" & <gate> is open`
@@ -168,6 +169,7 @@ func recording(t *testing.T) {
 	recordRuns = true
 	t.Cleanup(func() { recordRuns = previous })
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "gen_ai.main_agent.id="+strings.ReplaceAll(recordAgent, "/", "%2F"))
+	t.Setenv(kagentSession, recordSession)
 }
 
 func budget(t *testing.T, size int64) {
@@ -239,7 +241,7 @@ func TestAClaudeRunLeavesItsRecordInTheRoleStore(t *testing.T) {
 	}
 	report := files[folder+"report-"+stamp+".md"]
 	for _, want := range []string{
-		"- Agent: " + recordAgent, "- Harness: claude-code", "- Outcome: completed",
+		"- Agent: " + recordAgent, "- kagent session: " + recordSession + "\n", "- Harness: claude-code", "- Outcome: completed",
 		"- Session: " + claudeSession, "- Transcript: transcript-" + stamp + ".jsonl.gz",
 		"- Subagent transcripts: 1", "- Cost Claude Code reported (USD): 1.2500", "- Model turns: 7",
 		"A subagent transcript with an unexpected name was left out.", "## Final message\n\nRun report: one PR merged.\n",
