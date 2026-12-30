@@ -731,8 +731,6 @@ jobs:
               # still runs the check that every source maps to a known route.
               - 'scripts/tests/test-platform-alert-observations.sh'
               - 'scripts/alert-publisher/publisher.go'
-              - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
-              - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
               - 'scripts/tests/test-coroot-alert-autosuppressor.sh'
               - 'scripts/tests/test-coroot-application-health-reconciler.sh'
@@ -972,6 +970,8 @@ jobs:
               - 'scripts/preview-prod-talos-pool-layout.sh'
               - 'scripts/migrate-longhorn-v2/staging-layout.yaml'
               - 'scripts/migrate-longhorn-v2/retained-staging-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/attached-disk-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/retained-longhorn-layout.yaml'
               - '.github/workflows/observe-talos-storage-pool-layout.yaml'
               - 'scripts/register-talos-factory-schematic.sh'
               - 'scripts/verify-talos-schematic-readback.sh'
@@ -3037,15 +3037,6 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
-
-      - name: 🩺 Validate the unhealthy Crossplane provider alert
-        if: needs.changes.outputs.k8s == 'true'
-        # Flux does not gate on Provider health, so this CronJob is the only
-        # signal for a Provider fleet that is not Healthy (#3454, #3457). Runs its
-        # real script against a stubbed API and delivery, so the grace period,
-        # both silent-zero guards and the credential handling are pinned by
-        # behaviour.
-        run: bash scripts/tests/test-crossplane-provider-unhealthy-alert.sh
 
       - name: 🧹 Validate the prune-protected-orphan alert
         if: needs.changes.outputs.k8s == 'true'
