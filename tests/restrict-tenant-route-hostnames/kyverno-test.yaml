@@ -65,6 +65,18 @@ results:
       - business-site/wildcard-covering-approved
     kind: HTTPRoute
     result: fail
+  # --- eksempelby-cykler: the example website ---
+  - policy: restrict-tenant-route-hostnames
+    resources:
+      - eksempelby-cykler/approved-both-hostnames
+    kind: HTTPRoute
+    result: pass
+  - policy: restrict-tenant-route-hostnames
+    resources:
+      - eksempelby-cykler/approved-plus-smuggled
+      - eksempelby-cykler/no-hostnames
+    kind: HTTPRoute
+    result: fail
   # --- fail-closed catch-all ---
   - policy: restrict-tenant-route-hostnames
     resources:
