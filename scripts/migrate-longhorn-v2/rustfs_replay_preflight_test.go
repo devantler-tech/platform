@@ -15,6 +15,8 @@ func TestRustFSReplayUsesTheSettledCapacityOfTheRecordedClaim(t *testing.T) {
 	}{
 		{name: "original capacity", request: "10Gi", capacity: "10Gi", wantBytes: "10737418240"},
 		{name: "approved expanded capacity", request: "20Gi", capacity: "20Gi", wantBytes: "21474836480"},
+		{name: "second approved expansion", request: "30Gi", capacity: "30Gi", wantBytes: "32212254720"},
+		{name: "second expansion still in progress", request: "30Gi", capacity: "20Gi"},
 		{name: "expansion still in progress", request: "20Gi", capacity: "10Gi"},
 		{name: "unreviewed capacity", request: "25Gi", capacity: "25Gi"},
 		{name: "replacement claim", request: "20Gi", capacity: "20Gi", replaceClaim: true},
@@ -56,6 +58,11 @@ func TestRustFSReplayConfirmationBindsTheExpandedCapacity(t *testing.T) {
 	expanded, err := observation.confirmation()
 	if err != nil || expanded == baseline {
 		t.Fatalf("expanded claim capacity did not change the confirmation: %v", err)
+	}
+	observation.Archive.ExpandedClaimCapacity = "30Gi"
+	grown, err := observation.confirmation()
+	if err != nil || grown == expanded {
+		t.Fatalf("the second expansion did not change the confirmation: %v", err)
 	}
 	observation.Archive.ExpandedClaimCapacity = "25Gi"
 	if _, err := observation.confirmation(); err == nil {

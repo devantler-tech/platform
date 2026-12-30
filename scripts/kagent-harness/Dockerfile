@@ -53,10 +53,7 @@ FROM go-toolchain AS go
 
 WORKDIR /src
 COPY cmd/lane-state/ ./lane-state/
-RUN CGO_ENABLED=0 go build -trimpath -o /lane-state \
-    ./lane-state/archive.go ./lane-state/bindings.go ./lane-state/checkpoint.go ./lane-state/codex.go ./lane-state/effort.go ./lane-state/leftovers.go \
-    ./lane-state/limits.go ./lane-state/main.go ./lane-state/merge.go ./lane-state/pace.go ./lane-state/record.go ./lane-state/recovery.go ./lane-state/row.go ./lane-state/sendback.go \
-    ./lane-state/session.go ./lane-state/signin.go ./lane-state/snapshot_turn.go ./lane-state/store.go ./lane-state/tokens.go ./lane-state/usage.go
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local go -C ./lane-state build -mod=readonly -trimpath -o /lane-state .
 
 FROM go AS kagent-source
 
@@ -80,12 +77,15 @@ COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 # model, so the adapter checks for the release this image installs instead of
 # the one the controller names. The telemetry gate the pin guards only delays
 # a prompt and sends it anyway when it times out.
+# The report of a run names its kagent session, which the driver passes on.
 ARG CLAUDE_CODE_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
     sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
     grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
     sed -i "s/ExpectedVersion: cfg\.ExpectedClaudeVersion,/ExpectedVersion: config.PinnedClaudeVersion,/" harness/claude/internal/adapter/adapter.go && \
     grep -q "ExpectedVersion: config.PinnedClaudeVersion," harness/claude/internal/adapter/adapter.go && \
+    sed -i 's/\(cmd\.Env = append(environment, .*\))$/\1, "LANE_KAGENT_SESSION="+turn.ContextID)/' harness/claude/internal/driver/process.go && \
+    grep -q 'cmd\.Env = append(environment, .*, "LANE_KAGENT_SESSION="+turn\.ContextID)$' harness/claude/internal/driver/process.go && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
 FROM kagent-source AS native-codex
@@ -131,7 +131,7 @@ FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f6670674
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=21bc83fe236cf1de880cbb2cf90cd13962478344
+ARG AGENT_PLUGINS_COMMIT=e4d6fda4cc507fa42936f50206ad228f5c48b4b2
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018

@@ -41,24 +41,9 @@ func TestTheImagesCodexKnowsTheModel(t *testing.T) {
 		item := `{"type":"message","role":"assistant","id":"m","content":[{"type":"output_text","text":"done"}]}`
 		command := map[int]string{1: "rm -rf -- " + kept, 2: "echo ran-$((40+2))"}[turn]
 		if command != "" {
-			arguments, _ := json.Marshal(map[string]string{"cmd": command})
-			item = fmt.Sprintf(`{"type":"function_call","id":"c%d","call_id":"call%d","name":"exec_command","arguments":%q}`, turn, turn, arguments)
-			// A model in code mode calls its tools from a script.
-			if strings.Contains(string(body), `"type":"custom","name":"exec"`) {
-				script := fmt.Sprintf("text(JSON.stringify(await tools.exec_command(%s)))", arguments)
-				item = fmt.Sprintf(`{"type":"custom_tool_call","id":"c%d","call_id":"call%d","name":"exec","input":%q}`, turn, turn, script)
-			}
+			item = shellCall(command).item(fmt.Sprint(turn), string(body))
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, event := range []string{
-			`{"type":"response.created","response":{"id":"r"}}`,
-			`{"type":"response.output_item.done","item":` + item + `}`,
-			`{"type":"response.completed","response":{"id":"r","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`,
-		} {
-			var kind struct{ Type string }
-			_ = json.Unmarshal([]byte(event), &kind)
-			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind.Type, event)
-		}
+		answerCodex(w, item)
 	}))
 	t.Cleanup(model.Close)
 	t.Setenv("HOME", t.TempDir())

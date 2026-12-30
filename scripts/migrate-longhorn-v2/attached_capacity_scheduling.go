@@ -177,16 +177,19 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 	if err != nil {
 		return false, err
 	}
-	nodes, err := indexed(s.storageNodes)
-	if err != nil || !recoveryJSONEqual(value(node, "status"), value(nodes[record.Disk.Node], "status")) ||
-		!recoveryJSONEqual(value(node, "spec"), value(nodes[record.Disk.Node], "spec")) {
-		return false, errAttachedScheduling
+	if s, err = withCurrentStorageNode(s, node); err != nil {
+		return false, err
 	}
 	if state == reserveEnabled {
 		if !(attachedSchedulingProbe{}).accepts(node) {
 			return false, errAttachedScheduling
 		}
 		return readiness(ctx, s)
+	}
+	// The free space may have moved since the first check, so check it again
+	// with the version of the worker that the write names.
+	if _, err := readiness(ctx, s); err != nil {
+		return false, err
 	}
 	marker := "pending:" + a.owner + ":" + a.source
 	rollback := func(cause error) error {
@@ -211,11 +214,12 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 	if err != nil {
 		return false, rollback(err)
 	}
-	enabled, state, err := read(ctx)
-	if err != nil || state != reserveEnabled || text(enabled, "metadata", "annotations", attachedSchedulingOwner) != marker {
+	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
 		return false, rollback(errAttachedScheduling)
 	}
-	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
+	// Read the worker last: Longhorn updates it while the release is confirmed.
+	enabled, state, err := read(ctx)
+	if err != nil || state != reserveEnabled || text(enabled, "metadata", "annotations", attachedSchedulingOwner) != marker {
 		return false, rollback(errAttachedScheduling)
 	}
 	verified := "verified:" + a.owner + ":" + a.source
@@ -228,6 +232,45 @@ func (a temporaryV2Activation) enableAttachedCapacity(ctx context.Context, trans
 		return false, rollback(errors.Join(errAttachedScheduling, patchErr, err))
 	}
 	return liveFits, nil
+}
+
+// withCurrentStorageNode replaces one worker in a checked inventory with a later
+// read of it. Longhorn updates a disk's free space and the time of its health
+// reading about once a minute, so an exact comparison refuses healthy workers.
+// Nothing else may differ, and the caller must check capacity again.
+func withCurrentStorageNode(s inventory, current object) (inventory, error) {
+	name := text(current, "metadata", "name")
+	for i, checked := range s.storageNodes {
+		if name == "" || text(checked, "metadata", "name") != name {
+			continue
+		}
+		if text(checked, "metadata", "uid") != text(current, "metadata", "uid") ||
+			!recoveryJSONEqual(value(checked, "spec"), value(current, "spec")) ||
+			!recoveryJSONEqual(steadyStorageStatus(checked), steadyStorageStatus(current)) {
+			return inventory{}, errAttachedScheduling
+		}
+		s.storageNodes = slices.Clone(s.storageNodes)
+		s.storageNodes[i] = current
+		return s, nil
+	}
+	return inventory{}, errAttachedScheduling
+}
+
+func steadyStorageStatus(node object) object {
+	status := maps.Clone(valueObject(node, "status"))
+	disks := maps.Clone(valueObject(status, "diskStatus"))
+	for name, raw := range disks {
+		if disk, ok := raw.(object); ok {
+			disk = maps.Clone(disk)
+			delete(disk, "storageAvailable")
+			delete(disk, "healthDataLastCollectedAt")
+			disks[name] = disk
+		}
+	}
+	if disks != nil {
+		status["diskStatus"] = disks
+	}
+	return status
 }
 
 func (a temporaryV2Activation) rollbackAttachedScheduling(ctx context.Context,

@@ -53,7 +53,7 @@ holds() {
 }
 store=http://claude-sign-in.kagent-credentials.svc.cluster.local:8080
 switch=https://api.github.com/repos/devantler-tech/monorepo/issues/5270
-role_stores='["agent-improver-lane-store","agentic-engineer-claude-2-lane-store","agentic-engineer-lane-store","agentic-engineer-openai-2-lane-store","agentic-engineer-openai-lane-store"]'
+role_stores='["agent-improver-lane-store","agentic-engineer-claude-2-lane-store","agentic-engineer-lane-store","agentic-engineer-openai-2-lane-store","agentic-engineer-openai-3-lane-store","agentic-engineer-openai-lane-store"]'
 # Each role's Agent finds its own store through the harness, by the Agent's name.
 bindings='[
   {"agent":"agentic-engineer/agentic-engineer-claude-subscription","role":"agentic-engineer",
@@ -77,7 +77,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 14
+  and (.spec.env | length) == 16
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson | .LANE_MODEL_EFFORTS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
@@ -88,6 +88,8 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "LANE_SEND_BACK": "3",
     "LANE_PACE_LEAD": "6h",
     "LANE_PACE_SLACK": "15",
+    "LANE_HELPERS": "1",
+    "LANE_HELPERS_AGENT": "agentic-engineer/agentic-engineer-claude-subscription",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
@@ -113,8 +115,8 @@ object AgentTemplate claude-subscription | holds 'the template uses another plug
 # The aggregate build can resolve names differently from an individual binding.
 kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 # Each provider has one template and one model named after it, and one Agent of each role named
-# <role>-<provider> on them. Each subscription has a second Engineer. The OpenAI providers
-# share the harness `openai`, and the second Engineer there uses `openai-2`; every other provider
+# <role>-<provider> on them. Each subscription has a second Engineer, and OpenAI a third. The OpenAI providers
+# share the harness `openai`, and the further Engineers there use `openai-2`; every other provider
 # has its own, named after it.
 # KTurbine's Agents are none of them and have rules of their own below.
 yq -N -o=json -I=0 '
@@ -130,13 +132,13 @@ yq -N -o=json -I=0 '
     (map(select(.kind == "ModelConfig") | .metadata.name) | sort) == $providers and
     (map(select(.kind == "Harness") | .metadata.name) | sort) == ([$providers[] | harness] + ["openai-2"] | unique) and
     (map(select(.kind == "Agent") | .metadata.name) | sort) ==
-      ([($providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p), "agentic-engineer-claude-subscription-2", "agentic-engineer-openai-subscription-2"] | sort) and
+      ([($providers[] as $p | "agentic-engineer-" + $p, "agent-improver-" + $p), "agentic-engineer-claude-subscription-2", "agentic-engineer-openai-subscription-2", "agentic-engineer-openai-subscription-3"] | sort) and
     all(.[] | select(.kind == "AgentTemplate");
       (.spec.plugins | length) == 1 and .spec.plugins[0].source.oci == $pluginImage) and
     all(.[] | select(.kind == "AgentTemplate"); .spec.modelConfig == {name: .metadata.name}) and
-    all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "") | sub("^(?<p>claude|openai)-subscription-2$"; "\(.p)-subscription")) as $p |
+    all(.[] | select(.kind == "Agent"); (.metadata.name | sub("^(agentic-engineer|agent-improver)-"; "") | sub("^(?<p>claude|openai)-subscription-[23]$"; "\(.p)-subscription")) as $p |
       .spec.template == {ref: {name: $p}} and .spec.harnessRef ==
-        {name: (if .metadata.name == "agentic-engineer-openai-subscription-2" then "openai-2" else ($p | harness) end)})
+        {name: (if (.metadata.name | test("^agentic-engineer-openai-subscription-[23]$")) then "openai-2" else ($p | harness) end)})
   ' --arg pluginImage "${plugin_image}" >/dev/null ||
   fail 'a provider binding has unexpected names or does not use the shared OCI plugin'
 # The Claude API's Agents run kagent's native harness on the platform's native image, with the API's
@@ -230,6 +232,10 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
     .metadata.namespace == "agentic-engineer" and
     .metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and
     (.data | keys) == ["system-prompt"] and (.data["system-prompt"] | contains("kagent-credential-injected"))'
+# A run that goes over its memory is lost, and it may not have read the guide by then.
+yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-context")' "${work}/catalog.yaml" |
+  holds 'the shared agent context does not name the memory limit and the runner that keeps to it' '
+    .data["system-prompt"] | contains("4 GiB of memory") and contains("small-go-test-go")'
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
   jq -se --arg sign_in "${store}" '(add | sort) == ([$sign_in, "http://lane-switch.kagent-credentials.svc.cluster.local:8082"] | sort)' >/dev/null ||
   fail 'the subscription lane names another origin than its sign-in store and its switch'
@@ -503,7 +509,7 @@ store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") 
   "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"
 [[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "the role store does not run a digest-pinned rclone: ${store_image}"
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 # The harness takes these tables as they are: one mistake in a table stops every Agent it names.
 for table in "${bindings}" "${api_bindings}"; do
   while IFS=$'\t' read -r agent want; do

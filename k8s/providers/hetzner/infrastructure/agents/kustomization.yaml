@@ -9,12 +9,13 @@ resources:
   # Provision the shared memory backend before attaching it to schedules.
   - portfolio-memory/
   # The memory stores. The Engineer has one for its Claude providers, one for its
-  # OpenAI providers and one for the second Engineer on each subscription, so that all
-  # four can work at the same time. The Improver has one for all its providers.
+  # OpenAI providers and one for each further Engineer on a subscription, so that all
+  # five can work at the same time. The Improver has one for all its providers.
   - role-stores/agentic-engineer/
   - role-stores/agentic-engineer-claude-2/
   - role-stores/agentic-engineer-openai/
   - role-stores/agentic-engineer-openai-2/
+  - role-stores/agentic-engineer-openai-3/
   - role-stores/agent-improver/
   # Who may read the stores' recorded runs.
   - role-stores/role-run-reader.yaml

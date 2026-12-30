@@ -235,3 +235,59 @@ func TestAttachedDiskCandidateRejectsPhysicalIdentityAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachedDiskDigestFollowsOnlyThisDisk(t *testing.T) {
+	for _, trial := range []struct {
+		name    string
+		changed bool
+		change  func(disks, systems, discovered resource.List) (resource.List, resource.List)
+	}{
+		{"another device is probed again", false, func(disks, _, discovered resource.List) (resource.List, resource.List) {
+			discovered.Items[2].(*block.DiscoveredVolume).TypedSpec().Label = "relabelled"
+			discovered.Items[2].Metadata().SetVersion(discovered.Items[2].Metadata().Version().Next())
+			disks.Items[2].Metadata().SetVersion(disks.Items[2].Metadata().Version().Next())
+			return disks, discovered
+		}},
+		{"another device is detached", false, func(disks, _, discovered resource.List) (resource.List, resource.List) {
+			disks.Items = slices.Delete(disks.Items, 2, 3)
+			discovered.Items = slices.Delete(discovered.Items, 2, 3)
+			return disks, discovered
+		}},
+		{"this disk is touched", true, func(disks, _, discovered resource.List) (resource.List, resource.List) {
+			disks.Items[1].Metadata().SetVersion(disks.Items[1].Metadata().Version().Next())
+			return disks, discovered
+		}},
+		{"this disk is probed with another result", true, func(disks, _, discovered resource.List) (resource.List, resource.List) {
+			discovered.Items[1].Metadata().SetVersion(discovered.Items[1].Metadata().Version().Next())
+			return disks, discovered
+		}},
+		{"this disk is another device", true, func(disks, _, discovered resource.List) (resource.List, resource.List) {
+			disks.Items[1].(*block.Disk).TypedSpec().Serial = "another-serial"
+			return disks, discovered
+		}},
+		{"the system disk differs", true, func(disks, systems, discovered resource.List) (resource.List, resource.List) {
+			disks.Items[2].(*block.Disk).TypedSpec().Symlinks = nil
+			systems.Items[0].(*block.SystemDisk).TypedSpec().DiskID, systems.Items[0].(*block.SystemDisk).TypedSpec().DevPath = "sdc", "/dev/sdc"
+			return disks, discovered
+		}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			disks, systems, discovered := attachedDiskFixture()
+			before, err := qualifyAttachedDiskCandidate("1234", []string{"5678"}, 4<<30, disks, systems, discovered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			disks, discovered = trial.change(disks, systems, discovered)
+			after, err := qualifyAttachedDiskCandidate("1234", []string{"5678"}, 4<<30, disks, systems, discovered)
+			if err != nil || len(after.DiskDigest) != 64 {
+				t.Fatal("the changed inventory was refused:", err)
+			}
+			if (before.DiskDigest != after.DiskDigest) != trial.changed {
+				t.Fatal("the disk digest does not follow this disk alone:", before.DiskDigest, after.DiskDigest)
+			}
+			if before.Digest == after.Digest {
+				t.Fatal("the double read within one observation missed a changed device")
+			}
+		})
+	}
+}

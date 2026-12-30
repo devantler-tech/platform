@@ -20,8 +20,10 @@ type cnpgStreamingCopyNetwork struct {
 	revision uint64
 }
 
-func observeCNPGStreamingCopyNetwork(ctx context.Context, c client, copyPod object, binding cnpgStreamSource, run string) (cnpgStreamingCopyNetwork, error) {
+// observeCNPGStreamingCopyNetwork names the check it is at in step, for the reader of a held run.
+func observeCNPGStreamingCopyNetwork(ctx context.Context, c client, copyPod object, binding cnpgStreamSource, run string, step *string) (cnpgStreamingCopyNetwork, error) {
 	var none cnpgStreamingCopyNetwork
+	*step = "its network: the copy Pod"
 	ns, name, node := binding.Cluster.Namespace, text(copyPod, "metadata", "name"), text(copyPod, "spec", "nodeName")
 	if c.context != "admin@prod" || !benchmarkRunPattern.MatchString(run) ||
 		!recoveredNativeObject(copyPod, "v1", "Pod", ns) || name != "lh-cnpg-stream-"+run+"-copy" ||
@@ -31,6 +33,7 @@ func observeCNPGStreamingCopyNetwork(ctx context.Context, c client, copyPod obje
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	*step = "its network: the Cilium agent"
 	agent, err := storageCopyCiliumAgent(ctx, c, node)
 	if err != nil {
 		return none, err
@@ -40,6 +43,7 @@ func observeCNPGStreamingCopyNetwork(ctx context.Context, c client, copyPod obje
 			"--pod-running-timeout=12s", "--", "cilium-dbg"}
 		return c.kubectl(ctx, nil, append(prefix, args...)...)
 	}
+	*step = "its network: the Cilium version and settings"
 	version, err := native("version", "-o", "json")
 	if err != nil {
 		return none, errCNPGStreamingCopyNetwork
@@ -87,18 +91,22 @@ func observeCNPGStreamingCopyNetwork(ctx context.Context, c client, copyPod obje
 		}
 		return endpoint, revision, nil
 	}
+	*step = "its network: the standby's identity"
 	standby, err := readCNPGStreamingStandbyIdentity(ctx, c, binding)
 	if err != nil {
 		return none, err
 	}
+	*step = "its network: the copy Pod's endpoint"
 	endpoint, revision, err := copyEndpoint()
 	if err != nil {
 		return none, err
 	}
+	*step = "its network: what the copy Pod may reach"
 	raw, err := native("bpf", "policy", "get", strconv.FormatUint(endpoint.EndpointID, 10), "-o", "json")
 	if err != nil || verifyCNPGStreamingCopyMap(raw, standby) != nil {
 		return none, errCNPGStreamingCopyNetwork
 	}
+	*step = "its network: a change during the check"
 	after, currentRevision, err := copyEndpoint()
 	if err != nil || after != endpoint || currentRevision != revision {
 		return none, errCNPGStreamingCopyNetwork

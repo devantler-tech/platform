@@ -11,8 +11,9 @@ import (
 )
 
 type claudeRequest struct {
-	Messages []struct{ Content json.RawMessage }
-	Tools    []struct{ Name string }
+	Messages     []struct{ Content json.RawMessage }
+	Tools        []struct{ Name string }
+	OutputConfig struct{ Effort string } `json:"output_config"`
 }
 
 const claudePrompt = `{"type":"user","message":{"role":"user","content":"hello"}}` + "\n"
