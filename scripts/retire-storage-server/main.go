@@ -3,6 +3,7 @@
 //
 //	empty   Longhorn copies every volume copy to another server while this one runs
 //	keep    undoes empty
+//	        then the pool of the server is taken out of ksail.prod.yaml
 //	drain   the remaining programs move to other servers
 //	remove  the server is deleted at Hetzner
 //

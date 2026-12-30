@@ -326,10 +326,10 @@ func TestDrainAndRemoveRefuse(t *testing.T) {
 			c["Pod/bare"] = pod("bare", "ReplicaSet")
 			c["Pod/bare"].SetOwnerReferences(nil)
 		}, "not start again"},
-		"a declared pool": {[]string{"remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+		"a declared pool": {[]string{"drain", "remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			c["Deployment/autoscaler"] = autoscaler("autoscale-longhorn-v1")
 		}, "still has the pool"},
-		"an unknown autoscaler": {[]string{"remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+		"an unknown autoscaler": {[]string{"drain", "remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			c["Deployment/autoscaler"] = autoscaler()
 		}, "no pool"},
 		"not drained": {[]string{"remove"}, func(t *testing.T, c map[string]*unstructured.Unstructured) {

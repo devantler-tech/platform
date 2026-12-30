@@ -32,10 +32,14 @@ var (
 	finished = []string{"Completed", "PartiallyFailed", "Failed", "FailedValidation"}
 )
 
-// drain moves the programs off an emptied server. It asks for each one through the eviction
+// drain moves the programs off an emptied server. Its pool has to be out of Git before: a deploy
+// fails while a server is closed for new programs, so that change could not go live any more. It asks for each one through the eviction
 // API, so a program keeps the number of copies its owner requires.
 func (o operation) drain(ctx context.Context) error {
 	if err := o.emptied(ctx); err != nil {
+		return err
+	}
+	if err := o.undeclared(ctx); err != nil {
 		return err
 	}
 	if err := o.idleBackups(ctx); err != nil {
@@ -146,8 +150,8 @@ func (o operation) idleBackups(ctx context.Context) error {
 	return nil
 }
 
-// undeclared requires that the autoscaler no longer has the server's pool. It would buy a
-// new server for the pool otherwise.
+// undeclared requires that the autoscaler no longer has the pool of the server. Otherwise it
+// would buy a new one.
 func (o operation) undeclared(ctx context.Context) error {
 	list, err := o.kube.Resource(deployments).Namespace("kube-system").List(ctx, metav1.ListOptions{})
 	if err != nil {
