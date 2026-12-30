@@ -33,6 +33,7 @@ type bootstrapRuntime struct {
 	server, cli, url, dataDir          string
 	applicationFile, applicationDigest string
 	serverArgs                         []string
+	serverFiles                        []*os.File
 	startup, shutdown                  time.Duration
 	proxyClientIP                      *bool
 	mailProxySource                    string
@@ -432,6 +433,7 @@ func startRecovery(ctx context.Context, runtime bootstrapRuntime, m management, 
 		return nil, errConfiguration
 	}
 	child := exec.Command(runtime.server, runtime.serverArgs...)
+	child.ExtraFiles = runtime.serverFiles
 	child.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "TMPDIR=" + work,
 		"STALWART_RECOVERY_MODE=1", "STALWART_RECOVERY_MODE_PORT=" + bootstrapRecoveryPort,
 		"STALWART_RECOVERY_ADMIN=bootstrap:" + m.password}

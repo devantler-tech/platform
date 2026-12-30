@@ -58,10 +58,15 @@
 # cluster, so `${cluster_name}` (Flux postBuild substitution from the
 # per-cluster `variables-cluster` ConfigMap) keeps a cluster copied per
 # docs/TEMPLATING.md schedulable. The list must be exactly
-# `${cluster_name}-worker-1..N`, where N is `spec.cluster.workers` in
-# ksail.prod.yaml, and prod's `cluster_name` must equal that file's
-# `metadata.name`; scripts/tests/test-hcloud-baseline-worker-affinity.sh fails
-# when either disagrees.
+# `${cluster_name}-worker-1..2N`, where N is `spec.cluster.workers` in
+# ksail.prod.yaml. Twice N, because a replacement worker joins before the old
+# one leaves and takes the lowest free number (resizing the workers, #5582): N
+# old and N new workers never need a number above 2N. With only 1..N, a pod
+# from a removed worker stays Pending, and the next worker cannot be emptied.
+# Autoscaler nodes are named `autoscale-*`, so extra numbers never admit one.
+# Prod's `cluster_name` must equal the `metadata.name` in ksail.prod.yaml.
+# scripts/tests/test-hcloud-baseline-worker-affinity.sh fails when either
+# disagrees.
 #
 # PRIORITY (#7922): a Pod that can only run on the baseline workers needs the
 # hcloud-volume-workload tier. Without it, a stateless Pod can hold the room it
@@ -101,3 +106,6 @@ spec:
                       - ${cluster_name}-worker-1
                       - ${cluster_name}-worker-2
                       - ${cluster_name}-worker-3
+                      - ${cluster_name}-worker-4
+                      - ${cluster_name}-worker-5
+                      - ${cluster_name}-worker-6
