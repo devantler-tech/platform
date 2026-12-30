@@ -42,7 +42,7 @@ Rates come from Hetzner's [server price list][servers],
 load balancers are billed hourly up to their monthly caps. Budget from current
 public rates rather than assuming a legacy price will survive a replacement.
 
-The production configuration also keeps one warm spare worker running, so new
+The production configuration can also keep one warm spare worker running, so new
 workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
 tiebreak picks the smaller CX43; the maintained instance ran a CX43 spare when
