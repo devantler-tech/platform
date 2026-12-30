@@ -377,7 +377,7 @@ spec:
       # (platform#7896). cx43 costs less but had no capacity in fsn1, nbg1 or
       # hel1 on 2026-12-18; move back once it has (platform#7976). A server-type
       # change is a KSail rolling replace, which needs `cluster update --yes`:
-      # dispatch resize-control-planes.yaml with this type while the merge queue
+      # dispatch resize-permanent-servers.yaml with this type while the merge queue
       # is empty, before this value reaches main.
       controlPlaneServerType: cpx42
       # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3

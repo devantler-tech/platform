@@ -33,7 +33,7 @@ func deploymentVersion() (string, error) {
 	for _, path := range []string{
 		ciWorkflow, ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
 		".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
-		".github/workflows/resize-control-planes.yaml",
+		".github/workflows/resize-permanent-servers.yaml",
 		".github/workflows/rehearse-stage-infrastructure.yaml",
 		".github/workflows/rehearse-stage-rebuild.yaml",
 	} {
