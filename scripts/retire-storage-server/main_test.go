@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -210,6 +211,37 @@ func TestEmptyAndKeep(t *testing.T) {
 			if flag(*node, "spec", "allowScheduling") != want || flag(*node, "spec", "evictionRequested") == want {
 				t.Errorf("after %s, %s has the wrong setting: %v", step.name, name, node.Object["spec"])
 			}
+		}
+	}
+}
+
+// Longhorn changes its record of the server between reading and writing while copies move.
+func TestKeepWorksWhileLonghornMovesCopies(t *testing.T) {
+	for step, refused := range map[string]bool{"empty": true, "keep": false} {
+		objects := cluster(false)
+		if step == "keep" {
+			set(t, objects["Node/"+target], false, "spec", "allowScheduling")
+			set(t, objects["Node/"+target], true, "spec", "evictionRequested")
+		}
+		kube := client(objects)
+		kube.PrependReactor("patch", "nodes", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			var patch struct {
+				Metadata struct{ UID, ResourceVersion *string }
+			}
+			if err := json.Unmarshal(action.(clienttesting.PatchAction).GetPatch(), &patch); err != nil {
+				t.Fatal(err)
+			}
+			if patch.Metadata.UID == nil {
+				t.Errorf("%s does not name the server it means", step)
+			}
+			if patch.Metadata.ResourceVersion != nil {
+				return true, nil, apierrors.NewConflict(storageNodes.GroupResource(), target, errors.New("the object has been modified"))
+			}
+			return false, nil, nil
+		})
+		o := operation{now: noon, kube: kube}
+		if err := o.step(context.Background(), step); (err != nil) != refused {
+			t.Errorf("%s = %v, refused should be %v", step, err, refused)
 		}
 	}
 }
