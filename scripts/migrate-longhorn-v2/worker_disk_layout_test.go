@@ -188,30 +188,6 @@ func TestGitKeepsTheExtraDisk(t *testing.T) {
 	}
 }
 
-func TestStorageServersKeepTheirPartitions(t *testing.T) {
-	pools := productionPoolPatches(t)
-	for _, tc := range []struct {
-		pool, volume string
-		want         uint64
-	}{
-		{"autoscale-longhorn-v1", "longhorn", stagingRawDiskGiB},
-		{"autoscale-longhorn-v2", "longhorn", permanentRawDiskGiB},
-		{"autoscale-longhorn-v2", "longhorn-stage", stagingRawDiskGiB},
-	} {
-		volume, found := rawDiskLayouts(patchedDiskLayout(t, pools[tc.pool]...))[tc.volume]
-		if !found {
-			t.Fatalf("%s lost %s", tc.pool, tc.volume)
-		}
-		provisioning := volume.Provisioning()
-		if provisioning.MinSize().ValueOrZero() != tc.want<<30 || provisioning.MaxSize().ValueOrZero() != tc.want<<30 {
-			t.Errorf("%s changes the size of %s", tc.pool, tc.volume)
-		}
-		if key := volume.Encryption(); key == nil || key.Provider().String() != "luks2" {
-			t.Errorf("%s no longer encrypts %s", tc.pool, tc.volume)
-		}
-	}
-}
-
 // The recovery of a retained worker opens the original partition with its fixed size,
 // whatever size a new worker gets.
 func TestRetainedRecoveryKeepsTheOriginalSize(t *testing.T) {

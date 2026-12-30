@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	ciWorkflow                 = ".github/workflows/ci.yaml"
-	storagePoolPreviewWorkflow = ".github/workflows/observe-talos-storage-pool-layout.yaml"
-	workloadValidationPin      = "KSAIL_WORKLOAD_VALIDATION_VERSION"
+	ciWorkflow            = ".github/workflows/ci.yaml"
+	workloadValidationPin = "KSAIL_WORKLOAD_VALIDATION_VERSION"
 )
 
 var releaseVersion = regexp.MustCompile("^((0|[1-9][0-9]*)[.]){2}(0|[1-9][0-9]*)$")
@@ -48,18 +47,7 @@ func deploymentVersion() (string, error) {
 		}
 		pins = append(pins, data)
 	}
-	version, err := verifyPins(pins...)
-	if err != nil {
-		return "", err
-	}
-	preview, err := os.ReadFile(storagePoolPreviewWorkflow)
-	if err != nil {
-		return "", fmt.Errorf("read storage pool preview pin: %w", err)
-	}
-	if _, err := verifyPins(preview); err != nil {
-		return "", fmt.Errorf("invalid storage pool preview pin: %w", err)
-	}
-	return version, nil
+	return verifyPins(pins...)
 }
 func documents(data []byte) ([]*yaml.Node, error) {
 	d := yaml.NewDecoder(bytes.NewReader(data))

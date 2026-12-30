@@ -42,13 +42,10 @@ Cluster Autoscaler (dynamic workers, managed by KSail)
   generates the worker config secret (`cluster-autoscaler-config`), and
   manages the Talos snapshot lifecycle. Node pool configuration lives in
   `ksail.prod.yaml`, not in Flux manifests.
-- **Storage architecture** — ⚠️ the three servers in the
-  `autoscale-longhorn-v1` and `autoscale-longhorn-v2` pools **hold data**: every
-  copy of every Longhorn V2 volume is on them. Never drain or delete one of them as
-  if it were spare capacity. Replace at most one at a time, and only after every
-  volume has all its copies back (#5582, #6351). The static KSail workers keep only
-  the remaining Longhorn V1 copies, on their root filesystem under
-  `/var/lib/longhorn`. The servers in the other pools are **compute-only**: their
+- **Storage architecture** — ⚠️ the permanent workers **hold data**: every copy of every
+  Longhorn volume is on them. Never drain or delete one of them as if it were spare
+  capacity. Replace at most one at a time, and only after every volume has all its
+  copies back (#5582). The servers in the autoscaler pools are **compute-only**: their
   pods reach Longhorn volumes over the network through the CSI driver.
   A new worker gives about 30 % of its system disk to programs and the rest to
   Longhorn (`talos/workers/reserve-ephemeral-space.yaml`), whatever its server type.
@@ -75,7 +72,6 @@ Longhorn placement, and requested replica eviction. Engine, frontend, replica,
 shard, shard-group and backing-image process maps must be empty. Complete native
 resource collections must also contain no matching placement, instance-manager
 reference or orphan. Missing reads or inconsistent identities refuse eviction.
-Fixed migration pools keep their existing retirement procedure.
 
 This is an additional admission check. It neither changes a disruption budget
 nor permits a cloud server deletion. Activation requires the reader in the

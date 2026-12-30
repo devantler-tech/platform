@@ -170,14 +170,6 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		}
 		delete(seen, testkubeRunner)
 	}
-	data, err = os.ReadFile(filepath.Join(root, storagePoolPreviewWorkflow))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := verifyPins(data); err != nil || !seen[storagePoolPreviewWorkflow] {
-		t.Fatalf("read-only storage preview profile is unqualified: %v", err)
-	}
-	delete(seen, storagePoolPreviewWorkflow)
 	// It shows KTurbine's network rules in a throwaway Kind cluster.
 	const agentPaths = ".github/workflows/validate-kturbine-agent-paths.yaml"
 	if data, err = os.ReadFile(filepath.Join(root, agentPaths)); err != nil {
