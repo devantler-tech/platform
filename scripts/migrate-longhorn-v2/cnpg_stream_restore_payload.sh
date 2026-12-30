@@ -32,6 +32,8 @@ cp -a --reflink=auto -- "$backup/." "$data/"
 # This is the disposable replay copy. Do not start it with any production
 # configuration, upstream settings, or included files from the backup.
 rm -f -- "$data/postgresql.auto.conf" "$data/standby.signal" "$data/recovery.signal"
+# Write the copied files to the disk now, not within the time PostgreSQL has to start.
+sync -f "$data"
 work=$(mktemp -d /run/stream-restore/postgres.XXXXXXXX)
 start_attempted=false
 cleanup() {
@@ -57,7 +59,7 @@ EOF
 printf '%s\n' 'local all postgres trust' >"$work/pg_hba.conf"
 touch "$work/pg_ident.conf"
 start_attempted=true
-if ! pg_ctl -w -t 90 -D "$data" -l "$work/restore.log" -o "-c config_file=$work/postgresql.conf" start >/dev/null 2>&1; then
+if ! pg_ctl -w -t 300 -D "$data" -l "$work/restore.log" -o "-c config_file=$work/postgresql.conf" start >/dev/null 2>&1; then
   printf '%s\n' 'CNPG_STREAM_RESTORE=UNVERIFIED stage=isolated-startup' >&2
   exit 1
 fi

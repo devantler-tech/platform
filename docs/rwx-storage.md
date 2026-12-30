@@ -1,6 +1,6 @@
 # RWX Storage with Longhorn
 
-Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). It stores replicas on each storage worker's root filesystem under `/var/lib/longhorn`, and its `longhorn-wffc` StorageClass is the cluster default.
+Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). Its volumes run on Longhorn's V2 engine, which keeps the copies on a disk partition of its own on each storage worker. The `longhorn-v2` StorageClass is the cluster default.
 
 > **Local Docker clusters do not support Longhorn** — the iSCSI kernel modules required by Longhorn are not available in Docker-based Talos containers.
 
@@ -39,10 +39,11 @@ filter cannot change real data. This network proof is separate from observing
 sign-in and the dashboard in a browser.
 
 ```text
-Worker root filesystem: /var/lib/longhorn (bind-mounted into the kubelet by Talos)
-  └── Longhorn engine
-        ├── longhorn-wffc StorageClass (default — RWO + RWX, WaitForFirstConsumer)
-        └── longhorn StorageClass (non-default — RWO + RWX, Immediate)
+Encrypted disk partition for Longhorn on each storage worker
+  └── Longhorn V2 engine
+        ├── longhorn-v2 StorageClass (default — RWO + RWX, WaitForFirstConsumer)
+        ├── email-encrypted-v2 StorageClass (the mail store — RWO, encrypted per volume)
+        └── longhorn-backup-v2 StorageClass (throwaway copies — one copy, deleted with the claim)
 hcloud StorageClass (non-default — Hetzner block only)
 ```
 
@@ -66,11 +67,12 @@ there is no hand-maintained installer-image patch. Nodes boot from the standard
 Hetzner Talos ISO but install the custom image (with extensions) to disk during
 first boot or upgrade.
 
-To **change the extension set** (or bump the Talos version), edit
-`spec.cluster.talos.extensions` (or `spec.cluster.talos.version`) in
-`ksail.prod.yaml` and re-run `ksail cluster update`; KSail recomputes the
-schematic and rolls the new installer image to the nodes. You never derive or
-paste a schematic ID by hand.
+The **extension set** comes from `spec.cluster.talos.extensions` in
+`ksail.prod.yaml`. Changing it, or the Talos version, gives every node a new boot
+image, so it waits for now: see
+[runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade)
+first. Once possible, the deployment rolls the image out and KSail recomputes the
+schematic. You never derive or paste a schematic ID by hand.
 
 To **apply the image to a single node manually** (e.g. recovering a node that
 fell behind a roll), read the derived installer image off a healthy node and
@@ -111,8 +113,8 @@ settings and health probes.
 
 | StorageClass | Default | Access Modes | Backing |
 | --- | --- | --- | --- |
-| `longhorn-wffc` | ✅ Yes | RWO, RWX | Longhorn on worker root filesystems; binds when the consuming pod is scheduled (WaitForFirstConsumer) |
-| `longhorn` | ❌ No | RWO, RWX | Same Longhorn backing, binds immediately; kept for existing claims that name it |
+| `longhorn-v2` | ✅ Yes | RWO, RWX | Longhorn's V2 engine with three copies; binds when the consuming pod is scheduled (WaitForFirstConsumer), and keeps the volume when its claim is deleted |
+| `longhorn-backup-v2` | ❌ No | RWO | The same engine with one copy, for throwaway data; deletes the volume with its claim |
 | `hcloud` | ❌ No | RWO only | Hetzner Cloud Block Storage |
 
 ### Using RWX volumes
@@ -128,7 +130,7 @@ spec:
   resources:
     requests:
       storage: 5Gi
-  # storageClassName: longhorn-wffc  # optional — it's the default
+  # storageClassName: longhorn-v2  # optional — it's the default
 ```
 
 ### Using Hetzner block storage explicitly

@@ -37,9 +37,9 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
-      # Coexist during migration; retire V1 only after all active and retained
-      # application data has been recovered and verified on V2.
-      v1DataEngine: true
+      # Nothing in use runs on V1 any more. The originals kept as the way back stay
+      # detached on their disks; mounting one needs this engine on again.
+      v1DataEngine: false
       v2DataEngine: true
       # Each migration worker has eight CPUs. Reserve two polling reactors;
       # preserve the V1 reservation while the original replicas remain live.
@@ -165,12 +165,9 @@ spec:
       concurrentAutomaticEngineUpgradePerNodeLimit: "1"
 
     persistence:
-      # The chart-managed `longhorn` StorageClass uses volumeBindingMode: Immediate,
-      # binding a PVC (and provisioning its Longhorn volume) BEFORE the consuming pod
-      # is scheduled — which strands stateful pods on whatever node the volume landed
-      # on (incl. autoscaler overflow nodes) and defeats scale-down. The cluster
-      # defaults to `longhorn-v2` with WaitForFirstConsumer. Keep this explicit class
-      # available until each workload using it completes its storage migration.
+      # The classes are manifests next to this file. The chart's own `longhorn` class ran on
+      # the V1 engine and bound a claim before its Pod was scheduled.
+      createStorageClass: false
       defaultClass: false
       defaultClassReplicaCount: ${longhorn_replica_count:=3}
       # RWX support via Longhorn's built-in NFS server.

@@ -1,10 +1,10 @@
-# Writes how often each page and named event of our own two websites was used to its
+# Writes how often each page and named event of our own three websites was used to its
 # log (platform#8380). Agents may read logs, so they can judge which
 # features are used without a login to Umami.
 #
 # What it prints: totals per page and per event for the four full weeks before this one, together
-# and week by week, for devantler.tech and ksail.devantler.tech. The other websites in Umami
-# belong to a client and to wedding guests and are never read.
+# and week by week, for devantler.tech, ksail.devantler.tech and khoist.devantler.tech. The other
+# websites in Umami belong to a client and to wedding guests and are never read.
 #
 # What it cannot print: the run logs in as `umami_usage_report`, a CloudNativePG
 # managed role (cluster.yaml) that may read five columns of `website_event` and nothing
@@ -187,7 +187,7 @@ spec:
                   umask 077
                   trap 'rm -f "$PGPASSFILE" "$REPORT_FILE"' EXIT
                   cat /credentials/pgpass >"$PGPASSFILE"
-                  echo "note: devantler.tech counts only visitors who said yes to statistics, and both sites skip visitors who block them."
+                  echo "note: all three websites count only visitors who said yes to statistics, and skip visitors who block them."
                   echo "note: compare pages and events with each other. This is not the number of visitors. Anyone can send made-up events."
                   # The ids are those of configuration/website-*.yaml. event_type 1 is a
                   # page view and 2 a named event.
@@ -196,7 +196,8 @@ spec:
                   WITH site (id, domain) AS (
                     VALUES
                       ('2f8d150e-c6f0-4a90-ab77-431c9ef9dc59'::uuid, 'devantler.tech'),
-                      ('27f83d6b-8ce4-4239-9387-eabc7f57cd68'::uuid, 'ksail.devantler.tech')
+                      ('27f83d6b-8ce4-4239-9387-eabc7f57cd68'::uuid, 'ksail.devantler.tech'),
+                      ('63516811-f316-44d2-8c28-8607efc35a6f'::uuid, 'khoist.devantler.tech')
                   ),
                   kind (type, label) AS (VALUES (1, 'page'), (2, 'event')),
                   span (monday) AS (VALUES (date_trunc('week', now(), 'UTC'))),

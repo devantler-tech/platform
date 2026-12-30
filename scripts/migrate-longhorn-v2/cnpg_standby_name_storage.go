@@ -28,6 +28,7 @@ func observeUmamiUnchangedPeers(ctx context.Context, j *umamiStandbyReplacementJ
 		}
 		observation.Pods = append(observation.Pods, pod)
 	}
+	observation.umamiReusedMember = joiningCNPGMember(cnpgRecoveryPodByName(all, record.Original.Consumer.Name), cluster, record.Original)
 	return observation, all, nil
 }
 
@@ -66,6 +67,9 @@ func readUmamiNameReleaseState(ctx context.Context, j *umamiStandbyReplacementJo
 	observation, pods, err := observeUmamiUnchangedPeers(ctx, j)
 	if err != nil {
 		return nil, nil, err
+	}
+	if cnpgReusedMember(original, join) {
+		return readCNPGReusedMemberState(ctx, j, observation.Cluster, pods, join, requireJob)
 	}
 	job, err := c.get(ctx, "jobs.batch", join.Namespace, join.Name, !requireJob)
 	if err != nil {

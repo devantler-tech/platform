@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Contract for the website-usage report (platform#8380).
 #
-# Starts a disposable PostgreSQL, seeds fictional events for our own two websites and
+# Starts a disposable PostgreSQL, seeds fictional events for our own three websites and
 # for the two that must stay out, and runs the manifest's real grant and report scripts
 # under POSIX sh and bash. It pins the totals, the threshold for small counts, what
 # never reaches the log, the column-limited login and the loud failures.
@@ -56,11 +56,12 @@ esac
 website_id() { yq eval '.metadata.annotations["crossplane.io/external-name"]' "${umami}/configuration/website-$1.yaml"; }
 own_site="$(website_id devantler-tech)"
 docs_site="$(website_id ksail-docs)"
+khoist_site="$(website_id khoist-docs)"
 client_site="$(website_id ascoachingogvaner)"
 wedding_site="$(website_id wedding)"
-[ "$(grep -oE "'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'" <<<"$report_script" | sort)" = "$(printf "'%s'\n" "$own_site" "$docs_site" | sort)" ] ||
-  fail 'the report must name exactly our own two websites, by the ids Umami uses'
-pass 'the report has its own login, names only our two websites and is watched'
+[ "$(grep -oE "'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'" <<<"$report_script" | sort)" = "$(printf "'%s'\n" "$own_site" "$docs_site" "$khoist_site" | sort)" ] ||
+  fail 'the report must name exactly our own three websites, by the ids Umami uses'
+pass 'the report has its own login, names only our three websites and is watched'
 
 # ---- Disposable PostgreSQL --------------------------------------------------
 work="$(mktemp -d "${TMPDIR:-/tmp}/umami-usage.XXXXXXXXXX")"
@@ -169,6 +170,8 @@ site=devantler.tech days=28 page=/pricing uses=11 weeks=0,4,0,7
 site=devantler.tech days=28 page=/ uses=9 weeks=0,0,0,9
 site=devantler.tech days=28 event=(other) uses=8 weeks=0,0,0,8
 site=devantler.tech days=28 event=contact-start uses=5 weeks=0,0,0,5
+site=khoist.devantler.tech days=28 page=(none recorded) uses=0
+site=khoist.devantler.tech days=28 event=(none recorded) uses=0
 site=ksail.devantler.tech days=28 page=(none recorded) uses=0
 site=ksail.devantler.tech days=28 event=(none recorded) uses=0
 E2
@@ -180,6 +183,8 @@ devantler.tech page=(other) uses=28 weeks=0,0,0,28
 devantler.tech event=(other) uses=8 weeks=0,0,0,8
 devantler.tech page=/pricing uses=11 weeks=0,4,0,7
 devantler.tech event=contact-start uses=5 weeks=0,0,0,5
+khoist.devantler.tech page=(none recorded) uses=0
+khoist.devantler.tech event=(none recorded) uses=0
 ksail.devantler.tech page=(none recorded) uses=0
 ksail.devantler.tech event=(none recorded) uses=0
 devantler.tech page=/ uses=9 weeks=0,0,0,9

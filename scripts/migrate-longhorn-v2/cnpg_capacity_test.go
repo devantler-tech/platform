@@ -207,6 +207,41 @@ func TestRecoveryCapacityPassesOverADiskLonghornWouldNotChoose(t *testing.T) {
 	}
 }
 
+// Longhorn picks a host before its disk, so a tight disk matters on its own host. It is
+// reached from another one only when that host is picked although none of its disks scores.
+func TestRecoveryCapacityJudgesATightDiskOnItsOwnHost(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attached uint64
+		accepts  bool
+	}{
+		"the other host has only disks with little unpromised space": {52, true},
+		"its disks cover the request only together":                  {50, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nodes, replicas, bindings := additionalRecoveryCapacityFixture()
+			for _, node := range nodes[1:] {
+				recoveryDisk(node)["storageAvailable"] = float64(28 * recoveryGiB)
+			}
+			fill := func(disk object, id string, gib, available uint64) {
+				filler := resource(id)
+				filler["spec"] = object{"dataEngine": "v2", "nodeID": text(nodes[0], "metadata", "name"), "diskID": text(disk, "diskUUID"),
+					"diskPath": text(disk, "diskPath"), "volumeSize": strconv.FormatUint(gib*recoveryGiB, 10)}
+				replicas = append(replicas, filler)
+				ledger := valueObject(disk, "scheduledReplica")
+				ledger[id] = float64(gib * recoveryGiB)
+				scheduled, _ := nativeObservationUint(disk["storageScheduled"])
+				disk["storageScheduled"] = float64(scheduled + gib*recoveryGiB)
+				disk["storageAvailable"] = float64(available*recoveryGiB + scheduled)
+			}
+			fill(recoveryDisk(nodes[0]), "filler-original", 60, 68)
+			fill(valueObject(nodes[0], "status", "diskStatus", temporaryAttachedDiskName), "filler-attached", tc.attached, 55)
+			if err := verifyRecoveryClaimCapacity("5Gi", nodes, replicas, nil, nil, bindings); (err == nil) != tc.accepts {
+				t.Fatalf("accepted = %t, want %t", err == nil, tc.accepts)
+			}
+		})
+	}
+}
+
 func TestAttachedSchedulingProjectionKeepsTheOriginalFailureDomains(t *testing.T) {
 	nodes, replicas, bindings := additionalRecoveryCapacityFixture()
 	s := inventory{storageNodes: nodes, replicas: replicas, attached: map[string]cnpgRecoveryDiskBinding{}}

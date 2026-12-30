@@ -151,6 +151,31 @@ func TestNativeRecoveryPopulatedCensus(t *testing.T) {
 	t.Logf("EMAIL_RECOVERY_NATIVE_CENSUS=PASS copy=%t", client.disposable)
 }
 
+// TestNativeNightlyCopy reads the restored copy as the check of the nightly copy does:
+// as the copy's own recovery administrator, with no secret of the account.
+func TestNativeNightlyCopy(t *testing.T) {
+	if os.Getenv("EMAIL_RECOVERY_NATIVE_TEST") != "1" {
+		t.Skip("requires the isolated native Email fixture")
+	}
+	client, err := newMailboxClient("http://127.0.0.1:8080", "synthetic-reader-only")
+	if err != nil {
+		t.Fatal("native fixture endpoint refused")
+	}
+	client.user, client.disposable = "maintainer@example.test%reader", true
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if err = client.session(ctx); err != nil {
+		t.Fatalf("native copy session: %s", err)
+	}
+	contents, err := client.contents(ctx)
+	if err != nil {
+		t.Fatalf("native copy contents: %s", err)
+	}
+	if census := nativeCensus(ctx, t, client); census.mailboxes == 0 || census.messages != len(contents) {
+		t.Fatalf("native copy holds %d messages, and its census says %+v", len(contents), census)
+	}
+}
+
 func TestNativeRecoveryMarkerLifecycle(t *testing.T) {
 	ctx, client := nativeAccount(t, "inputs/maintainer-password")
 	nonce, err := randomRecoveryValue()

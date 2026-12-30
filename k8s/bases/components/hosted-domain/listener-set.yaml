@@ -1,0 +1,35 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: hosted-domain
+  namespace: unconfigured
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  parentRef:
+    name: platform
+    namespace: kube-system
+  listeners:
+    - name: apex
+      hostname: invalid
+      port: 443
+      protocol: HTTPS
+      tls: &tls
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            namespace: kube-system
+            name: hosted-unconfigured
+      allowedRoutes: &routes
+        namespaces:
+          from: Same
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+    - name: www
+      hostname: www.invalid
+      port: 443
+      protocol: HTTPS
+      tls: *tls
+      allowedRoutes: *routes

@@ -1,0 +1,16 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: domains
+namespaceSelector:
+  - name: corner-bakery
+    labels:
+      app.kubernetes.io/managed-by: ksail
+      platform.devantler.tech/hosted-domain: bakery.example
+  - name: harbour-gym
+    labels:
+      app.kubernetes.io/managed-by: kro
+      platform.devantler.tech/hosted-domain: gym.example
+  - name: unlisted
+    labels:
+      app.kubernetes.io/managed-by: kro

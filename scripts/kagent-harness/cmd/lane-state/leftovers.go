@@ -24,9 +24,25 @@ var clearTime = 3 * time.Minute
 // harnesses keep there.
 var keptFolders = map[string]bool{"workspace": true, "kagent": true, "claude": true, "codex": true}
 
-// Tools put these caches in the home directory, which is dataFolder. Other hidden folders
-// hold settings, so they stay.
-var cacheFolders = map[string]bool{".cache": true, ".npm": true}
+// These go at the end of every run, also when an interrupted one left them. Tools put the
+// caches in the home directory, which is dataFolder; scratchFolder makes the last one.
+// Other hidden folders hold settings, so they stay.
+var cacheFolders = map[string]bool{".cache": true, ".npm": true, "work": true}
+
+// scratchFolder makes a folder for the turn's temporary files on that disk, and returns the
+// variable that points tools to it. The sandbox keeps /tmp in the run's memory, so a clone
+// or a Go build there counts towards the run's limit, and a run that passes it is ended at
+// once (devantler-tech/platform#8900). clearLeftovers removes the folder with the others.
+func scratchFolder() []string {
+	if _, err := os.Stat(dataFolder); err != nil {
+		return nil
+	}
+	folder := filepath.Join(dataFolder, "work", "tmp")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		return nil // The turn can work without it.
+	}
+	return []string{"TMPDIR=" + folder}
+}
 
 // folderNames is what dataFolder holds before a turn. It is nil where there is none.
 func folderNames() map[string]bool {
@@ -121,6 +137,17 @@ type mostUse struct {
 func (m *mostUse) lookAtFiles() {
 	if use := readFiles(); use != nil && (m.files == nil || use.used > m.files.used) {
 		m.files = use
+	}
+}
+
+// lookAtMemory notices a peak between two reports. A test or a build can need several times
+// what the run needs before and after it. The programs are only counted at a new peak.
+func (m *mostUse) lookAtMemory() {
+	if m.memory != nil && memoryInUse() <= m.memory.used {
+		return
+	}
+	if use := readMemory(); use != nil && (m.memory == nil || use.used > m.memory.used) {
+		m.memory = use
 	}
 }
 

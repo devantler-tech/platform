@@ -160,11 +160,13 @@ func runCodex(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if record.fast {
 		args = slices.Insert(slices.Clone(args), 1, "-c", `service_tier="priority"`)
 	}
+	args = slices.Insert(slices.Clone(args), 1, helperArguments(helpersAllowed(os.Getenv(helpersVariable)))...)
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = checkout
 	command.WaitDelay = time.Second
 	if workspace != "" { // An Agent without a role has no memory.
-		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace)
+		command.Env = append(os.Environ(), "LANE_MEMORY_DIR="+workspace, fmt.Sprintf("%s=%d", helpersStartedVariable, record.started.Unix()))
+		command.Env = append(command.Env, scratchFolder()...)
 	}
 	var back *sendBack
 	if workspace != "" {

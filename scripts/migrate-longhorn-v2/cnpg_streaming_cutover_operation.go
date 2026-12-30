@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 const (
@@ -46,6 +47,14 @@ func runCNPGStreamingCutover(ctx context.Context, c client, getenv func(string) 
 	grant, err := authorizeCNPGStreamingCutover(getenv, operation)
 	if err != nil {
 		return err
+	}
+	// These steps can have to release a reused claim name, which proves every API server's
+	// address at the provider. Refuse before the first change, not in the middle.
+	switch operation {
+	case replaceCNPGV1StandbyOperation, resumeCNPGV1StandbyOperation, recoverCNPGV1StandbyOperation:
+		if strings.TrimSpace(getenv("HCLOUD_TOKEN")) == "" {
+			return errors.New("the database member replacement needs the provider credential before its first change")
+		}
 	}
 	owner := umamiReplacementOwner{Source: getenv("GITHUB_SHA"), Run: getenv("GITHUB_RUN_ID")}
 	c.cnpgStreamingCutover = grant.Database
