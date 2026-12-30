@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - ascoachingogvaner/
   - business-site/
+  - eksempelby-cykler/
   - khoist-documentation/
   - wedding-app/
   - world-at-ruin/

@@ -12,9 +12,9 @@
 # hostname on the listener.
 #
 # Coverage: every namespace bound to the tenant-edit ClusterRole gets a validation.
-# Three namespaces reconcile tenant-controlled routes today — wedding-app,
-# ascoachingogvaner and business-site — and each has its own allow-list below,
-# because tenant hostnames are not derivable from the namespace name
+# Four namespaces reconcile tenant-controlled routes today — wedding-app,
+# ascoachingogvaner, business-site and eksempelby-cykler — and each has its own
+# allow-list below, because tenant hostnames are not derivable from the namespace name
 # (wedding-app serves wedding.*, ascoachingogvaner serves an apex customer
 # domain). Each list is that tenant's own declared set from its
 # deploy/httproute.yaml, covering the production hostname and the *.platform.lan
@@ -142,11 +142,20 @@ spec:
         business-site.platform.devantler.tech, devantler.tech,
         www.devantler.tech or portal.devantler.tech. Omitting hostnames claims
         every hostname on the shared platform Gateway listener.
+    - expression: >-
+        object.metadata.namespace != 'eksempelby-cykler' ||
+        (size(variables.hostnames) > 0 &&
+        variables.hostnames.all(h, h in ['eksempelby-cykler.platform.devantler.tech', 'eksempelby-cykler.platform.lan']))
+      message: >-
+        eksempelby-cykler HTTPRoutes must set spec.hostnames and may only use
+        eksempelby-cykler.platform.devantler.tech or eksempelby-cykler.platform.lan.
+        Omitting hostnames claims every hostname on the shared platform Gateway
+        listener.
     # Catch-all: any ksail tenant namespace without an allow-list above. This is
     # what makes onboarding fail loudly instead of silently unrestricted, the
     # exact gap that once left this policy covering only wedding-app while other
     # tenants shared the same wildcard Gateway.
-    - expression: "object.metadata.namespace in ['wedding-app', 'ascoachingogvaner', 'business-site']"
+    - expression: "object.metadata.namespace in ['wedding-app', 'ascoachingogvaner', 'business-site', 'eksempelby-cykler']"
       message: >-
         This tenant namespace has no approved hostnames. Add an allow-list
         validation for it to the restrict-tenant-route-hostnames ValidatingPolicy
