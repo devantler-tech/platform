@@ -158,6 +158,26 @@ spec:
                   minSize: 144GiB
                   maxSize: 144GiB
                   grow: false
+              # The extra V2 disk of both servers (#5842). KSail rebuilds a server's settings
+              # from Git, so without this entry an update would drop the disk. Talos finds
+              # the existing partition by its label. The selector matches no disk, so Talos
+              # can never create this partition on another one.
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn-attached
+                provisioning:
+                  diskSelector:
+                    match: "false"
+                  minSize: 56GiB
+                  grow: false
+                encryption:
+                  provider: luks2
+                  keys:
+                    - nodeID: {}
+                      slot: 0
+                      lockToState: true
           # Fresh raw-disk capacity; created after the worker layout changed.
           # Together with rebuilt permanent workers 1 and 2, this provides three
           # V2 targets while V1 retains worker 3 and its two migration workers.
@@ -198,6 +218,14 @@ spec:
                     - slot: 0
                       nodeID: {}
                       lockToState: true
+              # The base takes the rest of the disk. Here the staged extent needs it.
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn
+                provisioning:
+                  maxSize: 96GiB
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
@@ -208,6 +236,15 @@ spec:
             location: fsn1
             min: 0
             max: 4
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
           # Zero idle organization runner capacity. The taint prevents ordinary workloads
           # and warm-capacity buffers from keeping this larger worker alive.
           - name: autoscale-arc-runners
@@ -215,6 +252,15 @@ spec:
             location: fsn1
             min: 0
             max: 1
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
             labels:
               platform.devantler.tech/ci-runner: enabled
             taints:

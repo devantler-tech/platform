@@ -962,6 +962,7 @@ jobs:
               - 'scripts/preview-prod-talos-pool-layout.sh'
               - 'scripts/migrate-longhorn-v2/staging-layout.yaml'
               - 'scripts/migrate-longhorn-v2/retained-staging-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/attached-disk-layout.yaml'
               - '.github/workflows/observe-talos-storage-pool-layout.yaml'
               - 'scripts/register-talos-factory-schematic.sh'
               - 'scripts/verify-talos-schematic-readback.sh'
