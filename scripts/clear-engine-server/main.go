@@ -3,18 +3,24 @@
 // volume to another server, and the old server can no longer be emptied. It is temporary: remove
 // it when no volume has the field set and Longhorn runs a version with the fix.
 //
-// PROD_OPERATION names the operation. observe-engine-servers reads only. clear-engine-servers
-// handles the volumes whose engine already runs on the server that uses the volume, so no engine
-// moves. A move-engine operation handles one volume of a fixed list whose engine runs on
-// another server: Longhorn then moves the engine while the volume stays in use. Every volume is
-// read again before its change, the change is refused when the volume is not as it was read, and
-// the first volume that is not healthy afterwards stops the operation.
+// PROD_OPERATION names the operation. observe-engine-servers reads only. The clear operations
+// handle the volumes whose engine already runs on the server that uses the volume, so no engine
+// moves: first one unimportant volume, then all others, then OpenBao's. A database standby comes
+// before its main copy, and the active OpenBao pod is last. A move-engine operation handles one
+// volume of a fixed list whose engine runs on another server: Longhorn then moves the engine while
+// the volume stays in use.
+//
+// A volume is changed only when it is healthy with three running copies on three servers, no
+// instance manager is being upgraded, and it is exactly as it was just read. Afterwards its engine
+// must run where the volume is used and its program must not have restarted. The first volume that
+// is not so stops the operation.
 //
 // It exits 0 when everything asked for is done, 1 when it stopped, and 2 for another operation.
 package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +28,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +38,9 @@ const (
 	pollInterval = 5 * time.Second
 	clearTimeout = 2 * time.Minute
 	moveTimeout  = 5 * time.Minute
+	copies       = 3
+	// firstClaim is the unimportant volume that is tried on its own.
+	firstClaim = "testkube/testkube-minio-pv-claim-testkube"
 )
 
 // movable maps an operation to the claim whose engine it moves while the volume is in use.
@@ -85,6 +95,36 @@ func (v volume) check() error {
 	}
 	return nil
 }
+
+type pod struct {
+	Metadata struct {
+		UID    string            `json:"uid"`
+		Labels map[string]string `json:"labels"`
+	} `json:"metadata"`
+	Spec struct {
+		Volumes []struct {
+			Claim struct {
+				Name string `json:"claimName"`
+			} `json:"persistentVolumeClaim"`
+		} `json:"volumes"`
+	} `json:"spec"`
+	Status struct {
+		Phase      string `json:"phase"`
+		Containers []struct {
+			Ready    bool `json:"ready"`
+			Restarts int  `json:"restartCount"`
+		} `json:"containerStatuses"`
+	} `json:"status"`
+}
+
+// program is what uses a volume: its place in the order, and a state that must stay the same.
+type program struct {
+	rank  int
+	state string
+}
+
+// refused is an error from before the change: nothing has to be set back.
+type refused struct{ error }
 
 type operation struct {
 	call  func(ctx context.Context, args ...string) ([]byte, error)
@@ -143,6 +183,106 @@ func (o operation) read(ctx context.Context, name string) (volume, error) {
 	return v, nil
 }
 
+// list reads one kind of object. An error is never an empty list.
+func list[T any](ctx context.Context, o operation, args ...string) ([]T, error) {
+	raw, err := o.call(ctx, append(append([]string{"get"}, args...), "-o", "json")...)
+	if err != nil {
+		return nil, err
+	}
+	var found struct {
+		Items *[]T `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &found); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", args[0], err)
+	}
+	if found.Items == nil {
+		return nil, fmt.Errorf("parse %s: not a list", args[0])
+	}
+	return *found.Items, nil
+}
+
+// user returns the program that uses the volume.
+func (o operation) user(ctx context.Context, v volume) (program, error) {
+	pods, err := list[pod](ctx, o, "pods", "-n", v.Status.KubernetesStatus.Namespace)
+	if err != nil {
+		return program{}, err
+	}
+	var p program
+	var states []string
+	for _, one := range pods {
+		uses := false
+		for _, volume := range one.Spec.Volumes {
+			uses = uses || volume.Claim.Name != "" && volume.Claim.Name == v.Status.KubernetesStatus.PVCName
+		}
+		if !uses || one.Status.Phase == "Succeeded" || one.Status.Phase == "Failed" {
+			continue
+		}
+		labels := one.Metadata.Labels
+		switch {
+		case labels["openbao-active"] == "true":
+			p.rank = max(p.rank, 3)
+		case labels["cnpg.io/instanceRole"] == "primary":
+			p.rank = max(p.rank, 2)
+		case labels["cnpg.io/instanceRole"] != "":
+			p.rank = max(p.rank, 1)
+		}
+		states = append(states, fmt.Sprintf("%s %v sealed=%s", one.Metadata.UID, one.Status.Containers, labels["openbao-sealed"]))
+	}
+	if len(states) == 0 {
+		return program{}, errors.New("no program uses it")
+	}
+	sort.Strings(states)
+	p.state = strings.Join(states, "; ")
+	return p, nil
+}
+
+// copied returns nil when the volume has its copies running on different servers.
+func (o operation) copied(ctx context.Context, v volume) error {
+	type replica struct {
+		Spec struct {
+			NodeID     string `json:"nodeID"`
+			VolumeName string `json:"volumeName"`
+			FailedAt   string `json:"failedAt"`
+		} `json:"spec"`
+		Status struct {
+			CurrentState string `json:"currentState"`
+		} `json:"status"`
+	}
+	found, err := list[replica](ctx, o, "replicas.longhorn.io", "-l", "longhornvolume="+v.Metadata.Name)
+	if err != nil {
+		return err
+	}
+	servers := map[string]bool{}
+	for _, r := range found {
+		if r.Spec.VolumeName == v.Metadata.Name && r.Spec.NodeID != "" && r.Spec.FailedAt == "" && r.Status.CurrentState == "running" {
+			servers[r.Spec.NodeID] = true
+		}
+	}
+	if len(servers) != copies {
+		return fmt.Errorf("it has running copies on %d servers, not %d", len(servers), copies)
+	}
+	return nil
+}
+
+// upgraded returns nil when no instance manager is being upgraded.
+func (o operation) upgraded(ctx context.Context) error {
+	type upgrade struct {
+		Status struct {
+			State string `json:"state"`
+		} `json:"status"`
+	}
+	found, err := list[upgrade](ctx, o, "instancemanagerupgrades.longhorn.io")
+	if err != nil {
+		return err
+	}
+	for _, u := range found {
+		if u.Status.State != "completed" {
+			return fmt.Errorf("an upgrade of an instance manager is %q", u.Status.State)
+		}
+	}
+	return nil
+}
+
 // set changes only the engine server, and only while the volume is as it was read.
 func (o operation) set(ctx context.Context, v volume, server string) error {
 	type step struct {
@@ -168,6 +308,13 @@ func (o operation) set(ctx context.Context, v volume, server string) error {
 // release clears one volume's engine server and waits until its engine runs where the volume is
 // used. It waits before the first look, so that Longhorn has acted on the change.
 func (o operation) release(ctx context.Context, before volume, timeout time.Duration) error {
+	if err := errors.Join(o.upgraded(ctx), o.copied(ctx, before)); err != nil {
+		return refused{err}
+	}
+	user, err := o.user(ctx, before)
+	if err != nil {
+		return refused{err}
+	}
 	if err := o.set(ctx, before, ""); err != nil {
 		return err
 	}
@@ -189,7 +336,11 @@ func (o operation) release(ctx context.Context, before volume, timeout time.Dura
 			return errors.New("its engine server was set again")
 		}
 		if err == nil && v.Status.CurrentEngineNodeID == v.Status.CurrentNodeID {
-			return nil
+			after, err := o.user(ctx, v)
+			if err == nil && after.state != user.state {
+				err = errors.New("its program is not as it was before")
+			}
+			return errors.Join(err, o.copied(ctx, v))
 		}
 		if err == nil {
 			err = errors.New("its engine still runs on another server")
@@ -208,28 +359,49 @@ func (o operation) observe(ctx context.Context) error {
 	}
 	for _, v := range found {
 		note := "engine in place"
+		user, unused := o.user(ctx, v)
 		if err := v.check(); err != nil {
 			note = "NOT READY: " + err.Error()
 		} else if v.Status.CurrentEngineNodeID != v.Status.CurrentNodeID {
 			note = "engine on another server"
 		}
-		o.sayf("%s: used on %s, engine set to %s, %s\n", v.claim(), v.Status.CurrentNodeID, v.Spec.EngineNodeID, note)
+		if err := errors.Join(unused, o.copied(ctx, v)); err != nil {
+			note += ", NOT READY: " + err.Error()
+		}
+		o.sayf("%s: used on %s, engine set to %s, place %d, %s\n", v.claim(), v.Status.CurrentNodeID, v.Spec.EngineNodeID, user.rank, note)
 	}
 	o.sayf("%d volumes have an engine server set\n", len(found))
-	return nil
+	return o.upgraded(ctx)
 }
 
-func (o operation) clear(ctx context.Context) error {
+func (o operation) clear(ctx context.Context, wanted func(claim string) bool) error {
 	found, err := o.pinned(ctx)
 	if err != nil {
 		return err
 	}
+	found = slices.DeleteFunc(found, func(v volume) bool { return !wanted(v.claim()) })
 	// Look at all of them first, so that an unhealthy volume stops this before any change.
 	for _, v := range found {
 		if err := v.check(); err != nil && v.Status.State != "detached" {
 			return fmt.Errorf("%s: %w", v.claim(), err)
 		}
 	}
+	users := map[string]program{}
+	for _, v := range found {
+		if v.Status.State == "detached" {
+			continue
+		}
+		user, err := o.user(ctx, v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.claim(), err)
+		}
+		users[v.claim()] = user
+	}
+	// The volumes of one program stay together.
+	slices.SortStableFunc(found, func(a, b volume) int {
+		one, two := users[a.claim()], users[b.claim()]
+		return cmp.Or(one.rank-two.rank, strings.Compare(one.state, two.state))
+	})
 	for _, old := range found {
 		v, err := o.read(ctx, old.Metadata.Name)
 		if err != nil {
@@ -274,6 +446,9 @@ func (o operation) move(ctx context.Context, claim string) error {
 			return fmt.Errorf("%s: %w", claim, err)
 		}
 		if err := o.release(ctx, v, moveTimeout); err != nil {
+			if errors.As(err, new(refused)) {
+				return fmt.Errorf("%s: %w", claim, err)
+			}
 			return errors.Join(fmt.Errorf("%s: %w", claim, err), o.undo(ctx, v))
 		}
 		o.sayf("MOVED %s: engine from %s to %s\n", claim, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
@@ -304,8 +479,12 @@ func (o operation) run(ctx context.Context, name string) (bool, error) {
 	switch {
 	case name == "observe-engine-servers":
 		return true, o.observe(ctx)
+	case name == "clear-first-engine-server":
+		return true, o.clear(ctx, func(claim string) bool { return claim == firstClaim })
 	case name == "clear-engine-servers":
-		return true, o.clear(ctx)
+		return true, o.clear(ctx, func(claim string) bool { return !strings.HasPrefix(claim, "openbao/") })
+	case name == "clear-openbao-engine-servers":
+		return true, o.clear(ctx, func(claim string) bool { return strings.HasPrefix(claim, "openbao/") })
 	case movable[name] != "":
 		return true, o.move(ctx, movable[name])
 	}

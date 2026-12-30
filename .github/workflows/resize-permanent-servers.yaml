@@ -162,6 +162,15 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
         run: ./scripts/use-prod-stable-api-endpoint.sh
 
+      # A live upgrade of Longhorn leaves an engine fixed to its server (longhorn/longhorn#14878).
+      # Such a server cannot be emptied, so the run would stop halfway.
+      - name: 🔗 Stop when a volume's engine is fixed to one of these servers
+        run: |
+          set -euo pipefail
+          kubectl --context admin@prod get nodes -l "${SELECTOR}" -o json >"${RUNNER_TEMP}/leaving.json"
+          kubectl --context admin@prod -n longhorn-system get volumes.longhorn.io -o json >"${RUNNER_TEMP}/volumes.json"
+          bash scripts/require-free-engines.sh "${RUNNER_TEMP}/volumes.json" "${RUNNER_TEMP}/leaving.json"
+
       # The same check as before a deploy. Only this one replacement passes.
       - name: 🛡️ Stop when the plan holds anything else
         env:

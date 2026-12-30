@@ -14,7 +14,9 @@ name: Clear Engine Server
         default: observe-engine-servers
         options:
           - observe-engine-servers
+          - clear-first-engine-server
           - clear-engine-servers
+          - clear-openbao-engine-servers
           - move-engine-fleet-database
           - move-engine-openai-sign-in
           - move-engine-substrate-files

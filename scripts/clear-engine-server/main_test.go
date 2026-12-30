@@ -22,6 +22,11 @@ type cluster struct {
 	// before changes the volumes just before a change arrives.
 	before func(c *cluster)
 	clock  time.Time
+	// labels and restarts belong to the pod of a claim. gone and upgrade spoil the other reads.
+	labels   map[string]map[string]string
+	restarts int
+	copies   int
+	upgrade  string
 }
 
 func vol(name, claim, used, engine, pin string) volume {
@@ -44,8 +49,41 @@ func (c *cluster) find(name string) *volume {
 	return nil
 }
 
+// pod names the pod of a claim: in OpenBao, one pod has two claims.
+func (c *cluster) pod(v volume) string {
+	if v.Status.KubernetesStatus.Namespace == "openbao" {
+		_, name, _ := strings.Cut(v.Status.KubernetesStatus.PVCName, "-")
+		return name
+	}
+	return "pod-" + v.Metadata.Name
+}
+
 func (c *cluster) call(_ context.Context, args ...string) ([]byte, error) {
 	switch {
+	case args[0] == "get" && args[1] == "pods":
+		var pods []map[string]any
+		for _, v := range c.volumes {
+			if v.Status.KubernetesStatus.Namespace != args[3] {
+				continue
+			}
+			pods = append(pods, map[string]any{
+				"metadata": map[string]any{"uid": c.pod(v), "labels": c.labels[v.claim()]},
+				"spec":     map[string]any{"volumes": []any{map[string]any{"persistentVolumeClaim": map[string]any{"claimName": v.Status.KubernetesStatus.PVCName}}}},
+				"status":   map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"ready": true, "restartCount": c.restarts}}},
+			})
+		}
+		return json.Marshal(map[string]any{"items": pods})
+	case args[0] == "get" && args[1] == "replicas.longhorn.io":
+		var replicas []map[string]any
+		for i := range 3 + c.copies {
+			replicas = append(replicas, map[string]any{
+				"spec":   map[string]any{"nodeID": fmt.Sprintf("store-%d", i), "volumeName": strings.TrimPrefix(args[3], "longhornvolume=")},
+				"status": map[string]any{"currentState": "running"},
+			})
+		}
+		return json.Marshal(map[string]any{"items": replicas})
+	case args[0] == "get" && args[1] == "instancemanagerupgrades.longhorn.io":
+		return []byte(`{"items":[{"status":{"state":"completed"}},{"status":{"state":"completed` + c.upgrade + `"}}]}`), nil
 	case args[0] == "get" && args[2] == "-o":
 		return json.Marshal(map[string]any{"items": c.volumes})
 	case args[0] == "get":
@@ -141,6 +179,51 @@ func TestClearChangesNothingWhenAVolumeIsNotAtRest(t *testing.T) {
 	}
 }
 
+func TestNothingIsChangedWithoutThreeCopiesOrDuringAnUpgrade(t *testing.T) {
+	for _, c := range []*cluster{{copies: -1}, {upgrade: "-not"}} {
+		c.t, c.volumes = t, three()
+		for _, name := range []string{"clear-engine-servers", "move-engine-fleet-database"} {
+			if _, _, err := c.run(name); err == nil || len(c.patches) != 0 {
+				t.Errorf("%s: %v %v", name, err, c.patches)
+			}
+		}
+	}
+}
+
+func TestARestartedProgramStopsIt(t *testing.T) {
+	c := &cluster{t: t, volumes: three(), after: func(c *cluster, _ *volume) { c.restarts++ }}
+	if _, _, err := c.run("clear-engine-servers"); err == nil || len(c.patches) != 1 {
+		t.Fatalf("%v %v", err, c.patches)
+	}
+}
+
+func TestTheOrderIsStandbyMainCopyAndActiveLast(t *testing.T) {
+	c := &cluster{t: t, volumes: []volume{
+		vol("active", "openbao/data-openbao-0", "one", "one", "one"),
+		vol("waiting", "openbao/data-openbao-1", "two", "two", "two"),
+		vol("audit-active", "openbao/audit-openbao-0", "one", "one", "one"),
+		vol("other", "openbao/data-openbao-2", "two", "two", "two"),
+		vol("audit-waiting", "openbao/audit-openbao-1", "two", "two", "two"),
+		vol("main", "db/db-1", "one", "one", "one"),
+		vol("standby", "db/db-2", "two", "two", "two"),
+		vol("first", firstClaim, "one", "one", "one"),
+	}, labels: map[string]map[string]string{
+		"openbao/data-openbao-0":  {"openbao-active": "true"},
+		"openbao/audit-openbao-0": {"openbao-active": "true"},
+		"db/db-1":                 {"cnpg.io/instanceRole": "primary"},
+		"db/db-2":                 {"cnpg.io/instanceRole": "replica"},
+	}}
+	for _, step := range [][2]string{
+		{"clear-first-engine-server", "first="},
+		{"clear-engine-servers", "first= standby= main="},
+		{"clear-openbao-engine-servers", "first= standby= main= audit-waiting= waiting= other= audit-active= active="},
+	} {
+		if _, _, err := c.run(step[0]); err != nil || strings.Join(c.patches, " ") != step[1] {
+			t.Fatalf("%s: %v %v", step[0], err, c.patches)
+		}
+	}
+}
+
 func TestClearStopsAtTheFirstVolumeThatSuffers(t *testing.T) {
 	c := &cluster{t: t, volumes: three(), after: func(_ *cluster, v *volume) { v.Status.Robustness = "degraded" }}
 	if _, _, err := c.run("clear-engine-servers"); err == nil || len(c.patches) != 1 {
@@ -216,12 +299,16 @@ func TestTheWorkflowOffersExactlyTheseOperations(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &w); err != nil {
 		t.Fatal(err)
 	}
+	program, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	options := w.On.Dispatch.Inputs.Operation.Options
-	if len(options) != len(movable)+2 {
+	if len(options) != len(movable)+4 {
 		t.Errorf("got %v", options)
 	}
 	for _, option := range options {
-		if option != "observe-engine-servers" && option != "clear-engine-servers" && movable[option] == "" {
+		if !strings.Contains(string(program), "case name == \""+option+"\":") && movable[option] == "" {
 			t.Errorf("%s is not an operation of the program", option)
 		}
 	}
