@@ -13,7 +13,9 @@
 // A volume is changed only when it is healthy with three running copies on three servers, no
 // instance manager is being upgraded, and it is exactly as it was just read. Afterwards its engine
 // must run where the volume is used and its program must not have restarted. The first volume that
-// is not so stops the operation.
+// is not so stops the operation. It never sets the field back: during a move that could make
+// Longhorn delete the engine that is already in use, while Longhorn itself keeps or restores the
+// old engine until the new one works.
 //
 // It exits 0 when everything asked for is done, 1 when it stopped, and 2 for another operation.
 package main
@@ -123,9 +125,6 @@ type program struct {
 	state string
 }
 
-// refused is an error from before the change: nothing has to be set back.
-type refused struct{ error }
-
 type operation struct {
 	call  func(ctx context.Context, args ...string) ([]byte, error)
 	out   io.Writer
@@ -218,6 +217,14 @@ func (o operation) user(ctx context.Context, v volume) (program, error) {
 			continue
 		}
 		labels := one.Metadata.Labels
+		for _, container := range one.Status.Containers {
+			if !container.Ready {
+				return program{}, errors.New("its program is not ready")
+			}
+		}
+		if len(one.Status.Containers) == 0 || labels["openbao-sealed"] != "" && labels["openbao-sealed"] != "false" {
+			return program{}, errors.New("its program is not ready, or it is sealed")
+		}
 		switch {
 		case labels["openbao-active"] == "true":
 			p.rank = max(p.rank, 3)
@@ -309,17 +316,16 @@ func (o operation) set(ctx context.Context, v volume, server string) error {
 // used. It waits before the first look, so that Longhorn has acted on the change.
 func (o operation) release(ctx context.Context, before volume, timeout time.Duration) error {
 	if err := errors.Join(o.upgraded(ctx), o.copied(ctx, before)); err != nil {
-		return refused{err}
+		return err
 	}
 	user, err := o.user(ctx, before)
 	if err != nil {
-		return refused{err}
+		return err
 	}
 	if err := o.set(ctx, before, ""); err != nil {
 		return err
 	}
 	deadline := o.now().Add(timeout)
-	var last error
 	for {
 		o.sleep(pollInterval)
 		v, err := o.read(ctx, before.Metadata.Name)
@@ -345,9 +351,9 @@ func (o operation) release(ctx context.Context, before volume, timeout time.Dura
 		if err == nil {
 			err = errors.New("its engine still runs on another server")
 		}
-		last = err
 		if !o.now().Before(deadline) {
-			return fmt.Errorf("not settled after %s: %w", timeout, last)
+			return fmt.Errorf("not settled after %s, nothing was set back: %w (move %q, engine on %s, volume on %s)",
+				timeout, err, v.Status.SwitchoverState, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
 		}
 	}
 }
@@ -446,33 +452,13 @@ func (o operation) move(ctx context.Context, claim string) error {
 			return fmt.Errorf("%s: %w", claim, err)
 		}
 		if err := o.release(ctx, v, moveTimeout); err != nil {
-			if errors.As(err, new(refused)) {
-				return fmt.Errorf("%s: %w", claim, err)
-			}
-			return errors.Join(fmt.Errorf("%s: %w", claim, err), o.undo(ctx, v))
+			return fmt.Errorf("%s: %w", claim, err)
 		}
 		o.sayf("MOVED %s: engine from %s to %s\n", claim, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
 		return nil
 	}
 	o.sayf("OK %s: no engine server is set\n", claim)
 	return nil
-}
-
-// undo sets the engine server back while the engine still runs there, so that Longhorn stops
-// trying to move it. Once the engine has moved, nothing may be set back.
-func (o operation) undo(ctx context.Context, before volume) error {
-	v, err := o.read(ctx, before.Metadata.Name)
-	if err != nil {
-		return fmt.Errorf("not set back: %w", err)
-	}
-	if v.Metadata.UID != before.Metadata.UID || v.Spec.EngineNodeID != "" ||
-		v.Status.CurrentEngineNodeID != before.Status.CurrentEngineNodeID {
-		return errors.New("not set back: the volume has changed, look at it")
-	}
-	if err := o.set(ctx, v, before.Spec.EngineNodeID); err != nil {
-		return fmt.Errorf("not set back: %w", err)
-	}
-	return errors.New("the engine server was set back")
 }
 
 func (o operation) run(ctx context.Context, name string) (bool, error) {

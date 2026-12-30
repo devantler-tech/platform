@@ -25,6 +25,7 @@ type cluster struct {
 	// labels and restarts belong to the pod of a claim. gone and upgrade spoil the other reads.
 	labels   map[string]map[string]string
 	restarts int
+	unready  bool
 	copies   int
 	upgrade  string
 }
@@ -69,7 +70,7 @@ func (c *cluster) call(_ context.Context, args ...string) ([]byte, error) {
 			pods = append(pods, map[string]any{
 				"metadata": map[string]any{"uid": c.pod(v), "labels": c.labels[v.claim()]},
 				"spec":     map[string]any{"volumes": []any{map[string]any{"persistentVolumeClaim": map[string]any{"claimName": v.Status.KubernetesStatus.PVCName}}}},
-				"status":   map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"ready": true, "restartCount": c.restarts}}},
+				"status":   map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"ready": !c.unready, "restartCount": c.restarts}}},
 			})
 		}
 		return json.Marshal(map[string]any{"items": pods})
@@ -258,16 +259,31 @@ func TestMoveBringsTheEngineToItsVolume(t *testing.T) {
 	}
 }
 
-func TestMoveIsSetBackOnlyWhileTheEngineHasNotMoved(t *testing.T) {
-	c := &cluster{t: t, volumes: three()}
-	if _, _, err := c.run("move-engine-fleet-database"); err == nil || strings.Join(c.patches, " ") != "c= c=two" {
-		t.Fatalf("%v %v", err, c.patches)
+func TestAMoveThatDoesNotFinishWritesNothingMore(t *testing.T) {
+	for name, after := range map[string]func(*cluster, *volume){
+		"stuck":   func(_ *cluster, v *volume) { v.Status.SwitchoverState = "switching" },
+		"ignored": nil,
+		"suffers": func(_ *cluster, v *volume) {
+			v.Status.CurrentEngineNodeID, v.Status.Robustness = v.Status.CurrentNodeID, "degraded"
+		},
+	} {
+		c := &cluster{t: t, volumes: three(), after: after}
+		_, _, err := c.run("move-engine-fleet-database")
+		if err == nil || strings.Join(c.patches, " ") != "c=" || !strings.Contains(err.Error(), "volume on one") {
+			t.Errorf("%s: %v %v", name, err, c.patches)
+		}
 	}
-	c = &cluster{t: t, volumes: three(), after: func(_ *cluster, v *volume) {
-		v.Status.CurrentEngineNodeID, v.Status.Robustness = v.Status.CurrentNodeID, "degraded"
-	}}
-	if _, _, err := c.run("move-engine-fleet-database"); err == nil || strings.Join(c.patches, " ") != "c=" {
-		t.Fatalf("%v %v", err, c.patches)
+}
+
+func TestAProgramThatIsNotReadyOrSealedIsLeftAlone(t *testing.T) {
+	c := &cluster{t: t, volumes: three(), unready: true}
+	if _, _, err := c.run("clear-engine-servers"); err == nil || len(c.patches) != 0 {
+		t.Errorf("not ready: %v %v", err, c.patches)
+	}
+	c = &cluster{t: t, volumes: []volume{vol("a", "openbao/data-openbao-0", "one", "one", "one")},
+		labels: map[string]map[string]string{"openbao/data-openbao-0": {"openbao-sealed": "true"}}}
+	if _, _, err := c.run("clear-openbao-engine-servers"); err == nil || len(c.patches) != 0 {
+		t.Errorf("sealed: %v %v", err, c.patches)
 	}
 }
 
