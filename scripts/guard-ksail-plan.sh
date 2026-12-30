@@ -154,7 +154,7 @@ readonly disk_pool=autoscale-longhorn-v1 disk=longhorn-attached
 if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
   yq -o=json ksail.prod.yaml 2>/dev/null | jq -e --arg pool "${disk_pool}" --arg disk "name: ${disk}" '
     [.spec.cluster.autoscaler.node.pools[]? | select(.name == $pool)] as $declared
-    | if $declared == [] then .spec.provider.hetzner.autoscalerNodePoolNames // [] | index($pool) != null
+    | if $declared == [] then .spec.provider.hetzner.autoscalerNodePoolNames // [] | any(.[]?; . == $pool)
       else any($declared[].talosPatches[]? | split("\n")[]; . == $disk) end' >/dev/null 2>&1 ||
     stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
 fi
@@ -208,7 +208,7 @@ rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson st
   stop "KSail's plan cannot be read."
 
 readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
-readonly pools_wait="A pool change may only add capacity, or remove a pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
+readonly pools_wait="A pool change may only add capacity, or remove an autoscale-longhorn pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {

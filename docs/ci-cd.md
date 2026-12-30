@@ -107,8 +107,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
     it needs a reviewed change of the check.
   - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
-    down; fewer workers; another number of control planes; any other pool change except removing a pool that
-    `autoscalerNodePoolNames` still lists; another network plugin, disk quota or
+    down; fewer workers; another number of control planes; any other pool change except removing one of the two
+    `autoscale-longhorn-*` pools while `autoscalerNodePoolNames` still lists it; another network plugin, disk quota or
     disk encryption. A settings diff that KSail cuts off stops too: split the change.
   - **Every server must run the pinned Talos version,** and both versions must be pinned in `ksail.prod.yaml`. KSail
     can replace a pool server on another version without saying so.
@@ -117,7 +117,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     such a merge needs that line too.
   - **While two pool servers have an extra storage disk** (#5842), a commit that does not declare that disk passes only
     with an empty plan. For any change KSail rebuilds every server's settings from Git, and the disk's setting would go.
-    That also holds for a heal, which goes back to an older commit.
+    That also holds for a heal, which goes back to an older commit. A commit without the whole
+    pool passes if `autoscalerNodePoolNames` still lists it: KSail then leaves those servers alone.
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings

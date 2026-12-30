@@ -10,8 +10,8 @@
 # Example: 2027-01-31  setting  cluster.csi.chartValues
 #
 # Another Talos version or boot image cannot be named, nor can a pool change that does
-# more than add capacity or remove a pool that autoscalerNodePoolNames still lists: both can
-# replace servers. docs/ci-cd.md says what to do.
+# more than add capacity: both can replace servers. The one exception is removing an
+# autoscale-longhorn pool that autoscalerNodePoolNames still lists. docs/ci-cd.md says what to do.
 #
 # The last day may be at most 14 days ahead. After it the line permits nothing, so
 # a forgotten line cannot let a later change through.
