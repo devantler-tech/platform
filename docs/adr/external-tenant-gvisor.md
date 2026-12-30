@@ -11,11 +11,13 @@ components that require real host access need their own assessment.
 
 Use the official Talos `siderolabs/gvisor` extension and containerd's `runsc` handler on **a dedicated
 worker pool**. Start with Systrap, which runs in a VM without nested KVM. Keep the existing worker
-image and control-plane image. Talos Image Factory resolves the extension for the pinned Talos
-version and architecture. The platform already supplies the required user namespace setting.
-Confirm the installer digest, running extension and handler on an isolated worker booted with the
-trial image before enabling scheduling. [Talos 1.13 boot assets](https://docs.siderolabs.com/talos/v1.13/platform-specific-installations/boot-assets) ·
-[Talos 1.13.12 extension instructions](https://github.com/siderolabs/extensions/blob/v1.13.12/container-runtime/gvisor/README.md) ·
+image and control-plane image. Use the Talos version declared by KSail and the target architecture
+when resolving the extension with Image Factory. The platform configuration already supplies the
+required user namespace setting. Confirm the installer digest, running extension and handler on
+an isolated worker booted with the trial image before enabling scheduling.
+[Platform Talos version](../../ksail.prod.yaml) ·
+[Talos boot assets](https://docs.siderolabs.com/talos/v1.13/platform-specific-installations/boot-assets) ·
+[Talos extension instructions](https://github.com/siderolabs/extensions/blob/main/container-runtime/gvisor/README.md) ·
 [Systrap](https://gvisor.dev/docs/user_guide/platforms/) · [Platform user namespace setting](../../talos/cluster/enable-user-namespaces.yaml)
 
 Give sandbox workers a separately managed image or snapshot and a taint. The current KSail
@@ -26,8 +28,7 @@ platform-owned node label protected by NodeRestriction. Verify NodeRestriction a
 authorization in the trial. Admission must reject tenant requests to set `nodeName`, use alternate
 schedulers or tolerations beyond their allocation, or override runtime options. A worker with a
 broken handler fails Pod startup. A missing RuntimeClass or an empty eligible pool can never send
-the application to runc. [Current KSail definition](../../ksail.prod.yaml) ·
-[RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) ·
+the application to runc. [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) ·
 [Node isolation labels](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-isolation-restriction)
 
 This keeps gVisor patching and capacity management scoped to the pool. A cluster-wide extension
