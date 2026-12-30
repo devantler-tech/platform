@@ -128,7 +128,8 @@ run sh
 if grep -E 'wedding|guest|forged|4[12]' "${CASE}/status" "${CASE}/log" "${CASE}/figures"; then
   fail 'only listed namespaces and numbers may be printed'
 fi
-grep -q '^keda containers=2 cpu_cores=- .* restarts=- ' "${CASE}/status" || fail 'a value that is not a number must be unknown'
+grep -Fxq 'keda containers=2 cpu_cores=- memory_mib=- memory_pct=- disk_pct=- restarts=- throttled_s=- oom=- failed_connects=- http_5xx=- http=-' "${CASE}/status" ||
+  fail 'a value that is not a number must be unknown, also for events'
 pass 'other namespaces, labels and values that are not numbers never reach the report'
 
 new_case unreachable
@@ -147,6 +148,16 @@ new_case no-servers
 vector '' >"${CASE}/servers"
 run sh
 refused 'no server figures' 'a store without server figures'
+for figure in servers covered; do
+  new_case "invalid-${figure}"
+  vector '{"metric":{},"value":[1,"NaN"]}' >"${CASE}/${figure}"
+  run sh
+  refused 'no server figures' "an invalid number of ${figure}"
+done
+new_case no-events
+vector '' >"${CASE}/figure"
+run sh
+grep -q '^keda containers=2 .* oom=0 failed_connects=0 http_5xx=0 http=0$' "${CASE}/status" || fail 'a counter without events must be 0'
 new_case too-long
 LISTED="$(seq -f "namespace-%g" -s " " 1 300) keda" run sh
 refused 'too long' 'a report that does not fit'

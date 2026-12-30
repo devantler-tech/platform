@@ -130,7 +130,7 @@ spec:
                   day=$(jq -nr --argjson t "$((end - 86400))" '$t | todate[:10]')
 
                   # Keeps "<figure> <namespace> <number>" from one answer. A label other than a listed
-                  # namespace, or a value that is not a number, is dropped here.
+                  # namespace is dropped here. A value that is not a finite number is unknown, never 0.
                   ask() { # figure, query
                     answer=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 60 --get \
                       --data-urlencode "query=$2" --data-urlencode "time=$end" "$PROM/api/v1/query") ||
@@ -140,9 +140,9 @@ spec:
                       | ($listed | split(" ") + ["all"]) as $names
                       | [.data.result[]
                           | (.metric.namespace // "all") as $name
-                          | (.value[1] | tonumber) as $number
-                          | select(($names | index([$name])) != null and ($number | isnormal or . == 0))
-                          | "\($figure) \($name) \($number * 100 | round / 100)"]
+                          | select($names | index([$name]) != null)
+                          | (.value[1] | tonumber | if isnormal or . == 0 then . * 100 | round / 100 else "-" end) as $number
+                          | "\($figure) \($name) \($number)"]
                       | join("\n")' >>"$FIGURES" ||
                       unknown "the metric store gave an unreadable answer about $1"
                     echo >>"$FIGURES"
@@ -193,7 +193,7 @@ spec:
                     }
                     END {
                       # Without a server or a day there is nothing to report on.
-                      if (!(("servers", "all") in value) || !(("covered", "all") in value)) exit 1
+                      if (value["servers", "all"] + 0 == 0 || !(("covered", "all") in value) || value["covered", "all"] == "-") exit 1
                       print "day=" day " UTC" show("servers", "all", "-") show("covered", "all", "-") "%" \
                         show("network", "all", "-") "%"
                       count = split(listed, names, " ")
