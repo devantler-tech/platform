@@ -9,6 +9,19 @@ metadata:
   name: platform
   namespace: kube-system
 spec:
+  allowedListeners:
+    namespaces:
+      from: Selector
+      selector:
+        matchExpressions:
+          - key: app.kubernetes.io/managed-by
+            operator: In
+            values: [ksail, kro]
+          - key: platform.devantler.tech/hosted-domain
+            operator: Exists
+          - key: platform.devantler.tech/hosted-domain
+            operator: NotIn
+            values: [""]
   infrastructure:
     annotations:
       load-balancer.hetzner.cloud/location: ${hetzner_lb_location}

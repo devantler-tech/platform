@@ -1,0 +1,55 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: hosted-domain-solver
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/disallow-floating-image-tags.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/validate-host-restrictions.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/validate-pod-security.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-image-repositories.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-webapp-child-ownership.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/require-homepage-href-for-non-root-routes.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-homepage-service-groups.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: disallow-floating-image-tags
+    kind: Pod
+    resources: [kube-system/cm-acme-http-solver-abcde]
+    result: pass
+  - policy: validate-host-restrictions
+    kind: Pod
+    resources: [kube-system/cm-acme-http-solver-abcde]
+    result: pass
+  - policy: validate-pod-security
+    kind: Pod
+    resources: [kube-system/cm-acme-http-solver-abcde]
+    result: skip
+  - policy: restrict-tenant-image-repositories
+    kind: Pod
+    resources: [kube-system/cm-acme-http-solver-abcde]
+    result: skip
+  - policy: restrict-tenant-route-hostnames
+    kind: HTTPRoute
+    resources: [kube-system/cm-acme-http-solver-klmno]
+    result: skip
+  - policy: restrict-webapp-child-ownership
+    kind: HTTPRoute
+    resources: [kube-system/cm-acme-http-solver-klmno]
+    result: pass
+  - policy: restrict-webapp-child-ownership
+    kind: Service
+    resources: [kube-system/cm-acme-http-solver-fghij]
+    result: pass
+  - policy: require-homepage-href-for-non-root-routes
+    kind: HTTPRoute
+    resources: [kube-system/cm-acme-http-solver-klmno]
+    result: skip
+  - policy: restrict-homepage-service-groups
+    kind: HTTPRoute
+    resources: [kube-system/cm-acme-http-solver-klmno]
+    result: skip
