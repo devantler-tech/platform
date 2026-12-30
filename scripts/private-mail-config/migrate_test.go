@@ -44,7 +44,7 @@ func TestMigrationQueueServer(t *testing.T) {
 	// exec.Cmd passes the reserved socket as its first extra file.
 	const socket = 3
 	file := os.NewFile(socket, "migration preview socket")
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err := syscall.Listen(socket, 16); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestMigrationQueueServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	answers := map[string][]byte{}
 	for _, object := range []string{"QueuedMessage", "Account"} {
 		answer, err := os.ReadFile(os.Args[len(os.Args)-1] + object)
