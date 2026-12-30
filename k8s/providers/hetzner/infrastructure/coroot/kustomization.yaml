@@ -24,6 +24,9 @@ resources:
   # alerts, which the platform alert publisher reads into a GitHub issue. See the file
   # header for why this is a CronJob rather than a PrometheusRule.
   - cron-job-crossplane-sync-alerter.yaml
+  # Prod-only: yesterday's figures of our own programs in a pod's status, for the agents
+  # (devantler-tech/monorepo#4750).
+  - cron-job-metrics-report.yaml
   - service-account-crossplane-sync-alerter.yaml
   - cluster-role-crossplane-sync-alerter.yaml
   - cluster-role-binding-crossplane-sync-alerter.yaml
