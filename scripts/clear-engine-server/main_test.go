@@ -101,6 +101,8 @@ func (c *cluster) call(_ context.Context, args ...string) ([]byte, error) {
 		fields := map[string]*string{
 			"/metadata/uid": &v.Metadata.UID, "/spec/nodeID": &v.Spec.NodeID, "/spec/engineNodeID": &v.Spec.EngineNodeID,
 			"/status/currentNodeID": &v.Status.CurrentNodeID, "/status/currentEngineNodeID": &v.Status.CurrentEngineNodeID,
+			"/spec/migrationNodeID": &v.Spec.MigrationNodeID, "/status/state": &v.Status.State,
+			"/status/robustness": &v.Status.Robustness, "/status/switchoverState": &v.Status.SwitchoverState,
 		}
 		for _, s := range steps {
 			if s["op"] == "test" && *fields[s["path"]] != s["value"] {
@@ -241,10 +243,33 @@ func TestAVolumeWhoseProgramEndsIsDone(t *testing.T) {
 	}
 }
 
-func TestAVolumeThatMovedSinceItWasReadIsNotChanged(t *testing.T) {
-	c := &cluster{t: t, volumes: three(), before: func(c *cluster) { c.find("a").Status.CurrentNodeID = "three" }}
-	if _, _, err := c.run("clear-engine-servers"); err == nil || len(c.patches) != 0 {
-		t.Fatalf("%v %v", err, c.patches)
+func TestAVolumeThatChangedSinceItWasReadIsNotChanged(t *testing.T) {
+	for name, spoil := range map[string]func(*volume){
+		"other server": func(v *volume) { v.Status.CurrentNodeID = "three" },
+		"degraded":     func(v *volume) { v.Status.Robustness = "degraded" },
+		"detaching":    func(v *volume) { v.Status.State = "detaching" },
+		"migrating":    func(v *volume) { v.Spec.MigrationNodeID = "three" },
+		"switching":    func(v *volume) { v.Status.SwitchoverState = "switching" },
+	} {
+		c := &cluster{t: t, volumes: three(), before: func(c *cluster) { spoil(c.find("a")) }}
+		if _, _, err := c.run("clear-engine-servers"); err == nil || len(c.patches) != 0 {
+			t.Errorf("%s: %v %v", name, err, c.patches)
+		}
+	}
+}
+
+func TestAMoveThatStoppedHalfwayIsNotReportedAsDone(t *testing.T) {
+	for name, spoil := range map[string]func(*volume){
+		"elsewhere": func(*volume) {},
+		"degraded":  func(v *volume) { v.Status.CurrentEngineNodeID, v.Status.Robustness = "one", "degraded" },
+		"missing":   func(v *volume) { v.Status.KubernetesStatus.PVCName = "other" },
+	} {
+		c := &cluster{t: t, volumes: three()}
+		c.find("c").Spec.EngineNodeID = ""
+		spoil(c.find("c"))
+		if _, _, err := c.run("move-engine-fleet-database"); err == nil || len(c.patches) != 0 {
+			t.Errorf("%s: %v %v", name, err, c.patches)
+		}
 	}
 }
 

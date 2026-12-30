@@ -147,6 +147,12 @@ func native(ctx context.Context, args ...string) ([]byte, error) {
 
 // pinned returns the volumes that have an engine server set, in the order of their claims.
 func (o operation) pinned(ctx context.Context) ([]volume, error) {
+	found, err := o.volumes(ctx)
+	return slices.DeleteFunc(found, func(v volume) bool { return v.Spec.EngineNodeID == "" }), err
+}
+
+// volumes returns all volumes, in the order of their claims.
+func (o operation) volumes(ctx context.Context) ([]volume, error) {
 	raw, err := o.call(ctx, "get", "volumes.longhorn.io", "-o", "json")
 	if err != nil {
 		return nil, err
@@ -160,12 +166,7 @@ func (o operation) pinned(ctx context.Context) ([]volume, error) {
 	if len(list.Items) == 0 {
 		return nil, errors.New("no volume was returned")
 	}
-	var found []volume
-	for _, v := range list.Items {
-		if v.Spec.EngineNodeID != "" {
-			found = append(found, v)
-		}
-	}
+	found := list.Items
 	sort.Slice(found, func(i, j int) bool { return found[i].claim() < found[j].claim() })
 	return found, nil
 }
@@ -303,6 +304,10 @@ func (o operation) set(ctx context.Context, v volume, server string) error {
 		{"test", "/spec/engineNodeID", v.Spec.EngineNodeID},
 		{"test", "/status/currentNodeID", v.Status.CurrentNodeID},
 		{"test", "/status/currentEngineNodeID", v.Status.CurrentEngineNodeID},
+		{"test", "/spec/migrationNodeID", v.Spec.MigrationNodeID},
+		{"test", "/status/state", v.Status.State},
+		{"test", "/status/robustness", v.Status.Robustness},
+		{"test", "/status/switchoverState", v.Status.SwitchoverState},
 		{"replace", "/spec/engineNodeID", server},
 	})
 	if err != nil {
@@ -436,28 +441,37 @@ func (o operation) clear(ctx context.Context, wanted func(claim string) bool) er
 }
 
 func (o operation) move(ctx context.Context, claim string) error {
-	found, err := o.pinned(ctx)
+	found, err := o.volumes(ctx)
 	if err != nil {
 		return err
 	}
-	for _, old := range found {
-		if old.claim() != claim {
-			continue
+	at := slices.IndexFunc(found, func(v volume) bool { return v.claim() == claim })
+	if at < 0 {
+		return fmt.Errorf("%s: no volume was found", claim)
+	}
+	v, err := o.read(ctx, found[at].Metadata.Name)
+	if err != nil {
+		return fmt.Errorf("%s: %w", claim, err)
+	}
+	if err := v.check(); err != nil {
+		return fmt.Errorf("%s: %w", claim, err)
+	}
+	if v.Spec.EngineNodeID == "" {
+		// An earlier run may have stopped halfway, so this has to be as good as a new move.
+		_, unused := o.user(ctx, v)
+		if v.Status.CurrentEngineNodeID != v.Status.CurrentNodeID {
+			unused = errors.Join(unused, errors.New("its engine still runs on another server"))
 		}
-		v, err := o.read(ctx, old.Metadata.Name)
-		if err != nil {
-			return err
-		}
-		if err := v.check(); err != nil {
+		if err := errors.Join(unused, o.copied(ctx, v)); err != nil {
 			return fmt.Errorf("%s: %w", claim, err)
 		}
-		if err := o.release(ctx, v, moveTimeout); err != nil {
-			return fmt.Errorf("%s: %w", claim, err)
-		}
-		o.sayf("MOVED %s: engine from %s to %s\n", claim, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
+		o.sayf("OK %s: its engine runs where it is used\n", claim)
 		return nil
 	}
-	o.sayf("OK %s: no engine server is set\n", claim)
+	if err := o.release(ctx, v, moveTimeout); err != nil {
+		return fmt.Errorf("%s: %w", claim, err)
+	}
+	o.sayf("MOVED %s: engine from %s to %s\n", claim, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
 	return nil
 }
 
