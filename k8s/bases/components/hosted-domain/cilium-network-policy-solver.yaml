@@ -1,0 +1,24 @@
+# kube-system has no generated default deny. Isolate only this project's
+# short-lived challenge pods. Like the default floor, an empty egress rule
+# selects no peers and puts the endpoint into egress allow-list mode.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: hosted-unconfigured
+  namespace: kube-system
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  endpointSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+      platform.devantler.tech/hosted-project: unconfigured
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8089"
+              protocol: TCP
+  egress:
+    - {}

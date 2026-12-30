@@ -32,6 +32,10 @@
 # and it is why a tenant added without an allow-list fails loudly at admission instead of
 # silently inheriting the wildcard.
 #
+# Customer domains: a route may instead use only the pair that the project's
+# reviewed registration approves (spec.hostedDomain, platform#9125): the domain and
+# its www name. A route that mixes the pair with other names faces the lists below.
+#
 # Platform carve-out: the policy targets only resources applied by a TENANT — i.e.
 # by the impersonated tenant ServiceAccount (each tenant's deploy Kustomization
 # sets spec.serviceAccountName: <tenant>). Resources the PLATFORM ships into a
@@ -61,7 +65,8 @@ metadata:
       approved hostnames, so tenant-controlled manifests cannot claim arbitrary
       platform wildcard subdomains — or another tenant's hostname — on the shared
       Gateway. A ksail tenant namespace with no allow-list is denied every
-      hostname rather than inheriting the wildcard.
+      hostname rather than inheriting the wildcard. A route only for the external
+      domain in the project's reviewed registration, and its www name, is allowed.
 spec:
   failurePolicy: Fail
   validationActions:
@@ -88,6 +93,16 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["httproutes"]
   matchConditions:
+    # Only a whole route for the approved external pair bypasses the allow-list.
+    - name: outside-hosted-pair
+      expression: >-
+        !namespaceObject.metadata.labels[?'platform.devantler.tech/hosted-domain'].optMap(d,
+          d != '' && !d.contains('*') &&
+          d != 'devantler.tech' && !d.endsWith('.devantler.tech') &&
+          d != 'platform.lan' && !d.endsWith('.platform.lan') &&
+          size(object.spec.?hostnames.orValue([])) > 0 &&
+          object.spec.hostnames.all(h, h == d || h == 'www.' + d)
+        ).orValue(false)
     - name: not-platform-applied
       expression: >-
         request.userInfo.username != 'system:serviceaccount:flux-system:kustomize-controller'

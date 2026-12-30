@@ -685,6 +685,14 @@ func onlyRouteAnswering(t *testing.T, names map[string]bool, home, route string)
 					if release["namespace"] == "kube-system" && release["name"] == "cilium" && open == "values.gatewayAPI" {
 						continue
 					}
+					// cert-manager's gatewayAPI lets it answer a certificate challenge on one
+					// exact path. Its other gateway controller stays off.
+					if release["namespace"] == "cert-manager" && release["name"] == "cert-manager" && open == "values.config.gatewayAPI" {
+						config := mapping(t, mapping(t, values)["config"])
+						if reflect.DeepEqual(config["controllers"], []any{"*", "-gateway-shim"}) {
+							continue
+						}
+					}
 					t.Fatalf("HelmRelease %s in %s switches on %s without naming its hosts, so a chart could serve %s/%s's host without the SSO gate", release["name"], layer.path, open, home, route)
 				}
 			}

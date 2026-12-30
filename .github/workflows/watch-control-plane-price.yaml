@@ -4,8 +4,8 @@ name: Watch Server Prices
 # The control planes and the workers run on expensive server types because the cheaper ones were
 # sold out (#7976, #9106). Once a day this asks Hetzner whether a cheaper type that is large enough
 # can be ordered, and writes one comment on that issue when it can. It only reads from Hetzner and
-# changes no server. Delete this workflow, its script and its test with the change that closes the
-# last of the two issues.
+# changes no server. Move the servers with resize-permanent-servers.yaml, then delete this workflow,
+# its script and its test with the change that closes the last of the two issues.
 "on":
   schedule:
     - cron: "41 4 * * *"
