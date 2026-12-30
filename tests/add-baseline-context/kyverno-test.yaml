@@ -1,212 +1,40 @@
 ---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). New pods
+# in an opted-in namespace get fsGroupChangePolicy, and an empty seLinuxOptions on
+# each container. A value that is already there stays. Without the label, and on a
+# mirror pod, nothing changes.
+#
+# scripts/tests/test-add-baseline-context.sh compares every whole pod as well:
+# this command passes a pod the policy never touched, and cannot tell an empty
+# seLinuxOptions from none.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
-  name: add-baseline-context-optin
+  name: add-baseline-context
 policies:
-  - >-
-    ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-security-context.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/add-baseline-context.yaml
 resources:
   - resources.yaml
-# Declares the namespace labels the namespaceSelector matches on. Without it the
-# CLI reports every resource "Excluded" and the fixture passes vacuously —
-# including the default-off control, which would then prove nothing.
 variables: values.yaml
 results:
-  # ON state: an opted-in namespace gets both fields, pod level and every
-  # container/initContainer.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
+  - policy: add-baseline-context
     resources:
       - velero/plain
       - velero/no-init
       - velero/partial
       - velero/podlevel
       - velero/podlevel-partial
-      - observability/coroot-node-agent
-    kind: Pod
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - velero/plain
-      - velero/no-init
-      - observability/coroot-node-agent
-    kind: Pod
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
-    resources:
-      - flux-system/unlabelled
-      - velero/preset
-    kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - flux-system/unlabelled
-      - velero/partial
-      - velero/preset
-      - velero/podlevel
-      - velero/podlevel-partial
-    kind: Pod
-    result: skip
-  # Mirror pod in opted-in kube-system namespace must NOT be mutated by either rule (#3921).
-  - policy: add-security-context
-    rule: add-baseline-context-optin-namespaces
-    resources:
-      - kube-system/kube-apiserver-mirror
-    kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
-      - kube-system/kube-apiserver-mirror
-    kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - observability/operator-deploy
-    kind: Deployment
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - observability/server-sts
-    kind: StatefulSet
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - longhorn-system/manager-ds
-    kind: DaemonSet
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - observability/operator-deploy
-    kind: Deployment
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - observability/server-sts
-    kind: StatefulSet
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - longhorn-system/manager-ds
-    kind: DaemonSet
-    result: pass
-    patchedResources: patched-resources.yaml
-  # ON state, jobTemplate path.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-cronjobs
-    resources:
-      - observability/nightly-cronjob
-    kind: CronJob
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-cronjobs-containers
-    resources:
-      - observability/nightly-cronjob
-    kind: CronJob
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - velero/podlevel-deploy
-      - velero/podlevel-partial-deploy
-    kind: Deployment
-    result: pass
-    patchedResources: patched-resources.yaml
-  # OFF state and anchor preservation at controller scope.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - flux-system/unlabelled-deploy
-      - velero/preset-deploy
-    kind: Deployment
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - flux-system/unlabelled-deploy
-      - velero/preset-deploy
-      - velero/podlevel-deploy
-      - velero/podlevel-partial-deploy
-    kind: Deployment
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - observability/oneshot-job
-    kind: Job
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - observability/oneshot-job
-    kind: Job
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-cronjobs
-    resources:
-      - velero/podlevel-partial-cronjob
-      - velero/podlevel-cronjob
-    kind: CronJob
-    result: pass
-    patchedResources: patched-resources.yaml
-  - policy: add-security-context
-    rule: add-baseline-context-optin-cronjobs-containers
-    resources:
-      - velero/podlevel-partial-cronjob
-      - velero/podlevel-cronjob
-    kind: CronJob
-    result: skip
-  # The pod-rule label alone reaches no controller.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - kubescape/podlabel-only-deploy
-    kind: Deployment
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - kubescape/podlabel-only-deploy
-    kind: Deployment
-    result: skip
-  # Explicit empty container overrides are preserved unchanged.
-  - policy: add-security-context
-    rule: add-baseline-context-optin-containers
-    resources:
       - velero/empty-override
+      - velero/empty-pod
+      - observability/coroot-node-agent
+      # Sets both fields itself, so it comes back as it was.
+      - velero/preset
     kind: Pod
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers-containers
-    resources:
-      - velero/empty-override-deploy
-    kind: Deployment
-    result: skip
-  - policy: add-security-context
-    rule: add-baseline-context-optin-controllers
-    resources:
-      - velero/empty-override-deploy
-    kind: Deployment
     result: pass
     patchedResources: patched-resources.yaml
+  - policy: add-baseline-context
+    resources:
+      - flux-system/unlabelled
+      - kube-system/kube-apiserver-mirror
+    kind: Pod
+    result: skip

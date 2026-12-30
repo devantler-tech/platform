@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
@@ -24,8 +26,78 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 	}{
 		{name: "before copy", want: true},
 		{name: "uncertain create", edit: func(r *cnpgStreamingRecoveryRecord) { r.PendingResource = "copy-pod" }},
-		{name: "copy started", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
-		{name: "copy recorded", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
+		{name: "copy released without its Pod", edit: func(r *cnpgStreamingRecoveryRecord) { r.Phase = "copy-released" }},
+		{name: "another Pod recorded as the copy", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["copy-pod"] = r.Standby }},
+		{name: "copy only waited", edit: recordWaitingCopy, want: true},
+		{name: "copy only waited, volume recorded", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+		}},
+		{name: "copy about to be released", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-released-requested"
+		}},
+		{name: "copy released without its volume", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			r.Phase = "copy-released"
+		}},
+		{name: "copy released, then failed", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-released"
+		}},
+		{name: "copy ended well", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-closed"
+		}},
+		{name: "copy verified", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Phase = "copy-verified"
+		}},
+		{name: "second claim made, not used", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			recordReplay(r)
+			delete(r.Resources, "replay-pod")
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+			r.Phase = "copy-verified"
+		}},
+		{name: "replay only waited", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			recordReplay(r)
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+			r.Phase = "copy-verified"
+		}},
+		{name: "replay failed", want: true, edit: recordFailedReplay},
+		{name: "replay released without its volume", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+		}},
+		{name: "another volume recorded for the replay", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Resources["replay-pv"] = r.Resources["backup-pv"]
+		}},
+		{name: "replay verified, not finished", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Phase = "replay-verified"
+		}},
+		{name: "complete proof", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Phase = "verified-retained"
+		}},
+		{name: "volume without a copy", edit: recordCopyVolume},
+		{name: "another volume recorded", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			r.Resources["backup-pv"] = r.SourcePV
+		}},
 		{name: "changed scope", edit: func(r *cnpgStreamingRecoveryRecord) { r.Cluster.Namespace = "kagent" }},
 		{name: "unexpected object", edit: func(r *cnpgStreamingRecoveryRecord) { r.Resources["backup"] = r.SourcePV }},
 		{name: "duplicate identity", edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -89,6 +161,283 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 	}
 }
 
+const waitingCopyUID = "6a5f2f4e-0b1c-4f7e-9f0d-3f1f8f9d2b11"
+
+func recordWaitingCopy(r *cnpgStreamingRecoveryRecord) {
+	r.Resources["copy-pod"] = benchmarkResource{Name: "lh-cnpg-stream-" + r.Run + "-copy", Namespace: r.Cluster.Namespace, UID: waitingCopyUID}
+}
+
+func recordCopyVolume(r *cnpgStreamingRecoveryRecord) {
+	handle := "pvc-" + r.Resources["backup"].UID
+	r.Resources["backup-pv"] = benchmarkResource{Name: handle, UID: "2c0c8a56-6d5c-4c57-8f1e-7a2f0c9b3d21"}
+	r.Resources["backup-longhorn"] = benchmarkResource{Name: handle, Namespace: "longhorn-system", UID: "91d3b7de-58f4-4d6a-b0c3-5b8e2d7f6a31"}
+}
+
+func recordReplay(r *cnpgStreamingRecoveryRecord) {
+	const claimUID = "3b8a9a53-7f0b-4b57-9d0c-5a8f0a1e6c42"
+	namespace, name := r.Cluster.Namespace, "lh-cnpg-stream-"+r.Run+"-replay"
+	r.Resources["replay"] = benchmarkResource{Name: name, Namespace: namespace, UID: claimUID}
+	r.Resources["replay-pod"] = benchmarkResource{Name: name, Namespace: namespace, UID: "c7a5f0de-2f64-4a1c-8a3e-0f6b1d9e7a53"}
+	r.Resources["replay-policy"] = benchmarkResource{Name: "lh-cnpg-stream-isolation-" + r.Run, Namespace: namespace, UID: "d8b6e1cf-3075-4b2d-9b4f-107c2eaf8b64"}
+	r.Resources["replay-pv"] = benchmarkResource{Name: "pvc-" + claimUID, UID: "e9c7f2d0-4186-4c3e-8c50-218d3fb09c75"}
+	r.Resources["replay-longhorn"] = benchmarkResource{Name: "pvc-" + claimUID, Namespace: "longhorn-system", UID: "fad803e1-5297-4d4f-9d61-329e40c1ad86"}
+}
+
+func recordFailedReplay(r *cnpgStreamingRecoveryRecord) {
+	recordWaitingCopy(r)
+	recordCopyVolume(r)
+	recordReplay(r)
+	r.Phase = "replay-released"
+}
+
+// Every phase of the flow must have an answer: a phase without gates can only be cleaned
+// up after another change of this tool, and until then it blocks every further run.
+func TestStreamingCleanupKnowsEveryPhaseThatARunCanStopIn(t *testing.T) {
+	run := cnpgStreamingRecoveryRecord{Run: "1234", Source: strings.Repeat("a", 40)}
+	for _, phase := range []string{"qualified", "copy-released-requested", "copy-released", "copy-closed-requested", "copy-closed", "copy-verified",
+		"replay-released-requested", "replay-released", "replay-closed-requested", "replay-closed", "replay-verified"} {
+		run.Phase = phase
+		if len(cnpgStoppedGates(run)) == 0 {
+			t.Errorf("no clean-up for phase %s", phase)
+		}
+	}
+	for _, phase := range []string{"", "verified-retained", "unknown"} {
+		run.Phase = phase
+		if len(cnpgStoppedGates(run)) != 0 {
+			t.Errorf("phase %q must be refused", phase)
+		}
+	}
+}
+
+func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
+	const ns, prefix, claimUID = "ate-system", "lh-cnpg-stream-1234", "fc234cb1-e992-4d08-9eb3-06c0882afc90"
+	const handle = "pvc-" + claimUID
+	source := strings.Repeat("a", 40)
+	type live struct{ pod, claim, pv, volume, gate, attachment object }
+	opened := func(l *live) { valueObject(l.gate, "data")["state"] = "1234:" + source }
+	// As left behind by a copy Pod that no server had room for.
+	unplaced := func(l *live) {
+		valueObject(l.pod, "status")["phase"] = "Pending"
+		valueObject(l.claim, "status")["phase"] = "Pending"
+		delete(valueObject(l.claim, "metadata", "annotations"), "volume.kubernetes.io/selected-node")
+		delete(valueObject(l.claim, "spec"), "volumeName")
+		l.pv, l.volume = nil, nil
+	}
+	for _, test := range []struct {
+		name     string
+		edit     func(*live)
+		want     bool
+		released bool
+	}{
+		{name: "ended while waiting", edit: func(*live) {}, want: true},
+		{name: "failed after its release", edit: opened, want: true, released: true},
+		{name: "released, but the gate is closed", edit: func(*live) {}, released: true},
+		{name: "released and still running", released: true, edit: func(l *live) {
+			opened(l)
+			valueObject(l.pod, "status")["phase"] = "Running"
+		}},
+		{name: "released and succeeded", released: true, want: true, edit: func(l *live) {
+			opened(l)
+			valueObject(l.pod, "status")["phase"] = "Succeeded"
+		}},
+		{name: "no server took the copy Pod", want: true, edit: unplaced},
+		{name: "no server took the copy Pod, which is removed", want: true, edit: func(l *live) { unplaced(l); l.pod = nil }},
+		{name: "no server took the copy Pod, all is removed", want: true, edit: func(l *live) { unplaced(l); l.pod, l.claim = nil, nil }},
+		{name: "a server just took the copy Pod", edit: func(l *live) {
+			unplaced(l)
+			valueObject(l.pod, "spec")["nodeName"] = "prod-worker-2"
+		}},
+		{name: "a server is chosen for the claim", edit: func(l *live) {
+			unplaced(l)
+			valueObject(l.claim, "metadata", "annotations")["volume.kubernetes.io/selected-node"] = "prod-worker-2"
+		}},
+		{name: "the claim lost its volume", edit: func(l *live) { l.pv, l.volume = nil, nil }},
+		{name: "only the storage volume is left", edit: func(l *live) {
+			volume := l.volume
+			unplaced(l)
+			l.volume = volume
+		}},
+		{name: "released without a volume", edit: func(l *live) { unplaced(l); opened(l) }, released: true},
+		{name: "copy Pod and claim already removed", want: true, edit: func(l *live) { l.pod, l.claim = nil, nil }},
+		{name: "removal held by the fence", want: true, edit: func(l *live) {
+			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
+			valueObject(l.pod, "metadata")["finalizers"] = []any{"foregroundDeletion"}
+		}},
+		{name: "removal held by something else", edit: func(l *live) {
+			valueObject(l.pod, "metadata")["deletionTimestamp"] = "2026-12-29T08:50:45Z"
+			valueObject(l.pod, "metadata")["finalizers"] = []any{"foregroundDeletion", "example.com/other"}
+		}},
+		{name: "copy Pod still runs", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Running" }},
+		{name: "copy Pod succeeded", edit: func(l *live) { valueObject(l.pod, "status")["phase"] = "Succeeded" }},
+		{name: "copy Pod was made again", edit: func(l *live) { valueObject(l.pod, "metadata")["uid"] = claimUID }},
+		{name: "gate opened", edit: opened},
+		{name: "volume would go with its claim", edit: func(l *live) { valueObject(l.pv, "spec")["persistentVolumeReclaimPolicy"] = "Delete" }},
+		{name: "volume of another claim", edit: func(l *live) { valueObject(l.pv, "spec", "claimRef")["uid"] = waitingCopyUID }},
+		{name: "claim uses another volume", edit: func(l *live) { valueObject(l.claim, "spec")["volumeName"] = "pvc-" + waitingCopyUID }},
+		{name: "volume still attached", edit: func(l *live) { valueObject(l.volume, "status")["state"] = "attached" }},
+		{name: "attachment remains", edit: func(l *live) {
+			l.attachment = object{"spec": object{"source": object{"persistentVolumeName": handle}}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := func(name, namespace, uid string) object {
+				return object{"name": name, "namespace": namespace, "uid": uid, "resourceVersion": "18",
+					"annotations": object{cnpgStreamingRecoveryOwner: "1234:" + source, "volume.kubernetes.io/selected-node": "prod-worker-1"}}
+			}
+			l := live{
+				pod: object{"apiVersion": "v1", "kind": "Pod", "metadata": meta(prefix+"-copy", ns, waitingCopyUID), "status": object{"phase": "Failed"},
+					"spec": object{"volumes": []any{object{"persistentVolumeClaim": object{"claimName": prefix + "-backup"}}}}},
+				claim: object{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta(prefix+"-backup", ns, claimUID),
+					"spec": object{"storageClassName": "longhorn-v2", "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
+						"volumeName": handle, "resources": object{"requests": object{"storage": "5Gi"}}},
+					"status": object{"phase": "Bound"}},
+				pv: object{"apiVersion": "v1", "kind": "PersistentVolume", "metadata": object{"name": handle, "uid": "2c0c8a56-6d5c-4c57-8f1e-7a2f0c9b3d21", "resourceVersion": "9"},
+					"spec": object{"persistentVolumeReclaimPolicy": "Retain", "storageClassName": "longhorn-v2",
+						"csi":      object{"driver": "driver.longhorn.io", "volumeHandle": handle},
+						"claimRef": object{"name": prefix + "-backup", "namespace": ns, "uid": claimUID}}},
+				volume: object{"apiVersion": "longhorn.io/v1beta2", "kind": "Volume",
+					"metadata": object{"name": handle, "namespace": "longhorn-system", "uid": "91d3b7de-58f4-4d6a-b0c3-5b8e2d7f6a31", "resourceVersion": "9"},
+					"spec":     object{"dataEngine": "v2", "size": "5368709120"}, "status": object{"state": "detached"}},
+				gate: object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta(prefix+"-gate", ns, "8610ac21-5601-443b-ae64-b9993a889c42"),
+					"data": object{"state": "hold"}},
+			}
+			test.edit(&l)
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if data != nil || program != "kubectl" || len(args) < 5 || args[2] != "get" {
+					t.Fatalf("the check wrote something: %q %q", program, args)
+				}
+				found := map[string]object{"pods": l.pod, "persistentvolumeclaims": l.claim, "persistentvolume": l.pv, "volumes.longhorn.io": l.volume,
+					"configmaps": l.gate, "volumeattachments.storage.k8s.io": l.attachment}[args[3]]
+				if args[4] == "--output=json" {
+					items := []object{}
+					if found != nil {
+						items = append(items, found)
+					}
+					return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": items})
+				}
+				if found == nil {
+					return nil, nil
+				}
+				return json.Marshal(found)
+			}}
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source, Phase: "qualified",
+				Cluster: benchmarkResource{Namespace: ns}, Resources: map[string]benchmarkResource{
+					"backup": {Name: prefix + "-backup", Namespace: ns, UID: claimUID},
+					"gate":   {Name: prefix + "-gate", Namespace: ns, UID: "8610ac21-5601-443b-ae64-b9993a889c42"},
+				}}}
+			recordWaitingCopy(&journal.record)
+			if test.released {
+				recordCopyVolume(&journal.record)
+				journal.record.Phase = "copy-released"
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			var err error
+			for _, asset := range cnpgUnstartedAssets(journal.record) {
+				if slices.Contains([]string{"copy-pod", "backup", "gate"}, asset.key) {
+					_, assetErr := journal.readUnstartedAsset(ctx, asset)
+					err = errors.Join(err, assetErr)
+				}
+			}
+			err = errors.Join(err, journal.verifyUnstartedStorage(ctx), journal.waitForUnstartedVolumeDetached(ctx, "backup"))
+			if (err == nil) != test.want {
+				t.Fatalf("clean-up check returned %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestStreamingPodsAreRemovedPastTheirFence(t *testing.T) {
+	const path = "/api/v1/namespaces/kagent/pods/lh-cnpg-stream-1234-copy"
+	source := strings.Repeat("a", 40)
+	record := cnpgStreamingRecoveryRecord{Version: 1, Run: "1234", Source: source, Database: "kagent-db", Phase: "copy-verified",
+		Cluster: benchmarkResource{Name: "kagent-db", Namespace: "kagent"}, Resources: map[string]benchmarkResource{}}
+	recordWaitingCopy(&record)
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := object{cnpgStreamingRecoveryOwner: "1234:" + source}
+	cm := object{"apiVersion": "v1", "kind": "ConfigMap", "metadata": object{"name": "lh-cnpg-stream-kagent-db", "namespace": "longhorn-system",
+		"uid": "d827f800-8471-40c6-815a-7e59617ee620", "resourceVersion": "17", "annotations": owner}, "data": object{"record": string(encoded)}}
+	for _, test := range []struct {
+		name, want string
+		held       bool
+	}{
+		{name: "after a verified copy", want: "delete"},
+		{name: "after a copy that only waited", want: "delete"},
+		{name: "after a removal its fence held", want: "patch", held: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := object{"name": "lh-cnpg-stream-1234-copy", "namespace": "kagent", "uid": waitingCopyUID, "resourceVersion": "5", "annotations": owner}
+			if test.held {
+				meta["deletionTimestamp"], meta["finalizers"] = "2026-12-29T08:50:45Z", []any{"foregroundDeletion"}
+			}
+			pod := object{"apiVersion": "v1", "kind": "Pod", "metadata": meta, "status": object{"phase": "Succeeded"}}
+			writes, gone := []string{}, false
+			c := client{context: "admin@prod", run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
+				if program == "git" {
+					return []byte(source + "\trefs/heads/main\n"), nil
+				}
+				switch args[2] {
+				case "get":
+					if args[3] == "configmap" {
+						return json.Marshal(cm)
+					}
+					if gone {
+						return nil, nil
+					}
+					return json.Marshal(pod)
+				case "delete":
+					var options object
+					if json.Unmarshal(data, &options) != nil || text(options, "propagationPolicy") != "Background" ||
+						text(options, "preconditions", "uid") != waitingCopyUID || !slices.Contains(args, "--raw="+path) {
+						t.Fatalf("the fence would hold this removal: %s %q", data, args)
+					}
+				case "patch":
+					var changes []object
+					if json.Unmarshal(data, &changes) != nil || !strings.Contains(string(data), waitingCopyUID) ||
+						text(changes[len(changes)-1], "op") != "remove" || text(changes[len(changes)-1], "path") != "/metadata/finalizers" {
+						t.Fatalf("unexpected change: %s", data)
+					}
+				default:
+					t.Fatalf("unexpected call: %q", args)
+				}
+				writes, gone = append(writes, args[2]), true
+				return nil, nil
+			}}
+			if strings.HasPrefix(test.name, "after a verified") {
+				journal := cnpgStreamingRecoveryJournal{c: c, identity: benchmarkIdentity(cm), record: record}
+				err = journal.retireStageAsset(t.Context(), "copy-pod", "pod", "/api/v1", "pods")
+			} else {
+				err = c.removeUnstartedCopy(t.Context(), source, path, pod)
+			}
+			if err != nil || !slices.Equal(writes, []string{test.want}) {
+				t.Fatalf("removal = %v, writes %v, want one %s", err, writes, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupRemovesTheWaitingCopyFirst(t *testing.T) {
+	record := cnpgStreamingRecoveryRecord{Run: "1234", Resources: map[string]benchmarkResource{}}
+	before := cnpgUnstartedAssets(record)
+	recordWaitingCopy(&record)
+	assets := cnpgUnstartedAssets(record)
+	if assets[0].key != "copy-pod" || !slices.Equal(assets[1:], before) {
+		t.Fatalf("removal order = %v", assets)
+	}
+	recordReplay(&record)
+	order := []string{}
+	for _, asset := range cnpgUnstartedAssets(record) {
+		order = append(order, asset.key)
+	}
+	want := []string{"replay-pod", "copy-pod", "replay-policy", "replay", "backup", "source-policy", "copy-policy", "copy-isolation", "gate", "admission-binding", "admission-policy"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("removal order = %v", order)
+	}
+}
+
 func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
 	const namespace = "ate-system"
 	const claimName = "lh-cnpg-stream-1234-backup"
@@ -138,19 +487,58 @@ func TestUnstartedStreamingCleanupRefusesAnyStorageConsumer(t *testing.T) {
 	}
 }
 
-func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
+func TestUnstartedStreamingCleanupAcceptsOnlyTheRecordedSource(t *testing.T) {
+	const other = "5f0c1f0e-3f5b-4c0e-9d59-0f6a3c1f7d11"
+	for _, test := range []struct {
+		name string
+		edit func(*cnpgStreamSource)
+		want bool
+	}{
+		{name: "unchanged", edit: func(*cnpgStreamSource) {}, want: true},
+		{name: "the Pod was replaced", want: true, edit: func(b *cnpgStreamSource) {
+			b.Member.UID, b.Endpoint, b.State.ReplayLSN = other, "10.0.0.99", "2/200"
+			b.Process.Image = strings.Replace(b.Process.Image, "@sha256:", "-newer@sha256:", 1)
+		}},
+		{name: "another member", edit: func(b *cnpgStreamSource) { b.Member.Name += "0" }},
+		{name: "another namespace", edit: func(b *cnpgStreamSource) { b.Member.Namespace += "-other" }},
+		{name: "the volume was replaced", edit: func(b *cnpgStreamSource) { b.PV.UID = other }},
+		{name: "the Longhorn volume was replaced", edit: func(b *cnpgStreamSource) { b.Volume.UID = other }},
+		{name: "the cluster was replaced", edit: func(b *cnpgStreamSource) { b.Cluster.UID = other }},
+		{name: "another database system", edit: func(b *cnpgStreamSource) { b.State.SystemID += "1" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			live := cnpgStreamingRecoverySourceFixture(t)
+			record := cnpgStreamingRecoveryRecord{Cluster: live.Cluster, Standby: live.Member, SourcePV: live.PV,
+				SourceLH: live.Volume, Barrier: live.State}
+			test.edit(&live)
+			if got := sameUnstartedSource(live, record); got != test.want {
+				t.Fatalf("source accepted %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestUnstartedStreamingCleanupAcceptsOnlyTheRecordedFence(t *testing.T) {
 	const actor = "workflow-admin"
 	const policyUID = "1ff427ab-4e79-41ca-9661-fcd1366ed376"
 	const bindingUID = "dafcee64-1efa-4ee7-81dc-f12d4551c95d"
 	for _, test := range []struct {
-		name        string
-		changeFence bool
-		changeImage bool
-		want        bool
+		name string
+		edit func(policy, binding object)
+		want bool
 	}{
-		{name: "standby has replayed further", want: true},
-		{name: "the original policy was edited", changeFence: true},
-		{name: "the live standby image changed", changeImage: true},
+		{name: "unchanged since it was made", edit: func(_, _ object) {}, want: true},
+		{name: "the policy was edited", edit: func(policy, _ object) { valueObject(policy, "metadata")["generation"] = 2 }},
+		{name: "the binding was edited", edit: func(_, binding object) { valueObject(binding, "metadata")["generation"] = 2 }},
+		{name: "the policy has no generation", edit: func(policy, _ object) { delete(valueObject(policy, "metadata"), "generation") }},
+		{name: "the policy was made again", edit: func(policy, _ object) { valueObject(policy, "metadata")["uid"] = bindingUID }},
+		{name: "the binding was made again", edit: func(_, binding object) { valueObject(binding, "metadata")["uid"] = policyUID }},
+		{name: "the policy is being deleted", edit: func(policy, _ object) {
+			valueObject(policy, "metadata")["deletionTimestamp"] = "2026-12-28T10:00:00Z"
+		}},
+		{name: "the binding no longer denies", edit: func(_, binding object) {
+			valueObject(binding, "spec")["validationActions"] = []any{"Audit"}
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			original := cnpgStreamingRecoverySourceFixture(t)
@@ -169,23 +557,16 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 			}
 			name := text(policy, "metadata", "name")
 			meta := valueObject(policy, "metadata")
-			meta["uid"], meta["resourceVersion"] = policyUID, "13"
+			meta["uid"], meta["resourceVersion"], meta["generation"] = policyUID, "13", 1
 			binding := benchmarkDenyBinding(name, policyUID)
 			meta = valueObject(binding, "metadata")
-			meta["uid"], meta["resourceVersion"] = bindingUID, "14"
+			meta["uid"], meta["resourceVersion"], meta["generation"] = bindingUID, "14", 1
 			record.Resources = map[string]benchmarkResource{
 				"backup":            {Name: text(assets.BackupClaim, "metadata", "name"), Namespace: original.Cluster.Namespace, UID: original.Claim.UID},
 				"admission-policy":  benchmarkIdentity(policy),
 				"admission-binding": benchmarkIdentity(binding),
 			}
-			if test.changeFence {
-				valueObject(policy, "spec")["failurePolicy"] = "Ignore"
-			}
-			current := original
-			current.State.ReplayLSN = "2/200"
-			if test.changeImage {
-				current.Process.Image = strings.Replace(current.Process.Image, "@sha256:", "-different@sha256:", 1)
-			}
+			test.edit(policy, binding)
 			journal := cnpgStreamingRecoveryJournal{record: record, c: client{
 				context: "admin@prod",
 				run: func(_ context.Context, data []byte, program string, args ...string) ([]byte, error) {
@@ -193,8 +574,6 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 						t.Fatalf("unexpected command: %s %v", program, args)
 					}
 					switch args[2] {
-					case "auth":
-						return json.Marshal(object{"status": object{"userInfo": object{"username": actor}}})
 					case "get":
 						switch args[3] {
 						case keeperPolicyKind:
@@ -211,7 +590,7 @@ func TestUnstartedStreamingCleanupReconstructsTheRecordedFence(t *testing.T) {
 					return nil, nil
 				},
 			}}
-			if err := journal.verifyUnstartedBackupFence(t.Context(), current); (err == nil) != test.want {
+			if err := journal.verifyUnstartedBackupFence(t.Context()); (err == nil) != test.want {
 				t.Fatalf("fence verification returned %v, want accepted %t", err, test.want)
 			}
 		})
@@ -255,7 +634,7 @@ func TestUnstartedStreamingCleanupRevalidatesTheObservedClaim(t *testing.T) {
 				}
 				return json.Marshal(asset)
 			}}
-			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source, Phase: "qualified",
 				Cluster: benchmarkResource{Namespace: ns}, Resources: map[string]benchmarkResource{"backup": {Name: name, UID: id, Namespace: ns}}}}
 			actual, err := journal.readUnstartedAsset(t.Context(), cnpgUnstartedAssets(journal.record)[0])
 			if (actual != nil && err == nil) != test.want {

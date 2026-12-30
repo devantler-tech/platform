@@ -108,8 +108,8 @@ for mode in install upgrade; do
     fail "$mode storage lost its single writer, claim, security settings or probes"
 
   yq ea -o=json -I=0 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "kubescape-storage")' "$scratch/rendered.yaml" |
-    jq -e -s 'length == 1 and .[0].metadata.annotations["helm.sh/resource-policy"] == "keep"' >/dev/null ||
-    fail "$mode must retain the original Kubescape claim during Helm changes"
+    jq -e -s 'length == 0' >/dev/null ||
+    fail "$mode would create the replaced Kubescape claim again, with an empty volume"
 
   # Negative controls: each mutation must be refused by the check it targets.
   for mutation in \

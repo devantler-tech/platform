@@ -80,6 +80,11 @@ or a managed-service equivalent.
 
 More topic-specific guides and design decisions live in [docs/](docs).
 
+[Devantler Tech](https://devantler.tech/), a small software business in Denmark,
+builds and runs this platform. We also build
+[web apps](https://devantler.tech/web-apps/) and
+[integrations](https://devantler.tech/integrations/) for others at a fixed price.
+
 ## License
 
 All rights reserved: you can read this repository, but it is not open source. See the

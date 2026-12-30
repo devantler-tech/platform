@@ -1,0 +1,8 @@
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: harbour-gym
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: front-desk@harbour-gym.example

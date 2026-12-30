@@ -1,14 +1,20 @@
 # kagent's controller, UI and database. The controller serves its APIs on 8083: to
 # runs, through Substrate's egress gateway, only what they need of it, to the
-# Agentic Engineer's schedule Job, and to the Crossplane provider, which may only
-# list schedules. It calls the Substrate API, router and IdP.
+# Agentic Engineer's schedule Job, to the Crossplane provider, which may only
+# list schedules, and to KTurbine, which may only call its own agents. It calls the
+# Substrate API, router and IdP.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: allow-kagent
   namespace: kagent
 spec:
-  endpointSelector: {}
+  # A database copy (scripts/migrate-longhorn-v2) carries this label while it runs. It may
+  # reach only the one database member its own policy names, so it gets nothing from here.
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:storage.platform.devantler.tech/stream-recovery-run
+        operator: DoesNotExist
   ingress:
     - fromEndpoints:
         - matchLabels:
@@ -50,6 +56,27 @@ spec:
             http:
               - method: "^POST$"
                 path: '^/kagent[.]api[.]v1[.]ScheduledRunService/ListScheduledRuns$'
+    # KTurbine starts its own agents and reads their answers, each at its one address
+    # (k8s/providers/hetzner/infrastructure/agents/kturbine/). kagent refuses a task of
+    # another agent there. No sessions, no schedules and no other agent.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kturbine
+            app.kubernetes.io/name: kturbine
+      toPorts:
+        - ports:
+            - port: "8083"
+              protocol: TCP
+          rules:
+            http:
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-low$'
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-medium$'
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-closed-low$'
+              - method: "^POST$"
+                path: '^/agents/agentic-engineer/kturbine-claude-closed-medium$'
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cnpg-system

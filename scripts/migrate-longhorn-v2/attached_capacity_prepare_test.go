@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -202,5 +206,58 @@ func TestAttachedPreparationReceiptBindsBothProtectedRuns(t *testing.T) {
 	receipt["immutable"] = false
 	if _, err := decodeAttachedPreparation(receipt, selection); err == nil {
 		t.Fatal("a mutable preparation receipt qualified")
+	}
+}
+
+func TestAttachedPreparationNamesTheRefusedCheckWithoutWriting(t *testing.T) {
+	source := strings.Repeat("a", 40)
+	var commands []string
+	activation := temporaryV2Activation{
+		c: client{context: "admin@prod", run: func(_ context.Context, input []byte, program string, args ...string) ([]byte, error) {
+			commands = append(commands, program+" "+strings.Join(args, " "))
+			if input != nil || slices.Contains(args, "create") || slices.Contains(args, "patch") {
+				t.Fatalf("a refused preparation tried to write: %s %v", program, args)
+			}
+			return nil, errors.New("private server detail")
+		}},
+		source: source, owner: "500",
+	}
+	receipt, err := activation.prepareAttachedCapacity(t.Context(), nil, "fixture", "temporary-v1-1",
+		"sha256:"+strings.Repeat("b", 64), strings.Repeat("c", 64), attachedRawDiskPlan{Run: "123", Source: source, SizeGB: attachedCapacityGB})
+	if receipt != "" || !errors.Is(err, errAttachedCapacityPreparation) || !strings.HasSuffix(err.Error(), ": phase=disk-observation") {
+		t.Fatalf("the refusal did not name its check: receipt=%q error=%v", receipt, err)
+	}
+	if len(commands) == 0 || strings.Contains(err.Error(), "private server detail") {
+		t.Fatalf("the refusal read nothing or exposed a command's output: %v", err)
+	}
+}
+
+func TestVolumeConfigurationRefusalNamesItsReason(t *testing.T) {
+	entry := func(id, phase string) string {
+		return `{"metadata":{"id":"` + id + `","namespace":"runtime","type":"VolumeConfigs.block.talos.dev","phase":"` + phase + `"}}`
+	}
+	many := strings.Builder{}
+	for i := range 129 {
+		many.WriteString(entry("system-"+strconv.Itoa(i), "running"))
+	}
+	for reason, payload := range map[string]string{
+		"volume configuration unreadable":       "",
+		"volume configuration too large":        strings.Repeat(" ", 512<<10+1),
+		"too many volume configurations":        many.String(),
+		"malformed volume configuration":        entry("EPHEMERAL", "tearingDown"),
+		"unexpected extra volume configuration": entry("u-private-name", "running"),
+	} {
+		t.Run(reason, func(t *testing.T) {
+			probe := temporaryPreparation{preparation: preparation{c: client{run: func(context.Context, []byte, string, ...string) ([]byte, error) {
+				if payload == "" {
+					return nil, errors.New("private server detail")
+				}
+				return []byte(payload), nil
+			}}}}
+			configs, err := probe.readRetainedVolumeConfigs(t.Context(), "10.0.0.1")
+			if configs != nil || !errors.Is(err, errInventory) || !strings.HasSuffix(err.Error(), ": "+reason) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("the refusal did not name only its reason: %v", err)
+			}
+		})
 	}
 }

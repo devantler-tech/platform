@@ -1,0 +1,14 @@
+# No exec, no attach and no Secrets: the engine starts Pods, looks at them, reads what
+# they printed and removes them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kturbine-checks
+  namespace: kturbine-checks
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]

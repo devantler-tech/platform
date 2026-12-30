@@ -5,24 +5,40 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"time"
 )
 
 type runtimeSchema struct {
 	version, cli, domainEnabled, implicitTLS, applicationEnabled, applicationInterval, aliasEnabled, relayHostField string
 	v1                                                                                                              bool
+	// relayAuthObject says that the relay's sign-in is one tagged property, not two.
+	relayAuthObject bool
 }
 
 // schemaFor selects an audited schema. Omission preserves the deployed baseline.
 func schemaFor(version string) (runtimeSchema, error) {
 	switch version {
 	case "", "0.16.27":
-		return runtimeSchema{"0.16.27", "1.0.13", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false}, nil
+		return runtimeSchema{"0.16.27", "1.0.14", "isEnabled", "tlsImplicit", "enabled", "autoUpdateFrequency", "enabled", "address", false, false}, nil
 	case "1.2.1":
-		return runtimeSchema{version, "2.0.1", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true}, nil
+		return runtimeSchema{version, "2.0.1", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true, false}, nil
+	case "1.3.2":
+		return runtimeSchema{version, "2.0.2", "enable", "implicitTls", "enable", "autoUpdateInterval", "enable", "host", true, true}, nil
 	default:
 		return runtimeSchema{}, errConfiguration
 	}
+}
+
+// relaySignIn names the relay's user and the file with its password. The server sends
+// without AUTH when the file is missing, so its pod requires the Secret. The setup
+// refuses a malformed password before the server starts.
+func (s runtimeSchema) relaySignIn(username string) map[string]any {
+	password := map[string]any{"@type": "File", "filePath": relayPasswordPath}
+	if s.relayAuthObject {
+		return map[string]any{"auth": map[string]any{"@type": "Basic", "username": username, "secret": password}}
+	}
+	return map[string]any{"authUsername": username, "authSecret": password}
 }
 
 // nativeSchemaBool refuses omitted, null, foreign and mixed schema properties.
@@ -45,6 +61,14 @@ func verifyRuntimeTools(ctx context.Context, runtime bootstrapRuntime, profile r
 		}
 	}
 	return nil
+}
+
+// verifyV1Tools accepts the server and CLI of one 1.x schema, never a mixture.
+func verifyV1Tools(ctx context.Context, runtime bootstrapRuntime) bool {
+	return slices.ContainsFunc([]string{"1.2.1", "1.3.2"}, func(version string) bool {
+		profile, err := schemaFor(version)
+		return err == nil && verifyRuntimeTools(ctx, runtime, profile) == nil
+	})
 }
 
 func verifyToolVersion(ctx context.Context, path, version string) error {

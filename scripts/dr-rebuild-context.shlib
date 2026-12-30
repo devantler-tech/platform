@@ -46,3 +46,39 @@ dr_require_held_flux() {
       (.[0].status.lastAppliedRevision // "") == ""' >/dev/null ||
     dr_fail 'The reserved Flux root has already applied workloads or is missing.'
 }
+
+# dr_select_backup <file>: waits until Velero has read the backup store with the
+# restored vault's credentials, then writes the newest full backup from before
+# the rebuild to the file.
+# The caller sets root to the repository.
+# shellcheck disable=SC2154
+dr_select_backup() {
+  local location=backupstoragelocations.velero.io/default baseline deadline name
+  dr_kube -n velero wait --for=create deployment/velero --timeout=15m
+  dr_kube -n velero rollout status deployment/velero --timeout=10m
+  dr_kube -n velero wait --for=create externalsecrets.external-secrets.io/velero-repo-credentials --timeout=5m
+  bash "$root/scripts/resync-velero-external-secrets.sh" "velero-restore-$dr_run-$$"
+  dr_kube -n velero wait "$location" --for=jsonpath='{.status.phase}'=Available --timeout=15m
+  baseline="$(dr_kube -n velero get "$location" -o json)"
+
+  # Velero syncs backup and volume receipts one at a time in arbitrary order.
+  # Select after one complete sync with the restored vault's credentials.
+  deadline=$((SECONDS + 600))
+  while ! dr_kube -n velero get "$location" -o json |
+    jq -e --argjson before "$baseline" '
+      .metadata.uid == $before.metadata.uid and .status.phase == "Available" and
+      (.status.lastSyncedTime | type == "string" and . > ($before.status.lastSyncedTime // ""))' >/dev/null; do
+    ((SECONDS < deadline)) || dr_fail 'Velero did not finish syncing the restored backup location.'
+    sleep 10
+  done
+
+  name="$(dr_kube -n velero get backups.velero.io -o json |
+    jq -e --arg cutoff "$DR_RECOVERY_CUTOFF" -f "$root/scripts/select-velero-rebuild-backups.jq" |
+    jq -er '.full | strings | select(length > 0)')" ||
+    dr_fail 'Velero did not sync a completed full backup preceding the rebuild.'
+  dr_kube -n velero get "backups.velero.io/$name" -o json >"$1"
+  jq -e '{items:[.]}' "$1" |
+    jq -e --arg cutoff "$DR_RECOVERY_CUTOFF" -f "$root/scripts/select-velero-rebuild-backups.jq" |
+    jq -e --arg name "$name" '.full == $name' >/dev/null ||
+    dr_fail 'The selected Velero backup changed before its files were restored.'
+}

@@ -34,7 +34,8 @@ const (
 // handler serves it; the store notes each file written and can refuse writes
 // or answer a listing that leaves runs/ out.
 func (s *testStore) serveRuns(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPut && (s.failRecord || r.Header.Get("If") != "") {
+	refuseReport := s.failReport && strings.HasPrefix(path.Base(r.URL.Path), "report-")
+	if r.Method == http.MethodPut && (s.failRecord || refuseReport || r.Header.Get("If") != "") {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
@@ -45,7 +46,7 @@ func (s *testStore) serveRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	s.runsServer.ServeHTTP(answer, r)
-	if r.Method == http.MethodPut && answer.status == http.StatusCreated {
+	if r.Method == http.MethodPut && answer.status == http.StatusCreated && !strings.HasPrefix(r.URL.Path, rowsFolder) {
 		s.recorded = append(s.recorded, r.URL.Path)
 		s.record("record " + r.URL.Path)
 	}
@@ -292,6 +293,9 @@ func TestARunWhoseRecordWasNotSavedDoesNotReportSuccess(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "record the run") {
 		t.Fatalf("got %v, want the record's failure", err)
 	}
+	if !strings.Contains(err.Error(), "record the run's row") {
+		t.Fatalf("got %v, want the row upload error too", err)
+	}
 	if strings.Contains(output.String(), `"type":"result"`) {
 		t.Fatal("the run reported success without its record")
 	}
@@ -368,6 +372,24 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"F
 	_, report := store.recordFile(t, folder+"report-")
 	if strings.Contains(report, "door") || !strings.Contains(report, "Found: "+redacted+"\n") {
 		t.Fatalf("the report kept the private finding:\n%s", report)
+	}
+}
+
+// kagent closes Codex's input when it cancels a run and kills the run four
+// seconds later, before the transcript of a long run is uploaded.
+func TestARunKilledDuringItsTranscriptHasLeftItsReport(t *testing.T) {
+	recording(t)
+	claudeHome(t)
+	store := newTestStore(t)
+	if err := run(t.Context(), store.url, []string{"sh", "-ec", claudeTurn("error_during_execution")}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if first := path.Base(store.recorded[0]); !strings.HasPrefix(first, "report-") {
+		t.Fatalf("the report was not written before the transcripts: %v", store.recorded)
+	}
+	_, report := store.recordFile(t, runsFolder+today()+"/report-")
+	if strings.Contains(report, unsavedTranscript) || !strings.Contains(report, "- Transcript: transcript-") {
+		t.Fatalf("the finished record does not name its transcript:\n%s", report)
 	}
 }
 
@@ -511,7 +533,7 @@ func TestOnlyATurnThatDidNotCompleteNamesItsCodexError(t *testing.T) {
 				`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"root","turn":{"id":"main",` + tc.turn + `}}}` + "\n"
 			record := &runRecord{}
 			invocation := &codexInvocation{threadID: "root", startID: "3"}
-			if _, _, err := readCodex(strings.NewReader(frames), io.Discard, invocation, func() {}, record); err != nil {
+			if _, _, err := readCodex(strings.NewReader(frames), io.Discard, invocation, io.Discard, func() {}, record, nil); err != nil {
 				t.Fatal(err)
 			}
 			var got []string
@@ -668,5 +690,20 @@ func TestTheRedactorDropsAPrivateLineWholeAndTwiceEscaped(t *testing.T) {
 		if got := r.text("a " + text + " b"); got != "a [redacted] b" {
 			t.Fatalf("the private line was not dropped whole from %q: got %q", text, got)
 		}
+	}
+}
+
+func TestARunLeavesItsRowWhenReportUploadFails(t *testing.T) {
+	recording(t)
+	claudeHome(t)
+	store := newTestStore(t)
+	store.failReport = true
+
+	err := run(t.Context(), store.url, []string{"sh", "-ec", claudeTurn("success")}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "save the report") {
+		t.Fatalf("got %v, want the report upload error", err)
+	}
+	if row := store.savedRow(t); row.Outcome != "completed" || row.Harness != harnessClaude {
+		t.Fatalf("unexpected run row: %+v", row)
 	}
 }

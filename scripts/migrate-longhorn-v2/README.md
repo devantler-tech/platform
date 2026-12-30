@@ -360,7 +360,8 @@ backup source. A completed backup and independent replay are separate checks.
 `backup-v2-database-stream` uses that confirmation on the same live source.
 Select the same database, leave `node` empty, and confirm with
 `backup-v2-database-stream:<database>:<confirmation>:<worker>`. The worker
-must be one of the three permanent production workers. The workflow qualifies
+must be one of the three permanent production workers, with room to schedule the
+Pods; without it the workflow stops before its first change. The workflow qualifies
 one 5 GiB V2 claim for the streamed backup. It verifies the backup manifest and
 WAL before removing the credentialed copy Pod. It then qualifies a second
 5 GiB V2 claim for an isolated PostgreSQL replay and mounts the backup
@@ -379,6 +380,25 @@ Compute the lowercase SHA-256 digest privately from the journal's
 added newline. Pass only the digest as the final field. The operation
 recomputes it from the live journal before it checks for an unused
 scratch claim and removes the recorded recovery assets.
+It also takes a run whose copy Pod was made but never released, once that Pod
+has ended: the journal is still qualified and the gate still closed, so nothing
+was copied. It takes a run that stopped in any later stage, too, until its proof is
+complete: the copy only reads the database. Each phase must have left its own gate
+state, and both Pods must have ended. An object whose creation is uncertain is
+still refused. It takes a Pod that no server ever took as well: that Pod cannot have run
+and never ends by itself, and its claim has no volume. The Pods go first, then the claims once their volumes are detached.
+The volumes are kept, empty or with data; removing them needs its own decision.
+The standby's Pod may have been replaced since the failed run. Its cluster, name,
+volume and database system must be the recorded ones, and the Pod fence must be the
+recorded object at generation 1, which means nobody has changed it.
+
+`replace-cnpg-v1-standby` rebuilds one standby on V2 and keeps its V1 volume. The
+operator can give the released name to the new member at once, which then joins on
+the old V1 claim. The run handles that itself: it fences the name, stops that member,
+releases the claim and lets the operator make a fresh member on V2. If the run stops
+in between, `recover-cnpg-v1-standby-name` continues it with
+`recover-cnpg-v1-standby-name:<member>:<run>:<source>:<journal-uid>:<evicting-run>:<source>:<member-pod-or-join-job-uid>`,
+followed by `:<previous-run>` when an earlier run already began the release.
 
 `repair-v1-reservation` selects the fixed original worker and requires
 `repair-longhorn-v1-reservation` on a first-attempt main dispatch. It admits the
@@ -513,7 +533,7 @@ Eight-CPU workers reserve two
 cores for polling SPDK reactors with mask `0x3`, CPU isolation, and 2048 MiB of
 huge pages. The CPU-only LimitRange rises to four cores so management and network
 work have headroom above those reactors; it adds no memory limit. The reviewed
-Longhorn 1.13.0 instance-manager image and the admitted client resources and
+Longhorn 1.13.1 instance-manager image and the admitted client resources and
 arguments must match before registration. Enabling the setting proves neither
 raw-disk readiness nor application recovery.
 

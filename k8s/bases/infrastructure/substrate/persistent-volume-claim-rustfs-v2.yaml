@@ -3,6 +3,10 @@ kind: PersistentVolumeClaim
 metadata:
   name: rustfs-data-v2
   namespace: ate-system
+  labels:
+    # Hand deleted files back to the shared disk (see recurring-jobs/filesystem-trim.yaml).
+    recurring-job.longhorn.io/source: enabled
+    recurring-job.longhorn.io/filesystem-trim: enabled
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
@@ -11,4 +15,6 @@ spec:
   storageClassName: longhorn-v2
   resources:
     requests:
-      storage: 20Gi
+      # Holds a starting copy for every agent version and the state of every run. At 20Gi it
+      # filled up, and no new agent version could start.
+      storage: 30Gi

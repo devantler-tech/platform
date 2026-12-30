@@ -1,0 +1,34 @@
+# The first comparison (devantler-tech/kturbine#27): the merged changes in fix.json, tried again with each
+# option in the settings. Merging this starts nothing.
+#
+# To start it, change two lines in job.yaml with a pull request: `suspend: false`, and START one higher than
+# any start before. Then read the result:
+#
+#     kubectl -n kturbine logs job/kturbine-compare
+#
+# 1. Each closed agent tries GitHub, the module proxy, the web and a web search, runs a small Go test and says
+#    how many tokens it used. `PROVEN CLOSED` stands there once for each. If anything answers, or the test or
+#    the tokens are missing, the log says `NOT STARTED` and why, and no task has run.
+# 2. The engine works through the list, one check at a time. It ends when the lanes have used up their runs
+#    for the day, or at a run that nobody could judge.
+# 3. The table at the end shows where the comparison stands. The figures stay in that log: only the
+#    decision goes on the issue, in words.
+#
+# Go on with the next START until every option has all tasks. Then set `suspend: true` again.
+# To stop a running one, add the ConfigMap `kturbine-stop` (../kustomization.yaml), or set `suspend: true`.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - config-map.yaml
+  - job.yaml
+configMapGenerator:
+  # fix.json is tasks/fix.json of devantler-tech/kturbine at e197dea80197e3f80cab74eeec62ba6407434a80, byte for
+  # byte. The engine knows a task by its whole entry, so a changed one would count as new.
+  - name: kturbine-compare
+    namespace: kturbine
+    behavior: merge # adds the list to config-map.yaml
+    files:
+      - fix.json
+generatorOptions:
+  disableNameSuffixHash: true

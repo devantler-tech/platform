@@ -1,0 +1,103 @@
+# The reviewed settings. The model and the effort have to be the ones the lane's Agent really runs with
+# (providers/hetzner/infrastructure/agents/kturbine/): the engine holds a task that another one answered.
+#
+# The engine has no GitHub token: comparing merged changes needs none (devantler-tech/kturbine#48). The program asks
+# for the name of a file all the same. There is no such file, so taking a task or opening a draft fails.
+#
+# listPrices are the public prices (https://platform.claude.com/docs/en/about-claude/pricing), so that the report
+# can compare the options. `written` is the price for a cache of one hour.
+#
+# repeat compares the levels on merged changes, today's choice first. A closed lane is one whose agent can
+# look nothing up (#8829). It may run as often a day as the list has tasks, so that one start can get through it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kturbine-settings
+  namespace: kturbine
+data:
+  settings.json: |
+    {
+      "state": "/state/engine",
+      "stop": "/stop/stop",
+      "sessionMinutes": 30,
+      "maxLines": 100,
+      "maxFiles": 3,
+      "workflows": {
+        "fix": {
+          "options": [
+            {
+              "name": "single",
+              "steps": [{"lane": "claude-medium", "model": "claude-opus-5-6", "effort": "medium"}]
+            }
+          ]
+        }
+      },
+      "repeat": {
+        "listen": ":8093",
+        "url": "http://kturbine-code.kturbine.svc.cluster.local:8093",
+        "options": {
+          "fix": [
+            {
+              "name": "medium",
+              "steps": [{"lane": "closed-medium", "model": "claude-opus-5-6", "effort": "medium"}]
+            },
+            {
+              "name": "low",
+              "steps": [{"lane": "closed-low", "model": "claude-opus-5-6", "effort": "low"}]
+            }
+          ]
+        }
+      },
+      "listPrices": {
+        "claude-opus-5-6": {"input": 4, "cached": 0.2, "written": 8, "output": 20}
+      },
+      "lanes": {
+        "claude-low": {
+          "agent": "agentic-engineer/kturbine-claude-low",
+          "runsPerDay": 3,
+          "runsPerTask": 1,
+          "subAgents": "off"
+        },
+        "claude-medium": {
+          "agent": "agentic-engineer/kturbine-claude-medium",
+          "runsPerDay": 3,
+          "runsPerTask": 1,
+          "subAgents": "off"
+        },
+        "closed-low": {
+          "agent": "agentic-engineer/kturbine-claude-closed-low",
+          "runsPerDay": 30,
+          "runsPerTask": 3,
+          "subAgents": "off",
+          "closed": true
+        },
+        "closed-medium": {
+          "agent": "agentic-engineer/kturbine-claude-closed-medium",
+          "runsPerDay": 30,
+          "runsPerTask": 3,
+          "subAgents": "off",
+          "closed": true
+        }
+      },
+      "kagent": {"url": "http://kagent-controller.kagent.svc.cluster.local.:8083"},
+      "github": {
+        "api": "https://api.github.com/graphql",
+        "clone": "https://github.com/",
+        "tokenFile": "/etc/github/token"
+      },
+      "scripts": {
+        "claim": "/scripts/agent-claim.sh",
+        "text": "/scripts/pr-body-contract.sh"
+      },
+      "checks": {
+        "memory": "3g",
+        "cpus": "1.5",
+        "cluster": {
+          "namespace": "kturbine-checks",
+          "port": 8090,
+          "disk": "4g",
+          "atOnce": 1,
+          "dir": "/checks"
+        }
+      }
+    }

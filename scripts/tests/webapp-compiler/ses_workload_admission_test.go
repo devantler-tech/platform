@@ -222,6 +222,53 @@ func TestBusinessSiteSESWorkloadAdmission(t *testing.T) {
 	}
 	_, err = api.CoreV1().Pods(namespace).Create(ctx, pod, dryRun)
 	denied(err)
+
+	// The daily project code check runs as the same account, from a Job, and may
+	// hold a proof for the token broker but never a mail token.
+	jobs := as("system:serviceaccount:kube-system:job-controller")
+	check := func(owner, audience string) *corev1.Pod {
+		automount := false
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "project-code-check-fixture", OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "batch/v1", Kind: "Job", Name: owner, UID: "fixture-job", Controller: &controller,
+			}}},
+			Spec: corev1.PodSpec{
+				ServiceAccountName: accountName, AutomountServiceAccountToken: &automount, RestartPolicy: corev1.RestartPolicyNever,
+				Containers: []corev1.Container{{Name: "check", Image: "example.invalid/not-executed:v1"}},
+				Volumes: []corev1.Volume{{Name: "identity", VolumeSource: corev1.VolumeSource{
+					Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: audience, Path: "token"},
+					}}},
+				}}},
+			},
+		}
+	}
+	const (
+		checkJob = "business-site-project-code-check-29000000"
+		broker   = "sts.platform.devantler.tech"
+	)
+	if _, err := jobs.CoreV1().Pods(namespace).Create(ctx, check(checkJob, broker), dryRun); err != nil {
+		t.Fatalf("the Job controller could not create the project code check: %v", err)
+	}
+	withMail := check(checkJob, broker)
+	withMail.Spec.Volumes = append(withMail.Spec.Volumes, check(checkJob, "sts.amazonaws.com").Spec.Volumes...)
+	withMail.Spec.Volumes[1].Name = "mail"
+	for _, item := range []struct {
+		name string
+		api  kubernetes.Interface
+		pod  *corev1.Pod
+	}{
+		{name: "another author", api: api, pod: check(checkJob, broker)},
+		{name: "another Job", api: jobs, pod: check("business-site-another-job", broker)},
+		{name: "a mail token", api: jobs, pod: check(checkJob, "sts.amazonaws.com")},
+		{name: "a mail token beside the proof", api: jobs, pod: withMail},
+		{name: "an API server token", api: jobs, pod: check(checkJob, "")},
+	} {
+		_, err := item.api.CoreV1().Pods(namespace).Create(ctx, item.pod, dryRun)
+		if !refused(err) {
+			t.Errorf("the project code check admitted %s: %v", item.name, err)
+		}
+	}
 }
 
 func checkSESProjection(t *testing.T, spec corev1.PodSpec) {
@@ -233,13 +280,18 @@ func checkSESProjection(t *testing.T, spec corev1.PodSpec) {
 	volume := spec.Volumes[1]
 	p := volume.Projected
 	if spec.Volumes[0].Name != "webapp-inputs" || volume.Name != "ses-identity" || p == nil ||
-		p.DefaultMode == nil || *p.DefaultMode != 0440 || len(p.Sources) != 1 {
+		p.DefaultMode == nil || *p.DefaultMode != 0440 || len(p.Sources) != 2 {
 		t.Fatal("the dedicated projection differs")
 	}
 	token := p.Sources[0].ServiceAccountToken
 	if token == nil || token.Audience != "sts.amazonaws.com" || token.Path != "token" ||
 		token.ExpirationSeconds == nil || *token.ExpirationSeconds != 3600 {
 		t.Fatal("the Pod must request one rotating STS token")
+	}
+	proof := p.Sources[1].ServiceAccountToken
+	if proof == nil || proof.Audience != "sts.platform.devantler.tech" || proof.Path != "broker-token" ||
+		proof.ExpirationSeconds == nil || *proof.ExpirationSeconds != 600 {
+		t.Fatal("the Pod must request one short-lived proof for the GitHub token broker")
 	}
 	mounts := spec.Containers[0].VolumeMounts
 	if mounts[0].Name != "webapp-inputs" || mounts[1].Name != "ses-identity" ||

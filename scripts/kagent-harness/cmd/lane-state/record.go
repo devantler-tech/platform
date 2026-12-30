@@ -41,8 +41,9 @@ import (
 // report means the record is whole.
 const (
 	runsFolder = "/runs/"
-	// The store keeps a role's records for this many days by their UTC date.
-	runRetentionDays = 14
+	// The store keeps a role's records for this many days by their UTC date, or
+	// for fewer when they pass recordBudget first.
+	runRetentionDays = 60
 	// The report keeps at most this much of the run's final message.
 	maxFinalMessage = 64 << 10
 	// A run of a Codex root thread spawns its subagents as threads of their own.
@@ -68,6 +69,9 @@ var (
 	stoppedRecordTime = 5 * time.Second
 )
 
+// unsavedTranscript stands in the report a failed turn saves before its transcript.
+const unsavedTranscript = "The run ended before its transcript was saved."
+
 const (
 	harnessClaude = "claude-code"
 	harnessCodex  = "codex"
@@ -86,6 +90,16 @@ type runRecord struct {
 	Final string
 	// Facts are further report lines the harness gave, each "Name: value".
 	Facts []string
+
+	limits usageLimits
+	// paced is a run that ended before any work, so it has no transcript.
+	paced bool
+	// fast is a Codex run that asks for the model's fast tier.
+	fast bool
+
+	// models, efforts and tokens are for the run's row (row.go).
+	models, efforts []string
+	tokens          *runTokens
 
 	started, ended time.Time
 	outcome        string
@@ -123,6 +137,9 @@ type transcriptFile struct{ path, name string }
 // locate finds the run's transcript and its subagents' transcripts. What it
 // cannot find goes into the report instead.
 func (r *runRecord) locate() (main string, subagents []transcriptFile, problems []string) {
+	if r.paced {
+		return "", nil, []string{"The run ended before any work, so there is no transcript."}
+	}
 	if r.Harness == harnessNative {
 		return "", nil, []string{"kagent keeps the turns of its native harness itself, so the run left no transcript here."}
 	}
@@ -361,7 +378,7 @@ func (r *runRecord) report(transcript string, subagents int, problems []string) 
 	}
 	fmt.Fprintf(&text, "- Transcript: %s\n", transcript)
 	fmt.Fprintf(&text, "- Subagent transcripts: %d\n", subagents)
-	for _, fact := range r.Facts {
+	for _, fact := range append(slices.Clone(r.Facts), r.limits.facts()...) {
 		fmt.Fprintf(&text, "- %s\n", fact)
 	}
 	if len(problems) != 0 {
@@ -393,10 +410,15 @@ func saveRunRecord(ctx context.Context, store *stateStore, record *runRecord, ru
 	if ctx.Err() != nil {
 		budget, reportOnly = stoppedRecordTime, true
 	}
+	var recordErrors []error
 	if err := store.saveRecord(ctx, record, budget, reportOnly, notice); err != nil {
-		return fmt.Errorf("record the run: %w", err)
+		recordErrors = append(recordErrors, fmt.Errorf("record the run: %w", err))
 	}
-	return nil
+	// The summary is useful even if a report or transcript could not be uploaded.
+	if err := store.saveRow(ctx, record); err != nil {
+		recordErrors = append(recordErrors, fmt.Errorf("record the run's row: %w", err))
+	}
+	return errors.Join(recordErrors...)
 }
 
 // recordFile is a redacted, compressed copy of one transcript, ready to upload.
@@ -424,6 +446,15 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		if err := s.makeFolder(ctx, collection); err != nil {
 			return fmt.Errorf("make %s: %w", collection, err)
 		}
+	}
+
+	reportFile := folder + "report-" + stamp + ".md"
+	if record.turnFailed && !reportOnly {
+		// kagent may have cancelled the turn. It then kills this process within
+		// seconds, before a long transcript is saved, so a report goes first. The
+		// whole report replaces it below, and its failure is the one that counts.
+		early := secrets.text(record.report("", 0, []string{unsavedTranscript}))
+		_ = s.put(ctx, reportFile, strings.NewReader(early), "text/markdown")
 	}
 
 	var problems []string
@@ -468,7 +499,7 @@ func (s *stateStore) saveRecord(ctx context.Context, record *runRecord, budget t
 		}
 	}
 	report := secrets.text(record.report(transcript, saved, problems))
-	if err := s.put(ctx, folder+"report-"+stamp+".md", strings.NewReader(report), "text/markdown"); err != nil {
+	if err := s.put(ctx, reportFile, strings.NewReader(report), "text/markdown"); err != nil {
 		return fmt.Errorf("save the report: %w", err)
 	}
 	return nil
