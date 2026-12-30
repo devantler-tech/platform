@@ -55,7 +55,7 @@ func patchedDiskLayout(t *testing.T, patches ...string) config.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := result.Validate(cloudMode{}); err != nil {
+	if _, err := result.ValidateAsClient(cloudMode{}); err != nil {
 		t.Fatalf("Talos refuses these settings: %v", err)
 	}
 	return result
