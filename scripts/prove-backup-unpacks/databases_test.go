@@ -12,8 +12,12 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -100,6 +104,40 @@ func (c *databaseProofCluster) finishCopy() {
 		}}
 	}
 	c.objects[proofPath+"/pods/"+databaseName]["status"] = status
+}
+
+func TestReleaseOnlyTheProofsKeptVolumes(t *testing.T) {
+	kept := func(space, name, state, policy string) map[string]any {
+		return map[string]any{
+			"apiVersion": "v1", "kind": "PersistentVolume", "metadata": map[string]any{"name": space + "-" + name + "-" + state + "-" + policy},
+			"spec":   map[string]any{"claimRef": map[string]any{"namespace": space, "name": name}, "persistentVolumeReclaimPolicy": policy},
+			"status": map[string]any{"phase": state},
+		}
+	}
+	for _, tt := range []struct {
+		name     string
+		volume   map[string]any
+		released bool
+	}{
+		{"the proof's own claim", kept(databaseNamespace, claimName, "Released", "Retain"), true},
+		{"Velero's claim for the proof", kept(veleroNamespace, databaseNamespace, "Released", "Retain"), true},
+		{"another claim of Velero", kept(veleroNamespace, "nightly", "Released", "Retain"), false},
+		{"another program", kept("kagent", databaseNamespace, "Released", "Retain"), false},
+		{"still in use", kept(databaseNamespace, claimName, "Bound", "Retain"), false},
+		{"about to go by itself", kept(databaseNamespace, claimName, "Released", "Delete"), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			kube := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+				map[schema.GroupVersionResource]string{volumes: "PersistentVolumeList"}, &unstructured.Unstructured{Object: tt.volume})
+			if err := releaseKeptVolumes(t.Context(), kube); err != nil {
+				t.Fatal(err)
+			}
+			released := slices.ContainsFunc(kube.Actions(), func(action clienttesting.Action) bool { return action.GetVerb() == "patch" })
+			if released != tt.released {
+				t.Errorf("released = %v", released)
+			}
+		})
+	}
 }
 
 func databaseObjects() map[string]map[string]any {

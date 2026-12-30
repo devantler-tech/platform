@@ -346,8 +346,11 @@ it made is removed. The log names the step that stopped the check by its exit co
 `scripts/prove-backup-unpacks/check-database.sh`.
 
 The files are copied while PostgreSQL writes. So the newest changes may be missing from some or
-all tables of the copy, and this check cannot see that. It also does not show that kagent or Agent Substrate work with the
-restored data.
+all tables of the copy, and this check cannot see that. It also does not show that kagent or Agent
+Substrate work with the restored data.
+
+If a volume of the proof stays behind, the run fails and names it. Remove that volume through a
+reviewed change before the next run, which refuses to start otherwise.
 
 ## Full restore measurement
 
