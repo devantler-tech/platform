@@ -30,8 +30,8 @@ fail() {
   echo "$1" >&2
   exit 1
 }
-[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == on ]] ||
-  fail 'The committed switch must make GitHub the portal operator sign-in'
+[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == off ]] ||
+  fail 'The committed switch must be off until a run in production confirmed the operator link'
 
 both='["SECOND_FACTOR_TYPE_OTP","SECOND_FACTOR_TYPE_U2F"]'
 export instance_policy='{"allowUsernamePassword":true,"allowExternalIdp":true,"forceMfa":true,"ignoreUnknownUsernames":true,
@@ -220,6 +220,10 @@ for case in \
   [[ ! -s $scratch/writes ]] || fail "Nothing may change on ${case%%|*}"
   grep -q 'ListIDPLinks {"userId":"operator-1"}' "$scratch/calls" || fail 'The links of the operator account must be read'
   if grep -q 'ListAuthenticationFactors' "$scratch/calls"; then fail "The second steps must not be touched on ${case%%|*}"; fi
+  policy '{"isDefault":true}' >"$scratch/operators.json"
+  [[ $(run off) == 'setup: portal operator GitHub link differs, GitHub-only sign-in off' ]] || fail "Off must log ${case%%|*} and go on"
+  [[ ! -s $scratch/writes ]] || fail "Off must change nothing on ${case%%|*}"
+  policy "$(jq -c --argjson f "$both" '. + {secondFactors: $f}' <<<"$declared")" >"$scratch/operators.json"
 done
 printf '{"result":[{"idpId":"shared-github","userId":"1001","userName":"someone"}]}\n' >"$scratch/links.json"
 (
@@ -233,6 +237,9 @@ run on
 grep -q '^RemoveU2F ' "$scratch/writes" || fail 'With the one declared link the second step is removed'
 run off
 [[ $(cat "$scratch/writes") == 'operators DELETE /management/v1/policies/login ' ]] || fail 'Off must still reset the policy that on declared'
-if grep -q 'ListIDPLinks\|ListAuthenticationFactors' "$scratch/calls"; then fail 'Off must not look at the operator links or second steps'; fi
+if grep -q 'ListAuthenticationFactors' "$scratch/calls"; then fail 'Off must not look at the operator second steps'; fi
+policy '{"isDefault":true}' >"$scratch/operators.json"
+[[ $(run off) == 'setup: portal operator GitHub link confirmed, GitHub-only sign-in off' ]] || fail 'Off must log that the operator link is the declared one'
+[[ ! -s $scratch/writes ]] || fail 'Off must change nothing when it confirms the link'
 
 echo 'PASS: both second steps stay on offer, and GitHub is the operator sign-in only for the one declared GitHub account'

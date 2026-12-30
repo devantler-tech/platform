@@ -216,9 +216,10 @@ spec:
                   value: "on"
                 # Makes GitHub the portal operator's whole sign-in (see "Ways to
                 # sign in" in the script). Off keeps the second step after
-                # GitHub. Turned on by the maintainer; only he changes it.
+                # GitHub, and each run logs whether the account is ready for on.
+                # Only the maintainer changes it.
                 - name: PORTAL_OPERATOR_GITHUB_ONLY
-                  value: "on"
+                  value: "off"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
               volumeMounts:
@@ -1549,7 +1550,7 @@ spec:
 
                   # The portal operator signs in with GitHub and then confirms with a second step,
                   # as the instance's policy asks of every organization without its own.
-                  # PORTAL_OPERATOR_GITHUB_ONLY off leaves that as it is. On, as committed, makes
+                  # PORTAL_OPERATOR_GITHUB_ONLY off leaves that as it is. On makes
                   # GitHub the operator's whole sign-in, as it is for the administrator: the
                   # operators' organization gets a policy with the shared GitHub provider and no
                   # password, password reset or passkey sign-in, and the operator's second steps are
@@ -1572,17 +1573,23 @@ spec:
                       fail "could not verify the portal operator account"
                     [[ $portal_operators_org_id != "$customers_org_id" && $portal_operators_org_id != "$org_id" ]] ||
                       fail "the portal operators organization must be isolated"
+                    # With the switch on, GitHub is the whole sign-in, so each run first confirms
+                    # whose GitHub account it is: one link, to the shared provider, for the declared
+                    # GitHub user ID. Anything else stops the run before a second step is removed.
+                    # It is not repaired here; the maintainer looks at it. With the switch off, the
+                    # run only logs the answer, so it is known before anyone turns the switch on.
+                    operator_links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                      "$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')")
+                    operator_link=differs
+                    if jq -e --arg i "${shared_customer_idp:-}" --arg g "${admin_github_id:-}" '
+                      ($i | length > 0) and ($g | length > 0) and (.result | type == "array" and length == 1) and
+                      (.result[0] | .idpId == $i and .userId == $g)' <<<"$operator_links" >/dev/null; then
+                      operator_link=confirmed
+                    fi
+                    echo "setup: portal operator GitHub link $operator_link, GitHub-only sign-in $operator_github_only"
                     if [[ $operator_github_only == on ]]; then
                       [[ -n ${shared_customer_idp:-} ]] || fail "PORTAL_OPERATOR_GITHUB_ONLY needs the shared GitHub provider"
-                      # GitHub is the whole sign-in, so each run first confirms whose GitHub account
-                      # it is: one link, to the shared provider, for the declared GitHub user ID.
-                      # Anything else stops the run before a second step is removed. It is not
-                      # repaired here; the maintainer looks at it.
-                      operator_links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
-                        "$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')")
-                      jq -e --arg i "$shared_customer_idp" --arg g "${admin_github_id:-}" '
-                        ($i | length > 0) and ($g | length > 0) and (.result | type == "array" and length == 1) and
-                        (.result[0] | .idpId == $i and .userId == $g)' <<<"$operator_links" >/dev/null ||
+                      [[ $operator_link == confirmed ]] ||
                         fail "the portal operator must have exactly one sign-in link, to the declared GitHub account; nothing was changed"
                       # The policy first: without it the next sign-in would ask for a new second step.
                       ensure_login_policy "$portal_operators_org_id" "$operator_policy" "$shared_customer_idp" IDP_OWNER_TYPE_SYSTEM
