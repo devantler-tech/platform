@@ -163,7 +163,7 @@ spec:
               spec:
                 accessModes:
                   - ReadWriteOnce
-                storageClassName: longhorn-wffc
+                storageClassName: longhorn-backup-v2
                 resources:
                   requests:
                     storage: 256Mi

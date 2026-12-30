@@ -134,7 +134,7 @@ yq -N -o=json -I=0 'select(.kind == "Agent" and .metadata.namespace == "agentic-
   ' >/dev/null || fail 'an OpenAI and a Claude Engineer share a store, or one reaches another'
 
 # The shared harness gives each OpenAI Agent its role's store, and the subscription's its sign-in.
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 bindings_of() { shared Harness "$1" | jq -er '.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value'; }
 # Everything but the table and the place for snapshots is the same in both harnesses.
 same='del(.metadata.name, .spec.substrate.snapshotPolicy.location, (.spec.env[] | select(.name == "LANE_MEMORY_STORE_BINDINGS").value))'

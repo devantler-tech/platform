@@ -29,7 +29,6 @@ resources:
   - external-secret-pod-identity-ca-pool.yaml
   - external-secret-postgres-ca-pool.yaml
   - external-secret-rustfs-2.yaml
-  - external-secret-rustfs.yaml
   - external-secret-service-dns-ca-pool.yaml
   - password-db-coroot-monitor.yaml
   - password-db-owner.yaml
