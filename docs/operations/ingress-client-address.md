@@ -47,11 +47,11 @@ connection, so it kept receiving requests
   The provider sends no host name unless a domain is set, and none is set here.
   Without `4??`, that could take out every server at once.
 - **PROXY protocol:** the check must carry the PROXY header while
-  `uses-proxyprotocol` is `"true"`. This is expected but not proven yet: see
-  [ksail#9259](https://github.com/devantler-tech/ksail/issues/9259). The provider
-  doesn't document it; it was
-  [seen on a real load balancer](https://github.com/deutschland-schild/schild/pull/106)
-  by another project. Envoy refuses a check without the header. Before switching
+  `uses-proxyprotocol` is `"true"`, and it does: the provider sends version 1. It
+  doesn't document this, but
+  [ksail#9259](https://github.com/devantler-tech/ksail/issues/9259) proved it on a
+  real load balancer. The same test showed that the load balancer forwards nothing
+  when every server fails. Envoy refuses a check without the header. Before switching
   PROXY protocol on or off, go back to the TCP check first, or every server is
   taken out while the two sides differ.
 - **Port:** none is set, so each listener's own node port is checked.

@@ -25,9 +25,9 @@ spec:
       # redirect, or with 400 or 426 if the check sends no host name. That is why
       # 4?? must stay.
       #
-      # NOT PROVEN YET: this needs the provider to send the PROXY header with its
-      # check. If it doesn't, every server is taken out. Don't deploy it before
-      # devantler-tech/ksail#9259 has the answer.
+      # The provider sends the PROXY header (version 1) with this check, proven on a
+      # real load balancer in devantler-tech/ksail#9259. When every server fails the
+      # check, it forwards nothing, so change these lines in a deploy of their own.
       #
       # Way back: set the protocol to tcp. Deleting these lines changes nothing,
       # because Cilium never removes an annotation from the Service. See

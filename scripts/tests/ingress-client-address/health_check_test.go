@@ -74,7 +74,7 @@ func gatewayHealthCheck(t *testing.T) healthCheck {
 		t.Fatalf("the installed Gateway API refuses more than 8 infrastructure annotations, got %d", n)
 	}
 	if value("uses-proxyprotocol") != "true" {
-		t.Fatal("the health check carries the PROXY header only while the service does")
+		t.Fatal("the health check can only carry the PROXY header while the service does")
 	}
 	return healthCheck{path: value("health-check-http-path"), statusCodes: strings.Split(value("http-status-codes"), ",")}
 }
