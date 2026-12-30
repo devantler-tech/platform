@@ -9,6 +9,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,7 +17,7 @@ import (
 const retireUnstartedCNPGStreamOperation = "retire-unstarted-v2-database-stream"
 
 var cnpgUnstartedPattern = regexp.MustCompile(`^retire-unstarted-v2-database-stream:(substrate-db|kagent-db):([1-9][0-9]{0,18}):([a-f0-9]{40}):([a-f0-9]{64})$`)
-var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before or during its copy")
+var errCNPGUnstartedRecovery = errors.New("the exact database streaming checkpoint is not proven to have stopped before its proof was complete")
 
 type cnpgUnstartedConfirmation struct {
 	database, run, source, journalDigest string
@@ -50,37 +51,79 @@ func cnpgUnstartedAssets(record cnpgStreamingRecoveryRecord) []cnpgUnstartedAsse
 		{"admission-binding", "admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "validatingadmissionpolicybindings", "", fence},
 		{"admission-policy", "admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicy", "validatingadmissionpolicies", "", fence},
 	}
-	if cnpgCopyPodRecorded(record) {
-		// The Pod goes first: its volume cannot detach before it.
-		assets = append([]cnpgUnstartedAsset{{"copy-pod", "v1", "Pod", "pods", namespace, prefix + "-copy"}}, assets...)
+	replayPolicy := text(cnpgStreamingReplayIsolation(namespace).denyPolicy(record.Run, record.Source, cnpgStreamingRecoveryOwner), "metadata", "name")
+	// The Pods go first, then the claims: a volume cannot detach before its Pods.
+	for _, asset := range []cnpgUnstartedAsset{
+		{"replay", "v1", "PersistentVolumeClaim", "persistentvolumeclaims", namespace, prefix + "-replay"},
+		{"replay-policy", "cilium.io/v2", "CiliumNetworkPolicy", "ciliumnetworkpolicies", namespace, replayPolicy},
+		{"copy-pod", "v1", "Pod", "pods", namespace, prefix + "-copy"},
+		{"replay-pod", "v1", "Pod", "pods", namespace, prefix + "-replay"},
+	} {
+		if cnpgStageRecorded(record, asset.key) {
+			assets = append([]cnpgUnstartedAsset{asset}, assets...)
+		}
 	}
 	return assets
 }
 
-// cnpgCopyPodRecorded reports a run that made its copy Pod. The journal leaves the
-// qualified phase before the gate opens, so a qualified journal with this Pod proves
-// that the Pod only waited: nothing was ever read from the database.
-func cnpgCopyPodRecorded(record cnpgStreamingRecoveryRecord) bool {
-	return record.Resources["copy-pod"] != (benchmarkResource{})
+func cnpgStageRecorded(record cnpgStreamingRecoveryRecord, key string) bool {
+	return record.Resources[key] != (benchmarkResource{})
 }
 
-// cnpgCopyReleased reports a run whose copy was let start and then failed. The copy only
-// reads the database, so the run's assets can go; its volume holds a part of the data.
-func cnpgCopyReleased(record cnpgStreamingRecoveryRecord) bool {
-	return record.Phase == "copy-released" && cnpgCopyPodRecorded(record) &&
-		record.Resources["backup-pv"] != (benchmarkResource{}) && record.Resources["backup-longhorn"] != (benchmarkResource{})
+// cnpgStagePod names the Pod that mounts the claim of a stage for writing. Without that
+// Pod the claim waits for its first consumer and has no volume.
+func cnpgStagePod(claim string) string {
+	return map[string]string{"backup": "copy-pod", "replay": "replay-pod"}[claim]
 }
 
-// cnpgUnstartedVolume names the volume behind the claim of a copy Pod that did not finish,
-// with its two identities when the journal already has them. The volume is kept.
-func cnpgUnstartedVolume(record cnpgStreamingRecoveryRecord) (string, map[string]benchmarkResource, bool) {
-	handle := "pvc-" + record.Resources["backup"].UID
-	pv, longhorn := record.Resources["backup-pv"], record.Resources["backup-longhorn"]
+// cnpgStoppedGates lists the gate states that a run can leave behind in its phase. A
+// phase it does not know, such as the one of a complete proof, has none and is refused.
+func cnpgStoppedGates(record cnpgStreamingRecoveryRecord) []string {
+	const closed, between, finished = "hold", "hold-replay", "finished"
+	released := record.Run + ":" + record.Source
+	replay := released + ":replay"
+	return map[string][]string{
+		"qualified":               {closed},
+		"copy-released-requested": {closed, released}, "copy-released": {released},
+		"copy-closed-requested": {released, between}, "copy-closed": {between}, "copy-verified": {between},
+		"replay-released-requested": {between, replay}, "replay-released": {replay},
+		"replay-closed-requested": {replay, finished}, "replay-closed": {finished}, "replay-verified": {finished},
+	}[record.Phase]
+}
+
+// cnpgStoppedPod reports whether a Pod of this run has ended. One that only waited can
+// only have failed.
+func cnpgStoppedPod(record cnpgStreamingRecoveryRecord, pod object) bool {
+	phase := text(pod, "status", "phase")
+	return phase == "Failed" || phase == "Succeeded" && record.Phase != "qualified"
+}
+
+// cnpgNeverPlaced reports a Pod of this run that no server ever took: it cannot have run,
+// and its claim still waits for a first consumer. Its deadline does not start before a
+// server takes it, so it never ends by itself. Removing it needs its observed version,
+// which a placement in the meantime would change.
+func cnpgNeverPlaced(record cnpgStreamingRecoveryRecord, claim string, pod object) bool {
+	return cnpgVolumeMayLack(record, claim) && text(pod, "status", "phase") == "Pending" && value(pod, "spec", "nodeName") == nil
+}
+
+// cnpgVolumeMayLack reports a stage that stopped before the journal recorded its volume.
+func cnpgVolumeMayLack(record cnpgStreamingRecoveryRecord, claim string) bool {
+	_, recorded, valid := cnpgUnstartedVolume(record, claim)
+	return valid && recorded == nil
+}
+
+// cnpgUnstartedVolume names the volume behind the claim of a stage, with its two
+// identities when the journal already has them. The volume is kept: the copy only reads
+// the database, so the run's assets can go, but the volume can hold a part of the data.
+func cnpgUnstartedVolume(record cnpgStreamingRecoveryRecord, claim string) (string, map[string]benchmarkResource, bool) {
+	handle := "pvc-" + record.Resources[claim].UID
+	pv, longhorn := record.Resources[claim+"-pv"], record.Resources[claim+"-longhorn"]
 	if pv == (benchmarkResource{}) && longhorn == (benchmarkResource{}) {
-		return handle, nil, true
+		// The journal records a volume before the gate of its stage opens.
+		return handle, nil, record.Phase == "qualified" || claim == "replay" && !strings.HasPrefix(record.Phase, "replay-")
 	}
-	return handle, map[string]benchmarkResource{"backup-pv": pv, "backup-longhorn": longhorn},
-		cnpgCopyPodRecorded(record) && stageResourceMatches(pv, handle, "") &&
+	return handle, map[string]benchmarkResource{claim + "-pv": pv, claim + "-longhorn": longhorn},
+		cnpgStageRecorded(record, cnpgStagePod(claim)) && stageResourceMatches(pv, handle, "") &&
 			stageResourceMatches(longhorn, handle, "longhorn-system") && pv.UID != longhorn.UID
 }
 
@@ -108,7 +151,7 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 		text(cm, "metadata", "annotations", cnpgStreamingRecoveryOwner) != prior.run+":"+prior.source ||
 		len(valueObject(cm, "data")) != 1 || len(encoded) > 24<<10 || json.Unmarshal([]byte(encoded), &record) != nil ||
 		record.Version != 1 || !record.validSourceBinding() || record.Run != prior.run || record.Source != prior.source || record.Database != prior.database ||
-		record.Phase != "qualified" && !cnpgCopyReleased(record) || record.PendingResource != "" ||
+		cnpgStoppedGates(record) == nil || record.PendingResource != "" ||
 		!inventoryTarget.MatchString(record.Node) || !stageResourceMatches(record.Cluster, prior.database, namespace) ||
 		!stageResourceMatches(record.Standby, record.Standby.Name, namespace) ||
 		!benchmarkDynamicVolume.MatchString(record.SourcePV.Name) || !stageResourceMatches(record.SourcePV, record.SourcePV.Name, "") ||
@@ -119,8 +162,14 @@ func bindCNPGUnstartedRecovery(cm object, prior cnpgUnstartedConfirmation) (cnpg
 	canonical, err := json.Marshal(record)
 	_, standbyErr := cnpgInstanceID(record.Standby.Name, record.Database)
 	assets := cnpgUnstartedAssets(record)
-	_, recorded, volumeOK := cnpgUnstartedVolume(record)
-	if err != nil || standbyErr != nil || string(canonical) != encoded || !volumeOK ||
+	_, recorded, volumeOK := cnpgUnstartedVolume(record, "backup")
+	_, replayed, replayOK := cnpgUnstartedVolume(record, "replay")
+	recorded = maps.Clone(recorded)
+	if recorded == nil {
+		recorded = map[string]benchmarkResource{}
+	}
+	maps.Copy(recorded, replayed)
+	if err != nil || standbyErr != nil || string(canonical) != encoded || !volumeOK || !replayOK ||
 		len(record.Resources) != len(assets)+len(recorded) {
 		return cnpgStreamingRecoveryRecord{}, errCNPGUnstartedRecovery
 	}
@@ -198,8 +247,8 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 		if observed == nil {
 			continue
 		}
-		if asset.key == "backup" {
-			if err := journal.waitForUnstartedVolumeDetached(ctx); err != nil {
+		if cnpgStagePod(asset.key) != "" {
+			if err := journal.waitForUnstartedVolumeDetached(ctx, asset.key); err != nil {
 				return err
 			}
 			if err := journal.verifyUnstartedBackupFence(ctx); err != nil {
@@ -208,7 +257,7 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 		}
 		kind, path := asset.reference()
 		remove := func() error { return c.deleteObserved(ctx, source, path, observed) }
-		if asset.key == "copy-pod" {
+		if asset.kind == "Pod" {
 			remove = func() error { return c.removeUnstartedCopy(ctx, source, path, observed) }
 		}
 		if err := remove(); err != nil {
@@ -227,8 +276,10 @@ func retireUnstartedCNPGStreamingRecovery(ctx context.Context, c client, source,
 			return err
 		}
 	}
-	if err := journal.waitForUnstartedVolumeDetached(ctx); err != nil {
-		return err
+	for _, claim := range []string{"backup", "replay"} {
+		if err := journal.waitForUnstartedVolumeDetached(ctx, claim); err != nil {
+			return err
+		}
 	}
 	if err := journal.verifyUnstartedStorage(ctx); err != nil {
 		return err
@@ -319,7 +370,7 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 		return nil, err
 	}
 	present := actual
-	if asset.key == "copy-pod" && cnpgCopyHeldByItsFence(actual) {
+	if asset.kind == "Pod" && cnpgCopyHeldByItsFence(actual) {
 		present = maps.Clone(actual)
 		present["metadata"] = maps.Clone(valueObject(actual, "metadata"))
 		delete(valueObject(present, "metadata"), "deletionTimestamp")
@@ -338,15 +389,18 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 		return nil, errCNPGUnstartedRecovery
 	}
 	switch asset.key {
-	case "copy-pod":
-		if text(actual, "status", "phase") != "Failed" {
+	case "copy-pod", "replay-pod":
+		claim := map[string]string{"copy-pod": "backup", "replay-pod": "replay"}[asset.key]
+		if !cnpgStoppedPod(j.record, actual) && !cnpgNeverPlaced(j.record, claim, actual) {
 			return nil, errCNPGUnstartedRecovery
 		}
-	case "backup":
+	case "backup", "replay":
 		phase, volume, node := "Pending", "", value(actual, "metadata", "annotations", "volume.kubernetes.io/selected-node")
-		if cnpgCopyPodRecorded(j.record) {
+		// Without a server for its Pod the claim has no volume, as before that Pod.
+		unused := cnpgVolumeMayLack(j.record, asset.key) && text(actual, "status", "phase") == phase
+		if cnpgStageRecorded(j.record, cnpgStagePod(asset.key)) && !unused {
 			phase, node = "Bound", nil
-			volume, _, _ = cnpgUnstartedVolume(j.record)
+			volume, _, _ = cnpgUnstartedVolume(j.record, asset.key)
 		}
 		if text(actual, "status", "phase") != phase || text(actual, "spec", "volumeName") != volume ||
 			text(actual, "spec", "storageClassName") != "longhorn-v2" || !providerRWOFilesystem(actual) ||
@@ -356,11 +410,7 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedAsset(ctx context.Context, as
 			return nil, errCNPGUnstartedRecovery
 		}
 	case "gate":
-		state := "hold"
-		if cnpgCopyReleased(j.record) {
-			state = j.record.Run + ":" + j.record.Source
-		}
-		if len(valueObject(actual, "data")) != 1 || text(actual, "data", "state") != state {
+		if len(valueObject(actual, "data")) != 1 || !slices.Contains(cnpgStoppedGates(j.record), text(actual, "data", "state")) {
 			return nil, errCNPGUnstartedRecovery
 		}
 	}
@@ -377,7 +427,14 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedStorage(ctx context.Context
 	}
 	for _, pod := range pods {
 		name := text(pod, "metadata", "name")
-		if cnpgCopyPodRecorded(r) && benchmarkIdentity(pod) == r.Resources["copy-pod"] && text(pod, "status", "phase") == "Failed" {
+		id := benchmarkIdentity(pod)
+		stage := ""
+		for _, claim := range []string{"backup", "replay"} {
+			if id != (benchmarkResource{}) && id == r.Resources[cnpgStagePod(claim)] {
+				stage = claim
+			}
+		}
+		if stage != "" && (cnpgStoppedPod(r, pod) || cnpgNeverPlaced(r, stage, pod)) {
 			continue
 		}
 		if strings.HasPrefix(name, prefix+"-") || text(pod, "metadata", "labels", cnpgStreamingRunLabel) == r.Run ||
@@ -385,12 +442,24 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedStorage(ctx context.Context
 			return errCNPGUnstartedRecovery
 		}
 	}
-	if replay, err := j.c.get(ctx, "persistentvolumeclaim", claim.Namespace, prefix+"-replay", true); err != nil || replay != nil {
-		return errors.Join(err, errCNPGUnstartedRecovery)
-	}
-	if cnpgCopyPodRecorded(r) {
-		_, err := j.readUnstartedVolume(ctx)
+	if !cnpgStageRecorded(r, "replay") {
+		if replay, err := j.c.get(ctx, "persistentvolumeclaim", claim.Namespace, prefix+"-replay", true); err != nil || replay != nil {
+			return errors.Join(err, errCNPGUnstartedRecovery)
+		}
+	} else if err := j.verifyUnstartedClaimStorage(ctx, "replay"); err != nil {
 		return err
+	}
+	return j.verifyUnstartedClaimStorage(ctx, "backup")
+}
+
+// verifyUnstartedClaimStorage proves that a claim has its one kept volume, or none when
+// no Pod ever used it.
+func (j cnpgStreamingRecoveryJournal) verifyUnstartedClaimStorage(ctx context.Context, key string) error {
+	claim := j.record.Resources[key]
+	if cnpgStageRecorded(j.record, cnpgStagePod(key)) {
+		if volume, err := j.readUnstartedVolume(ctx, key); err != nil || volume != nil {
+			return err
+		}
 	}
 	handle := "pvc-" + claim.UID
 	volumes, err := j.c.list(ctx, "persistentvolumes", "")
@@ -413,15 +482,24 @@ func (j cnpgStreamingRecoveryJournal) verifyUnstartedStorage(ctx context.Context
 	return j.c.verifyV2StageHasNoCSIAttachment(ctx, handle, handle, errCNPGUnstartedRecovery)
 }
 
-// readUnstartedVolume proves that the volume of a copy Pod that did not finish is the one
-// made for its claim, and that removing the claim keeps it.
-func (j cnpgStreamingRecoveryJournal) readUnstartedVolume(ctx context.Context) (object, error) {
-	claim := j.record.Resources["backup"]
-	handle, recorded, _ := cnpgUnstartedVolume(j.record)
-	pv, pvErr := j.c.get(ctx, "persistentvolume", "", handle, false)
-	volume, volumeErr := j.c.get(ctx, "volumes.longhorn.io", "longhorn-system", handle, false)
+// readUnstartedVolume proves that the volume of a stage is the one made for its claim, and
+// that removing the claim keeps it. It returns none when no volume was ever made, as for a
+// Pod that no server took.
+func (j cnpgStreamingRecoveryJournal) readUnstartedVolume(ctx context.Context, key string) (object, error) {
+	claim := j.record.Resources[key]
+	handle, recorded, _ := cnpgUnstartedVolume(j.record, key)
+	mayLack := cnpgVolumeMayLack(j.record, key)
+	pv, pvErr := j.c.get(ctx, "persistentvolume", "", handle, mayLack)
+	volume, volumeErr := j.c.get(ctx, "volumes.longhorn.io", "longhorn-system", handle, mayLack)
 	if err := errors.Join(pvErr, volumeErr); err != nil {
 		return nil, err
+	}
+	if mayLack && pv == nil && volume == nil {
+		live, err := j.c.get(ctx, "persistentvolumeclaims", claim.Namespace, claim.Name, true)
+		if err != nil || live != nil && (text(live, "status", "phase") != "Pending" || text(live, "spec", "volumeName") != "") {
+			return nil, errors.Join(err, errCNPGUnstartedRecovery)
+		}
+		return nil, nil
 	}
 	if !recoveredNativeObject(pv, "v1", "PersistentVolume", "") || text(pv, "metadata", "name") != handle ||
 		text(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" || text(pv, "spec", "storageClassName") != "longhorn-v2" ||
@@ -430,19 +508,19 @@ func (j cnpgStreamingRecoveryJournal) readUnstartedVolume(ctx context.Context) (
 		text(pv, "spec", "claimRef", "namespace") != claim.Namespace ||
 		!recoveredNativeObject(volume, "longhorn.io/v1beta2", "Volume", "longhorn-system") || text(volume, "metadata", "name") != handle ||
 		text(volume, "spec", "dataEngine") != "v2" || text(volume, "spec", "size") != "5368709120" ||
-		recorded != nil && (benchmarkIdentity(pv) != recorded["backup-pv"] || benchmarkIdentity(volume) != recorded["backup-longhorn"]) {
+		recorded != nil && (benchmarkIdentity(pv) != recorded[key+"-pv"] || benchmarkIdentity(volume) != recorded[key+"-longhorn"]) {
 		return nil, errCNPGUnstartedRecovery
 	}
 	return volume, nil
 }
 
-func (j cnpgStreamingRecoveryJournal) waitForUnstartedVolumeDetached(ctx context.Context) error {
-	if !cnpgCopyPodRecorded(j.record) {
+func (j cnpgStreamingRecoveryJournal) waitForUnstartedVolumeDetached(ctx context.Context, claim string) error {
+	if !cnpgStageRecorded(j.record, cnpgStagePod(claim)) {
 		return nil
 	}
 	return waitReadyWithin(ctx, 3*time.Minute, func(ctx context.Context) error {
-		volume, err := j.readUnstartedVolume(ctx)
-		if err != nil {
+		volume, err := j.readUnstartedVolume(ctx, claim)
+		if err != nil || volume == nil {
 			return err
 		}
 		if err := verifyBenchmarkDetachedBackendState(volume); err != nil {

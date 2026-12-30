@@ -39,7 +39,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: market
-              image: ghcr.io/devantler-tech/kturbine:2.17.1@sha256:1244ef73df6aa8b4515ddff614ecec95361b9f39309da0e8f75cbb3ece0af249
+              image: ghcr.io/devantler-tech/kturbine:2.19.0@sha256:1f8037960034a3f81357d1eae2037b3b96865d8c30fffae72606f2f45d716efb
               imagePullPolicy: IfNotPresent
               # The whole report names every model that was turned down, which is thousands of lines.
               command:

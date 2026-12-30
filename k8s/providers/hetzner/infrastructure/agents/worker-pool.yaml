@@ -1,7 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run. Six for now, three on each of the two servers they may use, so that the
-# servers' own programs keep their share while the storage volumes move
-# (platform#5582). Go back to seven when that is done: seven let two Engineers and
+# run. Four until the new servers are in (platform#5582). With six, four of them
+# shared one server, and its memory guard ended the network program again and again
+# (platform#9011). Then go back to seven: seven let two Engineers and
 # the Improver of two providers overlap and still leave room for the golden actor a
 # deploy needs for each Agent template it changes (platform#7663). The two servers
 # have room for eight.
@@ -22,7 +22,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 6
+  replicas: 4
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
@@ -45,7 +45,7 @@ spec:
     # no run is open to divide them evenly again.
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
-      platform.devantler.tech/spread-again: "2026-12-29"
+      platform.devantler.tech/spread-again: "2026-12-30"
     serviceAccountName: agentic-engineer-worker
     # Leave the memory of prod-worker-2 and -3 to the storage programs, as in
     # infrastructure/controllers/kustomization.yaml. A long run can fill several

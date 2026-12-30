@@ -9,7 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
-const rustFSAteletSecret = "rustfs-credentials"
+const rustFSAteletSecret = "rustfs-credentials-2"
 
 var errRustFSObjectStore = errors.New("RustFS authenticated object read is unverified")
 
