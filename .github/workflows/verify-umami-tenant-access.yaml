@@ -1,0 +1,159 @@
+---
+name: Verify Umami tenant access
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-umami-tenant-access.yaml
+      - scripts/verify-umami-tenant-access/**
+      - go.mod
+
+permissions: {}
+
+jobs:
+  fixture:
+    name: Verify isolation between synthetic Umami tenants
+    # This job runs the PR's Go code on the runner. Limit it to trusted authors in this repository.
+    if: >-
+      github.repository == 'devantler-tech/platform' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["devantler","botantler-1[bot]","botantler-2[bot]","dependabot[bot]","github-actions[bot]","renovate[bot]"]'),
+      github.event.pull_request.user.login)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run the tenant access checker against disposable Umami
+        shell: bash
+        env:
+          # Match k8s/bases/infrastructure/umami/cron-job.yaml and publish-dex-security-image.yaml.
+          UMAMI_IMAGE: ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
+          POSTGRES_IMAGE: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          fixture=$(mktemp -d "${RUNNER_TEMP:?}/umami-tenant-access.XXXXXXXX")
+          network=${fixture##*/}
+          db="$network-db"
+          app="$network-app"
+          cleanup() {
+            docker rm --force --volumes "$app" "$db" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+            rm -f -- "$fixture/admin-header" "$fixture/token-a" "$fixture/token-b"
+            rmdir -- "$fixture"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          fail() {
+            printf '::error::%s\n' "$1" >&2
+            exit 1
+          }
+
+          db_password=$(openssl rand -hex 24)
+          app_secret=$(openssl rand -hex 32)
+          docker network create "$network" >/dev/null
+          POSTGRES_PASSWORD="$db_password" docker run --detach --name "$db" --network "$network" \
+            --env POSTGRES_USER=umami --env POSTGRES_DB=umami --env POSTGRES_PASSWORD \
+            "$POSTGRES_IMAGE" >/dev/null
+          timeout 35s bash -c '
+            until docker exec "$1" pg_isready --host 127.0.0.1 --username umami --dbname umami; do
+              sleep 1
+            done
+          ' bash "$db" >/dev/null 2>&1 || fail 'Fixture PostgreSQL did not become ready.'
+
+          DATABASE_URL="postgresql://umami:$db_password@$db:5432/umami" APP_SECRET="$app_secret" \
+            docker run --detach --name "$app" --network "$network" --publish 127.0.0.1::3000 \
+              --env DATABASE_URL --env APP_SECRET --env DISABLE_TELEMETRY=1 --env DISABLE_UPDATES=1 \
+              "$UMAMI_IMAGE" >/dev/null
+          unset db_password app_secret
+          address=$(docker port "$app" 3000/tcp)
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] || fail 'Umami is missing its loopback binding.'
+          api="http://$address/api"
+
+          post() {
+            local path=$1
+            shift
+            curl --disable --noproxy '*' --proto '=http' --fail --silent --show-error \
+              --connect-timeout 2 --max-time 8 "$@" --json @- "$api$path"
+          }
+          login() {
+            local username=$1 password=$2
+            FIXTURE_PASSWORD="$password" jq -cn --arg username "$username" \
+              '{username: $username, password: env.FIXTURE_PASSWORD}' |
+              post /auth/login |
+              jq -erj '.token | strings | select(length <= 4096 and test("\\A[A-Za-z0-9._~+/-]+=*\\z"))'
+          }
+
+          # The fresh image seeds the admin password with its application name.
+          admin_password=${UMAMI_IMAGE##*/}
+          admin_password=${admin_password%%:*}
+          deadline=$((SECONDS + 90))
+          until admin_token=$(login admin "$admin_password" 2>/dev/null); do
+            (( SECONDS < deadline )) || fail 'Fixture Umami did not accept the bootstrap login.'
+            sleep 2
+          done
+          printf 'Authorization: Bearer %s\n' "$admin_token" >"$fixture/admin-header"
+          unset admin_password admin_token
+
+          admin_post() {
+            post "$1" --header "@$fixture/admin-header"
+          }
+          uuid_pattern='\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+          seed_tenant() {
+            local tenant=$1 token_file=$2 username password team_id user_id website_id
+            username="fixture-$tenant"
+            password=$(openssl rand -hex 24) || fail 'Could not generate a fixture user password.'
+            team_id=$(jq -cn --arg name "$username" '{name: $name}' |
+              admin_post /teams |
+              jq -er --arg name "$username" --arg uuid "$uuid_pattern" '
+                [(if type == "array" then .[] else . end) | objects | select(.name == $name)] |
+                select(length == 1) | .[0].id | strings | select(test($uuid))
+              ') || fail "Could not create fixture team $tenant."
+
+            user_id=$(FIXTURE_PASSWORD="$password" jq -cn --arg username "$username" '
+                {username: $username, password: env.FIXTURE_PASSWORD, role: "view-only"}
+              ' | admin_post /users |
+              jq -er --arg username "$username" --arg uuid "$uuid_pattern" '
+                select(.username == $username and .role == "view-only") | .id | strings | select(test($uuid))
+              ') || fail "Could not create fixture user $tenant."
+            jq -cn --arg id "$user_id" '{userId: $id, role: "team-view-only"}' |
+              admin_post "/teams/$team_id/users" >/dev/null || fail "Could not add user to fixture team $tenant."
+
+            website_id=$(jq -cn --arg name "$username" --arg team "$team_id" '
+                {name: $name, domain: ($name + ".example.test"), teamId: $team}
+              ' | admin_post /websites |
+              jq -er --arg team "$team_id" --arg uuid "$uuid_pattern" '
+                select(.teamId == $team) | .id | strings | select(test($uuid))
+              ') || fail "Could not create the website for fixture team $tenant."
+            login "$username" "$password" >"$token_file" || fail "Could not sign in as fixture user $tenant."
+            printf '%s\n' "$website_id"
+          }
+
+          website_a=$(seed_tenant a "$fixture/token-a")
+          website_b=$(seed_tenant b "$fixture/token-b")
+          rm -f -- "$fixture/admin-header"
+          GOPROXY=off GOTOOLCHAIN=local go run ./scripts/verify-umami-tenant-access "${address##*:}" \
+            "$website_a" "$fixture/token-a" "$website_b" "$fixture/token-b"
