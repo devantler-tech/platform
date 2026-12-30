@@ -104,9 +104,12 @@ func verifiedUmamiStandbyRoster(observation cnpgObservation) ([]object, error) {
 	profile, admitted := cnpgStandbyTransition(cluster)
 	surviving := profile.Instances - 1
 	refused := errors.New("the surviving database members do not match the recovery journal")
+	readyInstances := value(cluster, "status", "readyInstances")
+	// The operator counts a member that reused the released name, once it serves.
+	counted := readyInstances == float64(surviving) || observation.umamiReusedMember && readyInstances == float64(profile.Instances)
 	primary := text(cluster, "status", "currentPrimary")
 	if observation.retainedStandby != "" || !admitted || len(observation.Pods) != surviving ||
-		len(observation.umamiRecoveryPeers) != surviving || value(cluster, "status", "readyInstances") != float64(surviving) ||
+		len(observation.umamiRecoveryPeers) != surviving || !counted ||
 		primary == "" || text(cluster, "status", "targetPrimary") != primary || !cnpgCondition(cluster, "ContinuousArchiving") {
 		return nil, refused
 	}

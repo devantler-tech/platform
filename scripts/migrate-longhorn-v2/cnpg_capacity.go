@@ -175,7 +175,8 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 		}
 		assigned[disk][text(r, "metadata", "name")] = float64(bytes)
 	}
-	eligibleHosts, chosenHosts, tightDisk := map[string]bool{}, map[string]bool{}, false
+	eligibleHosts, chosenHosts, tightHosts := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	unpromisedOnHost := map[string]uint64{}
 	for _, b := range byDisk {
 		n := nodeIndex[b.Node]
 		status, _ := value(n, "status").(object)
@@ -231,6 +232,7 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 		// (getDiskWithMostBalanceScore). It chooses a disk where that covers the
 		// request, and passes over the others while such a disk exists.
 		unpromised := available - min(available, reserve+scheduled)
+		unpromisedOnHost[b.Node] += unpromised
 		// Stronger than the native scheduler: retain both reviewed reserves in
 		// physical headroom as well as logical commitments. Strict > matches
 		// Longhorn's physical free-space rule; SPDK usable maximum may be less
@@ -239,7 +241,7 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 			if unpromised >= request {
 				return refused
 			}
-			tightDisk = true
+			tightHosts[b.Node] = true
 			continue
 		}
 		eligibleHosts[b.Node] = true
@@ -247,10 +249,18 @@ func verifyRecoveryClaimCapacity(claimSize string, nodes, replicas, backingImage
 			chosenHosts[b.Node] = true
 		}
 	}
-	// A host where no disk scores makes Longhorn fall back to an arbitrary
-	// candidate, which must not be a disk that lacks the reviewed reserves.
-	if len(eligibleHosts) != len(temporaryV2Selections) || (tightDisk && len(chosenHosts) != len(temporaryV2Selections)) {
+	if len(eligibleHosts) != len(temporaryV2Selections) {
 		return refused
+	}
+	// Longhorn takes the hosts with a disk that scores first, one copy each. For the
+	// remaining hosts it falls back to an arbitrary candidate, which must not be a disk
+	// that lacks the reviewed reserves: a host with such a disk needs one that scores. A
+	// host whose disks cover the request only together is taken first as well, but no disk
+	// scores there, so the fallback would reach the disks of every host.
+	for _, b := range primaries {
+		if !chosenHosts[b.Node] && (tightHosts[b.Node] || len(tightHosts) != 0 && unpromisedOnHost[b.Node] >= request) {
+			return refused
+		}
 	}
 	return nil
 }

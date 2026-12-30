@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -478,24 +480,46 @@ func shortConnectWait(t *testing.T, wait time.Duration) {
 	t.Cleanup(func() { checkConnectWait = previous })
 }
 
-// TestCheckWaitsUntilTheServerAcceptsAConnection covers a server whose node does
-// not admit the new pod yet. The connection is tried again; a refusal is not.
-func TestCheckWaitsUntilTheServerAcceptsAConnection(t *testing.T) {
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+// closedPort holds a port that refuses connections until listen is called. Giving
+// the port back in between would let another program take it.
+func closedPort(t *testing.T) (address string, listen func() (net.Listener, error)) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := reserved.Addr().String()
-	if err := reserved.Close(); err != nil {
+	held := os.NewFile(uintptr(fd), "held port")
+	t.Cleanup(func() { _ = held.Close() })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
 		t.Fatal(err)
 	}
+	name, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, ok := name.(*syscall.SockaddrInet4)
+	if !ok {
+		t.Fatalf("unexpected address %T", name)
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(bound.Port)), func() (net.Listener, error) {
+		if err := syscall.Listen(fd, 16); err != nil {
+			return nil, err
+		}
+		return net.FileListener(held)
+	}
+}
+
+// TestCheckWaitsUntilTheServerAcceptsAConnection covers a server whose node does
+// not admit the new pod yet. The connection is tried again; a refusal is not.
+func TestCheckWaitsUntilTheServerAcceptsAConnection(t *testing.T) {
+	address, listen := closedPort(t)
 	var answers atomic.Int32
 	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		answers.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	})}
 	late := time.AfterFunc(700*time.Millisecond, func() {
-		listener, err := net.Listen("tcp", address)
+		listener, err := listen()
 		if err != nil {
 			t.Error(err)
 			return

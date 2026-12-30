@@ -9,7 +9,12 @@ metadata:
   name: allow-kagent
   namespace: kagent
 spec:
-  endpointSelector: {}
+  # A database copy (scripts/migrate-longhorn-v2) carries this label while it runs. It may
+  # reach only the one database member its own policy names, so it gets nothing from here.
+  endpointSelector:
+    matchExpressions:
+      - key: k8s:storage.platform.devantler.tech/stream-recovery-run
+        operator: DoesNotExist
   ingress:
     - fromEndpoints:
         - matchLabels:

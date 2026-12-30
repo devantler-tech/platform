@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTheMemoryIsSplitIntoProgramsAndTheRest(t *testing.T) {
@@ -25,5 +29,36 @@ func TestTheMemoryIsSplitIntoProgramsAndTheRest(t *testing.T) {
 	if !strings.HasPrefix(fact, "Memory now: 3072 MiB in use at ") ||
 		!strings.HasSuffix(fact, `, 1127 MiB of it programs ("claude" 1024 MiB, "node" 100 MiB, "git" 2 MiB)`) {
 		t.Fatal(fact)
+	}
+}
+
+// A test or a build is often over before the next report, and its peak is what counts
+// against the sandbox's limit.
+func TestAPeakBetweenTwoReportsIsNoticed(t *testing.T) {
+	previousFolder, previousEvery := procFolder, memoryEvery
+	procFolder, memoryEvery = t.TempDir(), time.Millisecond
+	t.Cleanup(func() { procFolder, memoryEvery = previousFolder, previousEvery })
+	inUse := func(free string) {
+		writeTestFile(t, filepath.Join(procFolder, "meminfo"), "MemTotal:        4194304 kB\nMemFree:         "+free+" kB\n")
+	}
+
+	var most mostUse
+	for _, look := range []struct {
+		free string
+		want int64
+	}{{"3145728", 1 << 20}, {"1048576", 3 << 20}, {"4000000", 3 << 20}, {"0", 4 << 20}} {
+		inUse(look.free)
+		most.lookAtMemory()
+		if most.memory.used != look.want {
+			t.Fatalf("with %s kB free the most is %d KiB, not %d", look.free, most.memory.used, look.want)
+		}
+	}
+
+	// The run ends long before its first report.
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	kept := (&checkpoint{}).keep(ctx, t.TempDir(), [sha256.Size]byte{}, runRecord{}, io.Discard)
+	if kept.memory == nil || kept.memory.used != 4<<20 {
+		t.Fatalf("the run's peak was missed: %+v", kept.memory)
 	}
 }
