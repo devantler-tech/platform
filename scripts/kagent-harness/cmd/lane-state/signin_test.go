@@ -15,13 +15,14 @@ import (
 	"time"
 )
 
-// No test may touch the image's real requirements file.
+// Keep run cleanup and the Codex requirements file inside the test directory.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "lane-state-test.")
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	dataFolder = dir
 	codexRequirements = filepath.Join(dir, "requirements.toml")
 	code := m.Run()
 	_ = os.RemoveAll(dir)
