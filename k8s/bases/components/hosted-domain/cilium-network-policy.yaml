@@ -1,0 +1,27 @@
+# cert-manager must read back the token through public DNS and the entrance
+# before it asks the CA to try. The controller's existing DNS rule enables
+# Cilium's DNS proxy. Restrict HTTP even when names share a destination.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: hosted-unconfigured
+  namespace: cert-manager
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  egress:
+    - toFQDNs:
+        - matchName: invalid
+        - matchName: www.invalid
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+          rules:
+            http:
+              - method: "^GET$"
+                path: '^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$'

@@ -1,0 +1,94 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: hosted-domain
+  namespace: corner-bakery
+spec:
+  parentRef: {name: platform, namespace: kube-system}
+  listeners:
+    - name: apex
+      protocol: HTTPS
+      port: 443
+      hostname: bakery.example
+      tls:
+        mode: Terminate
+        certificateRefs: [{name: hosted-corner-bakery, namespace: kube-system}]
+      allowedRoutes:
+        namespaces: {from: Same}
+        kinds: [{kind: HTTPRoute}]
+---
+# The real owner has no ListenerSet for this name yet. Claiming it first
+# and putting the desired approval on the object must not work.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: hosted-domain
+  namespace: harbour-gym
+  labels:
+    platform.devantler.tech/hosted-domain: bakery.example
+spec:
+  parentRef: {name: platform, namespace: kube-system}
+  listeners:
+    - name: www
+      protocol: HTTPS
+      port: 443
+      hostname: www.bakery.example
+      tls:
+        mode: Terminate
+        certificateRefs: [{name: hosted-harbour-gym, namespace: kube-system}]
+      allowedRoutes:
+        namespaces: {from: Same}
+        kinds: [{kind: HTTPRoute}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: both, namespace: harbour-gym}
+spec:
+  hostnames: [gym.example, www.gym.example]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: mixed, namespace: corner-bakery}
+spec:
+  hostnames: [bakery.example, gym.example]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: apex, namespace: corner-bakery}
+spec:
+  hostnames: [bakery.example]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: www, namespace: corner-bakery}
+spec:
+  hostnames: [www.bakery.example]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: platform, namespace: corner-bakery}
+spec:
+  hostnames: [corner-bakery.platform.devantler.tech]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: foreign, namespace: corner-bakery}
+spec:
+  hostnames: [gym.example]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: missing, namespace: corner-bakery}
+spec: {}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: empty, namespace: corner-bakery}
+spec:
+  hostnames: []
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: not-enrolled, namespace: unlisted}
+spec:
+  hostnames: [bakery.example]
