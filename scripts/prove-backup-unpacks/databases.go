@@ -55,7 +55,7 @@ type databaseCopy struct {
 
 // proveDatabases shows that the newest nightly backup gives databases back that
 // start, are whole in their structure and can be read. The files are copied while
-// PostgreSQL writes, so it cannot show that the newest changes are in them.
+// PostgreSQL writes, so it cannot show that the newest changes are in all of them.
 // For each one it restores the files of one member to a new volume in a closed
 // namespace, starts PostgreSQL on them, and checks every table and B-tree index
 // and reads every value. The next member is tried only if one does not pass, because
@@ -203,6 +203,7 @@ func checkPassed(pod *unstructured.Unstructured) (bool, error) {
 // run, and waits until it is gone. Velero ends a running copy when it is deleted.
 func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 	var failures []error
+	read := true
 	for _, object := range []struct {
 		resource    schema.GroupVersionResource
 		space, name string
@@ -214,6 +215,7 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 		}
 		if err != nil {
 			// The rest must still go: it may hold restored data.
+			read = false
 			failures = append(failures, fmt.Errorf("read %s %s: %w", object.resource.Resource, object.name, err))
 			continue
 		}
@@ -224,8 +226,11 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 	}
 	var left []string
 	err := poll(ctx, "the proof's objects to go", settleTimeout, func(ctx context.Context) (bool, error) {
-		if err := releaseKeptVolumes(ctx, kube); err != nil {
-			return false, err
+		// Not if one is unread: it may belong to somebody else.
+		if read {
+			if err := releaseKeptVolumes(ctx, kube); err != nil {
+				return false, err
+			}
 		}
 		found, err := databasesLeft(ctx, kube)
 		if err == nil {
@@ -240,8 +245,7 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 }
 
 // releaseKeptVolumes lets the storage driver delete the proof's volumes that Velero
-// left with the policy Retain, which it sets while it copies. The namespace is the
-// proof's own, so no other volume can name it.
+// left with the policy Retain, which it sets while it copies.
 func releaseKeptVolumes(ctx context.Context, kube dynamic.Interface) error {
 	list, err := kube.Resource(volumes).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -249,9 +253,8 @@ func releaseKeptVolumes(ctx context.Context, kube dynamic.Interface) error {
 	}
 	var failures []error
 	for _, volume := range list.Items {
-		space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace")
 		policy, _, _ := unstructured.NestedString(volume.Object, "spec", "persistentVolumeReclaimPolicy")
-		if space != databaseNamespace || policy != "Retain" || phase(&volume) != "Released" {
+		if !ofDatabaseProof(volume) || policy != "Retain" || phase(&volume) != "Released" {
 			continue
 		}
 		patch := fmt.Appendf(nil, `{"metadata":{"uid":%q,"resourceVersion":%q},"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`,
@@ -261,6 +264,14 @@ func releaseKeptVolumes(ctx context.Context, kube dynamic.Interface) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// ofDatabaseProof says whether a volume is or was claimed by this proof. While it copies,
+// Velero holds the volume under the download's own name.
+func ofDatabaseProof(volume unstructured.Unstructured) bool {
+	space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace")
+	name, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "name")
+	return space == databaseNamespace || (space == veleroNamespace && name == databaseNamespace)
 }
 
 func databasesLeft(ctx context.Context, kube dynamic.Interface) ([]string, error) {
@@ -281,10 +292,7 @@ func databasesLeft(ctx context.Context, kube dynamic.Interface) ([]string, error
 		return nil, fmt.Errorf("list volumes: %w", err)
 	}
 	for _, volume := range list.Items {
-		space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace")
-		name, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "name")
-		// While it copies, Velero holds the volume under the download's own name.
-		if space == databaseNamespace || (space == veleroNamespace && name == databaseNamespace) {
+		if ofDatabaseProof(volume) {
 			left = append(left, "volume "+volume.GetName())
 		}
 	}
