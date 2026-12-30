@@ -1,0 +1,91 @@
+---
+name: Check Public Link Availability
+
+on:
+  schedule:
+    - cron: "07 3 * * *"
+    - cron: "52 3 * * *"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  check-links:
+    if: github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Choose observation window
+        id: window
+        shell: bash
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$SCHEDULE" in
+            "07 3 * * *") mode=record ;;
+            "52 3 * * *") mode=compare ;;
+            *) exit 2 ;;
+          esac
+          created_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          day=${created_at%%T*}
+          [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          printf 'mode=%s\nday=%s\n' "$mode" "$day" >> "$GITHUB_OUTPUT"
+
+      - name: Restore first reading
+        if: steps.window.outputs.mode == 'compare'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-link-baseline.json
+          key: public-link-baseline-v1-${{ steps.window.outputs.day }}
+          fail-on-cache-miss: true
+
+      - name: Check out public documentation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read public link status
+        shell: bash
+        env:
+          MODE: ${{ steps.window.outputs.mode }}
+          DAY: ${{ steps.window.outputs.day }}
+        run: |
+          asset="$RUNNER_TEMP/lychee.tar.gz"
+          extracted="$RUNNER_TEMP/link-checker"
+          mkdir "$extracted"
+          curl --fail --silent --show-error --location --retry 2 --retry-all-errors --retry-max-time 180 --max-time 120 \
+            https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-musl.tar.gz \
+            --output "$asset"
+          printf '%s  %s\n' '73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5' "$asset" |
+            sha256sum --check --status
+          tar -xzf "$asset" -C "$extracted"
+          mapfile -t binaries < <(find "$extracted" -type f -name lychee)
+          test "${#binaries[@]}" -eq 1
+
+          # Keep the repository link check's file types and omit its excluded paths.
+          git ls-files -z |
+            grep -zE '\.(md|mdx|markdown|html|htm|rst|txt|json|jsonc|json5|yaml|yml)$' |
+            grep -zvE '^(k8s/|\.agents/|megalinter-reports/|report/|\.jscpd/|\.megalinter_github_conf/)|\.enc\.yaml$|^scripts/check-hubble-ui-streaming/testdata/frontend-v0\.13\.6-index\.html$' |
+            tr '\0' '\n' > "$RUNNER_TEMP/public-link-files.txt"
+
+          status=0
+          started_at=$(date -u +%s)
+          "${binaries[0]}" --no-progress --format json --accept-timeouts=false \
+            --accept '100..=103,200..=299,429' --max-retries 0 --timeout 15 \
+            --max-concurrency 8 --host-concurrency 2 --host-request-interval 500ms \
+            --exclude-all-private --scheme http --scheme https \
+            --remap '^https://api\.github\.com/?$ https://docs.github.com/en/rest' \
+            --files-from "$RUNNER_TEMP/public-link-files.txt" \
+            --output "$RUNNER_TEMP/public-link-report.json" \
+            > "$RUNNER_TEMP/public-link-scan.log" 2>&1 || status=$?
+          scripts/public-link-availability.sh "$MODE" "$status" "$RUNNER_TEMP/public-link-report.json" \
+            "$RUNNER_TEMP/public-link-baseline.json" "$DAY" "$started_at"
+
+      - name: Save first reading
+        if: steps.window.outputs.mode == 'record'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-link-baseline.json
+          key: public-link-baseline-v1-${{ steps.window.outputs.day }}

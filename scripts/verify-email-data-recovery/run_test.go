@@ -364,6 +364,8 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 		{name: "rehearsal without a candidate", confirm: rehearsalConfirm, want: "EMAIL_STORE_REHEARSAL=UNVERIFIED stage=candidate-image cleanup=NOT_STARTED", rc: 2},
 		{name: "proof near a backup", confirm: full, scheduled: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=backup-scheduled cleanup=NOT_STARTED", rc: 2},
 		{name: "rehearsal near a backup", confirm: rehearsalConfirm, scheduled: true, want: "EMAIL_STORE_REHEARSAL=UNVERIFIED stage=backup-scheduled cleanup=NOT_STARTED", rc: 2},
+		{name: "nightly copy without a backup", confirm: nightlyCopyConfirm, want: "EMAIL_NIGHTLY_COPY=UNVERIFIED stage=backup-selection cleanup=NOT_STARTED", rc: 2},
+		{name: "nightly copy near a backup", confirm: nightlyCopyConfirm, scheduled: true, want: "EMAIL_NIGHTLY_COPY=UNVERIFIED stage=backup-scheduled cleanup=NOT_STARTED", rc: 2},
 		{name: "preflight near a backup", confirm: preflight, scheduled: true, want: "EMAIL_DATA_RECOVERY_PREFLIGHT=PASS source-session=VERIFIED source-census=VERIFIED writes=0"},
 		{name: "backup requested", confirm: full, writes: true, left: true, want: "EMAIL_DATA_RECOVERY=UNVERIFIED stage=backup cleanup=RETAINED", rc: 2},
 	} {
@@ -386,7 +388,7 @@ func TestRecoveryReceiptsReportTheCensusAndWhatIsLeft(t *testing.T) {
 			env := confirmedInvocation()
 			env["GITHUB_ACTIONS"], env["EMAIL_DATA_RECOVERY_CONFIRM"] = "true", test.confirm
 			env["KUBECONFIG"], env[mailboxPasswordFile] = privateCredentials(t)
-			if test.confirm == rehearsalConfirm {
+			if test.confirm == rehearsalConfirm || test.confirm == nightlyCopyConfirm {
 				pinned := candidatePin
 				t.Cleanup(func() { candidatePin = pinned })
 				candidatePin = ""

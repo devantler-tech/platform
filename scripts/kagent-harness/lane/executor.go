@@ -75,7 +75,7 @@ func refusalOf(event a2a.Event, err error) string {
 // executor runs each turn of the harness's executor with the memory held.
 type executor struct {
 	inner  a2asrv.AgentExecutor
-	open   func(context.Context) (hold, error)
+	open   func(ctx context.Context, session string) (hold, error)
 	logger *slog.Logger
 	// turns admits one turn at a time: the memory's folder is in the process
 	// environment, which every turn's tools inherit.
@@ -99,7 +99,7 @@ func (e *executor) Execute(ctx context.Context, execCtx *a2asrv.ExecutorContext)
 		// A reply that arrived outside a turn belongs to no turn's note.
 		takeServed()
 
-		held, err := e.open(ctx)
+		held, err := e.open(ctx, execCtx.ContextID)
 		if err != nil {
 			yield(nil, fmt.Errorf("take the role's memory: %w", err))
 			return
