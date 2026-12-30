@@ -182,7 +182,7 @@ func TestGitKeepsTheExtraDisk(t *testing.T) {
 			t.Error("the declared extra disk is encrypted in another way than on the servers")
 		}
 		selector, ok := attached.Provisioning().DiskSelector().Get()
-		if !ok || selector.String() != "false" {
+		if !ok || selector.String() != declaredAttachedDiskSelector {
 			t.Errorf("the declared extra disk may be created on another disk: %q", selector.String())
 		}
 	}
@@ -209,5 +209,18 @@ func TestStorageServersKeepTheirPartitions(t *testing.T) {
 		if key := volume.Encryption(); key == nil || key.Provider().String() != "luks2" {
 			t.Errorf("%s no longer encrypts %s", tc.pool, tc.volume)
 		}
+	}
+}
+
+// The recovery of a retained worker opens the original partition with its fixed size,
+// whatever size a new worker gets.
+func TestRetainedRecoveryKeepsTheOriginalSize(t *testing.T) {
+	patch, err := os.ReadFile("retained-longhorn-layout.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume := rawDiskLayouts(patchedDiskLayout(t, string(patch)))["longhorn"].Provisioning()
+	if volume.MinSize().ValueOrZero() != permanentRawDiskGiB<<30 || volume.MaxSize().ValueOrZero() != permanentRawDiskGiB<<30 {
+		t.Error("the original partition would be opened with another size")
 	}
 }

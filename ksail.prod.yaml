@@ -225,7 +225,17 @@ spec:
                 kind: RawVolumeConfig
                 name: longhorn
                 provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 96GiB
                   maxSize: 96GiB
+                  grow: false
+                encryption:
+                  provider: luks2
+                  keys:
+                    - nodeID: {}
+                      slot: 0
+                      lockToState: true
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1

@@ -11,7 +11,7 @@ bash scripts/render-talos-storage-pool-layout.sh >"$scratch/rendered.yaml"
 cmp ksail.prod.yaml "$scratch/rendered.yaml"
 
 mkdir -p "$scratch/invalid/scripts/migrate-longhorn-v2"
-cp scripts/migrate-longhorn-v2/{staging-layout,retained-staging-layout,attached-disk-layout}.yaml "$scratch/invalid/scripts/migrate-longhorn-v2/"
+cp scripts/migrate-longhorn-v2/{staging-layout,retained-staging-layout,attached-disk-layout,retained-longhorn-layout}.yaml "$scratch/invalid/scripts/migrate-longhorn-v2/"
 yq '(.spec.cluster.autoscaler.node.pools[] | select(.name == "autoscale-longhorn-v2")).name = "autoscale-longhorn-v1"' \
   ksail.prod.yaml >"$scratch/invalid/ksail.prod.yaml"
 if (cd -- "$scratch/invalid" && bash "$root/scripts/render-talos-storage-pool-layout.sh") >"$scratch/invalid.out" 2>/dev/null; then
