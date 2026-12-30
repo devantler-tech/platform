@@ -38,7 +38,7 @@ jobs:
     needs: verify-main
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
     with:
       flavor: go
       validate-workflow-queues: true

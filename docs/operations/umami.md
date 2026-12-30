@@ -148,10 +148,11 @@ kubectl -n umami get pods -l app=umami-usage-report \
   -o jsonpath='{range .items[*]}{.status.containerStatuses[0].state.terminated.message}{"\n"}{end}'
 ```
 
-- **What it covers.** devantler.tech and ksail.devantler.tech. The other websites belong to a client
-  and to wedding guests, and stay out.
+- **What it covers.** devantler.tech, ksail.devantler.tech and khoist.devantler.tech. The other websites
+  belong to a client and to wedding guests, and stay out.
 - **How to read it.** Compare pages and events with each other. The numbers are not visitors:
-  devantler.tech counts only people who said yes to statistics.
+  all three websites count only people who said yes to statistics. KSail Docs began to ask at the end of
+  December 2026, so its earlier numbers are higher.
 - **What `weeks=` means.** The uses in each of the four weeks, oldest first. A week starts on Monday,
   00:00 UTC. To cover an experiment that lasts longer, write the weeks down before they drop out.
 - **What `(other)` means.** Everything used fewer than 5 times, names that hold unusual

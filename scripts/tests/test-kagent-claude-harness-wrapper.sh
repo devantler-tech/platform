@@ -33,7 +33,7 @@ fail() {
   printf 'FAIL: kagent Claude harness wrapper: %s\n' "$1" >&2
   exit 1
 }
-for tool in git jq realpath sh sha256sum yq; do
+for tool in git go jq realpath sh sha256sum yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -68,10 +68,20 @@ for build in native-claude native-codex native-lane; do
   grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
     fail "${build} is not built from the shared kagent source"
 done
-# lane-state builds from a list of files, so a new one must join it.
-lane_state_files="$(cd "${context}/cmd/lane-state" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./|./lane-state/|' | LC_ALL=C sort)"
-lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-state /,/[^\\]$/p' "${dockerfile}" |
-  grep -o '\./lane-state/[a-z_]*\.go' | LC_ALL=C sort)"
+# The image builds the package from its whole module, with the pinned compiler
+# and read-only module mode. Check which source files Go selects for that build.
+lane_state_stage="$(awk '/^FROM / { active = ($NF == "go") } active' "${dockerfile}")"
+for instruction in 'WORKDIR /src' 'COPY cmd/lane-state/ ./lane-state/' \
+  'RUN CGO_ENABLED=0 GOTOOLCHAIN=local go -C ./lane-state build -mod=readonly -trimpath -o /lane-state .'; do
+  grep -Fxq "${instruction}" <<<"${lane_state_stage}" ||
+    fail "the lane-state build stage lacks: ${instruction}"
+done
+lane_state="${context}/cmd/lane-state"
+[[ -f "${lane_state}/go.mod" ]] || fail 'lane-state has no module manifest'
+lane_state_files="$(cd "${lane_state}" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./||' | LC_ALL=C sort)"
+lane_state_build="$(GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  go -C "${lane_state}" list -mod=readonly -f '{{join .GoFiles "\n"}}' . | LC_ALL=C sort)" ||
+  fail 'could not list the lane-state package inputs'
 [[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
@@ -277,6 +287,8 @@ check_publish_paths() {
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
 check_publish_paths native,claude,codex scripts/kagent-harness/install-tools.sh scripts/kagent-harness/cmd/lane-state/main.go
+check_publish_paths native,claude,codex scripts/kagent-harness/cmd/lane-state/go.mod
+check_publish_paths native,claude,codex scripts/kagent-harness/cmd/lane-state/go.sum
 check_publish_paths claude,agent-plugin scripts/kagent-harness/agent-plugin.json
 check_publish_paths claude,codex scripts/kagent-harness/lane-bootstrap
 check_publish_paths claude scripts/kagent-harness/scheduled-invocation.patch

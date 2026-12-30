@@ -172,7 +172,7 @@ put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token
 # Exercise the role harness's own client through the same pinned gateway and
 # store. A later process starts with an empty workspace and must recover the
 # cursor before it can return a successful native result.
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 result='{"type":"result","subtype":"success"}'
 cat >"${work}/save-cursor.sh" <<'TURN'
 test ! -e "$LANE_MEMORY_DIR/cursor"

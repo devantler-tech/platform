@@ -129,6 +129,7 @@ func assertCompanyStripeDispatch(t *testing.T, run string) {
 	}{
 		{"authorized company check", "devantler", "verify-company-stripe-test", "provider=company-stripe-test\n"},
 		{"authorized Pace check", "devantler", "verify-company-stripe-pace", "provider=company-stripe-pace\n"},
+		{"authorized payment page check", "devantler", "verify-company-stripe-checkout", "provider=company-stripe-checkout\n"},
 		{"wrong actor", "other", "verify-company-stripe-test", ""},
 		{"unknown selection", "devantler", "verify-live-stripe", ""},
 	} {

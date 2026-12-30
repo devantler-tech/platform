@@ -59,6 +59,7 @@ func fakeLaneState(part string, args []string) int {
 	}
 	if identity := os.Getenv("OTEL_RESOURCE_ATTRIBUTES"); part == "session" && identity != "" {
 		record("identity " + identity)
+		record("session " + os.Getenv(sessionVariable))
 	}
 	fmt.Println(os.Getenv("LANE_TEST_WORKSPACE"))
 	if part == "lose" {
@@ -325,6 +326,7 @@ func TestABoundRoleHoldsItsStoreAroundEachTurn(t *testing.T) {
 func holdsItsStore(t *testing.T, ending a2a.Event, want string) {
 	command, record := helper(t, "session")
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "gen_ai.main_agent.id=other%2Fagent,service.name=x")
+	t.Setenv(sessionVariable, "inherited")
 	role := &Role{origin: "http://lane-store.agentic-engineer:8080", command: command, agent: "agentic-engineer/claude-api"}
 	j := &journal{}
 	harness := &fakeHarness{journal: j, turn: scripted(ending)}
@@ -334,7 +336,7 @@ func holdsItsStore(t *testing.T, ending a2a.Event, want string) {
 			t.Fatal(err)
 		}
 	}
-	if got := strings.Join(recorded(t, record), "|"); got != "args http://lane-store.agentic-engineer:8080 --session|identity gen_ai.main_agent.id=agentic-engineer%2Fclaude-api|"+want {
+	if got := strings.Join(recorded(t, record), "|"); got != "args http://lane-store.agentic-engineer:8080 --session|identity gen_ai.main_agent.id=agentic-engineer%2Fclaude-api|session context|"+want {
 		t.Fatalf("lane-state saw %q", got)
 	}
 	if got := j.list(); len(got) != 1 || got[0] != "harness sees "+os.Getenv("LANE_TEST_WORKSPACE") {

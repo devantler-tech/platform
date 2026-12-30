@@ -13,7 +13,6 @@ rules:
       - cnpg-backup-alert
       - cnpg-degraded-alert
       - cronjob-failure-alert
-      - crossplane-provider-unhealthy-alert
       - posture-staleness-alert
       - prune-protected-orphan-alert
       - stranded-volume-attach-alert
