@@ -48,7 +48,7 @@ jobs:
       - name: Set up KSail
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.82"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
