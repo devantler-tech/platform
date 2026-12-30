@@ -1,0 +1,41 @@
+---
+name: Clear Engine Server
+
+# Temporary, for #5582: clear the engine server that a live upgrade of Longhorn left on the
+# volumes (longhorn/longhorn#14878). Until then, no server that has such an engine can be emptied.
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Show the volumes, clear those whose engine stays in place, or move one engine
+        required: true
+        type: choice
+        default: observe-engine-servers
+        options:
+          - observe-engine-servers
+          - clear-engine-servers
+          - move-engine-fleet-database
+          - move-engine-openai-sign-in
+          - move-engine-substrate-files
+          - move-engine-mail
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  clear:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/clear-engine-server
+      timeout-minutes: 40
