@@ -58,8 +58,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   [Give it its sign-in](../k8s/providers/hetzner/infrastructure/agents/claude-subscription/README.md#give-it-its-sign-in).
   The public log shows the verdicts and the days left for the Claude sign-in.
 - **`watch-control-plane-price.yaml`** — runs once a day and on `workflow_dispatch`. It reads Hetzner's server
-  types and comments on #7976 when a cheaper type that is large enough for the control planes can be ordered. It
-  changes no server. Delete it with the change that closes the issue.
+  types and comments on #7976 (control planes) and #9106 (workers) when a cheaper type that is large enough can be
+  ordered. It changes no server. Delete it with the change that closes the last of the two issues.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a
