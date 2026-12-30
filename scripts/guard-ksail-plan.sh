@@ -37,8 +37,11 @@
 # KSail also brings its firewall rules, its token secret and the autoscaler's settings
 # up to date without saying so. That restarts or replaces no server.
 #
-# KSAIL_PLANNED_RESIZE=<server type> is for the workflow that resizes the control
-# planes: that one replacement passes, and nothing else does.
+# KSAIL_PLANNED_RESIZE=<server type> is for the workflow that resizes the permanent
+# servers: the replacement of the servers in KSAIL_PLANNED_RESIZE_ROLE (control-planes,
+# the default, or workers) passes, and nothing else does. A worker joins before the old
+# one leaves, so a resize that stopped halfway leaves one worker too many. Going on with
+# it may remove that one.
 
 set -euo pipefail
 set +x
@@ -47,6 +50,7 @@ readonly planned_file="scripts/planned-server-changes.txt"
 readonly plan_seconds="${KSAIL_PLAN_SECONDS:-300}"
 readonly longest_days=14
 readonly resize="${KSAIL_PLANNED_RESIZE:-}"
+readonly resize_role="${KSAIL_PLANNED_RESIZE_ROLE:-control-planes}"
 
 # The KSail version a commit pins for the deploy.
 pinned_ksail() { git show "$1:.github/actions/deploy-prod/action.yml" 2>/dev/null | sed -nE 's/^ +KSAIL_VERSION: "([0-9.]+)"$/\1/p'; }
@@ -58,6 +62,11 @@ stop() {
 }
 
 [[ "${plan_seconds}" =~ ^[1-9][0-9]*$ ]] || stop "KSAIL_PLAN_SECONDS is not a number of seconds."
+case "${resize_role}" in
+  control-planes) readonly resize_field=provider.hetzner.controlPlaneServerType ;;
+  workers) readonly resize_field=provider.hetzner.workerServerType ;;
+  *) stop "KSAIL_PLANNED_RESIZE_ROLE is not control-planes or workers." ;;
+esac
 
 readonly no_answer="If a server does not respond, see docs/dr/runbook.md, scenario 1."
 
@@ -155,7 +164,8 @@ if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
     stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
 fi
 
-rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --argjson mixed "${mixed}" --arg resize "${resize}" '
+rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --argjson mixed "${mixed}" --arg resize "${resize}" \
+  --arg resize_field "${resize_field}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def numbers: ltrimstr("v") | split(".") | map(tonumber? // -1);
@@ -194,9 +204,11 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --argjson mixe
     if worker_count or (nameable | not) then "-"
     elif .field == "cluster.kubernetesVersion" then "kubernetes \(.newValue | version)"
     else "setting \(.field)" end;
-  def planned_resize: $resize != "" and .field == "provider.hetzner.controlPlaneServerType" and .newValue == $resize;
+  def planned_resize: $resize != "" and .field == $resize_field and .newValue == $resize;
+  def worker_too_many: $resize != "" and ($resize_field | endswith(".workerServerType")) and
+    worker_count and added == -1;
   def mixed_workers: $mixed and .field == "provider.hetzner.workerServerType";
-  [.inPlaceChanges[] | select(allowed | not) | . + {name: name}] +
+  [.inPlaceChanges[] | select((allowed or worker_too_many) | not) | . + {name: name}] +
     ([.rebootRequired, .recreateRequired, [.rollingRecreate[] | select((planned_resize or mixed_workers) | not)], .wipeRequired, .unknownBaseline]
       | add | map(. + {name: "-"}))
   | .[] | "\(.name)\t\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
