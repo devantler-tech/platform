@@ -77,12 +77,15 @@ COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 # model, so the adapter checks for the release this image installs instead of
 # the one the controller names. The telemetry gate the pin guards only delays
 # a prompt and sends it anyway when it times out.
+# The report of a run names its kagent session, which the driver passes on.
 ARG CLAUDE_CODE_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
     sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
     grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
     sed -i "s/ExpectedVersion: cfg\.ExpectedClaudeVersion,/ExpectedVersion: config.PinnedClaudeVersion,/" harness/claude/internal/adapter/adapter.go && \
     grep -q "ExpectedVersion: config.PinnedClaudeVersion," harness/claude/internal/adapter/adapter.go && \
+    sed -i 's/\(cmd\.Env = append(environment, .*\))$/\1, "LANE_KAGENT_SESSION="+turn.ContextID)/' harness/claude/internal/driver/process.go && \
+    grep -q 'cmd\.Env = append(environment, .*, "LANE_KAGENT_SESSION="+turn\.ContextID)$' harness/claude/internal/driver/process.go && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
 FROM kagent-source AS native-codex

@@ -171,7 +171,8 @@ func volumeCopy(space, claim, state string) map[string]any {
 }
 
 func TestProveDatabases(t *testing.T) {
-	const first, second, substrate = "snapshot-of-kagent-db-1", "snapshot-of-kagent-db-2", "snapshot-of-substrate-db-1"
+	const first, second = "snapshot-of-kagent-db-1", "snapshot-of-kagent-db-2"
+	const substrate, substrateSecond = "snapshot-of-substrate-db-1", "snapshot-of-substrate-db-2"
 	tests := []struct {
 		name         string
 		hour         int
@@ -186,15 +187,15 @@ func TestProveDatabases(t *testing.T) {
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.exits = map[string]int64{first: 13} },
 		},
 		{
-			name: "no member passes", wantErr: "stopped with code 12", wantRestored: []string{first, second},
+			name: "the next database is tried when no member passes", wantErr: "stopped with code 12", wantRestored: []string{first, second, substrate},
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.exits = map[string]int64{first: 13, second: 12} },
 		},
 		{
-			name: "Velero cannot copy the files", wantErr: "the files could not be copied", wantRestored: []string{first, second},
+			name: "Velero cannot copy the files", wantErr: "the files could not be copied", wantRestored: []string{first, second, substrate, substrateSecond},
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.copyPhase = "Failed" },
 		},
 		{
-			name: "a copy with missing bytes is no proof", wantErr: "not every byte was copied", wantRestored: []string{first, second},
+			name: "a copy with missing bytes is no proof", wantErr: "not every byte was copied", wantRestored: []string{first, second, substrate, substrateSecond},
 			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.copyDone = 9 },
 		},
 		{
@@ -310,5 +311,23 @@ func TestOnlyTheBackupCanSupplyTheDatabase(t *testing.T) {
 	}
 	if strings.Contains(checkDatabase, "initdb") || !strings.Contains(checkDatabase, `[ -s "$PGDATA/PG_VERSION" ] || exit 10`) {
 		t.Error("the check must refuse a volume that holds no database")
+	}
+}
+
+// Kubernetes expands a container's command: "$$" becomes "$", and "$(NAME)"
+// becomes the value of a variable the container sets. The script must reach the
+// container as it was written and tested.
+func TestKubernetesLeavesTheCheckAsWritten(t *testing.T) {
+	spec := databaseCopy{}.checkPod()["spec"].(map[string]any)
+	container := spec["containers"].([]any)[0].(map[string]any)
+	for _, argument := range container["command"].([]any) {
+		if strings.Contains(argument.(string), "$$") {
+			t.Error("the command holds $$, which Kubernetes would shorten to $")
+		}
+		for _, variable := range container["env"].([]any) {
+			if name := variable.(map[string]any)["name"].(string); strings.Contains(argument.(string), "$("+name+")") {
+				t.Errorf("the command holds $(%s), which Kubernetes would replace", name)
+			}
+		}
 	}
 }

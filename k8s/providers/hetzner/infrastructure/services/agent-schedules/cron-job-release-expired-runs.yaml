@@ -12,9 +12,10 @@
 # A run that is cut off while it saves something, as in a database hand-over,
 # is just as dead hours before its deadline: on 29 December such runs held every
 # worker for over an hour and a half (platform#9066). A healthy run saves its
-# report every ten minutes, so a run is also freed when the last report is older
-# than SILENT_SECONDS. kagent's own session can't show this: its updated_at
-# doesn't change while a run works.
+# report every ten minutes, so a run is also freed when its last report is older
+# than SILENT_SECONDS. The report names the kagent session it belongs to. The
+# session itself can't show this: its updated_at doesn't change while a run
+# works.
 #
 # Temporary: kagent-dev/kagent#4080 tracks the fix in kagent. Remove this
 # CronJob, its script in kustomization.yaml and its test cases once a kagent
@@ -90,8 +91,9 @@ spec:
                 # chance to do so first.
                 - name: GRACE_SECONDS
                   value: "1800"
-                # How long a run's Agent must have saved no report. Three missed
-                # saves, so one slow or refused save frees nothing.
+                # How old a run's last report must be. Three missed saves, so one
+                # slow or refused save frees nothing. A run without a report gets
+                # twice as long, counted from its creation.
                 - name: SILENT_SECONDS
                   value: "1800"
                 # Whether a silent run is freed. Off, the job only logs which run it

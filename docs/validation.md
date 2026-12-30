@@ -369,3 +369,13 @@ version, or the Talos version in `ksail.prod.yaml`) no longer equals the verifie
 merge until the labels are verified again. A stale row fails. A budget it cannot decide is exit 2, never clean,
 and each such entry leads with the cause; a chart pull is tried three times before it counts as failed. CI runs
 it on pull requests in the `validate-pdb-selectors` job.
+
+## Public link availability
+
+The **Check Public Link Availability** workflow reads public HTTP links at 03:07 and 03:52 UTC.
+The first reading keeps only hashes of unavailable links. The second reports links that are still
+unavailable at least 30 minutes later. A rate-limit response counts as an answer. Missing or
+incomplete evidence makes the run fail with an unknown result.
+
+The pull-request link check still handles dead links, local references and headings. Run the
+availability report's offline checks with `bash scripts/tests/test-public-link-availability.sh`.
