@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,11 +20,16 @@ import (
 )
 
 // provider stands in for Hetzner. It fails the calls with the given method.
-func provider(t *testing.T, failing string) (*httptest.Server, *[]string) {
+func provider(t *testing.T, failing string) (*httptest.Server, func() []string) {
 	t.Helper()
-	var calls []string
+	// A request that ran out of time can still be counted while the test reads the list.
+	var lock sync.Mutex
+	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls = append(calls, r.Method)
+		lock.Lock()
+		seen = append(seen, r.Method)
+		calls := slices.Clone(seen)
+		lock.Unlock()
 		switch {
 		case r.Method == failing:
 			w.WriteHeader(http.StatusInternalServerError)
@@ -38,7 +44,11 @@ func provider(t *testing.T, failing string) (*httptest.Server, *[]string) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return server, &calls
+	return server, func() []string {
+		lock.Lock()
+		defer lock.Unlock()
+		return slices.Clone(seen)
+	}
 }
 
 func closed(t *testing.T, kube *fake.FakeDynamicClient) bool {
@@ -87,8 +97,8 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 			if !slices.Contains(changes(kube), "patch nodes") {
 				t.Fatal("the server was never closed, so the test shows nothing")
 			}
-			if closed(t, kube) != test.closed || slices.Contains(*calls, http.MethodDelete) != test.asked {
-				t.Errorf("closed = %v after %v", closed(t, kube), *calls)
+			if closed(t, kube) != test.closed || slices.Contains(calls(), http.MethodDelete) != test.asked {
+				t.Errorf("closed = %v after %v", closed(t, kube), calls())
 			}
 		})
 	}
@@ -184,8 +194,8 @@ func TestRemoveWaitsForVolumesThatMove(t *testing.T) {
 	if err := o.step(context.Background(), "remove"); err != nil {
 		t.Fatal(err)
 	}
-	if reads < 4 || !slices.Contains(*calls, http.MethodDelete) {
-		t.Fatalf("%d reads, asked Hetzner %v", reads, *calls)
+	if reads < 4 || !slices.Contains(calls(), http.MethodDelete) {
+		t.Fatalf("%d reads, asked Hetzner %v", reads, calls())
 	}
 }
 
