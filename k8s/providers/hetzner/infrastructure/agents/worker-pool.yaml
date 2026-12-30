@@ -1,11 +1,10 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run. Two until the new servers are in (platform#5582), one on each server. With
-# more, a server's memory guard ended its network program again and again
-# (platform#9011). A deploy that changes an Agent template needs a free worker, so
-# such changes wait until then. Then go back to seven: seven let two Engineers and
-# the Improver of two providers overlap and still leave room for the golden actor a
-# deploy needs for each Agent template it changes (platform#7663). The two servers
-# have room for eight.
+# run. Four until the old storage servers are empty (platform#5582): more than one
+# worker on such a server made its memory guard end the network program again and
+# again (platform#9011). A deploy that changes an Agent template needs a free worker.
+# Then go back to seven: seven let two Engineers and the Improver of two providers
+# overlap and still leave room for the golden actor a deploy needs for each Agent
+# template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -23,7 +22,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 2
+  replicas: 4
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
