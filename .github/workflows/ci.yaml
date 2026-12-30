@@ -437,6 +437,7 @@ jobs:
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/test-organization-domain-policy.sh'
+              - 'scripts/tests/test-sign-in-choices.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
               - 'scripts/tests/test-umami-tracking-probe.sh'
@@ -2251,6 +2252,8 @@ jobs:
           bash scripts/tests/test-customer-login-navigation.sh
           shellcheck scripts/tests/test-organization-domain-policy.sh
           bash scripts/tests/test-organization-domain-policy.sh
+          shellcheck scripts/tests/test-sign-in-choices.sh
+          bash scripts/tests/test-sign-in-choices.sh
           shellcheck scripts/tests/test-umami-tracking-probe.sh
           bash scripts/tests/test-umami-tracking-probe.sh
           shellcheck scripts/verify-umami-tracking.sh
