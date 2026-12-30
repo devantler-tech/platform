@@ -128,7 +128,7 @@ FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f6670674
 # head of agent-plugins' main (.github/renovate.json), which only reviewed pull
 # requests reach.
 FROM ghcr.io/kagent-dev/kagent/claude-harness:1.1.1@sha256:3a0ef45ebf6bff25b39f5463f106197b6ce9fac19a9371450b7c19b02d76ec9c AS plugin
-ARG AGENT_PLUGINS_COMMIT=be1aa505470d1946f2067bc7ef00b4b61794256e
+ARG AGENT_PLUGINS_COMMIT=e4d6fda4cc507fa42936f50206ad228f5c48b4b2
 COPY --chmod=0444 agent-plugin.json /tmp/agent-plugin.json
 USER 0
 # hadolint ignore=DL3018
