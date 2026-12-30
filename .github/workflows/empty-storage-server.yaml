@@ -6,7 +6,7 @@ name: Empty a Storage Server
   workflow_dispatch:
     inputs:
       operation:
-        description: Move all volume copies off the next old storage server, or undo the last move
+        description: Move all volume copies off the next old storage server, or undo the last step (also opens a server that a removal left closed)
         required: true
         type: choice
         default: empty-storage-server

@@ -434,7 +434,9 @@ func TestRemoveFinishesAnEarlierRun(t *testing.T) {
 }
 
 func TestRemove(t *testing.T) {
-	kube := client(cluster(true))
+	objects := cluster(true)
+	set(t, objects["Server/"+target], false, "spec", "unschedulable")
+	kube := client(objects)
 	var calls []string
 	gone := false
 	hetzner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +502,15 @@ func TestOnlyOldStorageServers(t *testing.T) {
 	} {
 		if oldServer.MatchString(name) != want {
 			t.Errorf("%s: want %v", name, want)
+		}
+	}
+}
+
+func TestAnUnreadableVolumeSizeRefuses(t *testing.T) {
+	for _, size := range []any{nil, "", "many"} {
+		volume := unstructured.Unstructured{Object: object{"status": object{"actualSize": size}}}
+		if err := (storage{volumes: []unstructured.Unstructured{volume}}).room(target); err == nil || !strings.Contains(err.Error(), "size of a volume") {
+			t.Errorf("the size %v: %v", size, err)
 		}
 	}
 }

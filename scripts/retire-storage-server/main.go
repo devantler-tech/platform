@@ -121,11 +121,14 @@ func (o operation) step(ctx context.Context, name string) error {
 		// opened again if anything stops the run before the deletion.
 		found, err := o.ready(ctx)
 		if err != nil {
-			again, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			return errors.Join(err, o.open(again))
+			return errors.Join(err, o.reopen(ctx))
 		}
-		return o.remove(ctx, found)
+		if err := o.remove(ctx, found); errors.Is(err, errKept) {
+			return errors.Join(err, o.reopen(ctx))
+		} else if err != nil {
+			return err
+		}
+		return nil
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,8 +58,7 @@ func (o operation) drain(ctx context.Context) error {
 	}); bare {
 		return errors.New("a program on the server would not start again by itself")
 	}
-	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
-		[]byte(`{"metadata":{"annotations":{"`+ours+`":"true"}},"spec":{"unschedulable":true}}`), metav1.PatchOptions{}); err != nil {
+	if err := o.shut(ctx); err != nil {
 		return fmt.Errorf("close the server for new programs: %w", err)
 	}
 	for {
@@ -84,23 +85,52 @@ func (o operation) drain(ctx context.Context) error {
 	}
 }
 
-// open lets a server that this program closed take programs again.
-func (o operation) open(ctx context.Context) error {
+// shut closes the server for new programs. It leaves its mark only on a server that was open:
+// somebody else may have closed it for a reason, and it then has to stay closed.
+func (o operation) shut(ctx context.Context) error {
+	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if flag(*node, "spec", "unschedulable") {
+		return nil
+	}
+	patch := fmt.Appendf(nil, `{"metadata":{"resourceVersion":%q,"annotations":{%q:"true"}},"spec":{"unschedulable":true}}`,
+		node.GetResourceVersion(), ours)
+	_, err = o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
+// reopen opens the server after a run that stopped. The run may have stopped because the
+// cluster did not answer, or because its time was up, so this has a minute of its own.
+func (o operation) reopen(ctx context.Context) error {
+	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for {
+		_, err := o.open(again)
+		if err == nil || o.wait(again) != nil {
+			return err
+		}
+	}
+}
+
+// open lets a server that this program closed take programs again. It reports whether it did.
+func (o operation) open(ctx context.Context) (bool, error) {
 	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read whether the server is closed: %w", err)
+		return false, fmt.Errorf("read whether the server is closed: %w", err)
 	}
 	if node.GetAnnotations()[ours] != "true" {
-		return nil
+		return false, nil
 	}
 	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
 		[]byte(`{"metadata":{"annotations":{"`+ours+`":null}},"spec":{"unschedulable":null}}`), metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("the server is still closed for new programs: %w", err)
+		return false, fmt.Errorf("the server is still closed for new programs: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func (o operation) evict(ctx context.Context, pod unstructured.Unstructured) error {
@@ -237,9 +267,9 @@ func (o operation) ready(ctx context.Context) (server, error) {
 		return server{}, err
 	}
 	// The programs that just moved take their volumes along. Those are not healthy until they
-	// are attached on the other server.
+	// are attached on the other server. The autoscaler may have moved as well.
 	for {
-		err := o.emptied(ctx)
+		err := cmp.Or(o.emptied(ctx), o.undeclared(ctx))
 		if err == nil {
 			break
 		}
@@ -293,6 +323,9 @@ func (s server) address() string { return "/servers/" + strconv.FormatInt(s.ID, 
 // that were attached to it stay at Hetzner.
 func (o operation) remove(ctx context.Context, target server) error {
 	address := target.address()
+	if ctx.Err() != nil {
+		return errors.Join(errKept, ctx.Err())
+	}
 	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
 		return err
 	}
@@ -379,7 +412,10 @@ func (o operation) find(ctx context.Context) ([]server, error) {
 	return *found.Servers, nil
 }
 
-var errGone = errors.New("not found at Hetzner")
+var (
+	errGone = errors.New("not found at Hetzner")
+	errKept = errors.New("the server is not deleted")
+)
 
 func (o operation) call(ctx context.Context, method, address string, body, into any) error {
 	var content io.Reader
@@ -405,6 +441,10 @@ func (o operation) call(ctx context.Context, method, address string, body, into 
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
 		return errGone
+	}
+	// Only a clear refusal shows that nothing happened.
+	if response.StatusCode >= 400 && response.StatusCode < 500 {
+		return fmt.Errorf("%w: hetzner answered %d to %s", errKept, response.StatusCode, method)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("hetzner answered %d to %s", response.StatusCode, method)

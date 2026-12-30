@@ -156,7 +156,8 @@ func (s storage) room(node string) error {
 	size := map[string]float64{}
 	for _, volume := range s.volumes {
 		value, found, _ := unstructured.NestedFieldNoCopy(volume.Object, "status", "actualSize")
-		if !found {
+		written := fmt.Sprint(value)
+		if _, err := strconv.ParseFloat(written, 64); !found || err != nil {
 			return errors.New("the size of a volume is unknown")
 		}
 		size[volume.GetName()] = number(value)
@@ -248,11 +249,12 @@ func (o operation) keep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A run that was stopped hard may have left a server closed.
+	// A run that was stopped hard may have left a server closed. Then that is what there is to
+	// undo, and the last emptied server stays empty.
 	for _, name := range s.old() {
 		closed := o
 		closed.node = name
-		if err := closed.open(ctx); err != nil {
+		if opened, err := closed.open(ctx); err != nil || opened {
 			return err
 		}
 	}

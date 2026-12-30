@@ -27,6 +27,8 @@ func provider(t *testing.T, failing string) (*httptest.Server, *[]string) {
 		switch {
 		case r.Method == failing:
 			w.WriteHeader(http.StatusInternalServerError)
+		case r.Method+" locked" == failing:
+			w.WriteHeader(http.StatusLocked)
 		case r.URL.Path == "/servers":
 			_ = json.NewEncoder(w).Encode(object{"servers": []object{{"id": 42, "name": target, "protection": object{"delete": true}}}})
 		case r.Method == http.MethodGet && slices.Contains(calls, http.MethodDelete):
@@ -52,12 +54,14 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 		eviction error
 		failing  string
 		closed   bool
+		asked    bool // to delete the server
 		want     string
 	}{
 		"a program that cannot move": {eviction: errors.New("two budgets"), want: "two budgets"},
 		"no time left":               {want: "still on it"},
 		"Hetzner keeps the server":   {failing: http.MethodPost, want: "500"},
-		"an unclear deletion":        {failing: http.MethodDelete, closed: true, want: "500"},
+		"an unclear deletion":        {failing: http.MethodDelete, closed: true, asked: true, want: "500"},
+		"a refused deletion":         {failing: http.MethodDelete + " locked", want: "not deleted", asked: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			objects := cluster(true)
@@ -80,10 +84,44 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 			if !slices.Contains(changes(kube), "patch nodes") {
 				t.Fatal("the server was never closed, so the test shows nothing")
 			}
-			if closed(t, kube) != test.closed || slices.Contains(*calls, http.MethodDelete) != test.closed {
+			if closed(t, kube) != test.closed || slices.Contains(*calls, http.MethodDelete) != test.asked {
 				t.Errorf("closed = %v after %v", closed(t, kube), *calls)
 			}
 		})
+	}
+}
+
+// Somebody may have closed a sick server. A stopped removal must not open it.
+func TestAStoppedRemovalLeavesAServerClosedThatWasClosed(t *testing.T) {
+	objects := cluster(true)
+	set(t, objects["Server/"+target], true, "spec", "unschedulable")
+	objects["Pod/app"] = pod("app", "ReplicaSet")
+	kube := client(objects)
+	kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("two budgets")
+	})
+	hetzner, _ := provider(t, "")
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	if err := o.step(context.Background(), "remove"); err == nil || !closed(t, kube) {
+		t.Fatalf("remove = %v, closed = %v", err, closed(t, kube))
+	}
+}
+
+// A short fault of the cluster may be what stopped the run, so one try is not enough.
+func TestReopenTriesAgain(t *testing.T) {
+	objects := cluster(true)
+	objects["Server/"+target].SetAnnotations(map[string]string{ours: "true"})
+	kube := client(objects)
+	faults := 2
+	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		faults--
+		return faults >= 0, nil, errors.New("no answer")
+	})
+	o := operation{kube: kube, node: target, pause: time.Millisecond}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := o.reopen(ended); err != nil || closed(t, kube) {
+		t.Fatalf("reopen = %v", err)
 	}
 }
 
@@ -107,7 +145,9 @@ func TestKeepOpensOnlyWhatThisProgramClosed(t *testing.T) {
 
 // The program that moved last takes its volume along, which is not healthy right away.
 func TestRemoveWaitsForVolumesThatMove(t *testing.T) {
-	kube := client(cluster(true))
+	objects := cluster(true)
+	set(t, objects["Server/"+target], false, "spec", "unschedulable")
+	kube := client(objects)
 	state := func(value string) {
 		// A handler may not use the client itself, only what is behind it.
 		current, err := kube.Tracker().Get(volumes, longhornNamespace, "used")
