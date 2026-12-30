@@ -352,8 +352,8 @@ func (o operation) release(ctx context.Context, before volume, timeout time.Dura
 			err = errors.New("its engine still runs on another server")
 		}
 		if !o.now().Before(deadline) {
-			return fmt.Errorf("not settled after %s, nothing was set back: %w (move %q, engine on %s, volume on %s)",
-				timeout, err, v.Status.SwitchoverState, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
+			return fmt.Errorf("not settled after %s, nothing was set back: %w (move %q, %s, engine on %s, volume on %s)",
+				timeout, err, v.Status.SwitchoverState, v.Status.Robustness, v.Status.CurrentEngineNodeID, v.Status.CurrentNodeID)
 		}
 	}
 }
