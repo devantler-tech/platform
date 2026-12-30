@@ -311,6 +311,32 @@ for line in "$(day 1)x kubernetes v1.37.0" "$(day 1) kubernetes v1.37.0 v1.38.0"
   printf '%s\n' "${line}" >"${planned}"
   stops "a line that cannot be read: ${line}" "${none}"
 done
+# A resize of the workers that stopped halfway leaves two server types. Named, the deploy
+# goes on and leaves the servers alone, but only when the plan holds nothing else.
+worker_mix=(rollingRecreate provider.hetzner.workerServerType cpx62 cx43)
+mix="$(plan "${worker_mix[@]}")"
+asked="$(jq -c '.requiresConfirmation = true' <<<"${mix}")"
+printf '# nothing planned\n' >"${planned}"
+stops 'two worker types that are not named' "${asked}"
+printf '%s mixed workers\n' "$(day 1)" >"${planned}"
+for waiting in "${mix}" "${asked}"; do
+  FAKE_PLAN="${waiting}" FAKE_MESSAGES="${config}" update
+  [[ "${code}" == 0 && ! -s "${FAKE_UPDATES}" ]] || fail 'two named worker types stopped the deploy or changed a server'
+  grep -Fq 'leaves every server as it is' "${tmp_dir}/output" || fail 'the skipped update is not explained'
+done
+goes 'an empty plan after the resize is finished' "${none}"
+stops 'a setting next to two worker types' "$(plan "${worker_mix[@]}" inPlaceChanges machine.config aa bb)"
+stops 'another control-plane type next to two worker types' "$(plan "${worker_mix[@]}" rollingRecreate provider.hetzner.controlPlaneServerType cpx42 cx43)"
+stops 'a missing worker next to two worker types' "$(plan "${worker_mix[@]}" inPlaceChanges workers 2 3)"
+stops 'an unknown setting next to two worker types' "$(plan "${worker_mix[@]}" unknownBaseline cluster.cni x y)"
+stops 'an upgrade next to two worker types' "${mix}" "${config}${kubernetes}"
+printf '%s mixed workers\n%s setting machine.config\n' "$(day 1)" "$(day 1)" >"${planned}"
+stops 'a named setting next to two worker types' "$(plan "${worker_mix[@]}" inPlaceChanges machine.config aa bb)"
+printf '%s mixed workers\n' "$(day -1)" >"${planned}"
+stops 'two worker types after the last day' "${mix}"
+printf '%s mixed servers\n' "$(day 1)" >"${planned}"
+stops 'a line that names other servers' "${mix}"
+
 rm "${planned}"
 stops 'a missing list' "${none}"
 

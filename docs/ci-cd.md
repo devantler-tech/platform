@@ -106,6 +106,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     `maxNodesTotal`, which also change `cluster.autoscaler.node.chartValues`. That
     setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
     it needs a reviewed change of the check.
+  - **Leaves the servers alone:** the line `mixed workers`, for a resize of the workers that stopped halfway. The
+    deploy publishes everything and skips KSail's update, so nothing else may wait in the plan.
   - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
     down; fewer workers; another number of control planes; any other pool change; another network plugin, disk quota or
     disk encryption. A settings diff that KSail cuts off stops too: split the change.

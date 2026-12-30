@@ -12,6 +12,7 @@
 #   - a refreshed registry login, which follows a rotated token and touches no server;
 #   - a Kubernetes upgrade or another setting named in
 #     scripts/planned-server-changes.txt.
+# With "mixed workers" in that file, the check can also end with 10: skip the update.
 # Everything else stops it, and so does a plan that is missing, cannot be read or
 # takes too long. A dry run changes nothing in the cluster.
 #
@@ -116,7 +117,7 @@ named=""
 while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
   [[ -n "${last_day}" && "${last_day}" != \#* ]] || continue
   if [[ ! "${last_day}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || -n "${rest}" ||
-    ! "${kind} ${name}" =~ ^(kubernetes\ v[0-9]+\.[0-9]+\.[0-9]+|setting\ [A-Za-z][A-Za-z.]*(\[[A-Za-z0-9.-]+\](\.[A-Za-z]+)?)?)$ ]]; then
+    ! "${kind} ${name}" =~ ^(mixed\ workers|kubernetes\ v[0-9]+\.[0-9]+\.[0-9]+|setting\ [A-Za-z][A-Za-z.]*(\[[A-Za-z0-9.-]+\](\.[A-Za-z]+)?)?)$ ]]; then
     stop "${planned_file} has a line that cannot be read: ${last_day} ${kind} ${name} ${rest}"
   fi
   if [[ "${last_day}" < "${today}" ]]; then
@@ -129,6 +130,10 @@ while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
 done <"${planned_file}"
 # A resize goes alone.
 if [[ -n "${resize}" ]]; then strict=true named=""; fi
+# "mixed workers": a resize of the workers stopped halfway, so they run two server types and
+# KSail wants to replace the ones that differ. That may wait, but nothing else may hide behind it.
+mixed=false
+if [[ $'\n'"${named}" == *$'\nmixed workers\n'* ]]; then mixed=true strict=true named=""; fi
 is_named() { grep -Fxq -- "$1" <<<"${named}"; }
 
 # The plan itself, on standard output. Print each row that is not allowed, after the
@@ -150,7 +155,7 @@ if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
     stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
 fi
 
-rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" '
+rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --argjson mixed "${mixed}" --arg resize "${resize}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def numbers: ltrimstr("v") | split(".") | map(tonumber? // -1);
@@ -190,8 +195,9 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
     elif .field == "cluster.kubernetesVersion" then "kubernetes \(.newValue | version)"
     else "setting \(.field)" end;
   def planned_resize: $resize != "" and .field == "provider.hetzner.controlPlaneServerType" and .newValue == $resize;
+  def mixed_workers: $mixed and .field == "provider.hetzner.workerServerType";
   [.inPlaceChanges[] | select(allowed | not) | . + {name: name}] +
-    ([.rebootRequired, .recreateRequired, [.rollingRecreate[] | select(planned_resize | not)], .wipeRequired, .unknownBaseline]
+    ([.rebootRequired, .recreateRequired, [.rollingRecreate[] | select((planned_resize or mixed_workers) | not)], .wipeRequired, .unknownBaseline]
       | add | map(. + {name: "-"}))
   | .[] | "\(.name)\t\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
   stop "KSail's plan cannot be read."
@@ -208,7 +214,7 @@ while IFS=$'\t' read -r name row; do
   [[ -z "${row}" ]] || refuse "${name}" "${row}"
 done <<<"${rows}"
 # KSail's own mark for a dangerous plan. Each one it sets today is refused above too.
-[[ -n "${resize}" ]] || jq -e '.requiresConfirmation == false' "${plan}" >/dev/null ||
+[[ -n "${resize}" || "${mixed}" == true ]] || jq -e '.requiresConfirmation == false' "${plan}" >/dev/null ||
   refuse - "KSail asks for confirmation of this plan"
 
 # Everything else KSail said, on standard error. Version and image changes appear
@@ -294,6 +300,11 @@ done
 if grep -Eqv "^Talos \(${talos//./\\.}\) on [0-9]+ server\(s\)$" <<<"${versions}"; then
   printf 'The servers run:\n%s\nksail.prod.yaml pins %s.\n%s\n' "${versions}" "${talos}" "${talos_waits}" >&2
   stop "a server does not run the pinned Talos version."
+fi
+
+if [[ "${mixed}" == true ]] && ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
+  echo "::warning::The workers run two server types. This deploy leaves every server as it is. Finish the resize, then remove 'mixed workers' from ${planned_file}."
+  exit 10
 fi
 
 # KSail shows settings as fingerprints and hides secrets, so this may be public.

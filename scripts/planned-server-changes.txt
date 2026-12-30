@@ -6,6 +6,11 @@
 # pull request that makes the change:
 #   <last day, UTC>  kubernetes  <version>   upgrade Kubernetes to this version
 #   <last day, UTC>  setting     <name>      change this KSail setting, as the plan names it
+#   <last day, UTC>  mixed       workers     leave the servers as they are while a stopped resize of
+#                                            the workers has left two server types
+#
+# With "mixed workers", a deploy publishes everything but skips KSail's update. It still
+# stops when the plan holds anything besides the replacement of those workers.
 #
 # Example: 2027-01-31  setting  cluster.csi.chartValues
 #
@@ -19,3 +24,4 @@
 # recovery may need it again. After that, remove it in any pull request. Until its
 # last day, a leftover line still permits the change again, with any value of that
 # setting.
+2027-01-12  mixed  workers

@@ -74,7 +74,13 @@ stop_trace() {
 }
 
 # Read the plan first, in the deploy and in the manual command alike.
-if [[ "$1 $2" == "cluster update" ]]; then ./scripts/guard-ksail-plan.sh; fi
+# It ends with 10 when the servers must stay as they are for now.
+if [[ "$1 $2" == "cluster update" ]]; then
+  code=0
+  ./scripts/guard-ksail-plan.sh || code=$?
+  ((code != 10)) || exit 0
+  ((code == 0)) || exit "${code}"
+fi
 
 if [[ "$1 $2" != "workload push" ]]; then
   if [[ "${KSAIL_PROD_TRACES:-false}" != true ]]; then
