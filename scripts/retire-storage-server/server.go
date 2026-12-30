@@ -20,6 +20,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// ours marks a server that this program closed, so that it opens no other one.
+const ours = "storage.platform.devantler.tech/retiring"
+
 var (
 	nodes       = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 	pods        = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
@@ -29,7 +32,7 @@ var (
 	restores    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "restores"}
 
 	// finished are the phases in which a backup or restore no longer runs.
-	finished = []string{"Completed", "PartiallyFailed", "Failed", "FailedValidation"}
+	finished = []string{"Completed", "Deleting", "PartiallyFailed", "Failed", "FailedValidation"}
 )
 
 // drain moves the programs off an emptied server. It asks for each one through the eviction
@@ -54,7 +57,7 @@ func (o operation) drain(ctx context.Context) error {
 		return errors.New("a program on the server would not start again by itself")
 	}
 	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
-		[]byte(`{"spec":{"unschedulable":true}}`), metav1.PatchOptions{}); err != nil {
+		[]byte(`{"metadata":{"annotations":{"`+ours+`":"true"}},"spec":{"unschedulable":true}}`), metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("close the server for new programs: %w", err)
 	}
 	for {
@@ -79,6 +82,25 @@ func (o operation) drain(ctx context.Context) error {
 				len(remaining), used, err)
 		}
 	}
+}
+
+// open lets a server that this program closed take programs again.
+func (o operation) open(ctx context.Context) error {
+	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read whether the server is closed: %w", err)
+	}
+	if node.GetAnnotations()[ours] != "true" {
+		return nil
+	}
+	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
+		[]byte(`{"metadata":{"annotations":{"`+ours+`":null}},"spec":{"unschedulable":null}}`), metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("the server is still closed for new programs: %w", err)
+	}
+	return nil
 }
 
 func (o operation) evict(ctx context.Context, pod unstructured.Unstructured) error {
@@ -134,6 +156,10 @@ func (o operation) inUse(ctx context.Context) (int, error) {
 }
 
 func (o operation) idleBackups(ctx context.Context) error {
+	// The nightly backup starts at 02:17 UTC, and a run may take 40 minutes.
+	if now := o.now().UTC(); now.Hour()*60+now.Minute() >= 90 && now.Hour()*60+now.Minute() < 345 {
+		return errors.New("refused between 01:30 and 05:45 UTC, while the nightly backup may run")
+	}
 	for _, resource := range []schema.GroupVersionResource{backups, restores} {
 		list, err := o.kube.Resource(resource).Namespace("velero").List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -170,6 +196,9 @@ func (o operation) undeclared(ctx context.Context) error {
 					continue
 				}
 				found++
+				if !rolledOut(deployment) {
+					return errors.New("the autoscaler does not run with its new settings yet")
+				}
 				if strings.HasSuffix(word, ":"+pool) {
 					return errors.New("the autoscaler still has the pool of this server")
 				}
@@ -182,7 +211,18 @@ func (o operation) undeclared(ctx context.Context) error {
 	return nil
 }
 
+// rolledOut says whether every copy of a program runs with its newest settings.
+func rolledOut(deployment unstructured.Unstructured) bool {
+	seen, _, _ := unstructured.NestedInt64(deployment.Object, "status", "observedGeneration")
+	want, _, _ := unstructured.NestedInt64(deployment.Object, "spec", "replicas")
+	all, _, _ := unstructured.NestedInt64(deployment.Object, "status", "replicas")
+	updated, _, _ := unstructured.NestedInt64(deployment.Object, "status", "updatedReplicas")
+	return seen >= deployment.GetGeneration() && all == want && updated == want
+}
+
 type server struct {
+	node types.UID
+
 	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	Protection struct {
@@ -191,47 +231,68 @@ type server struct {
 	} `json:"protection"`
 }
 
-// remove deletes an emptied and drained server at Hetzner, then what the cluster still
-// remembers of it. Disks that were attached to it stay at Hetzner.
-func (o operation) remove(ctx context.Context) error {
-	if o.token == "" {
-		return errors.New("the Hetzner credential is missing")
+// ready drains an emptied server and checks once more that nothing is left on it.
+func (o operation) ready(ctx context.Context) (server, error) {
+	if err := o.drain(ctx); err != nil {
+		return server{}, err
 	}
-	if err := o.emptied(ctx); err != nil {
-		return err
+	// The programs that just moved take their volumes along. Those are not healthy until they
+	// are attached on the other server.
+	for {
+		err := o.emptied(ctx)
+		if err == nil {
+			break
+		}
+		if o.wait(ctx) != nil {
+			return server{}, err
+		}
 	}
+	return o.checked(ctx)
+}
+
+// checked requires that nothing is left on a drained server and that Hetzner has the same one.
+func (o operation) checked(ctx context.Context) (server, error) {
 	if err := o.undeclared(ctx); err != nil {
-		return err
+		return server{}, err
 	}
 	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("read the server: %w", err)
+		return server{}, fmt.Errorf("read the server: %w", err)
 	}
 	if !flag(*node, "spec", "unschedulable") {
-		return errors.New("the server is not drained")
+		return server{}, errors.New("the server is not drained")
 	}
 	remaining, err := o.programs(ctx)
 	if err != nil {
-		return err
+		return server{}, err
 	}
 	used, err := o.inUse(ctx)
 	if err != nil {
-		return err
+		return server{}, err
 	}
 	if len(remaining) > 0 || used > 0 {
-		return fmt.Errorf("%d programs and %d volumes are still on the server", len(remaining), used)
+		return server{}, fmt.Errorf("%d programs and %d volumes are still on the server", len(remaining), used)
 	}
 	target, err := o.server(ctx, text(*node, "spec", "providerID"))
 	if err != nil {
-		return err
+		return server{}, err
 	}
-	address := "/servers/" + strconv.FormatInt(target.ID, 10)
+	target.node = node.GetUID()
 	if target.Protection.Delete || target.Protection.Rebuild {
-		if err := o.call(ctx, http.MethodPost, address+"/actions/change_protection",
+		if err := o.call(ctx, http.MethodPost, target.address()+"/actions/change_protection",
 			map[string]bool{"delete": false, "rebuild": false}, nil); err != nil {
-			return err
+			return server{}, err
 		}
 	}
+	return target, nil
+}
+
+func (s server) address() string { return "/servers/" + strconv.FormatInt(s.ID, 10) }
+
+// remove deletes the server at Hetzner, then what the cluster still remembers of it. Disks
+// that were attached to it stay at Hetzner.
+func (o operation) remove(ctx context.Context, target server) error {
+	address := target.address()
 	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
 		return err
 	}
@@ -247,9 +308,8 @@ func (o operation) remove(ctx context.Context) error {
 			return fmt.Errorf("the server is not confirmed gone: %w", err)
 		}
 	}
-	uid := node.GetUID()
 	if err := o.kube.Resource(nodes).Delete(ctx, o.node, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{UID: &uid},
+		Preconditions: &metav1.Preconditions{UID: &target.node},
 	}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("the server is deleted, but the cluster still lists it: %w", err)
 	}
@@ -296,6 +356,9 @@ func (o operation) server(ctx context.Context, provider string) (server, error) 
 	found, err := o.find(ctx)
 	if err != nil {
 		return server{}, err
+	}
+	if len(found) == 0 {
+		return server{}, errors.New("hetzner does not have this server any more: run again when the cluster no longer lists it")
 	}
 	if len(found) != 1 || found[0].Name != o.node || provider != "hcloud://"+strconv.FormatInt(found[0].ID, 10) {
 		return server{}, errors.New("the server at Hetzner is not the one in the cluster")

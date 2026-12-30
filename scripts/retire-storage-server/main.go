@@ -39,6 +39,8 @@ type operation struct {
 	hetzner, token string
 	client         *http.Client
 	node           string
+	// now tells the time, for the hours in which the nightly backup runs.
+	now func() time.Time
 	// pause is the wait between two looks at something that takes time.
 	pause time.Duration
 }
@@ -70,7 +72,7 @@ func run() error {
 	defer cancel()
 	o := operation{
 		kube: kube, hetzner: "https://api.hetzner.cloud/v1", token: os.Getenv("HCLOUD_TOKEN"),
-		client: &http.Client{Timeout: 30 * time.Second}, pause: 10 * time.Second,
+		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second,
 	}
 	if err := o.step(ctx, os.Args[1]); err != nil {
 		return err
@@ -115,11 +117,15 @@ func (o operation) step(ctx context.Context, name string) error {
 		} else if gone {
 			return o.forget(ctx)
 		}
-		// One run for both: a deploy fails while a server is closed for new programs.
-		if err := o.drain(ctx); err != nil {
-			return err
+		// One run for both: a deploy fails while a server is closed for new programs. So it is
+		// opened again if anything stops the run before the deletion.
+		found, err := o.ready(ctx)
+		if err != nil {
+			again, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			return errors.Join(err, o.open(again))
 		}
-		return o.remove(ctx)
+		return o.remove(ctx, found)
 	}
 }
 

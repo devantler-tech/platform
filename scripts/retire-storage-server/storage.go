@@ -118,10 +118,14 @@ func (s storage) on(node string) int {
 // leave out, only copies on the other servers count. A detached volume reports no health,
 // so its copies are judged one by one like all others.
 func (s storage) healthy(without string) error {
+	up := map[string]bool{}
+	for _, node := range s.nodes {
+		up[node.GetName()] = ready(node)
+	}
 	places := map[string]map[string]bool{}
 	for _, replica := range s.replicas {
 		node := text(replica, "spec", "nodeID")
-		if node == "" || node == without || replica.GetDeletionTimestamp() != nil ||
+		if !up[node] || node == without || replica.GetDeletionTimestamp() != nil ||
 			text(replica, "spec", "healthyAt") == "" || text(replica, "spec", "failedAt") != "" {
 			continue
 		}
@@ -140,7 +144,7 @@ func (s storage) healthy(without string) error {
 			return errors.New("a volume in use is not healthy")
 		}
 		if len(places[volume.GetName()]) < copies {
-			return fmt.Errorf("a volume has fewer than %d healthy copies on the servers that stay", copies)
+			return fmt.Errorf("a volume has fewer than %d healthy copies on the servers that stay (a temporary volume of a backup has only one)", copies)
 		}
 	}
 	return nil
@@ -151,7 +155,10 @@ func (s storage) healthy(without string) error {
 func (s storage) room(node string) error {
 	size := map[string]float64{}
 	for _, volume := range s.volumes {
-		value, _, _ := unstructured.NestedFieldNoCopy(volume.Object, "status", "actualSize")
+		value, found, _ := unstructured.NestedFieldNoCopy(volume.Object, "status", "actualSize")
+		if !found {
+			return errors.New("the size of a volume is unknown")
+		}
 		size[volume.GetName()] = number(value)
 	}
 	holds := map[string]map[string]bool{}
@@ -240,6 +247,14 @@ func (o operation) keep(ctx context.Context) error {
 	server, err := s.node(o.node)
 	if err != nil {
 		return err
+	}
+	// A run that was stopped hard may have left a server closed.
+	for _, name := range s.old() {
+		closed := o
+		closed.node = name
+		if err := closed.open(ctx); err != nil {
+			return err
+		}
 	}
 	return o.schedule(ctx, server, true)
 }

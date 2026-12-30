@@ -26,6 +26,8 @@ const (
 
 type object = map[string]any
 
+func noon() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC) }
+
 func item(api, kind, namespace, name string, fields object) *unstructured.Unstructured {
 	meta := object{"name": name, "uid": "uid-" + name}
 	if namespace != "" {
@@ -82,9 +84,13 @@ func autoscaler(pools ...string) *unstructured.Unstructured {
 	for _, pool := range pools {
 		command = append(command, "--nodes=0:4:cx43:fsn1:"+pool)
 	}
-	return item("apps/v1", "Deployment", "kube-system", "autoscaler", object{"spec": object{"template": object{
-		"spec": object{"containers": []any{object{"name": "autoscaler", "command": command}}},
-	}}})
+	return item("apps/v1", "Deployment", "kube-system", "autoscaler", object{
+		"metadata": object{"generation": int64(7)},
+		"spec": object{"replicas": int64(1), "template": object{
+			"spec": object{"containers": []any{object{"name": "autoscaler", "command": command}}},
+		}},
+		"status": object{"observedGeneration": int64(7), "replicas": int64(1), "updatedReplicas": int64(1)},
+	})
 }
 
 // cluster has one attached and one detached volume. At the start both have a copy on the
@@ -174,7 +180,7 @@ func refuse(t *testing.T, step string, objects map[string]*unstructured.Unstruct
 		_ = json.NewEncoder(w).Encode(object{"servers": []object{{"id": 42, "name": target}}})
 	}))
 	defer hetzner.Close()
-	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 	err := o.step(context.Background(), step)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("%s = %v, want %q", step, err, want)
@@ -186,7 +192,7 @@ func refuse(t *testing.T, step string, objects map[string]*unstructured.Unstruct
 
 func TestEmptyAndKeep(t *testing.T) {
 	kube := client(cluster(false))
-	o := operation{kube: kube}
+	o := operation{now: noon, kube: kube}
 	for _, step := range []struct {
 		name string
 		use  bool
@@ -245,6 +251,12 @@ func TestEmptyRefuses(t *testing.T) {
 		"a new server that is almost full": {func(t *testing.T, c map[string]*unstructured.Unstructured) {
 			set(t, c["Node/prod-worker-3"], int64(500), "status", "diskStatus", "v2", "storageAvailable")
 		}, "too little free space"},
+		"a volume of unknown size": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+			delete(c["Volume/idle"].Object["status"].(object), "actualSize")
+		}, "size of a volume is unknown"},
+		"a copy on a server that is down": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+			c["Node/"+other].Object["status"].(object)["conditions"] = []any{}
+		}, "fewer than 3"},
 		"an unknown server": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			delete(c, "Node/"+target)
 			delete(c, "Node/"+other)
@@ -276,7 +288,7 @@ func TestDrain(t *testing.T) {
 		name := action.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured).GetName()
 		return true, nil, kube.Tracker().Delete(pods, "apps", name)
 	})
-	o := operation{kube: kube, node: target, pause: time.Millisecond}
+	o := operation{now: noon, kube: kube, node: target, pause: time.Millisecond}
 	if err := o.drain(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +310,7 @@ func TestDrainStopsWhenTimeIsUp(t *testing.T) {
 	set(t, objects["Engine/used-e"], target, "spec", "nodeID")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	err := operation{kube: client(objects), node: target, pause: time.Millisecond}.drain(ctx)
+	err := operation{now: noon, kube: client(objects), node: target, pause: time.Millisecond}.drain(ctx)
 	if err == nil || !strings.Contains(err.Error(), "1 volumes are still on it") {
 		t.Fatalf("drain = %v", err)
 	}
@@ -332,6 +344,9 @@ func TestDrainAndRemoveRefuse(t *testing.T) {
 		"a declared pool": {[]string{"remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			c["Deployment/autoscaler"] = autoscaler("autoscale-longhorn-v2")
 		}, "still has the pool"},
+		"an autoscaler with old settings": {[]string{"remove"}, func(t *testing.T, c map[string]*unstructured.Unstructured) {
+			set(t, c["Deployment/autoscaler"], int64(6), "status", "observedGeneration")
+		}, "new settings yet"},
 		"an unknown autoscaler": {[]string{"remove"}, func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			c["Deployment/autoscaler"] = autoscaler()
 		}, "no pool"},
@@ -366,7 +381,7 @@ func TestRemoveChecksTheServerAgain(t *testing.T) {
 			objects := cluster(true)
 			test.change(t, objects)
 			kube := client(objects)
-			err := operation{kube: kube, token: "test", node: target}.remove(context.Background())
+			_, err := operation{now: noon, kube: kube, token: "test", node: target}.checked(context.Background())
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("remove = %v, want %q", err, test.want)
 			}
@@ -403,7 +418,7 @@ func TestRemoveFinishesAnEarlierRun(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(test.answer)
 			}))
 			defer hetzner.Close()
-			o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 			err := o.step(context.Background(), "remove")
 			if test.want != "" {
 				if err == nil || !strings.Contains(err.Error(), test.want) || len(changes(kube)) > 0 {
@@ -437,7 +452,7 @@ func TestRemove(t *testing.T) {
 		}
 	}))
 	defer hetzner.Close()
-	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err != nil {
 		t.Fatal(err)
 	}
@@ -467,8 +482,8 @@ func TestRemoveChecksTheServerAtHetzner(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(answer)
 			}))
 			defer hetzner.Close()
-			o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client()}
-			if err := o.step(context.Background(), "remove"); err == nil || !strings.Contains(err.Error(), "not the one") {
+			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client()}
+			if err := o.step(context.Background(), "remove"); err == nil || !strings.Contains(err.Error(), "Hetzner") && !strings.Contains(err.Error(), "hetzner") {
 				t.Fatalf("remove = %v", err)
 			}
 			if got := changes(kube); len(got) > 0 {
