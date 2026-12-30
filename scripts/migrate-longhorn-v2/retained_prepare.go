@@ -256,7 +256,7 @@ func (p temporaryPreparation) reopenRetained(ctx context.Context) (string, error
 		return "", err
 	}
 	if _, err = p.c.run(ctx, nil, "talosctl", "--nodes="+address, "patch", "machineconfig", "--mode=no-reboot",
-		"--patch=@talos/workers/reserve-longhorn-data.yaml"); err != nil {
+		"--patch=@scripts/migrate-longhorn-v2/retained-longhorn-layout.yaml"); err != nil {
 		return "", errors.New("the original raw mapper reopening could not be confirmed")
 	}
 	err = waitReadyWithin(ctx, time.Minute, func(ctx context.Context) error {
