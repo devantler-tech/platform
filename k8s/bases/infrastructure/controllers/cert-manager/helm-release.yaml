@@ -125,10 +125,11 @@ spec:
         rollingUpdate:
           maxSurge: 0
           maxUnavailable: 1
+      # Never both copies on one server: without this webhook no certificate can change.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: webhook
