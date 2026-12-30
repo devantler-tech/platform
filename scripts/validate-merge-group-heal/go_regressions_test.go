@@ -11,6 +11,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	rootGoSuite      = "go test -parallel 8 -timeout 20m ./..."
+	laneStateGoSuite = "go -C scripts/kagent-harness/cmd/lane-state test -mod=readonly -parallel 8 -timeout 20m ."
+)
+
 type regressionRunDefaults struct {
 	Run struct {
 		WorkingDirectory string `yaml:"working-directory"`
@@ -100,7 +105,8 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 		"shellcheck scripts/check-go-modules-tidy.sh scripts/tests/test-go-modules-tidy.sh": "",
 		"bash scripts/tests/test-go-modules-tidy.sh":                                        "",
 		"bash scripts/check-go-modules-tidy.sh":                                             "",
-		"go test -parallel 8 -timeout 20m ./...":                                            "",
+		rootGoSuite:                                                                         "",
+		laneStateGoSuite:                                                                    "",
 	} {
 		found := false
 		for name, candidate := range workflow.Jobs {
@@ -132,7 +138,8 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 		}
 	}
 	if positions["bash scripts/tests/test-go-modules-tidy.sh"] >= positions["bash scripts/check-go-modules-tidy.sh"] ||
-		positions["bash scripts/check-go-modules-tidy.sh"] >= positions["go test -parallel 8 -timeout 20m ./..."] {
+		positions["bash scripts/check-go-modules-tidy.sh"] >= positions[rootGoSuite] ||
+		positions["bash scripts/check-go-modules-tidy.sh"] >= positions[laneStateGoSuite] {
 		t.Fatal("module refusal controls and all-module guard must pass before the full Go suite")
 	}
 	for _, name := range []string{"deploy-prod", "ci-required-checks"} {
@@ -149,7 +156,6 @@ func TestFullGoRegressionsRunIndependently(t *testing.T) {
 // The job starts from packages that main compiled. Go may report a stored result
 // instead of running a test, so the suite must refuse stored results itself.
 func TestFullGoSuiteRefusesStoredResults(t *testing.T) {
-	const command = "go test -parallel 8 -timeout 20m ./..."
 	type environment struct {
 		Env  map[string]string `yaml:"env"`
 		Jobs map[string]struct {
@@ -163,7 +169,7 @@ func TestFullGoSuiteRefusesStoredResults(t *testing.T) {
 		} `yaml:"jobs"`
 	}
 	savers := make(map[string]int)
-	found := false
+	found := make(map[string]bool)
 	files, err := filepath.Glob("../../.github/workflows/*.y*ml")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no workflows found: %v", err)
@@ -185,10 +191,11 @@ func TestFullGoSuiteRefusesStoredResults(t *testing.T) {
 				if strings.HasPrefix(step.With["key"], "go-tests-v1") && !strings.HasPrefix(step.Uses, "actions/cache/restore@") {
 					savers[filepath.Base(file)+" "+name]++
 				}
-				if strings.TrimSpace(step.Run) != command {
+				command := strings.TrimSpace(step.Run)
+				if command != rootGoSuite && command != laneStateGoSuite {
 					continue
 				}
-				found = true
+				found[command] = true
 				if step.Env["GOFLAGS"] != "-count=1" || len(step.Env) != 1 {
 					t.Errorf("the complete suite must run with GOFLAGS=-count=1 alone, not %v", step.Env)
 				}
@@ -198,8 +205,10 @@ func TestFullGoSuiteRefusesStoredResults(t *testing.T) {
 			}
 		}
 	}
-	if !found {
-		t.Error("the complete suite was not found")
+	for _, command := range []string{rootGoSuite, laneStateGoSuite} {
+		if !found[command] {
+			t.Errorf("the complete suite was not found: %s", command)
+		}
 	}
 	if len(savers) != 1 || savers["validate-main.yaml share-compiled-go-tests"] != 1 {
 		t.Errorf("only main's compile job may save the shared packages, not %v", savers)

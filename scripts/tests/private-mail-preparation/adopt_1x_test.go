@@ -146,11 +146,19 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 	}
 }
 
-// The claim that the server uses must bind. The earlier ones are retained, whole and
-// unmounted: neither the deployment nor the daily backup takes them.
-func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
+// retiredClaims are on Longhorn's V1 engine. Declared again, they would come back empty.
+var retiredClaims = []string{"email-data-encrypted", "private-mail-data"}
+
+// The claim that the server uses must bind. The earlier one is retained, whole and
+// unmounted: neither the deployment nor the daily backup takes it.
+func TestTheEarlierClaimIsRetainedWithoutAPod(t *testing.T) {
 	objects := render(t, overlay1x)
-	for name, waits := range map[string]bool{"email-data-encrypted-1x": true, "email-data-encrypted-v2": false, "email-data-encrypted": false, "private-mail-data": false} {
+	for _, resource := range objects {
+		if name := stringField(t, mapping(t, resource["metadata"]), "name"); resource["kind"] == "PersistentVolumeClaim" && slices.Contains(retiredClaims, name) {
+			t.Errorf("production still declares %s", name)
+		}
+	}
+	for name, waits := range map[string]bool{"email-data-encrypted-1x": true, "email-data-encrypted-v2": false} {
 		claim := object(t, objects, "PersistentVolumeClaim", name)
 		metadata := mapping(t, claim["metadata"])
 		labels, _ := metadata["labels"].(map[string]any)
@@ -174,7 +182,8 @@ func TestTheEarlierClaimsAreRetainedWithoutAPod(t *testing.T) {
 }
 
 // The overlay adds the booking inputs and changes the server's Pod,
-// the earlier claims' health and backup markers, and the drift check's arguments.
+// the earlier claim's health and backup markers, and the drift check's arguments.
+// It leaves out the retired claims.
 // The temporary writer, when armed, adds one backup exclusion to that Pod.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
@@ -205,6 +214,10 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	if proofs != 1 {
 		t.Fatal("the 1.x overlay must render exactly one working-hours proof")
 	}
+	today = slices.DeleteFunc(today, func(resource map[string]any) bool {
+		return resource["kind"] == "PersistentVolumeClaim" &&
+			slices.Contains(retiredClaims, stringField(t, mapping(t, resource["metadata"]), "name"))
+	})
 	if len(today) != len(overlay) {
 		t.Fatalf("the overlay has %d objects, want %d", len(overlay), len(today))
 	}
@@ -224,7 +237,7 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 				_, check := driftCheckPod(t, objects)
 				delete(check, "args")
 			}
-		case "PersistentVolumeClaim/email-data-encrypted-1x", "PersistentVolumeClaim/email-data-encrypted-v2", "PersistentVolumeClaim/email-data-encrypted", "PersistentVolumeClaim/private-mail-data":
+		case "PersistentVolumeClaim/email-data-encrypted-1x", "PersistentVolumeClaim/email-data-encrypted-v2":
 			delete(mapping(t, want["metadata"]), "labels")
 			delete(mapping(t, got["metadata"]), "labels")
 		}

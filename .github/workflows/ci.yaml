@@ -168,7 +168,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
           restore-keys: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 🔍 Lint module tidiness guards
@@ -209,6 +209,11 @@ jobs:
           # Never accept a stored test result: run every test, whatever the restored cache holds.
           GOFLAGS: -count=1
         run: go test -parallel 8 -timeout 20m ./...
+
+      - name: 🧪 Validate lane-state Go regressions
+        env:
+          GOFLAGS: -count=1
+        run: go -C scripts/kagent-harness/cmd/lane-state test -mod=readonly -parallel 8 -timeout 20m .
 
   changes:
     name: 🔍 Detect Changes
@@ -919,6 +924,8 @@ jobs:
               - 'internal/productioninputs/**'
               - 'scripts/validate-merge-group-heal/**'
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/guard-ksail-plan.sh'
+              - 'scripts/planned-server-changes.txt'
               - '.github/actions/deploy-prod/**'
               - '.github/workflows/dr-rebuild.yaml'
               - '.github/workflows/ci.yaml'
@@ -931,6 +938,9 @@ jobs:
               - '.github/workflows/validate-main.yaml'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/guard-ksail-plan.sh'
+              - 'scripts/planned-server-changes.txt'
+              - 'scripts/tests/test-guard-ksail-plan.sh'
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
@@ -4226,20 +4236,25 @@ jobs:
         run: |
           bash -n \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           bash scripts/tests/test-run-ksail-prod-traces.sh
+          bash scripts/tests/test-guard-ksail-plan.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.
@@ -4269,7 +4284,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
+        uses: devantler-tech/.github/actions/validate-naming@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
 
       - name: Confirm naming validation completed
         env:
@@ -5520,7 +5535,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
+        uses: devantler-tech/.github/actions/aggregate-job-checks@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
         with:
           check-workflow-startup: "true"
           job-results: >-

@@ -382,12 +382,12 @@ recomputes it from the live journal before it checks for an unused
 scratch claim and removes the recorded recovery assets.
 It also takes a run whose copy Pod was made but never released, once that Pod
 has ended: the journal is still qualified and the gate still closed, so nothing
-was copied. It takes a run whose copy failed after its release, too: the copy only
-reads the database, and the journal says that it was released and not verified.
-It takes a copy Pod that no server ever took as well: that Pod cannot have run and
-never ends by itself, and its claim has no volume.
-It removes the Pod first and waits until the volume is detached. The volume is
-kept, empty or with a part of the data; removing it needs its own decision.
+was copied. It takes a run that stopped in any later stage, too, until its proof is
+complete: the copy only reads the database. Each phase must have left its own gate
+state, and both Pods must have ended. An object whose creation is uncertain is
+still refused. It takes a Pod that no server ever took as well: that Pod cannot have run
+and never ends by itself, and its claim has no volume. The Pods go first, then the claims once their volumes are detached.
+The volumes are kept, empty or with data; removing them needs its own decision.
 The standby's Pod may have been replaced since the failed run. Its cluster, name,
 volume and database system must be the recorded ones, and the Pod fence must be the
 recorded object at generation 1, which means nobody has changed it.

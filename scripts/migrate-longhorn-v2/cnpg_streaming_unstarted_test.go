@@ -33,8 +33,9 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 			recordWaitingCopy(r)
 			recordCopyVolume(r)
 		}},
-		{name: "copy about to be released", edit: func(r *cnpgStreamingRecoveryRecord) {
+		{name: "copy about to be released", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
 			recordWaitingCopy(r)
+			recordCopyVolume(r)
 			r.Phase = "copy-released-requested"
 		}},
 		{name: "copy released without its volume", edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -46,15 +47,50 @@ func TestUnstartedStreamingCleanupBindsOnlyPreCopyJournal(t *testing.T) {
 			recordCopyVolume(r)
 			r.Phase = "copy-released"
 		}},
-		{name: "copy ended well", edit: func(r *cnpgStreamingRecoveryRecord) {
+		{name: "copy ended well", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
 			recordWaitingCopy(r)
 			recordCopyVolume(r)
 			r.Phase = "copy-closed"
 		}},
-		{name: "copy verified", edit: func(r *cnpgStreamingRecoveryRecord) {
+		{name: "copy verified", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
 			recordWaitingCopy(r)
 			recordCopyVolume(r)
 			r.Phase = "copy-verified"
+		}},
+		{name: "second claim made, not used", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			recordReplay(r)
+			delete(r.Resources, "replay-pod")
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+			r.Phase = "copy-verified"
+		}},
+		{name: "replay only waited", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordWaitingCopy(r)
+			recordCopyVolume(r)
+			recordReplay(r)
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+			r.Phase = "copy-verified"
+		}},
+		{name: "replay failed", want: true, edit: recordFailedReplay},
+		{name: "replay released without its volume", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			delete(r.Resources, "replay-pv")
+			delete(r.Resources, "replay-longhorn")
+		}},
+		{name: "another volume recorded for the replay", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Resources["replay-pv"] = r.Resources["backup-pv"]
+		}},
+		{name: "replay verified, not finished", want: true, edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Phase = "replay-verified"
+		}},
+		{name: "complete proof", edit: func(r *cnpgStreamingRecoveryRecord) {
+			recordFailedReplay(r)
+			r.Phase = "verified-retained"
 		}},
 		{name: "volume without a copy", edit: recordCopyVolume},
 		{name: "another volume recorded", edit: func(r *cnpgStreamingRecoveryRecord) {
@@ -137,6 +173,42 @@ func recordCopyVolume(r *cnpgStreamingRecoveryRecord) {
 	r.Resources["backup-longhorn"] = benchmarkResource{Name: handle, Namespace: "longhorn-system", UID: "91d3b7de-58f4-4d6a-b0c3-5b8e2d7f6a31"}
 }
 
+func recordReplay(r *cnpgStreamingRecoveryRecord) {
+	const claimUID = "3b8a9a53-7f0b-4b57-9d0c-5a8f0a1e6c42"
+	namespace, name := r.Cluster.Namespace, "lh-cnpg-stream-"+r.Run+"-replay"
+	r.Resources["replay"] = benchmarkResource{Name: name, Namespace: namespace, UID: claimUID}
+	r.Resources["replay-pod"] = benchmarkResource{Name: name, Namespace: namespace, UID: "c7a5f0de-2f64-4a1c-8a3e-0f6b1d9e7a53"}
+	r.Resources["replay-policy"] = benchmarkResource{Name: "lh-cnpg-stream-isolation-" + r.Run, Namespace: namespace, UID: "d8b6e1cf-3075-4b2d-9b4f-107c2eaf8b64"}
+	r.Resources["replay-pv"] = benchmarkResource{Name: "pvc-" + claimUID, UID: "e9c7f2d0-4186-4c3e-8c50-218d3fb09c75"}
+	r.Resources["replay-longhorn"] = benchmarkResource{Name: "pvc-" + claimUID, Namespace: "longhorn-system", UID: "fad803e1-5297-4d4f-9d61-329e40c1ad86"}
+}
+
+func recordFailedReplay(r *cnpgStreamingRecoveryRecord) {
+	recordWaitingCopy(r)
+	recordCopyVolume(r)
+	recordReplay(r)
+	r.Phase = "replay-released"
+}
+
+// Every phase of the flow must have an answer: a phase without gates can only be cleaned
+// up after another change of this tool, and until then it blocks every further run.
+func TestStreamingCleanupKnowsEveryPhaseThatARunCanStopIn(t *testing.T) {
+	run := cnpgStreamingRecoveryRecord{Run: "1234", Source: strings.Repeat("a", 40)}
+	for _, phase := range []string{"qualified", "copy-released-requested", "copy-released", "copy-closed-requested", "copy-closed", "copy-verified",
+		"replay-released-requested", "replay-released", "replay-closed-requested", "replay-closed", "replay-verified"} {
+		run.Phase = phase
+		if len(cnpgStoppedGates(run)) == 0 {
+			t.Errorf("no clean-up for phase %s", phase)
+		}
+	}
+	for _, phase := range []string{"", "verified-retained", "unknown"} {
+		run.Phase = phase
+		if len(cnpgStoppedGates(run)) != 0 {
+			t.Errorf("phase %q must be refused", phase)
+		}
+	}
+}
+
 func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 	const ns, prefix, claimUID = "ate-system", "lh-cnpg-stream-1234", "fc234cb1-e992-4d08-9eb3-06c0882afc90"
 	const handle = "pvc-" + claimUID
@@ -164,7 +236,7 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 			opened(l)
 			valueObject(l.pod, "status")["phase"] = "Running"
 		}},
-		{name: "released and succeeded", released: true, edit: func(l *live) {
+		{name: "released and succeeded", released: true, want: true, edit: func(l *live) {
 			opened(l)
 			valueObject(l.pod, "status")["phase"] = "Succeeded"
 		}},
@@ -267,7 +339,7 @@ func TestUnstartedStreamingCleanupKeepsTheVolumeOfAWaitingCopy(t *testing.T) {
 					err = errors.Join(err, assetErr)
 				}
 			}
-			err = errors.Join(err, journal.verifyUnstartedStorage(ctx), journal.waitForUnstartedVolumeDetached(ctx))
+			err = errors.Join(err, journal.verifyUnstartedStorage(ctx), journal.waitForUnstartedVolumeDetached(ctx, "backup"))
 			if (err == nil) != test.want {
 				t.Fatalf("clean-up check returned %v, want accepted %t", err, test.want)
 			}
@@ -354,6 +426,15 @@ func TestUnstartedStreamingCleanupRemovesTheWaitingCopyFirst(t *testing.T) {
 	assets := cnpgUnstartedAssets(record)
 	if assets[0].key != "copy-pod" || !slices.Equal(assets[1:], before) {
 		t.Fatalf("removal order = %v", assets)
+	}
+	recordReplay(&record)
+	order := []string{}
+	for _, asset := range cnpgUnstartedAssets(record) {
+		order = append(order, asset.key)
+	}
+	want := []string{"replay-pod", "copy-pod", "replay-policy", "replay", "backup", "source-policy", "copy-policy", "copy-isolation", "gate", "admission-binding", "admission-policy"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("removal order = %v", order)
 	}
 }
 
@@ -553,7 +634,7 @@ func TestUnstartedStreamingCleanupRevalidatesTheObservedClaim(t *testing.T) {
 				}
 				return json.Marshal(asset)
 			}}
-			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source,
+			journal := cnpgStreamingRecoveryJournal{c: c, record: cnpgStreamingRecoveryRecord{Run: "1234", Source: source, Phase: "qualified",
 				Cluster: benchmarkResource{Namespace: ns}, Resources: map[string]benchmarkResource{"backup": {Name: name, UID: id, Namespace: ns}}}}
 			actual, err := journal.readUnstartedAsset(t.Context(), cnpgUnstartedAssets(journal.record)[0])
 			if (actual != nil && err == nil) != test.want {
