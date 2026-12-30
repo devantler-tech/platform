@@ -161,7 +161,7 @@ func undeclared(ctx context.Context, kube dynamic.Interface) error {
 			}
 		}
 	}
-	// Flux had these two apply the classes. Without their full list, a class may still be in Git.
+	// These two apply the storage and its classes. Without their full list, a class may still be in Git.
 	for _, name := range []string{"infrastructure-controllers", "infrastructure-services"} {
 		if !declaring[name] {
 			return fmt.Errorf("the inventory of %s is not complete", name)
