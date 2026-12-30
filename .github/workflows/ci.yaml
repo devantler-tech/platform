@@ -308,6 +308,8 @@ jobs:
               - 'scripts/tests/private-mail-preparation/**'
               - 'scripts/tests/ingress-client-address/**'
               - 'scripts/tests/vault-email-credentials/**'
+              - 'scripts/client-work/**'
+              - 'scripts/tests/test-client-work-isolation.sh'
               - 'scripts/seed-bookkeeper-sandbox-mail/**'
               - 'scripts/prepare-email-credentials.sh'
               - '.github/workflows/verify-email-credential-custody.yaml'
@@ -2874,6 +2876,15 @@ jobs:
           shellcheck -x scripts/guard-postgres-major-archive.sh scripts/tests/test-guard-postgres-major-archive.sh scripts/rehearse-postgres-major-upgrade.sh
           bash scripts/guard-postgres-major-archive.sh
           bash scripts/tests/test-guard-postgres-major-archive.sh
+
+      - name: 🔒 Validate that the client workspace stays closed and off
+        if: needs.changes.outputs.k8s == 'true'
+        # Nothing may start the workspace or give it network access before the
+        # rehearsal (platform#9142). It also reads every Flux layer, so a
+        # manifest that activates it by accident fails here.
+        run: |
+          shellcheck scripts/tests/test-client-work-*.sh
+          bash scripts/tests/test-client-work-isolation.sh
 
       - name: 🐘 Validate Coroot Postgres scrape policy
         if: needs.changes.outputs.k8s == 'true'
