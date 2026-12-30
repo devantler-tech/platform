@@ -25,6 +25,10 @@ import (
 // ours marks a server that this program closed, so that it opens no other one.
 const ours = "storage.platform.devantler.tech/retiring"
 
+// stopping marks a server that was told to shut down. It must not take programs or requests
+// again, also when a later run stops early.
+const stopping = "storage.platform.devantler.tech/shutting-down"
+
 // outside is the label that keeps a server out of the load balancers, whatever its value. The
 // value tells this program's label from one that somebody else set.
 const (
@@ -129,6 +133,9 @@ func (o operation) open(ctx context.Context) (bool, error) {
 	}
 	if err != nil {
 		return false, fmt.Errorf("read whether the server is closed: %w", err)
+	}
+	if node.GetAnnotations()[stopping] == "true" {
+		return false, nil
 	}
 	if node.GetLabels()[outside] == leaving {
 		if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
@@ -357,7 +364,8 @@ func (o operation) balanced(ctx context.Context, id int64) (bool, error) {
 	if err := o.call(ctx, http.MethodGet, "/load_balancers?per_page=50", nil, &found); err != nil {
 		return false, err
 	}
-	if found.LoadBalancers == nil || found.Meta.Pagination.Next != nil {
+	// Production always has load balancers, so an empty list is no answer either.
+	if found.LoadBalancers == nil || len(*found.LoadBalancers) == 0 || found.Meta.Pagination.Next != nil {
 		return false, errors.New("hetzner gave no complete list of load balancers")
 	}
 	for _, balancer := range *found.LoadBalancers {
@@ -411,6 +419,15 @@ func (o operation) checked(ctx context.Context) (server, error) {
 
 func (s server) address() string { return "/servers/" + strconv.FormatInt(s.ID, 10) }
 
+// stopping sets or removes the mark of a server that was told to shut down.
+func (o operation) stopping(ctx context.Context, value string) error {
+	if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
+		[]byte(`{"metadata":{"annotations":{"`+stopping+`":`+value+`}}}`), metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("note on the server that it shuts down: %w", err)
+	}
+	return nil
+}
+
 // off shuts the server down, so that it closes its last connections itself: the load balancer
 // leaves them open when it drops a server. A server that does not turn off in time is deleted
 // as it is. It is empty, and left like this it would block every deploy.
@@ -427,9 +444,12 @@ func (o operation) off(ctx context.Context, address string) error {
 			return nil
 		}
 		if err == nil && !asked {
+			if err := o.stopping(ctx, `"true"`); err != nil {
+				return errors.Join(errKept, err)
+			}
 			// Only a clear refusal shows that nothing happened.
 			if err := o.call(ctx, http.MethodPost, address+"/actions/shutdown", nil, nil); errors.Is(err, errRefused) {
-				return errors.Join(errKept, err)
+				return errors.Join(errKept, err, o.stopping(ctx, "null"))
 			} else if err != nil {
 				return fmt.Errorf("shut the server down: %w", err)
 			}

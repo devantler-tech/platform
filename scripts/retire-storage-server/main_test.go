@@ -502,7 +502,7 @@ func TestRemove(t *testing.T) {
 		case r.Method == http.MethodGet && gone:
 			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/load_balancers":
-			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{}})
+			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{{}}})
 		case r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(object{"server": object{"status": map[bool]string{true: "running", false: "off"}[running]}})
 		}
@@ -520,7 +520,7 @@ func TestRemove(t *testing.T) {
 	if !slices.Equal(calls, want) {
 		t.Errorf("Hetzner was asked %v, want %v", calls, want)
 	}
-	if got := changes(kube); !slices.Equal(got, []string{"patch nodes", "patch nodes", "delete nodes", "delete nodes"}) {
+	if got := changes(kube); !slices.Equal(got, []string{"patch nodes", "patch nodes", "patch nodes", "delete nodes", "delete nodes"}) {
 		t.Errorf("changed %v in the cluster", got)
 	}
 }

@@ -47,7 +47,7 @@ func provider(t *testing.T, failing string) (*httptest.Server, func() []string) 
 		case r.Method == http.MethodGet && slices.Contains(calls, http.MethodDelete):
 			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/load_balancers":
-			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{}})
+			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{{}}})
 		case r.Method == http.MethodGet:
 			status := "running"
 			if slices.Contains(calls, "shutdown") && failing != "never off" {
@@ -95,8 +95,9 @@ func TestRemoveLeavesTheLoadBalancersFirst(t *testing.T) {
 		"a target through a label": {object{"load_balancers": []object{{"targets": []object{{"type": "label_selector", "targets": []object{direct}}}}}}, "may still send requests"},
 		"another server":           {object{"load_balancers": []object{{"targets": []object{{"server": object{"id": 43}}}}}}, ""},
 		"an unclear reply":         {object{}, "no complete list"},
+		"an empty list":            {object{"load_balancers": []object{}}, "no complete list"},
 		"a second page": {object{
-			"load_balancers": []object{}, "meta": object{"pagination": object{"next_page": 2}},
+			"load_balancers": []object{{}}, "meta": object{"pagination": object{"next_page": 2}},
 		}, "no complete list"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -163,6 +164,25 @@ func TestRemoveStoppedDuringTheShutdown(t *testing.T) {
 	err := o.step(ctx, "remove")
 	if err == nil || !strings.Contains(err.Error(), "not deleted yet") || slices.Contains(calls(), http.MethodDelete) || !closed(t, kube) || outsideAgain(t, kube) {
 		t.Fatalf("remove = %v after %v", err, calls())
+	}
+}
+
+// The deletion failed after the shutdown, and the next run stops before it gets that far.
+func TestALaterRunDoesNotOpenAServerThatWasShutDown(t *testing.T) {
+	objects := cluster(true)
+	set(t, objects["Server/"+target], false, "spec", "unschedulable")
+	kube := client(objects)
+	hetzner, calls := provider(t, http.MethodDelete+" locked")
+	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
+	if err := o.step(context.Background(), "remove"); err == nil || !slices.Contains(calls(), "shutdown") {
+		t.Fatalf("remove = %v after %v", err, calls())
+	}
+	o.now = func() time.Time { return noon().Add(-9 * time.Hour) }
+	if err := o.step(context.Background(), "remove"); err == nil || !strings.Contains(err.Error(), "nightly backup") {
+		t.Fatalf("the second run = %v", err)
+	}
+	if !closed(t, kube) || outsideAgain(t, kube) {
+		t.Errorf("closed = %v, gets requests = %v", closed(t, kube), outsideAgain(t, kube))
 	}
 }
 
