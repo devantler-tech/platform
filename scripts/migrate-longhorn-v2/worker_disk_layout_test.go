@@ -2,71 +2,72 @@ package main
 
 import (
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"go.yaml.in/yaml/v2"
 )
 
-// patchedDiskLayout lays the patches over the workers' disk settings like Talos does:
-// a document with the same kind and name is merged, any other is added.
+type cloudMode struct{}
+
+func (cloudMode) String() string        { return "cloud" }
+func (cloudMode) RequiresInstall() bool { return false }
+func (cloudMode) InContainer() bool     { return false }
+
+// patchedDiskLayout lays the patches over the workers' disk settings with Talos' own
+// code and validates the result, like KSail does before it plans a cluster update.
 func patchedDiskLayout(t *testing.T, patches ...string) config.Config {
 	t.Helper()
-	var base []string
-	for _, name := range []string{"reserve-ephemeral-space", "reserve-longhorn-data"} {
-		content, err := os.ReadFile("../../talos/workers/" + name + ".yaml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		base = append(base, string(content))
+	base := "---\n"
+	for _, file := range []string{
+		"cluster/encrypt-ephemeral-volume", "cluster/encrypt-state-volume",
+	} {
+		base += readTalosPatch(t, file) + "\n---\n"
 	}
-	var order []string
-	documents := map[string]map[interface{}]interface{}{}
-	for _, source := range append(base, patches...) {
-		for _, text := range strings.Split(source, "---\n") {
-			document := map[interface{}]interface{}{}
-			if err := yaml.Unmarshal([]byte(text), &document); err != nil {
-				t.Fatal(err)
-			}
-			if len(document) == 0 {
-				continue
-			}
-			id := document["kind"].(string) + "/" + document["name"].(string)
-			if documents[id] == nil {
-				order = append(order, id)
-				documents[id] = map[interface{}]interface{}{}
-			}
-			mergeDiskSettings(documents[id], document)
-		}
-	}
-	merged := ""
-	for _, id := range order {
-		content, err := yaml.Marshal(documents[id])
-		if err != nil {
-			t.Fatal(err)
-		}
-		merged += "---\n" + string(content)
-	}
-	layout, err := configloader.NewFromBytes([]byte(merged))
+	layout, err := configloader.NewFromBytes([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return layout
+	loaded := []configpatcher.Patch{}
+	for _, source := range append([]string{
+		readTalosPatch(t, "workers/reserve-ephemeral-space"),
+		readTalosPatch(t, "workers/reserve-longhorn-data"),
+	}, patches...) {
+		patch, err := configpatcher.LoadPatch([]byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded = append(loaded, patch)
+	}
+	patched, err := configpatcher.Apply(configpatcher.WithConfig(layout), loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A server reads the written settings, so read them back as it does.
+	written, err := patched.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := configloader.NewFromBytes(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := result.Validate(cloudMode{}); err != nil {
+		t.Fatalf("Talos refuses these settings: %v", err)
+	}
+	return result
 }
 
-func mergeDiskSettings(target, patch map[interface{}]interface{}) {
-	for key, value := range patch {
-		nested, isMap := value.(map[interface{}]interface{})
-		existing, wasMap := target[key].(map[interface{}]interface{})
-		if isMap && wasMap {
-			mergeDiskSettings(existing, nested)
-			continue
-		}
-		target[key] = value
+func readTalosPatch(t *testing.T, name string) string {
+	t.Helper()
+	content, err := os.ReadFile("../../talos/" + name + ".yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
+	return string(content)
 }
 
 func productionPoolPatches(t *testing.T) map[string][]string {
@@ -97,6 +98,13 @@ func productionPoolPatches(t *testing.T) map[string][]string {
 		pools[pool.Name] = pool.TalosPatches
 	}
 	return pools
+}
+
+// KSail refuses the whole cluster update when Talos refuses the settings of one pool.
+func TestTalosAcceptsEveryPool(t *testing.T) {
+	for name, patches := range productionPoolPatches(t) {
+		t.Run(name, func(t *testing.T) { patchedDiskLayout(t, patches...) })
+	}
 }
 
 func rawDiskLayouts(layout config.Config) map[string]config.RawVolumeConfig {
@@ -158,7 +166,7 @@ func TestNewWorkersSplitTheirDisk(t *testing.T) {
 // KSail rebuilds a server's settings from Git. What Git declares for the servers with an
 // extra disk must be what the protected operation applied there, apart from the selector.
 func TestGitKeepsTheExtraDisk(t *testing.T) {
-	const applied = `"disk.size == 57u * GiB"`
+	const applied = `disk.size == 57u * GiB`
 	pools := productionPoolPatches(t)
 	for name, patches := range pools {
 		declared := rawDiskLayouts(patchedDiskLayout(t, patches...))
@@ -213,13 +221,17 @@ func TestStorageServersKeepTheirPartitions(t *testing.T) {
 }
 
 // The recovery of a retained worker opens the original partition with its fixed size,
-// whatever size a new worker gets.
+// whatever size a new worker gets. The preparation has removed the volume before that.
 func TestRetainedRecoveryKeepsTheOriginalSize(t *testing.T) {
 	patch, err := os.ReadFile("retained-longhorn-layout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume := rawDiskLayouts(patchedDiskLayout(t, string(patch)))["longhorn"].Provisioning()
+	recovered, found := rawDiskLayouts(patchedDiskLayout(t, closeRetainedRawConfig, string(patch)))["longhorn"]
+	if !found || recovered.Encryption() == nil || recovered.Encryption().Provider().String() != "luks2" {
+		t.Fatal("the recovery does not open the original encrypted partition")
+	}
+	volume := recovered.Provisioning()
 	if volume.MinSize().ValueOrZero() != permanentRawDiskGiB<<30 || volume.MaxSize().ValueOrZero() != permanentRawDiskGiB<<30 {
 		t.Error("the original partition would be opened with another size")
 	}

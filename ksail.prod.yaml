@@ -219,6 +219,7 @@ spec:
                       nodeID: {}
                       lockToState: true
               # The base takes the rest of the disk. Here the staged extent needs it.
+              # The base also encrypts it. Talos adds list entries, so a key repeated here is refused.
               - |
                 ---
                 apiVersion: v1alpha1
@@ -230,12 +231,6 @@ spec:
                   minSize: 96GiB
                   maxSize: 96GiB
                   grow: false
-                encryption:
-                  provider: luks2
-                  keys:
-                    - nodeID: {}
-                      slot: 0
-                      lockToState: true
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
