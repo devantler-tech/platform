@@ -5,6 +5,8 @@
 // It follows "To discard the data" in docs/adr/storage-retention.md. Every volume is
 // checked before the first one is changed: a volume that anything mounts or names, or
 // that an operator owns, stops the whole run.
+//
+// The first 21 are gone. This list is the second and last round.
 package main
 
 import (
@@ -41,6 +43,8 @@ var (
 	volumes     = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
 	attachments = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
 	longhorn    = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
+	policies    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}
+	bindings    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}
 	// Everything that can mount a claim, now or on its next start.
 	workloads = []schema.GroupVersionResource{
 		{Version: "v1", Resource: "pods"},
@@ -52,31 +56,33 @@ var (
 	}
 )
 
+// guardName is the admission rule that the finished RustFS copy left behind. It refuses
+// every reclaim policy but Retain on the replaced RustFS volume. The live RustFS volume
+// keeps its own Retain policy without it.
+const guardName = "lh-rustfs-volume-handles-49005297948"
+
+// guard lists the rule's binding and the rule, in the order of their removal.
+var guard = []struct {
+	resource schema.GroupVersionResource
+	uid      types.UID
+}{
+	{bindings, "c3f411dd-adfa-4cec-9bfb-f8f1dfa67329"},
+	{policies, "af671483-057f-43bc-b2b9-dfd18e5d6ca9"},
+}
+
 // approved holds the SHA-256 of each volume's name. A name is "pvc-" and the UID of the
 // claim it was made for, so it is never used again. The hash keeps the names out of
 // this public repository.
 var approved = []string{
-	"291db636ec071f7f24a399986987d85fd23f83c0506575167db85c7ce657d3f2",
-	"2f98e2bfe8addaf6f71ecdb277ac21df43361304c0f9342c4fce8106d2e7cd62",
-	"34e50c85c47f0abbd78308c9b8496f34da69829704a365679498e2df271112e6",
-	"465eba2223df381c89444804e2744c9d0a14ecbd472b69d0e54b82d236394f4f",
-	"4ab4b6ab0eb3792061e9c5b8d485c3550624850731ecdcf97662d9286fab0e90",
-	"53b47817e4d16da257fed357295a0634b1fdef66d58ac32ff9f02d5b935bf19d",
-	"57320a2f79c8cad6535963aedb6c2cb8a762a498bd6ebdf4b62ec19953050fc5",
-	"5ce7d87b0a95566fda664e5ecd9c99b0177f0a85fa1eaf267954e8c529ab168d",
-	"797985659a96e950deb57074228b4fa6baea46855929a49259fd7fa0f9de4e21",
-	"80199e0d7b4c1212a0ce89200adb484785cb01c5452bd5c1ee30697ca2f9f720",
-	"82c8abbf55b7218f9947e8253d4f2bac60c477c6a275e4e095b1f08f6cd25cb2",
-	"97ed90169840142f05123ea2929c77e99b5b5fd209d291c0b64fc1f392741956",
-	"99932ff18b31065ac57ce8e3216bea4058b3f468636e5605aefeb7a9f589bc55",
-	"9b9f132b07cd9fdc206770cb8594caa2334c3d0dfcd66868cdb93c55325b5069",
-	"b016848621078c61da6ab36708d5efad04c147753711688157915f9de869fa90",
-	"c26e9fc639b3a7961d078f9b87942e12ea2ccc694cdf0f0005cfbe58db42fa74",
-	"c45bb7d34f85c39b9c75559a45f3a9d3fb2ae2c11b1599ced7436e6232338daf",
-	"e3add60793d7ef6ac6e98c27d7867962f944d6440d9aeeb1e0343e0e79eaab88",
-	"f2aec91e172436755c7372e74ec7556bb9cb3cdbbeeac4707cb2cc62e3b930a3",
-	"f780b1b26cfd063a3d541033152ca79d208b55802ad96a38b19916548192f7a5",
-	"f88c7055c8d22332f924ebfe738079d75bf34c709ebb14e10d346fdda3f906cb",
+	"01a2038b8c7fc044926283929de89f8d4e54e94f10940fa10196041dbdc2c6dc",
+	"01c08124804a785659d936fe61fe950716616dd9043aa0292d3dbbb8ab08be74",
+	"3e284dd9476d5a82b2fa5a7ca8774696dd9d7f51ea1cd51fcae90ee3f74ceaa8",
+	"870f3717d08e69ffb418fd3f55b5c80343babb0cd7d8e9bc7a92493bf307b865",
+	"8afa7da026454ab143403d5d8ac550ce8933126b7a67f837dfb516aca5f7d4fd",
+	"c02ee1d8663522ff935e93cd2d962d44ce250859308250fe88d9a99e1ee3ece6",
+	"c2d544647ddba97e63247c07fe0cbb7b03f8abbbb01df0f74d9e24775265a921",
+	"c9e60ca349fb51aa7bd30f99036c64edcf52864db5c638135f393ad79ba79170",
+	"e354dccc9fc47e81ad9c4b4a48e859ebb9d4f049d85441573b105465fd6886fa",
 }
 
 func main() {
@@ -130,6 +136,11 @@ func discard(ctx context.Context, kube dynamic.Interface, list []string, poll ti
 			return 0, fmt.Errorf("%.12s: %w", label(t.name), err)
 		}
 	}
+	if len(targets) != 0 {
+		if err := removeGuard(ctx, kube); err != nil {
+			return 0, err
+		}
+	}
 	for i, t := range targets {
 		if err := remove(ctx, kube, t.name, poll); err != nil {
 			return i, fmt.Errorf("%.12s: %w", label(t.name), err)
@@ -137,6 +148,26 @@ func discard(ctx context.Context, kube dynamic.Interface, list []string, poll ti
 		fmt.Printf("deleted %.12s\n", label(t.name))
 	}
 	return len(targets), nil
+}
+
+// removeGuard removes the leftover rule. A rule of that name with another UID is not the
+// one that was reviewed, and is refused before anything changes.
+func removeGuard(ctx context.Context, kube dynamic.Interface) error {
+	for _, g := range guard {
+		current, err := kube.Resource(g.resource).Get(ctx, guardName, metav1.GetOptions{})
+		if err == nil && current.GetUID() != g.uid || err != nil && !apierrors.IsNotFound(err) {
+			return errors.New("the leftover RustFS rule is unreadable or not the reviewed one")
+		}
+	}
+	for _, g := range guard {
+		err := kube.Resource(g.resource).Delete(ctx, guardName, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &g.uid},
+		})
+		if ignoreNotFound(err) != nil {
+			return fmt.Errorf("remove the leftover RustFS rule: %w", err)
+		}
+	}
+	return nil
 }
 
 // find returns the approved volumes that still exist. An earlier run may have deleted
@@ -282,6 +313,9 @@ func remove(ctx context.Context, kube dynamic.Interface, name string, poll time.
 			return false, err
 		}
 		_, err = kube.Resource(volumes).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
+		if apierrors.IsForbidden(err) {
+			return false, nil // The API servers forget a removed rule after a few seconds.
+		}
 		return false, err
 	})
 }
