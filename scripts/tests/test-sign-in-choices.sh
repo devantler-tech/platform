@@ -30,8 +30,8 @@ fail() {
   echo "$1" >&2
   exit 1
 }
-[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == off ]] ||
-  fail 'The committed switch must be off until a run in production confirmed the operator link'
+[[ $(yq -r "$setup_container | .env[] | select(.name == \"PORTAL_OPERATOR_GITHUB_ONLY\") | .value" "$manifest") == on ]] ||
+  fail 'The committed switch must make GitHub the portal operator sign-in'
 
 both='["SECOND_FACTOR_TYPE_OTP","SECOND_FACTOR_TYPE_U2F"]'
 export instance_policy='{"allowUsernamePassword":true,"allowExternalIdp":true,"forceMfa":true,"ignoreUnknownUsernames":true,
