@@ -2,6 +2,7 @@ The native Claude harness was rebuilt from kagent source at
 https://github.com/kagent-dev/kagent/tree/1728858c3b60e94f5c637b3cd3227310f859ba94.
 The upstream Apache License 2.0 is included alongside this notice.
 
-Devantler Tech added controller verification of scheduler-triggered invocations.
+Devantler Tech added controller verification of scheduler-triggered invocations,
+and each turn names its kagent session to the harness.
 The patch and regression tests are in scripts/kagent-harness/scheduled-invocation.patch
 in https://github.com/devantler-tech/platform.

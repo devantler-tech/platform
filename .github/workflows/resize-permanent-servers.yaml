@@ -104,7 +104,7 @@ jobs:
       - name: ⚙️ Setup KSail
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
           # The first KSail release with devantler-tech/ksail#9533. An older one deletes a worker
           # before its new server exists. Empty until there is one: no worker is replaced.
