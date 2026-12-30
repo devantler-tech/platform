@@ -3,10 +3,11 @@
 #
 # Two autoscaled servers get an extra Longhorn V2 disk (#5842). Its setting is applied by the
 # migration workflow. When talos/, ksail.prod.yaml or the KSail release changes,
-# KSail rebuilds those servers' settings from Git, which drops a disk Git does not declare while
-# Longhorn keeps data on it. ksail.prod.yaml therefore declares the disk for their pool, and
-# TestGitKeepsTheExtraDisk checks it. Until the servers are replaced, prove for every other
-# change to these inputs that the disk stays declared, then record it here.
+# KSail rebuilds the settings of servers whose pool Git declares, which drops a disk Git does not
+# declare while Longhorn keeps data on it. ksail.prod.yaml therefore no longer declares their pool
+# and only lists its name, so KSail leaves the servers alone. TestKSailLeavesTheOldStorageServersAlone
+# checks it. Until the servers are gone, prove for every other change that this stays so, then
+# record it here.
 #
 # Usage: guard-attached-disk-settings.sh <repository root> <ksail version> [--print]
 #
