@@ -81,11 +81,11 @@ func (t *Turn) Publish(ctx context.Context, change Change, renew Renew) (pull in
 			opts.SHA = &old
 		}
 		result, _, err := c.Repositories.CreateFile(ctx, owner, repo, change.Path, opts)
-		if err != nil || !sha.MatchString(result.GetContent().GetSHA()) || !sha.MatchString(result.Commit.GetSHA()) {
+		if err != nil || !sha.MatchString(result.GetContent().GetSHA()) || !sha.MatchString(result.GetSHA()) {
 			return 0, errClosed
 		}
 		t.files[change.Path] = result.Content.GetSHA()
-		t.tip = result.Commit.GetSHA()
+		t.tip = result.GetSHA()
 	case "open":
 		pr, _, err := c.PullRequests.Create(ctx, owner, repo, &github.NewPullRequest{
 			Title: &change.Title, Body: &change.Body, Draft: github.Ptr(true),
