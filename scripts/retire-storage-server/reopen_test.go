@@ -27,13 +27,17 @@ func provider(t *testing.T, failing string) (*httptest.Server, func() []string) 
 	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
-		seen = append(seen, r.Method)
+		call := r.Method
+		if strings.HasSuffix(r.URL.Path, "/shutdown") {
+			call = "shutdown"
+		}
+		seen = append(seen, call)
 		calls := slices.Clone(seen)
 		lock.Unlock()
 		switch {
-		case r.Method == failing:
+		case call == failing:
 			w.WriteHeader(http.StatusInternalServerError)
-		case r.Method+" locked" == failing:
+		case call+" locked" == failing:
 			w.WriteHeader(http.StatusLocked)
 		case r.URL.Path == "/servers":
 			_ = json.NewEncoder(w).Encode(object{"servers": []object{{"id": 42, "name": target, "protection": object{"delete": true}}}})
@@ -41,6 +45,14 @@ func provider(t *testing.T, failing string) (*httptest.Server, func() []string) 
 			w.WriteHeader(http.StatusTooManyRequests)
 		case r.Method == http.MethodGet && slices.Contains(calls, http.MethodDelete):
 			w.WriteHeader(http.StatusNotFound)
+		case r.URL.Path == "/load_balancers":
+			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{}})
+		case r.Method == http.MethodGet:
+			status := "running"
+			if slices.Contains(calls, "shutdown") && failing != "never off" {
+				status = "off"
+			}
+			_ = json.NewEncoder(w).Encode(object{"server": object{"status": status}})
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -60,6 +72,88 @@ func closed(t *testing.T, kube *fake.FakeDynamicClient) bool {
 	return flag(*node, "spec", "unschedulable")
 }
 
+// outsideAgain says whether the load balancers may use the server.
+func outsideAgain(t *testing.T, kube *fake.FakeDynamicClient) bool {
+	t.Helper()
+	node, err := kube.Resource(nodes).Get(context.Background(), target, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, set := node.GetLabels()[outside]
+	return !set
+}
+
+// The server may only shut down once no load balancer uses it, and open connections had time.
+func TestRemoveLeavesTheLoadBalancersFirst(t *testing.T) {
+	direct := object{"type": "server", "server": object{"id": 42}}
+	for name, test := range map[string]struct {
+		listed object
+		want   string
+	}{
+		"a target":                 {object{"load_balancers": []object{{"targets": []object{direct}}}}, "may still send requests"},
+		"a target through a label": {object{"load_balancers": []object{{"targets": []object{{"type": "label_selector", "targets": []object{direct}}}}}}, "may still send requests"},
+		"another server":           {object{"load_balancers": []object{{"targets": []object{{"server": object{"id": 43}}}}}}, ""},
+		"an unclear reply":         {object{}, "no complete list"},
+		"a second page": {object{
+			"load_balancers": []object{}, "meta": object{"pagination": object{"next_page": 2}},
+		}, "no complete list"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects := cluster(true)
+			set(t, objects["Server/"+target], false, "spec", "unschedulable")
+			kube := client(objects)
+			behind, calls := provider(t, "")
+			var asked, stopped time.Time
+			hetzner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/load_balancers" {
+					if outsideAgain(t, kube) {
+						t.Error("asked before the server had its label")
+					}
+					asked = time.Now()
+					_ = json.NewEncoder(w).Encode(test.listed)
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/shutdown") {
+					stopped = time.Now()
+				}
+				behind.Config.Handler.ServeHTTP(w, r)
+			}))
+			defer hetzner.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+			defer cancel()
+			const linger = 30 * time.Millisecond
+			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: linger}
+			err := o.step(ctx, "remove")
+			if test.want == "" {
+				if err != nil || stopped.Sub(asked) < linger || !slices.Contains(calls(), http.MethodDelete) {
+					t.Fatalf("remove = %v, shut down after %v, %v", err, stopped.Sub(asked), calls())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("remove = %v, want %q", err, test.want)
+			}
+			if slices.Contains(calls(), "shutdown") || slices.Contains(calls(), http.MethodDelete) || closed(t, kube) || !outsideAgain(t, kube) {
+				t.Errorf("Hetzner was asked %v, closed = %v", calls(), closed(t, kube))
+			}
+		})
+	}
+}
+
+// Somebody else may keep a server out of the load balancers for a reason.
+func TestReopenLeavesALabelOfSomebodyElse(t *testing.T) {
+	objects := cluster(true)
+	objects["Server/"+target].SetLabels(map[string]string{outside: ""})
+	objects["Server/"+target].SetAnnotations(map[string]string{ours: "true"})
+	kube := client(objects)
+	if err := (operation{kube: kube, node: target, pause: time.Millisecond}).reopen(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if closed(t, kube) || outsideAgain(t, kube) {
+		t.Errorf("closed = %v, without the label = %v", closed(t, kube), outsideAgain(t, kube))
+	}
+}
+
 // A deploy fails while a server is closed, so a run that stops must not leave it so.
 func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 	for name, test := range map[string]struct {
@@ -73,7 +167,10 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 		"no time left":               {want: "still on it"},
 		"Hetzner keeps the server":   {failing: http.MethodPost, want: "500"},
 		"an unclear deletion":        {failing: http.MethodDelete, closed: true, asked: true, want: "500"},
-		"a refused deletion":         {failing: http.MethodDelete + " locked", want: "not deleted", asked: true},
+		"a refused deletion":         {failing: http.MethodDelete + " locked", closed: true, asked: true, want: "not deleted"},
+		"a refused shutdown":         {failing: "shutdown locked", want: "not deleted"},
+		"an unclear shutdown":        {failing: "shutdown", closed: true, want: "500"},
+		"a server that stays on":     {failing: "never off", closed: true, want: "not off yet"},
 		"no answer after it":         {failing: "busy after the deletion", closed: true, asked: true, want: "not confirmed gone"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -96,6 +193,9 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 			}
 			if !slices.Contains(changes(kube), "patch nodes") {
 				t.Fatal("the server was never closed, so the test shows nothing")
+			}
+			if outsideAgain(t, kube) == test.closed && test.failing != "" {
+				t.Errorf("requests from outside come again: %v", !test.closed)
 			}
 			if closed(t, kube) != test.closed || slices.Contains(calls(), http.MethodDelete) != test.asked {
 				t.Errorf("closed = %v after %v", closed(t, kube), calls())

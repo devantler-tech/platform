@@ -25,6 +25,13 @@ import (
 // ours marks a server that this program closed, so that it opens no other one.
 const ours = "storage.platform.devantler.tech/retiring"
 
+// outside is the label that keeps a server out of the load balancers, whatever its value. The
+// value tells this program's label from one that somebody else set.
+const (
+	outside = "node.kubernetes.io/exclude-from-external-load-balancers"
+	leaving = "retiring"
+)
+
 var (
 	nodes       = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 	pods        = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
@@ -122,6 +129,12 @@ func (o operation) open(ctx context.Context) (bool, error) {
 	}
 	if err != nil {
 		return false, fmt.Errorf("read whether the server is closed: %w", err)
+	}
+	if node.GetLabels()[outside] == leaving {
+		if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
+			[]byte(`{"metadata":{"labels":{"`+outside+`":null}}}`), metav1.PatchOptions{}); err != nil {
+			return false, fmt.Errorf("the server still gets no requests from outside: %w", err)
+		}
 	}
 	if node.GetAnnotations()[ours] != "true" {
 		return false, nil
@@ -266,6 +279,9 @@ func (o operation) ready(ctx context.Context) (server, error) {
 	if err := o.drain(ctx); err != nil {
 		return server{}, err
 	}
+	if err := o.leave(ctx); err != nil {
+		return server{}, err
+	}
 	// The programs that just moved take their volumes along. Those are not healthy until they
 	// are attached on the other server. The autoscaler may have moved as well.
 	for {
@@ -278,6 +294,82 @@ func (o operation) ready(ctx context.Context) (server, error) {
 		}
 	}
 	return o.checked(ctx)
+}
+
+// leave takes the server out of the load balancers and gives open connections time to end.
+// Every server passes on requests from outside, also one without a program. When one is deleted
+// while requests still come through it, they get no answer until the connection times out.
+func (o operation) leave(ctx context.Context) error {
+	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read the server: %w", err)
+	}
+	target, err := o.server(ctx, text(*node, "spec", "providerID"))
+	if err != nil {
+		return err
+	}
+	if _, set := node.GetLabels()[outside]; !set {
+		if _, err := o.kube.Resource(nodes).Patch(ctx, o.node, types.MergePatchType,
+			fmt.Appendf(nil, `{"metadata":{"labels":{%q:%q}}}`, outside, leaving), metav1.PatchOptions{}); err != nil {
+			return fmt.Errorf("take the server out of the load balancers: %w", err)
+		}
+	}
+	for {
+		used, err := o.balanced(ctx, target.ID)
+		if err == nil && !used {
+			break
+		}
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		if err := o.wait(ctx); err != nil {
+			return fmt.Errorf("a load balancer may still send requests to the server: %w", err)
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(o.linger):
+		return nil
+	}
+}
+
+// balanced says whether a load balancer sends requests to the server.
+func (o operation) balanced(ctx context.Context, id int64) (bool, error) {
+	type direct struct {
+		Server *struct {
+			ID int64 `json:"id"`
+		} `json:"server"`
+	}
+	var found struct {
+		LoadBalancers *[]struct {
+			Targets []struct {
+				direct
+				Targets []direct `json:"targets"`
+			} `json:"targets"`
+		} `json:"load_balancers"`
+		Meta struct {
+			Pagination struct {
+				Next *int `json:"next_page"`
+			} `json:"pagination"`
+		} `json:"meta"`
+	}
+	if err := o.call(ctx, http.MethodGet, "/load_balancers?per_page=50", nil, &found); err != nil {
+		return false, err
+	}
+	if found.LoadBalancers == nil || found.Meta.Pagination.Next != nil {
+		return false, errors.New("hetzner gave no complete list of load balancers")
+	}
+	for _, balancer := range *found.LoadBalancers {
+		for _, target := range balancer.Targets {
+			for _, one := range append(target.Targets, target.direct) {
+				if one.Server != nil && one.Server.ID == id {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
 }
 
 // checked requires that nothing is left on a drained server and that Hetzner has the same one.
@@ -319,18 +411,50 @@ func (o operation) checked(ctx context.Context) (server, error) {
 
 func (s server) address() string { return "/servers/" + strconv.FormatInt(s.ID, 10) }
 
-// remove deletes the server at Hetzner, then what the cluster still remembers of it. Disks
-// that were attached to it stay at Hetzner.
+// off shuts the server down, so that it closes its last connections itself.
+func (o operation) off(ctx context.Context, address string) error {
+	asked := false
+	for {
+		var found struct {
+			Server struct {
+				Status string `json:"status"`
+			} `json:"server"`
+		}
+		err := o.call(ctx, http.MethodGet, address, nil, &found)
+		if err == nil && found.Server.Status == "off" {
+			return nil
+		}
+		if err == nil && !asked {
+			// Only a clear refusal shows that nothing happened.
+			if err := o.call(ctx, http.MethodPost, address+"/actions/shutdown", nil, nil); errors.Is(err, errRefused) {
+				return errors.Join(errKept, err)
+			} else if err != nil {
+				return fmt.Errorf("shut the server down: %w", err)
+			}
+			asked = true
+		}
+		if ended := o.wait(ctx); ended != nil {
+			if !asked {
+				return errors.Join(errKept, ended, err)
+			}
+			return fmt.Errorf("the server was told to shut down, but is not off yet. Run this step again: %w", errors.Join(ended, err))
+		}
+	}
+}
+
+// remove shuts the server down and deletes it at Hetzner, then what the cluster still remembers
+// of it. Disks that were attached to it stay at Hetzner.
 func (o operation) remove(ctx context.Context, target server) error {
 	address := target.address()
 	if ctx.Err() != nil {
 		return errors.Join(errKept, ctx.Err())
 	}
-	// Only a clear refusal shows that nothing happened.
-	if err := o.call(ctx, http.MethodDelete, address, nil, nil); errors.Is(err, errRefused) {
-		return errors.Join(errKept, err)
-	} else if err != nil {
+	if err := o.off(ctx, address); err != nil {
 		return err
+	}
+	// The server is off now, so it stays closed for programs whatever happens here.
+	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
+		return fmt.Errorf("the server is off, but not deleted. Run this step again: %w", err)
 	}
 	// From here on Hetzner has accepted the deletion, so a failed question changes nothing.
 	for {

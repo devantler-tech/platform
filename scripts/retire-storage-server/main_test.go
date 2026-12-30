@@ -493,6 +493,7 @@ func TestRemove(t *testing.T) {
 			t.Error("the credential is missing")
 		}
 		calls = append(calls, r.Method+" "+r.URL.String())
+		running := !slices.Contains(calls, "POST /servers/42/actions/shutdown")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/servers":
 			_ = json.NewEncoder(w).Encode(object{"servers": []object{{"id": 42, "name": target, "protection": object{"delete": true}}}})
@@ -500,6 +501,10 @@ func TestRemove(t *testing.T) {
 			gone = true
 		case r.Method == http.MethodGet && gone:
 			w.WriteHeader(http.StatusNotFound)
+		case r.URL.Path == "/load_balancers":
+			_ = json.NewEncoder(w).Encode(object{"load_balancers": []object{}})
+		case r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(object{"server": object{"status": map[bool]string{true: "running", false: "off"}[running]}})
 		}
 	}))
 	defer hetzner.Close()
@@ -508,12 +513,14 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"GET /servers?name=" + target, "GET /servers?name=" + target, "POST /servers/42/actions/change_protection", "DELETE /servers/42", "GET /servers/42",
+		"GET /servers?name=" + target, "GET /servers?name=" + target, "GET /load_balancers?per_page=50",
+		"GET /servers?name=" + target, "POST /servers/42/actions/change_protection",
+		"GET /servers/42", "POST /servers/42/actions/shutdown", "GET /servers/42", "DELETE /servers/42", "GET /servers/42",
 	}
 	if !slices.Equal(calls, want) {
 		t.Errorf("Hetzner was asked %v, want %v", calls, want)
 	}
-	if got := changes(kube); !slices.Equal(got, []string{"patch nodes", "delete nodes", "delete nodes"}) {
+	if got := changes(kube); !slices.Equal(got, []string{"patch nodes", "patch nodes", "delete nodes", "delete nodes"}) {
 		t.Errorf("changed %v in the cluster", got)
 	}
 }

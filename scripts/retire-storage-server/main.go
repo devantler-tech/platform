@@ -4,7 +4,8 @@
 //	empty   Longhorn copies every volume copy to another server while this one runs
 //	keep    undoes the last empty
 //	        then, with all of them empty, their pools are taken out of ksail.prod.yaml
-//	remove  the remaining programs move away and the server is deleted at Hetzner
+//	remove  the remaining programs move away, the server leaves the load balancers, shuts down
+//	        and is deleted at Hetzner
 //
 // A run takes one server and chooses it itself, always in the same order. Each step checks
 // first that the one before it is complete, and changes nothing if not.
@@ -43,6 +44,8 @@ type operation struct {
 	now func() time.Time
 	// pause is the wait between two looks at something that takes time.
 	pause time.Duration
+	// linger is how long open connections get to end once no load balancer uses the server.
+	linger time.Duration
 }
 
 func main() {
@@ -72,7 +75,7 @@ func run() error {
 	defer cancel()
 	o := operation{
 		kube: kube, hetzner: "https://api.hetzner.cloud/v1", token: os.Getenv("HCLOUD_TOKEN"),
-		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second,
+		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second, linger: 2 * time.Minute,
 	}
 	if err := o.step(ctx, os.Args[1]); err != nil {
 		return err
