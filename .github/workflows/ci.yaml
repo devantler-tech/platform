@@ -1519,9 +1519,9 @@ jobs:
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
-            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.65.0/flux-operator_0.65.0_linux_amd64.tar.gz \
+            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.66.0/flux-operator_0.66.0_linux_amd64.tar.gz \
             --output "$archive"
-          printf '%s  %s\n' c80fbf938cb8e107b397805d5d2407ad2eb64250c5e9a6c5343f99d2a79be2a2 "$archive" | sha256sum --check
+          printf '%s  %s\n' 8657f7efa18ac6622f9917ab3aa753f03fb879b51987c72dc9489f730c732930 "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$tool_dir" flux-operator
           FLUX_OPERATOR_BIN="$tool_dir/flux-operator" bash scripts/tests/test-controller-helm-profile.sh
 

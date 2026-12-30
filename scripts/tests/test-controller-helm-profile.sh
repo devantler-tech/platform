@@ -14,9 +14,9 @@ die() {
 }
 # shellcheck source=scripts/flux-render.shlib
 source "$root/scripts/flux-render.shlib"
-[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.65.0 ]] || fail 'native composition must use the admitted operator version'
-[[ "$("$operator" version --client)" == 'client: 0.65.0' ]] || fail 'released flux-operator 0.65.0 is required'
-artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:033a75c33b911d534e10c58cbcc60dda75027c99054fcd414339c9fd5019f7c3'
+[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.66.0 ]] || fail 'native composition must use the admitted operator version'
+[[ "$("$operator" version --client)" == 'client: 0.66.0' ]] || fail 'released flux-operator 0.66.0 is required'
+artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:62b8611706bc896394e1651792933e91274f0dbdf9af31c57f0726586e101924'
 for provider in docker hetzner; do
   instance="$work/$provider-instance.yaml"
   cluster=local
