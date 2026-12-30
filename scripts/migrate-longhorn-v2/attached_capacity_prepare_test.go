@@ -117,6 +117,15 @@ func TestAttachedVolumeConfigReadbackRejectsSystemDiskOrExpandedScope(t *testing
 	if matchesAttachedVolumeConfig(config, selector) {
 		t.Fatal("a declaration targeting the boot disk was accepted")
 	}
+	diskSelector["match"] = declaredAttachedDiskSelector
+	if !matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("the declaration from ksail.prod.yaml was refused")
+	}
+	partition["minSize"] = float64(55 * recoveryGiB)
+	if matchesAttachedVolumeConfig(config, selector) {
+		t.Fatal("a declared partition of another size was accepted")
+	}
+	partition["minSize"] = float64(56 * recoveryGiB)
 	diskSelector["match"] = selector
 	partition["grow"] = true
 	if matchesAttachedVolumeConfig(config, selector) {
