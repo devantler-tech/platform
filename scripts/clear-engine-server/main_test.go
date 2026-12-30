@@ -345,7 +345,7 @@ func TestTheWorkflowOffersExactlyTheseOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := w.On.Dispatch.Inputs.Operation.Options
-	if len(options) != len(movable)+4 {
+	if len(options) != len(movable)+5 {
 		t.Errorf("got %v", options)
 	}
 	for _, option := range options {
