@@ -743,7 +743,8 @@ and `scripts/validate-eks-ci-role-policy/approved-surface.txt` and rerun both ch
 
 The declaration approves both names. The platform sets the namespace label
 `platform.devantler.tech/hosted-domain` directly or through `Tenant.spec.hostedDomain.domain`.
-KRO updates the label when the spec changes. The Gateway requires a nonempty label and
+KRO updates the label when the spec changes and leaves it out without a domain: Cilium counts
+namespace labels in each pod's identity. The Gateway requires a nonempty label and
 a `ksail` or `kro` owner label. CI checks all registrations for duplicate names, reserved
 zones and conflicts with existing Gateway listeners.
 

@@ -9,7 +9,8 @@ must name the local ListenerSet. A route naming only the Gateway cannot reach th
 [KSail v7.225.12](https://github.com/devantler-tech/ksail/blob/v7.225.12/go.mod#L143)
 [installs](https://github.com/devantler-tech/ksail/blob/v7.225.12/pkg/svc/installer/cni/cilium/installer.go#L70-L94)
 the [Gateway API v1.6.3 bundle](https://github.com/devantler-tech/ksail/blob/v7.225.12/pkg/svc/installer/cni/cilium/gateway_api.go#L36-L58)
-before Cilium. It includes the [v1 ListenerSet API](https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.3/apis/v1/listenerset_types.go#L32-L100).
+before Cilium on a new cluster. An older cluster can still serve the bundle it was created with:
+production serves v1.5.1. Both include the [v1 ListenerSet API](https://github.com/kubernetes-sigs/gateway-api/blob/v1.5.1/apis/v1/listenerset_types.go).
 [Cilium v1.20.5](https://github.com/cilium/cilium/blob/v1.20.5/Documentation/network/servicemesh/gateway-api/listenerset.rst)
 detects that CRD at operator startup. Gateway API is already enabled. On an upgraded cluster,
 verify it serves `listenersets.gateway.networking.k8s.io` at v1 and the operator detected it.

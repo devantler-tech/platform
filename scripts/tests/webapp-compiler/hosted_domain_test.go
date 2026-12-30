@@ -88,8 +88,11 @@ func TestHostedDomainNamespace(t *testing.T) {
 			children, _ := resolveChildren(t, engine, &graph, tenant)
 			ns := children["tenantNamespace"]
 			got, _, err := unstructured.NestedStringMap(ns.Object, "metadata", "labels")
-			if err != nil || got[key] != tc.want || got["app.kubernetes.io/managed-by"] != "kro" ||
-				got["pod-security.kubernetes.io/enforce"] != "restricted" {
+			// Cilium reads namespace labels into each pod's identity, so even an
+			// empty label would change every project that has no domain.
+			domain, labelled := got[key]
+			if err != nil || domain != tc.want || labelled != (tc.want != "") || got["app.kubernetes.io/managed-by"] != "kro" ||
+				got["pod-security.kubernetes.io/enforce"] != "restricted" || got["pod-security.kubernetes.io/enforce-version"] != "latest" {
 				t.Fatalf("unexpected namespace labels %v, error %v", ns.Object["metadata"], err)
 			}
 		})
