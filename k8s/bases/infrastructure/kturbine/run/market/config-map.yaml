@@ -1,7 +1,7 @@
 # The reviewed rules that pick what is worth a test. Nothing in the list that is read can change them.
 #
-# inUse is what the daily agents run on (providers/hetzner/infrastructure/agents/). scripts/tests/kturbine-place
-# compares the two. plans are the providers we have a subscription with.
+# inUse is what the daily agents run on (providers/hetzner/infrastructure/agents/), with the model they fall back to and the
+# levels the Claude lanes work at. scripts/tests/kturbine-place compares the two. plans are the providers we have a subscription with.
 # tokens is the example of a typical task from KTurbine's README, not a figure of ours: only the prices' relation counts.
 apiVersion: v1
 kind: ConfigMap
@@ -12,7 +12,8 @@ data:
   rules.json: |
     {
       "inUse": [
-        {"provider": "anthropic", "model": "claude-opus-5-6"},
+        {"provider": "anthropic", "model": "claude-opus-5-6", "levels": ["low", "medium"]},
+        {"provider": "anthropic", "model": "claude-opus-5-5", "levels": ["low", "medium"]},
         {"provider": "openai", "model": "gpt-6.2-sol"}
       ],
       "avoid": [],

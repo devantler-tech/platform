@@ -328,6 +328,30 @@ isolated routes before cleanup.
 Account removal activation requires the protected replay, registered deletion
 journal and verified sign-in after the hold is lifted.
 
+## Databases in the nightly file copy
+
+`Prove Database Backups` restores the kagent and Agent Substrate databases from the newest nightly
+backup. Start it from `main` and type `prove-database-backups`. It refuses while the nightly backups
+run, or while any backup or restore is unfinished.
+
+For each database it copies the files of one member to a new volume in a closed namespace and starts
+PostgreSQL on them. The run passes only when:
+
+- PostgreSQL recovers and starts on the copy;
+- every table and every B-tree index is intact, in both directions between them;
+- every value can be read, and at least one table holds data.
+
+If one member does not pass, it tries the next. The running databases are not touched, and everything
+it made is removed. The log names the step that stopped the check by its exit code; the codes are in
+`scripts/prove-backup-unpacks/check-database.sh`.
+
+The files are copied while PostgreSQL writes. So the newest changes may be missing from some or
+all tables of the copy, and this check cannot see that. It also does not show that kagent or Agent
+Substrate work with the restored data.
+
+If a volume of the proof stays behind, the run fails and names it. Remove that volume through a
+reviewed change before the next run, which refuses to start otherwise.
+
 ## Full restore measurement
 
 `measure-full-restore.yaml` answers two questions about a full Velero restore: how much memory

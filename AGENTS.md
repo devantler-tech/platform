@@ -91,9 +91,9 @@ ksail cluster list     # existing Talos clusters
 
 ## Validation
 
-The complete Go suite runs as one unpartitioned `validate-go-regressions` job,
-`go test -parallel 8 -timeout 20m ./...`, on every pull request and merge
-group. Production and the required check wait for it.
+The `validate-go-regressions` job runs the root Go suite and the lane-state
+module's tests on every pull request and merge group. Production and the
+required check wait for both.
 
 The repository has static manifest checks, Go tests and linters, and MegaLinter. **Never run a cluster for
 maintenance.** For Go changes, run the affected packages' tests from the repository root (for example, `go test

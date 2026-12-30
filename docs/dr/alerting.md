@@ -366,6 +366,27 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   30-day rotation) remains the resilient primary for forensics beyond that
   window.
 
+### Log privacy counts
+
+The [log privacy CronJob](../../k8s/bases/infrastructure/controllers/coroot/cron-job-log-privacy-check.yaml)
+ships suspended. It reads the previous complete six-hour UTC interval, with a
+17-minute delay for ingestion. ClickHouse counts lines that resemble an email
+address or a Danish CPR number. A line matching both patterns counts once. The
+job reports application names and counts. An unavailable or empty answer fails
+with an unknown result.
+
+Before enabling observation, install the [aggregate view](../../k8s/bases/infrastructure/controllers/coroot/log-privacy-view.sql)
+in the Coroot project database on each ClickHouse replica serving the job. The
+view owner needs access to the three source columns it reads. Give the separate
+job login only `SELECT` on `log_privacy_counts` and set its default database to
+the project database. Supply the `coroot-log-privacy-reader` Secret with a
+`netrc` entry for the configured ClickHouse service. Verify that this login can
+query the view and is refused access to `otel_logs`.
+
+Observe counts for a week and record any expected matches before wiring the
+check into the alert publisher. Keep application counts in the cluster and use
+a fixed message for any published alert.
+
 ## Kubescape runtime-detection alerts
 
 The Kubescape node-agent's **runtime-detection** alerts (rule violations,

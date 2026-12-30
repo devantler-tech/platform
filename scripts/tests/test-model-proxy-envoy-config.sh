@@ -300,7 +300,7 @@ yq '.data["envoy.yaml"]' "${config_map}" |
   yq '(.. | select(tag == "!!map" and has("route"))) |=
     (del(.route) | .direct_response = {"status": 200, "body": {"inline_string": "upstream"}})' >"${routes}/envoy.yaml"
 [[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
-  "${routes}/envoy.yaml")" == 13 ]] || fail 'the proxied routes are not the thirteen this check expects'
+  "${routes}/envoy.yaml")" == 14 ]] || fail 'the proxied routes are not the fourteen this check expects'
 chmod -R a+rX "${routes}"
 proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
@@ -491,7 +491,7 @@ done
 # issue, a pull request from a devantler-tech branch, and comments and replies on them. A call is
 # "<endpoint under the repository>|<body>".
 pull='{"head":"devantler-tech:fix-1","title":"Fix","base":"main","body":"Details","draft":true}'
-for repo in kagent-dev/kagent kagent-dev/substrate; do
+for repo in kagent-dev/kagent kagent-dev/substrate coroot/coroot; do
   for call in 'issues|{"title":"Bug","body":"Details"}' 'issues|{"title":"Bug","body":"Says \"labels\": in prose"}' \
     'issues/1/comments|{"body":"Thanks"}' 'pulls/1/comments/2/replies|{"body":"Fixed"}' "pulls|${pull}" \
     'pulls|{ "head" : "devantler-tech:fix-1" , "base" : "main" , "title" : "Fix" }' 'forks|{"organization":"devantler-tech"}' \
@@ -505,6 +505,7 @@ done
 issue='{"title":"Bug","body":"Details"}'
 for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /repos/Kagent-Dev/kagent/issues \
   /repos/devantler/kagent/issues /repos/devantler/kagent/pulls /repos/other-org/kagent/issues \
+  /repos/coroot/coroot-x/issues /repos/Coroot/coroot/issues /repos/coroot/coroot/pulls/1/reviews \
   /repos/devantler-tech/platform/issues /repos/kagent-dev/kagent/pulls/1/reviews /repos/kagent-dev/kagent/pulls/1/comments \
   /repos/kagent-dev/kagent/issues/1/labels /repos/kagent-dev/kagent/issues/1/assignees /repos/kagent-dev/kagent/git/refs \
   /repos/kagent-dev/kagent/issues/1/comments/../../../pulls/1/reviews /repos/kagent-dev/kagent/issues/1/comments/x; do
@@ -513,6 +514,7 @@ for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /re
 done
 for request in 'GET /repos/kagent-dev/kagent/issues' 'PUT /repos/kagent-dev/kagent/pulls/1/merge' \
   'PATCH /repos/kagent-dev/kagent/issues/1' 'PATCH /repos/kagent-dev/kagent/pulls/1' \
+  'GET /repos/coroot/coroot/issues' 'PUT /repos/coroot/coroot/pulls/1/merge' \
   'PATCH /repos/kagent-dev/kagent/issues/comments/1' 'DELETE /repos/kagent-dev/kagent/issues/comments/1'; do
   # shellcheck disable=SC2086 # the words are the method and the path
   status="$(upstream ${request})"

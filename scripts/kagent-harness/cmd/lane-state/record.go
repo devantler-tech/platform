@@ -72,6 +72,12 @@ var (
 // unsavedTranscript stands in the report a failed turn saves before its transcript.
 const unsavedTranscript = "The run ended before its transcript was saved."
 
+// kagentSession names the kagent session the turn belongs to, which each harness
+// gives (Dockerfile, codex-terminal-frame.patch, lane/lane.go). The job that frees
+// dead runs finds a run's own report by it, so every report has it, also the first
+// one of a run that is still going (devantler-tech/platform#9066).
+const kagentSession = "LANE_KAGENT_SESSION"
+
 const (
 	harnessClaude = "claude-code"
 	harnessCodex  = "codex"
@@ -366,6 +372,9 @@ func (r *runRecord) report(transcript string, subagents int, problems []string) 
 		agent = "unknown"
 	}
 	fmt.Fprintf(&text, "- Agent: %s\n", agent)
+	if session := os.Getenv(kagentSession); uuidShape.MatchString(session) {
+		fmt.Fprintf(&text, "- kagent session: %s\n", session)
+	}
 	fmt.Fprintf(&text, "- Harness: %s\n", r.Harness)
 	fmt.Fprintf(&text, "- Started: %s\n", r.started.Format(time.RFC3339))
 	fmt.Fprintf(&text, "- Ended: %s\n", r.ended.Format(time.RFC3339))

@@ -8,6 +8,7 @@
 // The temporary Restore is removed afterwards.
 //
 // The second mode, restore, shows that a backup gives the data back: see restore.go.
+// The third, databases, shows it for the databases in the nightly file copy: see databases.go.
 package main
 
 import (
@@ -62,8 +63,8 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) != 2 || (os.Args[1] != "newest" && os.Args[1] != "restore") || os.Getenv("KUBECONFIG") == "" {
-		return errors.New("run through the protected prove-backup-unpacks or prove-backup-restores workflow")
+	if len(os.Args) != 2 || !slices.Contains([]string{"newest", "restore", "databases"}, os.Args[1]) || os.Getenv("KUBECONFIG") == "" {
+		return errors.New("run through the protected prove-backup-unpacks, prove-backup-restores or prove-database-backups workflow")
 	}
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: os.Getenv("KUBECONFIG")},
@@ -79,8 +80,15 @@ func run() error {
 	// A cancelled workflow signals this program; it must still remove its restore.
 	signalled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(signalled, 18*time.Minute)
+	limit := 18 * time.Minute
+	if os.Args[1] == "databases" {
+		limit = 40 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(signalled, limit)
 	defer cancel()
+	if os.Args[1] == "databases" {
+		return proveDatabases(ctx, kube, time.Now().UTC())
+	}
 	if os.Args[1] == "restore" {
 		if err := proveRestore(ctx, kube, time.Now().UTC()); err != nil {
 			return err
