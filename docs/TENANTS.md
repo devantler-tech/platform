@@ -423,7 +423,9 @@ here** — **hostnames**, **`gethomepage.dev/*` dashboard annotations**, routes,
   [`restrict-tenant-route-hostnames.yaml`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml).
   The shared platform Gateway intentionally accepts routes from all namespaces, so the
   admission policy is the boundary that prevents a tenant artifact from claiming another
-  platform hostname.
+  platform hostname. A customer's own domain declared as in
+  [section 12](#12-a-hosted-sites-own-domain) needs neither: that declaration supplies both the
+  approval and a route of its own.
 - **A tenant uses only its own first-party images.** In a tenant namespace, every image under
   `ghcr.io/devantler-tech/` and every Flux OCI source URL there must sit under
   `ghcr.io/devantler-tech/<namespace>/…`, so name the tenant namespace after its repository.
@@ -437,7 +439,8 @@ here** — **hostnames**, **`gethomepage.dev/*` dashboard annotations**, routes,
   an allow-list naming its approved hostnames, its HTTPRoutes are refused at admission with a
   message saying exactly that. The alternative — enumerating only some tenants — is
   fail-open, and a tenant once ran that way, able to claim any hostname because no policy
-  matched its namespace.
+  matched its namespace. The pair of names from section 12 is approved on its own, and one
+  route may not mix it with names from the allow-list.
 - **`HTTPRoute` is the only route kind a tenant can use.** The hostname allow-list above
   matches `HTTPRoute`, so every other Gateway API route kind is closed off rather than left
   to reach the shared listener unchecked: the tenant role grants only `httproutes` and
@@ -675,3 +678,126 @@ only speak SMTP can't use this: SMTP needs a password that never expires.
 
 Amazon counts bounces and complaints for each project alone, and stops that project alone when there are too
 many. Limit how often the app sends as well, because Amazon has no limit on the number of messages for one project.
+
+## 12. A hosted site's own domain
+
+Register the project first. Its Service must already serve the site in the project's namespace.
+Allow the Cilium `ingress` identity to reach the application's serving port. Confirm the customer
+controls the domain and wants both names on this site. Check that the names can appear in public Git.
+
+### One declaration
+
+In `k8s/bases/apps/tenants/<project>/`, add this block to the existing `spec` in
+[tenant.yaml](../scripts/tests/hosted-domain/harbour-gym/tenant.yaml).
+Use one production Tenant per build, with previews in a separate directory.
+
+```yaml
+hostedDomain:
+  domain: bakery.example
+  service: web
+  port: 8080
+```
+
+Use the lowercase domain without `www.` or a trailing dot (up to 63 characters to fit a
+namespace label). Give the local Service name and its numeric **Service port**. The project
+name must fit 45 characters to leave room for the monitor's name.
+
+For a [hand-managed Namespace](../scripts/tests/hosted-domain/corner-bakery/) without a
+KRO Tenant, put that same block under `spec` in a local `hosted-domain.yaml` alongside
+`namespace.yaml`. Use the namespace as the name. Keep the local-config annotation so
+Kustomize consumes this file without deploying it.
+
+```yaml
+apiVersion: platform.devantler.tech/v1
+kind: Tenant
+metadata:
+  name: corner-bakery
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  hostedDomain:
+    domain: bakery.example
+    service: web
+    port: 8080
+```
+
+For either registration, keep the existing resources in `kustomization.yaml`. Add the
+shared base and [transformer](../k8s/bases/components/hosted-domain/project/replacement-transformer-hosted-domain.yaml).
+
+```yaml
+resources:
+  # ...the existing registration...
+  - hosted-domain.yaml  # only for a hand-managed Namespace
+  - ../../../components/hosted-domain
+transformers:
+  - ../../../components/hosted-domain/project
+```
+
+Run `bash scripts/tests/test-hosted-domain.sh`. The transformer only reads the KRO Tenant.
+When changing `tenant.yaml`, review the checksums printed by
+`bash scripts/scan-rgd-templates.sh` and `go run ./scripts/validate-eks-ci-role-policy .`.
+Update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
+and `scripts/validate-eks-ci-role-policy/approved-surface.txt` and rerun both checks.
+
+### Who can use the names
+
+The declaration approves both names. The platform sets the namespace label
+`platform.devantler.tech/hosted-domain` directly or through `Tenant.spec.hostedDomain.domain`.
+KRO updates the label when the spec changes and leaves it out without a domain: Cilium counts
+namespace labels in each pod's identity. The Gateway requires a nonempty label and
+a `ksail` or `kro` owner label. CI checks all registrations for duplicate names, reserved
+zones and conflicts with existing Gateway listeners.
+
+[`restrict-hosted-domains`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-hosted-domains.yaml)
+limits ListenerSets to those two names and HTTPS on port 443. Each listener accepts only
+HTTPRoutes from its own namespace. During dry-run, platform Flux can present the approval
+before KRO sets the label. Projects cannot do that, change approvals or write ListenerSets.
+[`restrict-tenant-route-hostnames`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml)
+keeps the approvals in section 6 and also allows routes using only the new pair.
+
+Keep the approved platform route while the customer changes DNS. Both addresses work
+side by side, but a route that mixes the two lists of hostnames is refused.
+Remove the old route later if the customer no longer needs it.
+
+Leave sites with hand-managed listeners and DNS issuers as they are.
+
+### Connecting and monitoring the site
+
+Check the public IPv4 address on both the `kube-system/cilium-gateway-platform` Service
+and the load balancer. Send it through the agreed channel with the
+[Danish](connect-domain-da.md) or [English](connect-domain-en.md) instructions.
+Offer IPv6 only after testing it. Never send a private address, a node address or one
+found by looking up a proxied site. If CAA records restrict Let's Encrypt for either name,
+ask the customer to resolve this with their provider before the switch.
+
+Use an A record at the root and a `www` CNAME pointing to the root. Both names serve the
+site directly. Each page's canonical link points to the address the site was built for.
+Ordinary HTTP requests redirect to HTTPS on the same name, never between names.
+
+A root CNAME usually conflicts with other required records. Separate address records need
+two updates on a move. A dedicated DNS-only platform alias could move `www` automatically,
+but the customer would still need to update the root. Our proxied names may reject customer
+hostnames. Forwarding still needs DNS and a valid certificate at the starting address,
+and providers vary in their support for HTTPS forwarding.
+
+A rebuild that keeps the load balancer's addresses needs no DNS edits. If a new load balancer
+or provider changes them, update only the root. A stale IPv6 address can break validation.
+Before a planned move, arrange a short DNS lifetime, give the customer the new addresses
+and keep the old entrance serving until caches expire. After an unexpected replacement,
+contact each affected customer immediately.
+
+The [Gateway](operations/hosted-domain-gateway.md), certificate and
+[HTTP-01 solver](operations/hosted-domain-solver.md) share a namespace. A grant names only
+this project's Secret. Renewal is automatic while both records and public port 80 work.
+Flux counts the generated Issuer, Certificate and ListenerSet as current on creation so
+pending customer DNS cannot hold up a deploy. It still waits for unrelated resources.
+
+Every half hour `hosted-<project>` in `kube-system` fails if the stored certificate is
+missing, unreadable, lacks either name or expires within 14 days. The
+[scheduled job alert](dr/alerting.md) reports persistent failures after an hour plus
+detection and delivery intervals. Check the job log, Certificate, Order and Challenge
+events, public DNS and the ListenerSet and HTTPRoute conditions.
+
+Confirm the job runs. The alert misses suspended or missing jobs. Check both HTTPS
+addresses in a browser too. A valid stored certificate alone cannot prove the site is
+reachable. [Remove the declaration when hosting ends](operations/offboard-hosted-project.md#remove-a-hosted-domain).

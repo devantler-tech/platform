@@ -1,0 +1,87 @@
+---
+# cert-manager v1.22.0 pkg/issuer/acme/http/{pod,service,httproute}.go.
+# One challenge. The token and generated name stand in for random values.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cm-acme-http-solver-abcde
+  namespace: kube-system
+  labels:
+    acme.cert-manager.io/http01-solver: "true"
+    acme.cert-manager.io/http-domain: "123"
+    acme.cert-manager.io/http-token: "456"
+    platform.devantler.tech/hosted-project: corner-bakery
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: OnFailure
+  nodeSelector:
+    kubernetes.io/os: linux
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: acmesolver
+      image: quay.io/jetstack/cert-manager-acmesolver:v1.22.0
+      resources:
+        requests: { cpu: 10m, memory: 64Mi }
+        limits: { cpu: 100m, memory: 64Mi }
+      ports:
+        - name: http
+          containerPort: 8089
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cm-acme-http-solver-fghij
+  namespace: kube-system
+  labels:
+    acme.cert-manager.io/http01-solver: "true"
+    acme.cert-manager.io/http-domain: "123"
+    acme.cert-manager.io/http-token: "456"
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8089
+      targetPort: 8089
+      protocol: TCP
+  selector:
+    acme.cert-manager.io/http01-solver: "true"
+    acme.cert-manager.io/http-domain: "123"
+    acme.cert-manager.io/http-token: "456"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cm-acme-http-solver-klmno
+  namespace: kube-system
+  labels:
+    acme.cert-manager.io/http01-solver: "true"
+    acme.cert-manager.io/http-domain: "123"
+    acme.cert-manager.io/http-token: "456"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform
+      namespace: kube-system
+      sectionName: http
+  hostnames: [bakery.example]
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /.well-known/acme-challenge/abc_123-def
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: cm-acme-http-solver-fghij
+          namespace: kube-system
+          port: 8089
+          weight: 1

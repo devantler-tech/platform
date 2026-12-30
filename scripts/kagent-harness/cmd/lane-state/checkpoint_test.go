@@ -134,7 +134,7 @@ func TestARunThatIsStillGoingHasAReport(t *testing.T) {
 	if err := run(t.Context(), store.url, []string{"sh", "-ec", wait + claudeTurn("success")}, nil, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"- Agent: " + recordAgent, "- Harness: claude-code", "- Outcome: unfinished", unfinishedRun} {
+	for _, want := range []string{"- Agent: " + recordAgent, "- kagent session: " + recordSession + "\n", "- Harness: claude-code", "- Outcome: unfinished", unfinishedRun} {
 		if !strings.Contains(during, want) {
 			t.Errorf("the report of a run that is still going lacks %q:\n%s", want, during)
 		}

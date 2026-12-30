@@ -39,6 +39,7 @@ resources:
   - best-practices/restrict-tenant-image-repositories.yaml
   - best-practices/restrict-tenant-network-policies.yaml
   - best-practices/restrict-tenant-previews.yaml
+  - best-practices/restrict-hosted-domains.yaml
   - best-practices/restrict-tenant-route-hostnames.yaml
   - best-practices/restrict-tenant-secret-stores.yaml
   - best-practices/restrict-tenant-webapps.yaml

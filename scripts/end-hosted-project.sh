@@ -83,5 +83,8 @@ Written:
 Next:
   1. Add cilium-network-policy-hosting-ended.yaml to the resources in
      k8s/bases/apps/tenants/$project/kustomization.yaml.
-  2. Merge this as a change of its own. Remove nothing in it.
+  2. If present, remove spec.hostedDomain from tenant.yaml or delete
+     hosted-domain.yaml. Remove the related entries in kustomization.yaml
+     and follow the checklist in docs/operations/offboard-hosted-project.md.
+  3. Keep all project data. Merge this as a change of its own.
 TEXT

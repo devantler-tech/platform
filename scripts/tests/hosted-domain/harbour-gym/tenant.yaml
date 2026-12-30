@@ -1,0 +1,11 @@
+apiVersion: kro.run/v1alpha1
+kind: Tenant
+metadata:
+  name: harbour-gym
+  namespace: flux-system
+spec:
+  name: harbour-gym
+  hostedDomain:
+    domain: gym.example
+    service: site
+    port: 80

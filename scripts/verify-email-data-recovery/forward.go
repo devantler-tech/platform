@@ -152,7 +152,7 @@ func (d *recoveryDriver) forward(ctx context.Context, ns, pod, uid string) (stri
 		}
 		ref := ownedReference{kind: "Pod", name: pod, namespace: ns, uid: uid}
 		want := recoveryReader(d.i, d.image)
-		if d.i.rehearsal && pod == "server" {
+		if d.i.migrates() && pod == "server" {
 			want = rehearsalServer(d.i, d.candidate)
 		} else if pod != "reader" {
 			return errors.New("forward-scope")
