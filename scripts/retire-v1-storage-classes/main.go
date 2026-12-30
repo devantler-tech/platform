@@ -116,8 +116,12 @@ func unused(ctx context.Context, kube dynamic.Interface) error {
 		}
 		for _, item := range list.Items {
 			class, _, _ := unstructured.NestedString(item.Object, "spec", "storageClassName")
-			if slices.Contains(retired, class) {
-				return fmt.Errorf("one of the %s still names class %s", resource.Resource, class)
+			// Kubernetes reads this older place for the class before the one in the spec.
+			legacy := item.GetAnnotations()["volume.beta.kubernetes.io/storage-class"]
+			for _, name := range []string{class, legacy} {
+				if slices.Contains(retired, name) {
+					return fmt.Errorf("one of the %s still names class %s", resource.Resource, name)
+				}
 			}
 		}
 	}

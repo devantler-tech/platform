@@ -69,6 +69,10 @@ func TestRetire(t *testing.T) {
 			objects: append(both[:3:3], append(usual[:3:3], claimOf("old", "longhorn"))...)},
 		{name: "a volume names one", wantErr: "persistentvolumes still names class email-encrypted",
 			objects: append(both[:3:3], usual[0], volumeOf("email-encrypted"), usual[2])},
+		{name: "a claim names one only in the old annotation", wantErr: "persistentvolumeclaims still names class longhorn",
+			objects: append(both[:3:3], append(usual[:3:3], annotated(claimOf("old", ""), "longhorn"))...)},
+		{name: "a volume names one only in the old annotation", wantErr: "persistentvolumes still names class email-encrypted",
+			objects: append(both[:3:3], usual[0], annotated(volumeOf("longhorn-v2"), "email-encrypted"), usual[2])},
 		{name: "the claims cannot be seen", wantErr: "list of persistentvolumeclaims is empty", objects: append(both[:3:3], usual[1:]...)},
 		{name: "Longhorn would bring it back", wantErr: "still declared by Longhorn itself",
 			objects: append(both[:3:3], append(usual[:3:3], object("v1", "ConfigMap", "longhorn-system", "longhorn-storageclass", nil))...)},
@@ -105,4 +109,10 @@ func TestRetire(t *testing.T) {
 			}
 		})
 	}
+}
+
+// annotated names a class the way claims and volumes did before the spec had a field for it.
+func annotated(item *unstructured.Unstructured, class string) *unstructured.Unstructured {
+	item.SetAnnotations(map[string]string{"volume.beta.kubernetes.io/storage-class": class})
+	return item
 }
