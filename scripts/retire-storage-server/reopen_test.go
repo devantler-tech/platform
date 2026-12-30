@@ -31,6 +31,8 @@ func provider(t *testing.T, failing string) (*httptest.Server, *[]string) {
 			w.WriteHeader(http.StatusLocked)
 		case r.URL.Path == "/servers":
 			_ = json.NewEncoder(w).Encode(object{"servers": []object{{"id": 42, "name": target, "protection": object{"delete": true}}}})
+		case r.Method == http.MethodGet && failing == "busy after the deletion" && slices.Contains(calls, http.MethodDelete):
+			w.WriteHeader(http.StatusTooManyRequests)
 		case r.Method == http.MethodGet && slices.Contains(calls, http.MethodDelete):
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -62,6 +64,7 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 		"Hetzner keeps the server":   {failing: http.MethodPost, want: "500"},
 		"an unclear deletion":        {failing: http.MethodDelete, closed: true, asked: true, want: "500"},
 		"a refused deletion":         {failing: http.MethodDelete + " locked", want: "not deleted", asked: true},
+		"no answer after it":         {failing: "busy after the deletion", closed: true, asked: true, want: "not confirmed gone"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			objects := cluster(true)

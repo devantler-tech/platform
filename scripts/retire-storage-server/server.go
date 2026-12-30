@@ -326,19 +326,20 @@ func (o operation) remove(ctx context.Context, target server) error {
 	if ctx.Err() != nil {
 		return errors.Join(errKept, ctx.Err())
 	}
-	if err := o.call(ctx, http.MethodDelete, address, nil, nil); err != nil {
+	// Only a clear refusal shows that nothing happened.
+	if err := o.call(ctx, http.MethodDelete, address, nil, nil); errors.Is(err, errRefused) {
+		return errors.Join(errKept, err)
+	} else if err != nil {
 		return err
 	}
+	// From here on Hetzner has accepted the deletion, so a failed question changes nothing.
 	for {
 		err := o.call(ctx, http.MethodGet, address, nil, nil)
 		if errors.Is(err, errGone) {
 			break
 		}
-		if err != nil {
-			return err
-		}
-		if err := o.wait(ctx); err != nil {
-			return fmt.Errorf("the server is not confirmed gone: %w", err)
+		if ended := o.wait(ctx); ended != nil {
+			return fmt.Errorf("the server is not confirmed gone: %w", errors.Join(ended, err))
 		}
 	}
 	if err := o.kube.Resource(nodes).Delete(ctx, o.node, metav1.DeleteOptions{
@@ -413,8 +414,9 @@ func (o operation) find(ctx context.Context) ([]server, error) {
 }
 
 var (
-	errGone = errors.New("not found at Hetzner")
-	errKept = errors.New("the server is not deleted")
+	errGone    = errors.New("not found at Hetzner")
+	errRefused = errors.New("hetzner refused")
+	errKept    = errors.New("the server is not deleted")
 )
 
 func (o operation) call(ctx context.Context, method, address string, body, into any) error {
@@ -442,9 +444,8 @@ func (o operation) call(ctx context.Context, method, address string, body, into 
 	if response.StatusCode == http.StatusNotFound {
 		return errGone
 	}
-	// Only a clear refusal shows that nothing happened.
 	if response.StatusCode >= 400 && response.StatusCode < 500 {
-		return fmt.Errorf("%w: hetzner answered %d to %s", errKept, response.StatusCode, method)
+		return fmt.Errorf("%w: it answered %d to %s", errRefused, response.StatusCode, method)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("hetzner answered %d to %s", response.StatusCode, method)
