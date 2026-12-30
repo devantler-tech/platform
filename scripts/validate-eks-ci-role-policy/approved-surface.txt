@@ -450,7 +450,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base 58eed023e4a519b1cce5d0260a7ebdffe7cc2ecffbcb5409b71688c09c7efb5b
 
-v1|ConfigMap|flux-system|variables-cluster 72be1fae513c215135e4d2c7bcfd9d249e19edc646df91e918d96e6caaebc920
+v1|ConfigMap|flux-system|variables-cluster 1d562ce47ed71f019adf05872b092e8518fd9be4f9d2e377cdc23373a49bcda3
 
 v1|Secret|flux-system|variables-cluster d8b7e9e6520a3ae461a0c2df087492fab697464682176608baa1d1bac96046a6
 
