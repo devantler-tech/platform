@@ -40,6 +40,7 @@ echo '{}' >"${work}/types.json"
 
 # The step keeps workers in one location, and runs before anything reads the plan.
 workflow=.github/workflows/resize-permanent-servers.yaml
+# shellcheck disable=SC2016 # yq's variables, not the shell's
 yq -e '[.jobs.resize.steps[] | (.run // "")] | to_entries
   | (map(select(.value | contains("require-orderable-server-type.sh"))) | .[0].key) as $check
   | (map(select(.value | contains("guard-ksail-plan.sh"))) | .[0].key) as $plan
