@@ -41,7 +41,7 @@ func proveClaimStorage(pvc, pv, volume object, i invocation, claim, claimUID, so
 			return errors.New("restored-storage-key")
 		}
 	}
-	if spec["encrypted"] != true || spec["numberOfReplicas"] != float64(3) || text(spec, "dataEngine") != "v2" {
+	if spec["encrypted"] != true || spec["numberOfReplicas"] != float64(i.replicas()) || text(spec, "dataEngine") != "v2" {
 		return errors.New("restored-storage-encryption")
 	}
 	return nil

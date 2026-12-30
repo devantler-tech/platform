@@ -1,0 +1,13 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cert-manager
+  namespace: cert-manager
+spec:
+  values:
+    config:
+      gatewayAPI:
+        enabled: true
+      # Use the HTTPRoute solver only. Certificates are explicit, so Gateway
+      # annotations must not start producing certificates as a side effect.
+      controllers: ["*", "-gateway-shim"]

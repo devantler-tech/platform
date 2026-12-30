@@ -115,6 +115,8 @@ spec:
   # Bundled Prometheus = the metrics TSDB. Kept as a real Prometheus (we do
   # NOT set storeMetricsInClickhouse) because Flagger and KEDA query it at
   # http://coroot-prometheus.observability.svc.cluster.local:9090.
+  # Enable storeMetricsInClickhouse only after Coroot includes an upstream fix
+  # for CVE-2026-147443.
   #
   # SINGLE-INSTANCE BY DESIGN: the Coroot CRD's `prometheus` block exposes only
   # affinity/image/nodeSelector/outOfOrderTimeWindow/podAnnotations/resources/

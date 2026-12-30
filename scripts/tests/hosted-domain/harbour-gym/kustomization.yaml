@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tenant.yaml
+  - ../../../../k8s/bases/components/hosted-domain
+transformers:
+  - ../../../../k8s/bases/components/hosted-domain/project

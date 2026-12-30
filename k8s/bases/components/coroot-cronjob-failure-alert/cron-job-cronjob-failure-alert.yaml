@@ -126,7 +126,6 @@ spec:
                     observability/cnpg-backup-alert
                     observability/cnpg-degraded-alert
                     observability/cronjob-failure-alert
-                    observability/crossplane-provider-unhealthy-alert
                     observability/posture-staleness-alert
                     observability/prune-protected-orphan-alert
                     observability/stranded-volume-attach-alert

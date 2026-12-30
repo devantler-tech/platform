@@ -28,6 +28,7 @@ resources:
   - team-user-ascoachingogvaner.yaml
   - website-devantler-tech.yaml
   - website-ksail-docs.yaml
+  - website-khoist-docs.yaml
   - website-wedding.yaml
   - website-ascoachingogvaner.yaml
 patches:
