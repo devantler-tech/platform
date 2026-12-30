@@ -219,7 +219,7 @@ spec:
                 # GitHub, and each run logs whether the account is ready for on.
                 # Only the maintainer changes it.
                 - name: PORTAL_OPERATOR_GITHUB_ONLY
-                  value: "off"
+                  value: "on"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
               volumeMounts:
