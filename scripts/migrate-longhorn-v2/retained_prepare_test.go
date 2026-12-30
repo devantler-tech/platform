@@ -92,7 +92,7 @@ func (f *retainingFixture) run(ctx context.Context, input []byte, program string
 			if f.uncertainClose {
 				return nil, errors.New("closure accepted but response lost")
 			}
-		case "--patch=@talos/workers/reserve-longhorn-data.yaml":
+		case "--patch=@scripts/migrate-longhorn-v2/retained-longhorn-layout.yaml":
 			if !f.closed || !f.base.postReset || j.Phase != "reset-requested" {
 				f.base.t.Fatal("old mapper reopened before verified recovery")
 			}

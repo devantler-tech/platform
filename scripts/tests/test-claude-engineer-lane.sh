@@ -509,7 +509,7 @@ store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") 
   "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"
 [[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "the role store does not run a digest-pinned rclone: ${store_image}"
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 # The harness takes these tables as they are: one mistake in a table stops every Agent it names.
 for table in "${bindings}" "${api_bindings}"; do
   while IFS=$'\t' read -r agent want; do

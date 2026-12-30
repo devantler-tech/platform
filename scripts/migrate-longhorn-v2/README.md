@@ -1021,6 +1021,10 @@ fallback route (platform#5582) and nothing on the cluster enables it: it holds w
 on the Node, huge pages are ready and Longhorn's V2 engine is on. The chosen route reuses the unused
 temporary workers instead (platform#5787, platform#5809) and never enables V1 replicas on them.
 
+This step no longer starts: it requires the fixed partition sizes that the workers had before, and the
+workers now leave 70 % of a new disk to Longhorn. It refuses before it writes anything. A larger
+permanent worker gets that room when it is created, so nothing has to be wiped.
+
 Select `prepare-worker`, the worker, and `prepare-longhorn-v2-<worker>`, for example
 `prepare-longhorn-v2-prod-worker-1`. The workflow shares the production deployment lock. It writes
 a durable journal before requesting evacuation, waits for replica removal, drains through

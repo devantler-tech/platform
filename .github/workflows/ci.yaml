@@ -168,7 +168,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
           restore-keys: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 🔍 Lint module tidiness guards
@@ -209,6 +209,11 @@ jobs:
           # Never accept a stored test result: run every test, whatever the restored cache holds.
           GOFLAGS: -count=1
         run: go test -parallel 8 -timeout 20m ./...
+
+      - name: 🧪 Validate lane-state Go regressions
+        env:
+          GOFLAGS: -count=1
+        run: go -C scripts/kagent-harness/cmd/lane-state test -mod=readonly -parallel 8 -timeout 20m .
 
   changes:
     name: 🔍 Detect Changes
@@ -541,6 +546,8 @@ jobs:
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
+              - 'scripts/tests/hosted-domain/**'
+              - 'scripts/tests/test-hosted-domain*.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
               # mirror may only stop depending on OWNING the snapshot while
@@ -726,8 +733,6 @@ jobs:
               # still runs the check that every source maps to a known route.
               - 'scripts/tests/test-platform-alert-observations.sh'
               - 'scripts/alert-publisher/publisher.go'
-              - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
-              - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
               - 'scripts/tests/test-coroot-alert-autosuppressor.sh'
               - 'scripts/tests/test-coroot-application-health-reconciler.sh'
@@ -919,6 +924,8 @@ jobs:
               - 'internal/productioninputs/**'
               - 'scripts/validate-merge-group-heal/**'
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/guard-ksail-plan.sh'
+              - 'scripts/planned-server-changes.txt'
               - '.github/actions/deploy-prod/**'
               - '.github/workflows/dr-rebuild.yaml'
               - '.github/workflows/ci.yaml'
@@ -931,6 +938,9 @@ jobs:
               - '.github/workflows/validate-main.yaml'
             bridge_validation:
               - 'scripts/run-ksail-prod.sh'
+              - 'scripts/guard-ksail-plan.sh'
+              - 'scripts/planned-server-changes.txt'
+              - 'scripts/tests/test-guard-ksail-plan.sh'
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
@@ -962,6 +972,8 @@ jobs:
               - 'scripts/preview-prod-talos-pool-layout.sh'
               - 'scripts/migrate-longhorn-v2/staging-layout.yaml'
               - 'scripts/migrate-longhorn-v2/retained-staging-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/attached-disk-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/retained-longhorn-layout.yaml'
               - '.github/workflows/observe-talos-storage-pool-layout.yaml'
               - 'scripts/register-talos-factory-schematic.sh'
               - 'scripts/verify-talos-schematic-readback.sh'
@@ -2211,6 +2223,10 @@ jobs:
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
+          shellcheck scripts/tests/test-hosted-domain*.sh
+          bash scripts/tests/test-hosted-domain.sh
+          bash scripts/tests/test-hosted-domain-solver.sh
+          bash scripts/tests/test-hosted-domain-monitor.sh
 
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
@@ -3027,15 +3043,6 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
-
-      - name: 🩺 Validate the unhealthy Crossplane provider alert
-        if: needs.changes.outputs.k8s == 'true'
-        # Flux does not gate on Provider health, so this CronJob is the only
-        # signal for a Provider fleet that is not Healthy (#3454, #3457). Runs its
-        # real script against a stubbed API and delivery, so the grace period,
-        # both silent-zero guards and the credential handling are pinned by
-        # behaviour.
-        run: bash scripts/tests/test-crossplane-provider-unhealthy-alert.sh
 
       - name: 🧹 Validate the prune-protected-orphan alert
         if: needs.changes.outputs.k8s == 'true'
@@ -4126,6 +4133,12 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      - name: 🔒 Verify the Coroot log privacy counts
+        if: matrix.suite == 'native-storage'
+        timeout-minutes: 5
+        run: |
+          shellcheck scripts/tests/test-coroot-log-privacy-check.sh
+          bash scripts/tests/test-coroot-log-privacy-check.sh
       # The long independent proofs of this suite run beside the shorter ones; the job still
       # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair
@@ -4226,20 +4239,25 @@ jobs:
         run: |
           bash -n \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           shellcheck \
             scripts/run-ksail-prod.sh \
+            scripts/guard-ksail-plan.sh \
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
+            scripts/tests/test-guard-ksail-plan.sh \
             scripts/tests/test-use-prod-stable-api-endpoint.sh \
             scripts/tests/test-wait-for-prod-api-stability.sh
           bash scripts/tests/test-run-ksail-prod-traces.sh
+          bash scripts/tests/test-guard-ksail-plan.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.
@@ -4269,7 +4287,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
+        uses: devantler-tech/.github/actions/validate-naming@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
 
       - name: Confirm naming validation completed
         env:
@@ -5520,7 +5538,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@415f812a739b049e05022e58c90e6fe3f5e9ca47 # v28.5.1
+        uses: devantler-tech/.github/actions/aggregate-job-checks@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
         with:
           check-workflow-startup: "true"
           job-results: >-

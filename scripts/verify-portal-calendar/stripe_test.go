@@ -69,8 +69,12 @@ func TestCompanyStripeProbeReportsOnlyCompleteKnownVerdicts(t *testing.T) {
 	}
 }
 
-func TestCompanyStripePaceProbeSharesOnlyTheTestKeyAndHasTimeToFinish(t *testing.T) {
+func TestCompanyStripeProbesShareOnlyTheTestKeyAndHaveTimeToFinish(t *testing.T) {
 	pace, err := selectProviderCheck("company-stripe-pace", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := selectProviderCheck("company-stripe-checkout", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,13 +82,15 @@ func TestCompanyStripePaceProbeSharesOnlyTheTestKeyAndHasTimeToFinish(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pace.projection != company.projection || pace.policyName() != company.policyName() {
-		t.Fatal("the Pace check must use the credential and network policy of the company check")
+	for _, check := range []providerCheck{pace, pages} {
+		if check.projection != company.projection || check.policyName() != company.policyName() {
+			t.Fatalf("%s must use the credential and network policy of the company check", check.provider)
+		}
 	}
 	for _, trial := range []struct {
 		check   providerCheck
 		seconds int64
-	}{{pace, 420}, {company, 240}} {
+	}{{pace, 420}, {pages, 240}, {company, 240}} {
 		resources, err := decodeResources("company-stripe-test-check-108", trial.check)
 		if err != nil {
 			t.Fatal(err)
@@ -115,6 +121,34 @@ func TestCompanyStripePaceProbeNamesTheStepAndNothingElse(t *testing.T) {
 			want += ": " + detail
 		}
 		if err := providerFailureMessage("company-stripe-pace", output); !errors.Is(err, errProviderCheckFailed) || err.Error() != want {
+			t.Errorf("verdict %q, want %q", err, want)
+		}
+	}
+}
+
+func TestCompanyStripePaymentPageProbeNamesEachPageAndNothingElse(t *testing.T) {
+	const prefix = "could not verify payment pages in company Stripe Test mode: "
+	const refused = "private payment: create: the key is not permitted (HTTP 403)"
+	const customer = "EU company customer: the key is not permitted (HTTP 401)"
+	const amount = "Slow Pace subscription: read: unexpected monthly amount"
+	for output, detail := range map[string]string{
+		prefix + "credential projection unavailable\n":                         "credential projection unavailable",
+		prefix + "restricted test key rejected\n":                              "restricted test key rejected",
+		prefix + "tax rate: Stripe request or reply failed\n":                  "tax rate: Stripe request or reply failed",
+		prefix + refused + "\n" + customer + "\n" + amount + "\n":              refused + "; " + customer + "; " + amount,
+		prefix + refused + "\ncontext deadline exceeded\n":                     refused + "; the check ran out of time",
+		prefix + "app with add-ons payment: close: Stripe returned HTTP 500\n": "app with add-ons payment: close: Stripe returned HTTP 500",
+		prefix + refused + "\nprivate fixture output\n":                        "",
+		prefix + refused + ": private fixture text\n":                          "",
+		prefix + "context deadline exceeded\n" + refused + "\n":                "",
+		prefix + "private fixture step: the key is not permitted (HTTP 403)\n": "",
+		"private fixture text: " + refused + "\n":                              "",
+	} {
+		want := errProviderCheckFailed.Error()
+		if detail != "" {
+			want += ": " + detail
+		}
+		if err := providerFailureMessage("company-stripe-checkout", output); !errors.Is(err, errProviderCheckFailed) || err.Error() != want {
 			t.Errorf("verdict %q, want %q", err, want)
 		}
 	}
