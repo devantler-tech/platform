@@ -114,6 +114,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   - **A merge that also brings another KSail version** passes only with an empty plan or with named changes,
     `setting machine.config` included, because a new version may do more than its plan shows. A Kubernetes upgrade in
     such a merge needs that line too.
+  - **While two pool servers have an extra storage disk** (#5842), a commit that does not declare that disk passes only
+    with an empty plan. For any change KSail rebuilds every server's settings from Git, and the disk's setting would go.
+    That also holds for a heal, which goes back to an older commit.
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
