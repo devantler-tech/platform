@@ -287,8 +287,15 @@ func (o operation) keep(ctx context.Context) error {
 }
 
 func (o operation) schedule(ctx context.Context, server unstructured.Unstructured, use bool) error {
+	metadata := map[string]any{"uid": server.GetUID()}
+	// Emptying is only right for the state that was checked. Using a server again is always
+	// right, and Longhorn changes this record all the time while copies move, which would
+	// refuse the pause just when it is needed.
+	if !use {
+		metadata["resourceVersion"] = server.GetResourceVersion()
+	}
 	patch, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"uid": server.GetUID(), "resourceVersion": server.GetResourceVersion()},
+		"metadata": metadata,
 		"spec":     map[string]any{"allowScheduling": use, "evictionRequested": !use},
 	})
 	if err != nil {
