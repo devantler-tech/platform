@@ -122,10 +122,10 @@ func readToken(path string) (string, error) {
 	if err != nil {
 		return "", errors.New("cannot open the login token file")
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxTokenBytes+1))
+	data, readErr := io.ReadAll(io.LimitReader(file, maxTokenBytes+1))
+	closeErr := file.Close()
 	token := strings.TrimSpace(string(data))
-	if err != nil || len(data) > maxTokenBytes || !bearerPattern.MatchString(token) {
+	if readErr != nil || closeErr != nil || len(data) > maxTokenBytes || !bearerPattern.MatchString(token) {
 		return "", errors.New("the login token file does not contain one bearer token")
 	}
 	return token, nil
@@ -171,12 +171,12 @@ func get(ctx context.Context, client *http.Client, target, token string, want in
 	if err != nil {
 		return errors.New("could not reach the fixture API")
 	}
-	defer response.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	closeErr := response.Body.Close()
 	if response.StatusCode != want {
 		return fmt.Errorf("got HTTP %d, want HTTP %d", response.StatusCode, want)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err != nil || len(body) > maxResponseBytes || json.Unmarshal(body, result) != nil {
+	if readErr != nil || closeErr != nil || len(body) > maxResponseBytes || json.Unmarshal(body, result) != nil {
 		return errors.New("the fixture API returned an unreadable JSON response")
 	}
 	return nil
