@@ -1306,6 +1306,8 @@ jobs:
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
           shellcheck scripts/require-orderable-server-type.sh scripts/tests/test-require-orderable-server-type.sh
           bash scripts/tests/test-require-orderable-server-type.sh
+          shellcheck scripts/require-free-engines.sh scripts/tests/test-require-free-engines.sh
+          bash scripts/tests/test-require-free-engines.sh
 
       - name: 🔎 Validate the website discovery report
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
