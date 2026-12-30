@@ -96,9 +96,9 @@ spec:
       # When a server is lost, start what ran on it elsewhere. Kubernetes marks
       # those pods for deletion after five minutes, but it never removes them
       # while their server does not answer, and until then their volumes stay
-      # tied to that server. Longhorn removes a pod only when Longhorn itself also
-      # sees the server as down, and only after it has released the pod's
-      # volumes. Databases run by CloudNativePG switch over by themselves.
+      # tied to that server. Longhorn removes such a pod after it has released the
+      # pod's volumes. It takes its view of the server from Kubernetes, so this
+      # relies on a cut-off server no longer being able to write (#9159). Databases run by CloudNativePG switch over by themselves.
       nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
       # Reclaim orphaned replica DIRECTORIES, not just deleted volumes. Longhorn
       # detects replica data left behind on disk (an Orphan CR per directory,
