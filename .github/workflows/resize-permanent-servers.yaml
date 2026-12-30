@@ -106,7 +106,16 @@ jobs:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
           KSAIL_VERSION: "7.225.12"
           GITHUB_TOKEN: ${{ github.token }}
-        run: .github/scripts/setup-ksail.sh
+          # The first KSail release with devantler-tech/ksail#9533. An older one deletes a worker
+          # before its new server exists. Empty until there is one: no worker is replaced.
+          FIRST_KSAIL_FOR_WORKERS: ""
+        run: |
+          if [[ "${ROLE}" == workers ]] &&
+            { [[ -z "${FIRST_KSAIL_FOR_WORKERS}" ]] || ! printf '%s\n' "${FIRST_KSAIL_FOR_WORKERS}" "${KSAIL_VERSION}" | sort -V -C; }; then
+            echo "::error::KSail ${KSAIL_VERSION} deletes a worker before its new server exists (devantler-tech/ksail#9533). Use a release with that fix, and name the first one in FIRST_KSAIL_FOR_WORKERS."
+            exit 1
+          fi
+          .github/scripts/setup-ksail.sh
 
       # The same credentials the deploy's `cluster update` uses.
       - name: 🔑 Restore the cluster credentials

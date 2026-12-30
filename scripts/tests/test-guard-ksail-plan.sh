@@ -395,6 +395,24 @@ yq -e '[.jobs.resize.steps[].run // ""] as $runs
   | ($runs | to_entries | map(select(.value | contains("cluster update --yes"))) | .[0].key) as $update
   | $guard < $update' "${resize_workflow}" >/dev/null || fail 'the resize does not read the plan first'
 
+# Workers are replaced only with a KSail that creates the new server first.
+mkdir -p "${tmp_dir}/setup/.github/scripts"
+printf '#!/bin/sh\necho installed\n' >"${tmp_dir}/setup/.github/scripts/setup-ksail.sh"
+chmod +x "${tmp_dir}/setup/.github/scripts/setup-ksail.sh"
+yq -r '.jobs.resize.steps[] | select(.env.KSAIL_VERSION) | .run' "${resize_workflow}" >"${tmp_dir}/setup/step.sh"
+first_safe="$(yq -r '.jobs.resize.steps[] | select(.env.KSAIL_VERSION) | .env.FIRST_KSAIL_FOR_WORKERS' "${resize_workflow}")"
+[[ -z "${first_safe}" || "${first_safe}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the first KSail release for workers is no version: ${first_safe}"
+installs() { # role, first safe release, installed release
+  local said
+  said="$(cd "${tmp_dir}/setup" && ROLE="$1" FIRST_KSAIL_FOR_WORKERS="$2" KSAIL_VERSION="$3" bash -e step.sh 2>&1)" && [[ "${said}" == installed ]]
+}
+installs control-planes '' 7.225.12 || fail 'a resize of the control planes needs the release for workers'
+! installs workers '' 99.0.0 || fail 'workers can be replaced before a safe KSail is named'
+! installs workers 7.231.0 7.225.12 || fail 'workers can be replaced with a KSail that is too old'
+! installs workers 7.231.0 7.99.0 || fail 'workers can be replaced with a KSail that is too old'
+installs workers 7.231.0 7.231.0 || fail 'workers cannot be replaced with the first safe KSail'
+installs workers 7.231.0 7.231.10 || fail 'workers cannot be replaced with a newer KSail'
+
 # The list in the repository can be read as it is.
 cp "${repo_root}/scripts/planned-server-changes.txt" "${planned}"
 goes 'an empty plan with the list in the repository' "${none}"

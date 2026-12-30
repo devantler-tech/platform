@@ -47,8 +47,9 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 - **`resize-permanent-servers.yaml`** — runs on `workflow_dispatch` with the control planes or the workers and
   a Hetzner server type. It replaces those servers one at a time on that type (`cluster update --yes`, which
   the deploy never passes), after a plan check that allows no other change. A new worker joins before the old
-  one leaves, so that needs room for one more server. Dispatch it with the merge queue empty, then enqueue
-  the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
+  one leaves, so that needs room for one more server. Workers wait for the KSail release that does so.
+  Dispatch it with the merge queue empty, then enqueue the pull request that writes the same type to
+  `ksail.prod.yaml`. The steps are in the workflow's header.
 - **`check-deploy-sign-ins.yaml`** — runs every Monday and on `workflow_dispatch`. It warns before a deploy
   certificate expires. Follow [Renew the deploy sign-ins](renew-deploy-sign-ins.md) when it warns. It also
   fails when the recorded Claude sign-in has 60 days or fewer left. The maintainer renews it using
