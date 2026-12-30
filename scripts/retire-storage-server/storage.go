@@ -30,6 +30,7 @@ var (
 	volumes      = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
 	replicas     = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "replicas"}
 	engines      = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "engines"}
+	settings     = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "settings"}
 )
 
 func text(item unstructured.Unstructured, fields ...string) string {
@@ -74,6 +75,8 @@ func ready(item unstructured.Unstructured) bool {
 
 type storage struct {
 	nodes, volumes, replicas, engines []unstructured.Unstructured
+	// reservable is how much of a disk's size Longhorn may promise to volumes, 3.2 for 320 %.
+	reservable float64
 }
 
 func (o operation) storage(ctx context.Context) (storage, error) {
@@ -91,6 +94,15 @@ func (o operation) storage(ctx context.Context) (storage, error) {
 		}
 		*read.into = list.Items
 	}
+	setting, err := o.kube.Resource(settings).Namespace(longhornNamespace).Get(ctx, "storage-over-provisioning-percentage", metav1.GetOptions{})
+	if err != nil {
+		return s, fmt.Errorf("read how much Longhorn may promise: %w", err)
+	}
+	percent, err := strconv.ParseFloat(text(*setting, "value"), 64)
+	if err != nil || percent <= 0 {
+		return s, errors.New("how much Longhorn may promise is unknown")
+	}
+	s.reservable = percent / 100
 	return s, nil
 }
 
@@ -150,10 +162,11 @@ func (s storage) healthy(without string) error {
 	return nil
 }
 
-// room requires three new servers that can take copies, each with enough free space for all
-// copies it could get.
+// room requires three new servers that can take copies, each with enough space for all copies
+// it could get: free space for what is written, and room to promise their full size.
 func (s storage) room(node string) error {
 	size := map[string]float64{}
+	full := map[string]float64{}
 	for _, volume := range s.volumes {
 		value, found, _ := unstructured.NestedFieldNoCopy(volume.Object, "status", "actualSize")
 		written := fmt.Sprint(value)
@@ -161,6 +174,11 @@ func (s storage) room(node string) error {
 			return errors.New("the size of a volume is unknown")
 		}
 		size[volume.GetName()] = number(value)
+		promised, err := strconv.ParseFloat(text(volume, "spec", "size"), 64)
+		if err != nil || promised <= 0 {
+			return errors.New("the full size of a volume is unknown")
+		}
+		full[volume.GetName()] = promised
 	}
 	holds := map[string]map[string]bool{}
 	for _, replica := range s.replicas {
@@ -175,17 +193,21 @@ func (s storage) room(node string) error {
 		if !permanentServer.MatchString(server.GetName()) || !ready(server) || !flag(server, "spec", "allowScheduling") {
 			continue
 		}
-		available, total := blockSpace(server)
+		available, total, promisable := s.blockSpace(server)
 		if total == 0 {
 			continue
 		}
 		for volume := range holds[node] {
 			if !holds[server.GetName()][volume] {
 				available -= size[volume]
+				promisable -= full[volume]
 			}
 		}
 		if available < spareShare*total {
 			return errors.New("a new server has too little free space for the copies it could get")
+		}
+		if promisable < 0 {
+			return errors.New("a new server may not promise enough space for the copies it could get")
 		}
 		usable++
 	}
@@ -195,8 +217,10 @@ func (s storage) room(node string) error {
 	return nil
 }
 
-// blockSpace adds up the V2 disks of a server that Longhorn may use.
-func blockSpace(server unstructured.Unstructured) (available, total float64) {
+// blockSpace adds up the V2 disks of a server that Longhorn may use. Longhorn places a copy only
+// while the full sizes of all copies on the disk stay below its size without the reserved part,
+// times the setting.
+func (s storage) blockSpace(server unstructured.Unstructured) (available, total, promisable float64) {
 	disks, _, _ := unstructured.NestedMap(server.Object, "spec", "disks")
 	for name, raw := range disks {
 		disk, _ := raw.(map[string]any)
@@ -210,8 +234,9 @@ func blockSpace(server unstructured.Unstructured) (available, total float64) {
 		}
 		available += number(status["storageAvailable"])
 		total += number(status["storageMaximum"])
+		promisable += (number(status["storageMaximum"])-number(disk["storageReserved"]))*s.reservable - number(status["storageScheduled"])
 	}
-	return available, total
+	return available, total, promisable
 }
 
 // empty tells Longhorn to move every copy off the server. Longhorn builds the new copy before

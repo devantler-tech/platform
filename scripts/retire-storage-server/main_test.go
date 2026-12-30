@@ -58,10 +58,10 @@ func isTrue(kind string) []any { return []any{object{"type": kind, "status": "Tr
 func storageNode(name string, use bool) *unstructured.Unstructured {
 	return longhorn("Node", name, object{
 		"spec": object{"allowScheduling": use, "evictionRequested": !use, "disks": object{
-			"v2": object{"diskType": "block", "allowScheduling": true},
+			"v2": object{"diskType": "block", "allowScheduling": true, "storageReserved": int64(100)},
 		}},
 		"status": object{"conditions": isTrue("Ready"), "diskStatus": object{"v2": object{
-			"storageAvailable": int64(900), "storageMaximum": int64(1000), "conditions": isTrue("Schedulable"),
+			"storageAvailable": int64(900), "storageMaximum": int64(1000), "storageScheduled": int64(500), "conditions": isTrue("Schedulable"),
 		}}},
 	})
 }
@@ -104,14 +104,15 @@ func cluster(emptied bool) map[string]*unstructured.Unstructured {
 		storageNode(target, !emptied), storageNode(other, true),
 		storageNode("prod-worker-1", true), storageNode("prod-worker-2", true), storageNode("prod-worker-3", true),
 		longhorn("Volume", "used", object{
-			"spec":   object{"dataEngine": "v2"},
+			"spec":   object{"dataEngine": "v2", "size": "400"},
 			"status": object{"state": "attached", "robustness": "healthy", "actualSize": int64(100)},
 		}),
 		longhorn("Volume", "idle", object{
-			"spec":   object{"dataEngine": "v2"},
+			"spec":   object{"dataEngine": "v2", "size": "400"},
 			"status": object{"state": "detached", "robustness": "unknown", "actualSize": "100"},
 		}),
 		longhorn("Engine", "used-e", object{"spec": object{"nodeID": home}}),
+		longhorn("Setting", "storage-over-provisioning-percentage", object{"value": "200"}),
 		item("velero.io/v1", "Backup", "velero", "nightly", object{"status": object{"phase": "Completed"}}),
 		item("v1", "Node", "", target, object{"spec": object{"providerID": "hcloud://42", "unschedulable": emptied}}),
 	}
@@ -146,7 +147,7 @@ func client(objects map[string]*unstructured.Unstructured) *fake.FakeDynamicClie
 		list = append(list, one)
 	}
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		storageNodes: "NodeList", volumes: "VolumeList", replicas: "ReplicaList", engines: "EngineList",
+		storageNodes: "NodeList", volumes: "VolumeList", replicas: "ReplicaList", engines: "EngineList", settings: "SettingList",
 		nodes: "NodeList", pods: "PodList", attachments: "VolumeAttachmentList", deployments: "DeploymentList",
 		backups: "BackupList", restores: "RestoreList",
 	}, list...)
@@ -251,6 +252,22 @@ func TestEmptyRefuses(t *testing.T) {
 		"a new server that is almost full": {func(t *testing.T, c map[string]*unstructured.Unstructured) {
 			set(t, c["Node/prod-worker-3"], int64(500), "status", "diskStatus", "v2", "storageAvailable")
 		}, "too little free space"},
+		// Room to promise: twice (1000 - 100), and the copies need 800 of it.
+		"a new server that has promised too much": {func(t *testing.T, c map[string]*unstructured.Unstructured) {
+			set(t, c["Node/prod-worker-3"], int64(1001), "status", "diskStatus", "v2", "storageScheduled")
+		}, "may not promise enough space"},
+		"a new server that keeps more for itself": {func(t *testing.T, c map[string]*unstructured.Unstructured) {
+			set(t, c["Node/prod-worker-3"], int64(351), "spec", "disks", "v2", "storageReserved")
+		}, "may not promise enough space"},
+		"a volume of unknown full size": {func(t *testing.T, c map[string]*unstructured.Unstructured) {
+			set(t, c["Volume/idle"], "", "spec", "size")
+		}, "full size of a volume is unknown"},
+		"an unknown limit": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+			c["Setting/storage-over-provisioning-percentage"].Object["value"] = "many"
+		}, "may promise is unknown"},
+		"no limit": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
+			delete(c, "Setting/storage-over-provisioning-percentage")
+		}, "read how much Longhorn may promise"},
 		"a volume of unknown size": {func(_ *testing.T, c map[string]*unstructured.Unstructured) {
 			delete(c["Volume/idle"].Object["status"].(object), "actualSize")
 		}, "size of a volume is unknown"},
@@ -503,6 +520,15 @@ func TestOnlyOldStorageServers(t *testing.T) {
 		if oldServer.MatchString(name) != want {
 			t.Errorf("%s: want %v", name, want)
 		}
+	}
+}
+
+// A new server that has promised as much as it may with these copies is still fine.
+func TestEmptyAcceptsAServerThatThenHasPromisedAll(t *testing.T) {
+	objects := cluster(false)
+	set(t, objects["Node/prod-worker-3"], int64(1000), "status", "diskStatus", "v2", "storageScheduled")
+	if err := (operation{now: noon, kube: client(objects)}).step(context.Background(), "empty"); err != nil {
+		t.Fatal(err)
 	}
 }
 
