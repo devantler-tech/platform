@@ -145,8 +145,12 @@ func undeclared(ctx context.Context, kube dynamic.Interface) error {
 	if len(list.Items) == 0 {
 		return errors.New("the list of Flux inventories is empty")
 	}
+	declaring := map[string]bool{}
 	for _, item := range list.Items {
 		entries, _, _ := unstructured.NestedSlice(item.Object, "status", "inventory", "entries")
+		if item.GetNamespace() == "flux-system" && len(entries) > 0 && settled(item) {
+			declaring[item.GetName()] = true
+		}
 		for _, entry := range entries {
 			fields, _ := entry.(map[string]any)
 			id, _ := fields["id"].(string)
@@ -157,5 +161,21 @@ func undeclared(ctx context.Context, kube dynamic.Interface) error {
 			}
 		}
 	}
+	// Flux had these two apply the classes. Without their full list, a class may still be in Git.
+	for _, name := range []string{"infrastructure-controllers", "infrastructure-services"} {
+		if !declaring[name] {
+			return fmt.Errorf("the inventory of %s is not complete", name)
+		}
+	}
 	return nil
+}
+
+// settled says whether Flux has applied the newest version of what it was told.
+func settled(item unstructured.Unstructured) bool {
+	seen, _, _ := unstructured.NestedInt64(item.Object, "status", "observedGeneration")
+	conditions, _, _ := unstructured.NestedSlice(item.Object, "status", "conditions")
+	return seen == item.GetGeneration() && slices.ContainsFunc(conditions, func(raw any) bool {
+		condition, _ := raw.(map[string]any)
+		return condition["type"] == "Ready" && condition["status"] == "True"
+	})
 }

@@ -36,13 +36,16 @@ func volumeOf(class string) *unstructured.Unstructured {
 	return object("v1", "PersistentVolume", "", "volume", map[string]any{"spec": map[string]any{"storageClassName": class}})
 }
 
-func inventory(ids ...string) *unstructured.Unstructured {
+func inventory(name string, ids ...string) *unstructured.Unstructured {
 	entries := []any{}
 	for _, id := range ids {
 		entries = append(entries, map[string]any{"id": id, "v": "v1"})
 	}
-	return object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "infrastructure", map[string]any{
-		"status": map[string]any{"inventory": map[string]any{"entries": entries}},
+	return object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", name, map[string]any{
+		"status": map[string]any{
+			"inventory":  map[string]any{"entries": entries},
+			"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
+		},
 	})
 }
 
@@ -50,7 +53,12 @@ func TestRetire(t *testing.T) {
 	const kept = "_longhorn-v2_storage.k8s.io_StorageClass"
 	defaultClass := class("longhorn", "v1")
 	defaultClass.SetAnnotations(map[string]string{"storageclass.kubernetes.io/is-default-class": "true"})
-	usual := []runtime.Object{claimOf("data", "longhorn-v2"), volumeOf("longhorn-v2"), inventory(kept)}
+	controllers := inventory("infrastructure-controllers", kept)
+	waiting := inventory("infrastructure-services", kept)
+	if err := unstructured.SetNestedField(waiting.Object, int64(1), "status", "observedGeneration"); err != nil {
+		t.Fatal(err)
+	}
+	usual := []runtime.Object{claimOf("data", "longhorn-v2"), volumeOf("longhorn-v2"), inventory("infrastructure-services", kept), controllers}
 	both := []runtime.Object{class("longhorn", "v1"), class("email-encrypted", "v1"), class("longhorn-v2", "v2")}
 
 	tests := []struct {
@@ -77,7 +85,12 @@ func TestRetire(t *testing.T) {
 		{name: "Longhorn would bring it back", wantErr: "still declared by Longhorn itself",
 			objects: append(both[:3:3], append(usual[:3:3], object("v1", "ConfigMap", "longhorn-system", "longhorn-storageclass", nil))...)},
 		{name: "Flux would bring it back", wantErr: "class email-encrypted is still declared in Git",
-			objects: append(both[:3:3], usual[0], usual[1], inventory(kept, "_email-encrypted_storage.k8s.io_StorageClass"))},
+			objects: append(both[:3:3], usual[0], usual[1], inventory("infrastructure-services", kept, "_email-encrypted_storage.k8s.io_StorageClass"), controllers)},
+		{name: "an inventory is empty", wantErr: "inventory of infrastructure-services is not complete",
+			objects: append(both[:3:3], usual[0], usual[1], inventory("infrastructure-services"), controllers)},
+		{name: "an inventory is missing", wantErr: "inventory of infrastructure-controllers is not complete", objects: append(both[:3:3], usual[:3]...)},
+		{name: "Flux still applies a newer version", wantErr: "inventory of infrastructure-services is not complete",
+			objects: append(both[:3:3], usual[0], usual[1], waiting, controllers)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
