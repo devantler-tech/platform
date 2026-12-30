@@ -149,6 +149,9 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 // retiredClaims are on Longhorn's V1 engine. Declared again, they would come back empty.
 var retiredClaims = []string{"email-data-encrypted", "private-mail-data"}
 
+// retiredClass is their class. No V2 volume can use it.
+const retiredClass = "email-encrypted"
+
 // The claim that the server uses must bind. The earlier one is retained, whole and
 // unmounted: neither the deployment nor the daily backup takes it.
 func TestTheEarlierClaimIsRetainedWithoutAPod(t *testing.T) {
@@ -156,6 +159,8 @@ func TestTheEarlierClaimIsRetainedWithoutAPod(t *testing.T) {
 	for _, resource := range objects {
 		if name := stringField(t, mapping(t, resource["metadata"]), "name"); resource["kind"] == "PersistentVolumeClaim" && slices.Contains(retiredClaims, name) {
 			t.Errorf("production still declares %s", name)
+		} else if resource["kind"] == "StorageClass" && name == retiredClass {
+			t.Errorf("production still declares class %s", name)
 		}
 	}
 	for name, waits := range map[string]bool{"email-data-encrypted-1x": true, "email-data-encrypted-v2": false} {
@@ -183,7 +188,7 @@ func TestTheEarlierClaimIsRetainedWithoutAPod(t *testing.T) {
 
 // The overlay adds the booking inputs and changes the server's Pod,
 // the earlier claim's health and backup markers, and the drift check's arguments.
-// It leaves out the retired claims.
+// It leaves out the retired claims and their class.
 // The temporary writer, when armed, adds one backup exclusion to that Pod.
 func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	today, overlay := render(t, servingOverlay), render(t, overlay1x)
@@ -215,8 +220,9 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 		t.Fatal("the 1.x overlay must render exactly one working-hours proof")
 	}
 	today = slices.DeleteFunc(today, func(resource map[string]any) bool {
-		return resource["kind"] == "PersistentVolumeClaim" &&
-			slices.Contains(retiredClaims, stringField(t, mapping(t, resource["metadata"]), "name"))
+		name := stringField(t, mapping(t, resource["metadata"]), "name")
+		return resource["kind"] == "PersistentVolumeClaim" && slices.Contains(retiredClaims, name) ||
+			resource["kind"] == "StorageClass" && name == retiredClass
 	})
 	if len(today) != len(overlay) {
 		t.Fatalf("the overlay has %d objects, want %d", len(overlay), len(today))
