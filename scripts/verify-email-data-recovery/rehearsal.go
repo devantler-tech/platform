@@ -66,9 +66,13 @@ func (r *rehearsalReport) seconds(name string, since time.Time) {
 
 func (d *recoveryDriver) runRehearsal(ctx context.Context, output io.Writer, preflight func(context.Context) (string, error)) int {
 	report := rehearsalReport{result: "UNVERIFIED"}
+	name, steps := "EMAIL_STORE_REHEARSAL", d.rehearse
+	if d.i.copyOnly {
+		name, steps = "EMAIL_NIGHTLY_COPY", d.readNightlyCopy
+	}
 	runCtx, cancel := context.WithTimeout(ctx, recoveryRunLimit)
 	defer cancel()
-	err := d.rehearse(runCtx, &report, preflight)
+	err := steps(runCtx, &report, preflight)
 	stage, cleanup := d.stage, "NOT_STARTED"
 	if len(d.refs) != 0 || d.uncertain {
 		cleanup = "RETAINED"
@@ -93,7 +97,7 @@ func (d *recoveryDriver) runRehearsal(ctx context.Context, output io.Writer, pre
 	if len(report.measures) != 0 {
 		measures = " " + strings.Join(report.measures, " ")
 	}
-	if _, err = fmt.Fprintf(output, "EMAIL_STORE_REHEARSAL=%s stage=%s%s cleanup=%s\n", report.result, stage, measures, cleanup); err != nil {
+	if _, err = fmt.Fprintf(output, "%s=%s stage=%s%s cleanup=%s\n", name, report.result, stage, measures, cleanup); err != nil {
 		return 2
 	}
 	return rc
@@ -199,11 +203,18 @@ func (d *recoveryDriver) newestBackup(ctx context.Context) (string, time.Duratio
 	if err != nil {
 		return "", 0, errors.New("backup-list")
 	}
+	scheduled := map[string]bool{}
+	if d.i.copyOnly {
+		if scheduled, err = d.scheduledBackups(ctx); err != nil {
+			return "", 0, err
+		}
+	}
 	var newest time.Time
 	var selected object
 	for _, volume := range volumes {
 		completed, err := time.Parse(time.RFC3339, text(child(volume, "status"), "completionTimestamp"))
-		if err == nil && sourceBackup(volume, d.source) && completed.After(newest) {
+		if err == nil && sourceBackup(volume, d.source) && completed.After(newest) &&
+			(!d.i.copyOnly || scheduled[text(items(child(volume, "metadata"), "ownerReferences")[0], "uid")]) {
 			newest, selected = completed, volume
 		}
 	}
