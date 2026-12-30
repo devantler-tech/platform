@@ -158,6 +158,26 @@ spec:
                   minSize: 144GiB
                   maxSize: 144GiB
                   grow: false
+              # The extra V2 disk of both servers (#5842). KSail rebuilds a server's settings
+              # from Git, so without this entry an update would drop the disk. Talos finds
+              # the existing partition by its label. The selector matches no disk, so Talos
+              # can never create this partition on another one.
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn-attached
+                provisioning:
+                  diskSelector:
+                    match: "false"
+                  minSize: 56GiB
+                  grow: false
+                encryption:
+                  provider: luks2
+                  keys:
+                    - nodeID: {}
+                      slot: 0
+                      lockToState: true
           # Fresh raw-disk capacity; created after the worker layout changed.
           # Together with rebuilt permanent workers 1 and 2, this provides three
           # V2 targets while V1 retains worker 3 and its two migration workers.
@@ -198,6 +218,19 @@ spec:
                     - slot: 0
                       nodeID: {}
                       lockToState: true
+              # The base takes the rest of the disk. Here the staged extent needs it.
+              # The base also encrypts it. Talos adds list entries, so a key repeated here is refused.
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: RawVolumeConfig
+                name: longhorn
+                provisioning:
+                  diskSelector:
+                    match: system_disk
+                  minSize: 96GiB
+                  maxSize: 96GiB
+                  grow: false
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
@@ -208,6 +241,15 @@ spec:
             location: fsn1
             min: 0
             max: 4
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
           # Zero idle organization runner capacity. The taint prevents ordinary workloads
           # and warm-capacity buffers from keeping this larger worker alive.
           - name: autoscale-arc-runners
@@ -215,6 +257,15 @@ spec:
             location: fsn1
             min: 0
             max: 1
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
             labels:
               platform.devantler.tech/ci-runner: enabled
             taints:
@@ -326,19 +377,18 @@ spec:
       # (platform#7896). cx43 costs less but had no capacity in fsn1, nbg1 or
       # hel1 on 2026-12-18; move back once it has (platform#7976). A server-type
       # change is a KSail rolling replace, which needs `cluster update --yes`:
-      # dispatch resize-control-planes.yaml with this type while the merge queue
+      # dispatch resize-permanent-servers.yaml with this type while the merge queue
       # is empty, before this value reaches main.
       controlPlaneServerType: cpx42
-      # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
-      # static workers carry the platform's full memory footprint plus the
-      # ~2 GB/node fixed per-node agent tax (Cilium, Longhorn, coroot/kubescape
-      # node-agents). On 8 GB nodes that tax + VPA's peak-sized (correct,
-      # OOM-safe) memory requests saturated node *requests* to ~99% while real
-      # usage sat ~50%, leaving no reschedule headroom and forcing ~2-3m
-      # autoscaler cold-boots on every reschedule (the page-timeout flap). 16 GB
-      # workers amortize the fixed tax over more capacity and let VPA apply its
-      # requests without eviction churn.
-      workerServerType: cx43
+      # Baseline workers on cpx62 (16c/32G, 640 GB disk). These 3 static workers carry
+      # the platform's fixed programs, the ~2 GB per-node agent tax (Cilium, Longhorn,
+      # coroot/kubescape node-agents) and every Longhorn volume, three copies each, so
+      # each server's disk must hold a full copy (platform#5582). cx53 has the same
+      # processor count and memory for a quarter of the price, with half the disk, but had
+      # no capacity in fsn1, nbg1 or hel1 on 2026-12-29. Move back once it has room and
+      # the volumes fit. A server-type change needs resize-permanent-servers.yaml, see
+      # the control planes above.
+      workerServerType: cpx62
       location: fsn1
       # Stable API endpoint (#2120): provision a Hetzner floating IP and render
       # it as the Kubernetes/Talos API endpoint + certificate SANs, plus a

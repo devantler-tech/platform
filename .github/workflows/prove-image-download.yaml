@@ -13,6 +13,9 @@ name: Prove Image Download
         required: true
         type: choice
         options:
+          - prove-image-download-worker-6
+          - prove-image-download-worker-5
+          - prove-image-download-worker-4
           - prove-image-download-worker-3
           - prove-image-download-worker-2
           - prove-image-download-worker-1

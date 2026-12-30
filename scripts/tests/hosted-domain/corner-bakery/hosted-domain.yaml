@@ -1,0 +1,11 @@
+apiVersion: platform.devantler.tech/v1
+kind: Tenant
+metadata:
+  name: corner-bakery
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  hostedDomain:
+    domain: bakery.example
+    service: web
+    port: 8080

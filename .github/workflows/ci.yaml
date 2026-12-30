@@ -437,6 +437,7 @@ jobs:
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/test-organization-domain-policy.sh'
+              - 'scripts/tests/test-sign-in-choices.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
               - 'scripts/tests/test-umami-tracking-probe.sh'
@@ -546,6 +547,8 @@ jobs:
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
+              - 'scripts/tests/hosted-domain/**'
+              - 'scripts/tests/test-hosted-domain*.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
               # mirror may only stop depending on OWNING the snapshot while
@@ -715,6 +718,7 @@ jobs:
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
+              - 'scripts/tests/test-metrics-report.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -731,8 +735,6 @@ jobs:
               # still runs the check that every source maps to a known route.
               - 'scripts/tests/test-platform-alert-observations.sh'
               - 'scripts/alert-publisher/publisher.go'
-              - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
-              - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
               - 'scripts/tests/test-coroot-alert-autosuppressor.sh'
               - 'scripts/tests/test-coroot-application-health-reconciler.sh'
@@ -972,6 +974,8 @@ jobs:
               - 'scripts/preview-prod-talos-pool-layout.sh'
               - 'scripts/migrate-longhorn-v2/staging-layout.yaml'
               - 'scripts/migrate-longhorn-v2/retained-staging-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/attached-disk-layout.yaml'
+              - 'scripts/migrate-longhorn-v2/retained-longhorn-layout.yaml'
               - '.github/workflows/observe-talos-storage-pool-layout.yaml'
               - 'scripts/register-talos-factory-schematic.sh'
               - 'scripts/verify-talos-schematic-readback.sh'
@@ -1306,10 +1310,14 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
-      - name: 💶 Validate the control-plane price watch
+      - name: 💶 Validate the server price checks
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+          shellcheck scripts/require-orderable-server-type.sh scripts/tests/test-require-orderable-server-type.sh
+          bash scripts/tests/test-require-orderable-server-type.sh
+          shellcheck scripts/require-free-engines.sh scripts/tests/test-require-free-engines.sh
+          bash scripts/tests/test-require-free-engines.sh
 
       - name: 🔎 Validate the website discovery report
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
@@ -2064,7 +2072,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -2221,6 +2229,10 @@ jobs:
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
+          shellcheck scripts/tests/test-hosted-domain*.sh
+          bash scripts/tests/test-hosted-domain.sh
+          bash scripts/tests/test-hosted-domain-solver.sh
+          bash scripts/tests/test-hosted-domain-monitor.sh
 
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
@@ -2241,6 +2253,8 @@ jobs:
           bash scripts/tests/test-customer-login-navigation.sh
           shellcheck scripts/tests/test-organization-domain-policy.sh
           bash scripts/tests/test-organization-domain-policy.sh
+          shellcheck scripts/tests/test-sign-in-choices.sh
+          bash scripts/tests/test-sign-in-choices.sh
           shellcheck scripts/tests/test-umami-tracking-probe.sh
           bash scripts/tests/test-umami-tracking-probe.sh
           shellcheck scripts/verify-umami-tracking.sh
@@ -2990,6 +3004,14 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         run: bash scripts/tests/test-crossplane-sync-alerter.sh
 
+      - name: 📈 Validate the daily metrics report
+        if: needs.changes.outputs.k8s == 'true'
+        # The agents may see figures of our own programs only. A question that reaches further,
+        # or a missing answer that reads as healthy, passes schema validation (monorepo#4750).
+        run: |
+          shellcheck scripts/tests/test-metrics-report.sh
+          bash scripts/tests/test-metrics-report.sh
+
       - name: 🖥️ Validate the stranded autoscaler node alert
         if: needs.changes.outputs.k8s == 'true'
         # Its declared pools must equal ksail.prod.yaml's, so removing a pool
@@ -3037,15 +3059,6 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
-
-      - name: 🩺 Validate the unhealthy Crossplane provider alert
-        if: needs.changes.outputs.k8s == 'true'
-        # Flux does not gate on Provider health, so this CronJob is the only
-        # signal for a Provider fleet that is not Healthy (#3454, #3457). Runs its
-        # real script against a stubbed API and delivery, so the grace period,
-        # both silent-zero guards and the credential handling are pinned by
-        # behaviour.
-        run: bash scripts/tests/test-crossplane-provider-unhealthy-alert.sh
 
       - name: 🧹 Validate the prune-protected-orphan alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3529,7 +3542,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4090,7 +4103,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4136,6 +4149,12 @@ jobs:
         env:
           LONGHORN_UI_NATIVE_TEST: "1"
         run: go test -race -count=1 -v ./scripts/tests/longhorn-ui-readonly
+      - name: 🔒 Verify the Coroot log privacy counts
+        if: matrix.suite == 'native-storage'
+        timeout-minutes: 5
+        run: |
+          shellcheck scripts/tests/test-coroot-log-privacy-check.sh
+          bash scripts/tests/test-coroot-log-privacy-check.sh
       # The long independent proofs of this suite run beside the shorter ones; the job still
       # waits for each of them and fails with it.
       - name: 🐤 Validate staged OpenBao standby repair
@@ -4284,7 +4303,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+        uses: devantler-tech/.github/actions/validate-naming@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
 
       - name: Confirm naming validation completed
         env:
@@ -4494,7 +4513,7 @@ jobs:
           # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
           # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -5325,7 +5344,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -5535,7 +5554,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
         with:
           check-workflow-startup: "true"
           job-results: >-

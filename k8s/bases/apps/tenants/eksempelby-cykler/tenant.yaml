@@ -1,0 +1,10 @@
+# The example website that buyers can click through (business-site#2028). The shop
+# is made up. The site is built and hosted like a customer's, and it stores nothing.
+# It follows its own signed releases; docs/TENANTS.md says how to recover from one.
+apiVersion: kro.run/v1alpha1
+kind: Tenant
+metadata:
+  name: eksempelby-cykler
+  namespace: flux-system
+spec:
+  name: eksempelby-cykler

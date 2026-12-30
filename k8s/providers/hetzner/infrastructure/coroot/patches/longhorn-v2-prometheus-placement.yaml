@@ -9,8 +9,7 @@ spec:
     # Recreate the collector once, so that it moves to its preferred worker (#8282).
     podAnnotations:
       platform.devantler.tech/placement-rollout: "2026-12-26-preferred-worker"
-    # Keep the provider-backed collector on baseline compute. The separate
-    # security exporter placement opens space on the preferred worker.
+    # Its volume is on Hetzner storage, so it runs on a permanent worker.
     affinity:
       nodeAffinity:
         requiredDuringSchedulingIgnoredDuringExecution:
@@ -19,13 +18,3 @@ spec:
                 - key: platform.devantler.tech/baseline-worker
                   operator: In
                   values: ["true"]
-                - key: kubernetes.io/hostname
-                  operator: NotIn
-                  values: [prod-worker-2]
-        preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            preference:
-              matchExpressions:
-                - key: kubernetes.io/hostname
-                  operator: In
-                  values: [prod-worker-1]

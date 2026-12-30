@@ -1,0 +1,26 @@
+# During a challenge Envoy selects the exact host before the shared wildcard.
+# Keep the redirect on that virtual host too. The solver's Exact path wins.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hosted-unconfigured
+  namespace: kube-system
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  parentRefs:
+    - name: platform
+      sectionName: http
+  hostnames:
+    - invalid
+    - www.invalid
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
