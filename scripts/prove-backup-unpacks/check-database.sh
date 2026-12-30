@@ -32,7 +32,8 @@ done
 pg_amcheck --all --install-missing --heapallindexed >/dev/null || exit 12
 # amcheck looks from the table to the index only. A table copied earlier than its
 # index lacks rows that the index still names, so look the other way too.
-psql -d "$DATABASE" -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL' || exit 13
+looked=0
+psql -d "$DATABASE" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/look <<'SQL' || looked=$?
 CREATE EXTENSION IF NOT EXISTS pageinspect;
 DO $check$
 DECLARE pair record; missing bigint;
@@ -60,6 +61,10 @@ BEGIN
   END LOOP;
 END $check$;
 SQL
+cat /tmp/look >&2
+# 13 is a finding about the copy, 17 a look that did not work.
+if grep -q 'an index names rows that its table does not hold' /tmp/look; then exit 13; fi
+[ "$looked" -eq 0 ] || exit 17
 # Every value of every table can be read.
 pg_dump -d "$DATABASE" --no-sync >/dev/null || exit 14
 filled=0
