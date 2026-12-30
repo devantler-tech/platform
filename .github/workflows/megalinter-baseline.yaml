@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -38,7 +38,7 @@ jobs:
     needs: verify-main
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec3f8c93253b92d0211a23b2e562c63824fff71e # v27.3.3
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
     with:
       flavor: go
       validate-workflow-queues: true

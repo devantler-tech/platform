@@ -19,11 +19,11 @@ func TestRustFSAdoptionOnlyReleasesItsHoldWithTheReviewedV2Patch(t *testing.T) {
 	desired := readRustFSAdoptionFixture(t)
 	renderers := value(desired, "spec", "postRenderers").([]any)
 	patches := value(renderers[0].(object), "kustomize", "patches").([]any)
-	if len(patches) != 5 {
-		t.Fatal("the current manifest must include the four existing patches and the V2 patch")
+	if len(patches) != 7 {
+		t.Fatal("the current manifest must include the six existing patches and the V2 patch")
 	}
 	valueObject(release, "spec")["postRenderers"] = []any{
-		object{"kustomize": object{"patches": slices.Delete(slices.Clone(patches), 3, 4)}},
+		object{"kustomize": object{"patches": slices.Delete(slices.Clone(patches), 2, 3)}},
 	}
 	var err error
 	record.ReleaseSpec, err = rustFSReleaseSpecDigest(release)
@@ -61,7 +61,7 @@ func TestRustFSAdoptionOnlyReleasesItsHoldWithTheReviewedV2Patch(t *testing.T) {
 			altered := readRustFSAdoptionFixture(t)
 			list := value(altered, "spec", "postRenderers").([]any)
 			items := value(list[0].(object), "kustomize", "patches").([]any)
-			modify(items[3].(object))
+			modify(items[2].(object))
 			if got, err := rustFSReleaseAdoptionChanges(release, altered, record); err == nil || len(got) != 0 {
 				t.Fatal("the changed manifest must not release the pause")
 			}

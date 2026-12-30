@@ -530,12 +530,12 @@ func TestDriftCheckIsWatched(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("the detector must watch the check once, got %d entries", found)
 	}
-	objects := render(t, productionInfrastructure)
-	for _, kind := range []string{"Role", "RoleBinding"} {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	for _, kind := range []string{"ClusterRole", "ClusterRoleBinding"} {
 		grants := 0
 		for _, item := range objects {
 			metadata, _ := item["metadata"].(map[string]any)
-			if item["kind"] == kind && metadata["namespace"] == "private-mail" && metadata["name"] == "cronjob-failure-alert" {
+			if item["kind"] == kind && metadata["name"] == "cronjob-failure-alert" {
 				grants++
 			}
 		}

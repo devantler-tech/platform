@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -27,5 +28,20 @@ func TestStreamingRecoveryCopyMapAdmitsOnlyTheExactStandby(t *testing.T) {
 				t.Fatalf("network acceptance = %t, want %t", err == nil, tt.want)
 			}
 		})
+	}
+}
+
+// These two policies allow far more than one database member to every Pod they select.
+// Cilium adds the permissions of all policies up, so they must leave the copy Pod out.
+func TestNamespacePoliciesLeaveOutTheStreamingCopy(t *testing.T) {
+	const selector = "\n  endpointSelector:\n    matchExpressions:\n      - key: k8s:" + cnpgStreamingRunLabel + "\n        operator: DoesNotExist\n"
+	for _, path := range []string{"kagent/cilium-network-policy.yaml", "substrate/cilium-network-policy-namespace.yaml"} {
+		policy, err := os.ReadFile("../../k8s/bases/infrastructure/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(policy), "endpointSelector:") != 1 || !strings.Contains(string(policy), selector) {
+			t.Errorf("%s also gives its permissions to the database copy", path)
+		}
 	}
 }

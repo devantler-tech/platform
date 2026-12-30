@@ -14,9 +14,17 @@ import (
 )
 
 func writeArchive(workspace, destination string) ([sha256.Size]byte, error) {
+	return writeArchiveWithPrefix(workspace, destination, nil)
+}
+
+// writeArchiveWithPrefix writes the checkpoint envelope without putting it in the tar digest.
+func writeArchiveWithPrefix(workspace, destination string, prefix []byte) ([sha256.Size]byte, error) {
 	file, err := os.Create(destination)
 	if err != nil {
 		return [sha256.Size]byte{}, err
+	}
+	if _, err := file.Write(prefix); err != nil {
+		return [sha256.Size]byte{}, errors.Join(err, file.Close())
 	}
 	hash := sha256.New()
 	writer := tar.NewWriter(io.MultiWriter(file, hash))

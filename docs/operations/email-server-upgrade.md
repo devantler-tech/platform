@@ -12,6 +12,15 @@ A 1.x server cannot use a 0.16 store, and damages one by opening it. So producti
 moves to a new claim in one start (#5387), and the old claim is kept. The overlay
 `k8s/providers/hetzner/infrastructure/stalwart` is that start.
 
+## Release notices
+
+Stalwart release to review: `v1.4.0`
+
+Renovate proposes an update to this line when a newer stable 1.x release appears.
+Use the proposal to review the release notes and confirm the candidate's publisher
+pins, schema and recovery plan. The production upgrade follows the prerequisites
+recorded in [#7376](https://github.com/devantler-tech/platform/issues/7376).
+
 ## What the one start did
 
 This is history. Today the Pod has `configure` and the server alone, on the new claim.
@@ -241,8 +250,9 @@ Each is a change of its own, and each removal of a claim takes two.
    copy back to 0.16 is wanted, and only after someone saw the served mark
    (`.private-mail-served`) on the claim: without it, this state is all by which the setup
    accepts the store. Backups that hold it expire by themselves.
-3. 30 days after the switch: `email-data-encrypted` and `private-mail-data`, which is not
-   encrypted, and after them `email-data-encrypted-v2`.
+3. `email-data-encrypted` and `private-mail-data`, which is not encrypted: production no
+   longer declares them, and a reviewed operation deletes them with their volumes (#5582).
+   After them `email-data-encrypted-v2`.
 4. Then the 0.16.27 profile, image, tests and `select-mail-store`. The 1.x pins move to the
    Dockerfile, and Renovate's bounds change with them. The image can lose `-candidate` from
    its name in a change that also moves its signature and admission rules.

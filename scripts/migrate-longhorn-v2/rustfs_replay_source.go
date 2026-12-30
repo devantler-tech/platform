@@ -24,8 +24,8 @@ func (s rustFSReplayScope) capacityBytes() uint64 {
 	switch s.ExpandedClaimCapacity {
 	case "":
 		return defaultFilesystemBackupBytes
-	case rustFSExpandedSize:
-		return providerVolumeBytes(rustFSExpandedSize)
+	case rustFSExpandedSize, rustFSGrownSize:
+		return providerVolumeBytes(s.ExpandedClaimCapacity)
 	default:
 		return 0
 	}
@@ -47,7 +47,7 @@ func (c client) rustFSReadReplayScope(ctx context.Context, pod, claim benchmarkR
 	}
 	scope := rustFSReplayScope{Pod: pod}
 	if size != rustFSSize {
-		if claim.Name != rustFSTarget || size != rustFSExpandedSize {
+		if claim.Name != rustFSTarget || !rustFSReviewedExpansion(size) {
 			return zero, errRustFSReplayScope
 		}
 		scope.ExpandedClaimCapacity = size

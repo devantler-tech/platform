@@ -1,0 +1,11 @@
+# Closes the namespace also for scanners that don't read Cilium's policies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: kturbine-checks
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

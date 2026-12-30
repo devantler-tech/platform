@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: node-driver-registrar
-          image: docker.io/longhornio/csi-node-driver-registrar:v2.18.0
+          image: docker.io/longhornio/csi-node-driver-registrar:v2.18.1-20261210
           lifecycle:
             preStop:
               exec:
@@ -24,7 +24,7 @@ spec:
                   - -c
                   - rm -rf /registration/driver.longhorn.io /registration/driver.longhorn.io-reg.sock /csi//*
         - name: longhorn-csi-plugin
-          image: docker.io/longhornio/longhorn-manager:v1.13.0
+          image: docker.io/longhornio/longhorn-manager:v1.13.1
           lifecycle:
             preStop:
               exec:

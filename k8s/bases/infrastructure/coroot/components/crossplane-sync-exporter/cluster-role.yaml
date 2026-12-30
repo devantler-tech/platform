@@ -101,6 +101,14 @@ rules:
       - list
       - watch
   - apiGroups:
+      - kagent.m.crossplane.io
+    resources:
+      - schedules
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
       - kubernetes.vault.m.upbound.io
     resources:
       - authbackendroles
@@ -134,8 +142,11 @@ rules:
   - apiGroups:
       - sesv2.aws.m.upbound.io
     resources:
+      - configurationsets
       - emailidentities
       - emailidentitymailfromattributes
+      - tenantresourceassociations
+      - tenants
     verbs:
       - get
       - list

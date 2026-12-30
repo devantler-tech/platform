@@ -125,12 +125,19 @@ func TestBusinessSiteSESBundleScope(t *testing.T) {
 				{"matchName":"email.eu-central-1.amazonaws.com"}
 			],
 			"toPorts":[{"ports":[{"port":"443","protocol":"TCP"}]}]
+		},{
+			"toFQDNs":[
+				{"matchName":"sts.platform.devantler.tech"},
+				{"matchName":"api.github.com"},
+				{"matchName":"codeload.github.com"}
+			],
+			"toPorts":[{"ports":[{"port":"443","protocol":"TCP"}]}]
 		}]
 	}`), &expectedEgress); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(spec, expectedEgress) {
-		t.Fatal("the rendered egress must add regional STS and SES HTTPS access only for the mail service account")
+		t.Fatal("the rendered egress must add only regional STS, SES, our token broker and GitHub over HTTPS for the mail service account")
 	}
 }
 

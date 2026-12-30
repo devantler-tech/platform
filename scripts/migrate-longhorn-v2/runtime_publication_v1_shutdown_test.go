@@ -28,7 +28,7 @@ func TestRuntimePublicationV1ShutdownIsOnlyAnExplicitSettingChange(t *testing.T)
 	}
 }
 
-func TestRuntimeV1ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T) {
+func TestRuntimeV1ShutdownRequiresStoppedV1StorageAndIdleV1Managers(t *testing.T) {
 	native := func(kind, name, uid, engine string) object {
 		return object{
 			"kind": kind, "apiVersion": "longhorn.io/v1beta2",
@@ -52,11 +52,79 @@ func TestRuntimeV1ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T)
 			s.managers = s.managers[:1]
 			s.pods = s.pods[:1]
 		}},
-		{name: "detached V1 volume", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
-			valueObject(s.volumes[0], "spec")["dataEngine"] = "v1"
-			s.volumes[0]["status"] = object{"state": "detached"}
+		{name: "kept V1 original", allowV1: true, wantSuccess: true, change: runtimeShutdownTestKeptV1},
+		{name: "kept V1 original after disable", allowV1: true, wantSuccess: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			s.v1Setting["value"] = "false"
+			s.managers, s.pods = s.managers[:1], s.pods[:1]
 		}},
-		{name: "retained direct CSI PV", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+		{name: "attached V1 volume", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.volumes[0], "status")["state"] = "attached"
+		}},
+		{name: "V1 volume about to attach", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.volumes[0], "spec")["nodeID"] = "storage-node"
+		}},
+		{name: "V1 volume with a pending attachment", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.volumes[0], "status")["pendingNodeID"] = "storage-node"
+		}},
+		{name: "V1 volume with an attachment ticket", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.tickets[0], "spec")["attachmentTickets"] = object{"backup": object{"nodeID": "storage-node"}}
+		}},
+		{name: "V1 volume without its attachment record", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			s.tickets = []object{}
+		}},
+		{name: "V1 volume requested by a pod", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			s.attachments = []object{{"apiVersion": "storage.k8s.io/v1", "kind": "VolumeAttachment",
+				"metadata": object{"name": "csi-request", "uid": "a0100000-0000-0000-0000-000000000015", "resourceVersion": "1"},
+				"spec":     object{"source": object{"persistentVolumeName": "pvc-volume"}}}}
+		}},
+		{name: "unread attachment tickets", allowV1: true, change: func(s *runtimeV2OnlyStorage) { s.tickets = nil }},
+		{name: "unread attachments", allowV1: true, change: func(s *runtimeV2OnlyStorage) { s.attachments = nil }},
+		{name: "V1 volume waiting for a restore", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.volumes[0], "status")["restoreRequired"] = true
+		}},
+		{name: "V1 volume without a state", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			delete(s.volumes[0], "status")
+		}},
+		{name: "running V1 engine", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.engines[0], "status")["currentState"] = "running"
+		}},
+		{name: "assigned V1 engine", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.engines[0], "spec")["nodeID"] = "storage-node"
+		}},
+		{name: "starting V1 replica", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.replicas[0], "spec")["desireState"] = "running"
+		}},
+		{name: "V1 replica still in a manager", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			valueObject(s.replicas[0], "status")["instanceManagerName"] = "instance-manager-idle-v1"
+		}},
+		{name: "volume of an unknown engine", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestKeptV1(s)
+			delete(valueObject(s.volumes[0], "spec"), "dataEngine")
+		}},
+		{name: "Longhorn PV without its volume", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			valueObject(s.pvs[0], "spec", "csi")["volumeHandle"] = "missing"
+		}},
+		{name: "PV without a driver", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			delete(valueObject(s.pvs[0], "spec", "csi"), "driver")
+		}},
+		{name: "claim bound to another driver than its class", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+			runtimeShutdownTestBindClaim(s)
+			valueObject(s.pvs[0], "spec", "csi")["driver"] = "csi.hetzner.cloud"
+		}},
+		{name: "retained direct CSI PV", allowV1: true, wantSuccess: true, change: func(s *runtimeV2OnlyStorage) {
 			valueObject(s.pvs[0], "spec", "csi")["driver"] = "csi.hetzner.cloud"
 		}},
 		{name: "untyped V1 process", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
@@ -88,7 +156,7 @@ func TestRuntimeV1ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T)
 		{name: "incomplete runtime pod inventory", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
 			s.pods = nil
 		}},
-		{name: "pending direct CSI claim without a PV", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
+		{name: "pending direct CSI claim without a PV", allowV1: true, wantSuccess: true, change: func(s *runtimeV2OnlyStorage) {
 			s.classes[0]["provisioner"] = "csi.hetzner.cloud"
 		}},
 		{name: "lost direct CSI claim with disappeared PV", allowV1: true, change: func(s *runtimeV2OnlyStorage) {
@@ -133,6 +201,9 @@ func TestRuntimeV1ShutdownRequiresNoLegacyStorageAndIdleV1Managers(t *testing.T)
 					"spec":     object{"csi": object{"driver": "driver.longhorn.io", "volumeHandle": "pvc-volume"}},
 				}},
 			}
+			ticket := native("VolumeAttachment", "pvc-volume", "a0100000-0000-0000-0000-000000000014", "")
+			ticket["spec"] = object{"volume": "pvc-volume", "attachmentTickets": object{}}
+			estate.tickets, estate.attachments = []object{ticket}, []object{}
 			estate.v1Setting["value"] = "true"
 			estate.v2Setting["value"] = "true"
 			estate.managers[1]["status"] = object{"currentState": "running"}
@@ -194,4 +265,17 @@ func runtimeShutdownTestBindClaim(storage *runtimeV2OnlyStorage) {
 		"name":      text(claim, "metadata", "name"),
 		"uid":       text(claim, "metadata", "uid"),
 	}
+}
+
+// An original kept on V1 disks: its engine and copy are stopped, and nothing attaches it.
+func runtimeShutdownTestKeptV1(storage *runtimeV2OnlyStorage) {
+	for _, item := range []object{storage.volumes[0], storage.engines[0], storage.replicas[0]} {
+		valueObject(item, "spec")["dataEngine"] = "v1"
+	}
+	storage.volumes[0]["status"] = object{"state": "detached"}
+	for _, item := range []object{storage.engines[0], storage.replicas[0]} {
+		valueObject(item, "spec")["desireState"] = "stopped"
+		item["status"] = object{"currentState": "stopped", "instanceManagerName": ""}
+	}
+	valueObject(storage.replicas[0], "spec")["nodeID"] = "storage-node"
 }

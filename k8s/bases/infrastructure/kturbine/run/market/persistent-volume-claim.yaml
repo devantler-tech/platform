@@ -1,0 +1,12 @@
+# The last good list, to compare the next one with. If it is lost, the next run starts with a new one.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kturbine-market
+  namespace: kturbine
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn-v2
+  resources:
+    requests:
+      storage: 1Gi
