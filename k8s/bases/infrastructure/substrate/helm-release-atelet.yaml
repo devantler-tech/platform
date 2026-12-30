@@ -27,7 +27,7 @@ spec:
       endpoint: http://rustfs.ate-system.svc:9000
       region: us-east-1
       pathStyle: true
-      credentialsSecret: rustfs-credentials
+      credentialsSecret: rustfs-credentials-2
     atelet:
       # atelet keeps its own image and snapshot caches on the node's system
       # disk. By default it trims images only once the disk is 85% full, which
@@ -42,7 +42,7 @@ spec:
   postRenderers:
     - kustomize:
         patches:
-          # atelet reads the RustFS keys from rustfs-credentials into its
+          # atelet reads the RustFS keys from rustfs-credentials-2 into its
           # environment at startup, and transfers snapshots with them (on S3
           # there is no per-actor credential). When the keys are regenerated,
           # RustFS restarts with the new ones but a running atelet keeps the
@@ -58,7 +58,7 @@ spec:
               metadata:
                 name: atelet
                 annotations:
-                  secret.reloader.stakater.com/reload: rustfs-credentials
+                  secret.reloader.stakater.com/reload: rustfs-credentials-2
               spec:
                 template:
                   metadata:

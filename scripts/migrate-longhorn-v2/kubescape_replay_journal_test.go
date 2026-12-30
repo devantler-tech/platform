@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func kubescapeReplayJournalFixture(t *testing.T) (kubescapeReplayRecord, kubescapeReplayAssets) {
@@ -128,7 +130,11 @@ func TestKubescapeReplayJournalLeavesAnUncertainCreateForRecovery(t *testing.T) 
 				}
 				return nil, errors.New("unexpected fixture request")
 			}}
-			err = j.createAsset(t.Context(), c, assets, test.role)
+			// The journal refuses an expired archive, so this happens at the time of the archive.
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(record.Archive.Completes.Add(time.Hour)))
+				err = j.createAsset(t.Context(), c, assets, test.role)
+			})
 			if (err == nil) != test.wantAsset || j.Record.Pending != test.wantPending || (j.Record.asset("policy").UID != "") != test.wantAsset {
 				t.Fatalf("result did not preserve the exact attempt: pending=%q err=%v", j.Record.Pending, err)
 			}

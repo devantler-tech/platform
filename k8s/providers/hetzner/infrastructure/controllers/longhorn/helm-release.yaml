@@ -37,9 +37,9 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
-      # Coexist during migration; retire V1 only after all active and retained
-      # application data has been recovered and verified on V2.
-      v1DataEngine: true
+      # Nothing in use runs on V1 any more. The originals kept as the way back stay
+      # detached on their disks; mounting one needs this engine on again.
+      v1DataEngine: false
       v2DataEngine: true
       # Each migration worker has eight CPUs. Reserve two polling reactors;
       # preserve the V1 reservation while the original replicas remain live.
