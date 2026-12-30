@@ -32,9 +32,10 @@ var (
 	finished = []string{"Completed", "PartiallyFailed", "Failed", "FailedValidation"}
 )
 
-// drain moves the programs off an emptied server. Its pool has to be out of Git before: a deploy
-// fails while a server is closed for new programs, so that change could not go live any more. It asks for each one through the eviction
-// API, so a program keeps the number of copies its owner requires.
+// drain moves the programs off an emptied server. It asks for each one through the eviction
+// API, so a program keeps the number of copies its owner requires. The pool has to be out of
+// Git before: a deploy fails while a server is closed for new programs, so that change could
+// not go live any more.
 func (o operation) drain(ctx context.Context) error {
 	if err := o.emptied(ctx); err != nil {
 		return err
@@ -252,26 +253,67 @@ func (o operation) remove(ctx context.Context) error {
 	}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("the server is deleted, but the cluster still lists it: %w", err)
 	}
-	if err := o.kube.Resource(storageNodes).Namespace(longhornNamespace).
-		Delete(ctx, o.node, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("the server is deleted, but Longhorn still lists it: %w", err)
+	return o.forget(ctx)
+}
+
+// forget deletes Longhorn's entry of a deleted server. Longhorn refuses that until it has
+// noticed that the server is gone.
+func (o operation) forget(ctx context.Context) error {
+	for {
+		err := o.kube.Resource(storageNodes).Namespace(longhornNamespace).Delete(ctx, o.node, metav1.DeleteOptions{})
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if o.wait(ctx) != nil {
+			return fmt.Errorf("the server is deleted, but Longhorn still lists it: %w", err)
+		}
 	}
-	return nil
+}
+
+// identified requires that the server at Hetzner is the one in the cluster. It reports true
+// if an earlier run deleted the server and only Longhorn's entry is left.
+func (o operation) identified(ctx context.Context) (bool, error) {
+	node, err := o.kube.Resource(nodes).Get(ctx, o.node, metav1.GetOptions{})
+	if err == nil {
+		_, err = o.server(ctx, text(*node, "spec", "providerID"))
+		return false, err
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read the server: %w", err)
+	}
+	found, err := o.find(ctx)
+	if err != nil {
+		return false, err
+	}
+	if len(found) > 0 {
+		return false, errors.New("the server is still at Hetzner, but the cluster does not know it")
+	}
+	return true, nil
 }
 
 // server finds the one server that has both the name and the number the cluster knows.
 func (o operation) server(ctx context.Context, provider string) (server, error) {
-	var found struct {
-		Servers []server `json:"servers"`
-	}
-	if err := o.call(ctx, http.MethodGet, "/servers?name="+url.QueryEscape(o.node), nil, &found); err != nil {
+	found, err := o.find(ctx)
+	if err != nil {
 		return server{}, err
 	}
-	if len(found.Servers) != 1 || found.Servers[0].Name != o.node ||
-		provider != "hcloud://"+strconv.FormatInt(found.Servers[0].ID, 10) {
+	if len(found) != 1 || found[0].Name != o.node || provider != "hcloud://"+strconv.FormatInt(found[0].ID, 10) {
 		return server{}, errors.New("the server at Hetzner is not the one in the cluster")
 	}
-	return found.Servers[0], nil
+	return found[0], nil
+}
+
+func (o operation) find(ctx context.Context) ([]server, error) {
+	var found struct {
+		Servers *[]server `json:"servers"`
+	}
+	if err := o.call(ctx, http.MethodGet, "/servers?name="+url.QueryEscape(o.node), nil, &found); err != nil {
+		return nil, err
+	}
+	if found.Servers == nil {
+		return nil, errors.New("hetzner gave no list of servers")
+	}
+	return *found.Servers, nil
 }
 
 var errGone = errors.New("not found at Hetzner")

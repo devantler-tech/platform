@@ -1,0 +1,36 @@
+---
+name: Empty a Storage Server
+
+"on":
+  # checkov:skip=CKV_GHA_7:The fixed operation requires a typed confirmation.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Move all volume copies off the next old storage server, or undo the last move
+        required: true
+        type: choice
+        default: empty-storage-server
+        options:
+          - empty-storage-server
+          - keep-storage-server
+      confirm:
+        description: Type the selected operation exactly
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  empty:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: ${{ inputs.operation }}
+      confirm: ${{ inputs.confirm }}
+      program: scripts/retire-storage-server
+      args: ${{ inputs.operation == 'empty-storage-server' && 'empty' || 'keep' }}
+      timeout-minutes: 50

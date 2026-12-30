@@ -958,14 +958,16 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json |
 
 #### Removal sequence
 
-For a server of the `autoscale-longhorn-*` pools, use the workflow **Retire a Storage Server** instead of
-the commands below. Each step checks that the one before it is complete and changes nothing if not.
+For a server of the `autoscale-longhorn-*` pools, use the two workflows below instead of the commands.
+Each run takes one server and chooses it itself. It checks first that the step before it is complete, and
+changes nothing if not.
 
-1. `empty` starts the move of the volume copies. Wait until no copy is left on the server.
-2. When all servers of the pool are empty, take the pool out of `ksail.prod.yaml`. The autoscaler would
-   buy a new server otherwise. This has to come before `drain`: a deploy fails while a server is closed
-   for new programs.
-3. `drain`, and right after it `remove`, one server at a time.
+1. **Empty a Storage Server** starts the move of the volume copies. Wait until no copy is left on the
+   server, then run it again for the next one.
+2. When all servers of both pools are empty, take the pools out of `ksail.prod.yaml`. The autoscaler would
+   buy new servers otherwise. This has to come before the next step: a deploy fails while a server is
+   closed for new programs.
+3. **Remove a Storage Server** moves the remaining programs away and deletes the server.
 
 Disks that were attached to the server stay at Hetzner.
 

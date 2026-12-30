@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -293,4 +296,38 @@ func (o operation) serving(ctx context.Context) (int, error) {
 		}
 	}
 	return count, nil
+}
+
+// old lists the servers that leave, in the order in which they do: the V2 pool first,
+// because its server has the least room for programs.
+func (s storage) old() []string {
+	var names []string
+	for _, node := range s.nodes {
+		if oldServer.MatchString(node.GetName()) {
+			names = append(names, node.GetName())
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(
+			-strings.Compare(oldServer.FindStringSubmatch(a)[1], oldServer.FindStringSubmatch(b)[1]),
+			strings.Compare(a, b),
+		)
+	})
+	return names
+}
+
+// next returns the first old server that fits, or nothing.
+func (s storage) next(fits func(string) bool) string {
+	for _, name := range s.old() {
+		if fits(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// leaving says whether Longhorn was told to move all copies off the server.
+func (s storage) leaving(name string) bool {
+	node, err := s.node(name)
+	return err == nil && !flag(node, "spec", "allowScheduling") && flag(node, "spec", "evictionRequested")
 }

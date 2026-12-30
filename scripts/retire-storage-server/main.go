@@ -1,13 +1,13 @@
-// Command retire-storage-server takes one of the old storage servers out of service,
-// one step per run (#5582):
+// Command retire-storage-server takes the old storage servers out of service one by one
+// (#5582):
 //
 //	empty   Longhorn copies every volume copy to another server while this one runs
-//	keep    undoes empty
-//	        then the pool of the server is taken out of ksail.prod.yaml
-//	drain   the remaining programs move to other servers
-//	remove  the server is deleted at Hetzner
+//	keep    undoes the last empty
+//	        then, with all of them empty, their pools are taken out of ksail.prod.yaml
+//	remove  the remaining programs move away and the server is deleted at Hetzner
 //
-// Each step checks first that the one before it is complete, and changes nothing if not.
+// A run takes one server and chooses it itself, always in the same order. Each step checks
+// first that the one before it is complete, and changes nothing if not.
 package main
 
 import (
@@ -50,8 +50,8 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) != 3 || !oldServer.MatchString(os.Args[2]) || os.Getenv("KUBECONFIG") == "" {
-		return errors.New("run through the protected retire-storage-server workflow with a step and an old storage server")
+	if len(os.Args) != 2 || os.Getenv("KUBECONFIG") == "" {
+		return errors.New("run through the protected retire-storage-server workflows")
 	}
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: os.Getenv("KUBECONFIG")},
@@ -70,7 +70,7 @@ func run() error {
 	defer cancel()
 	o := operation{
 		kube: kube, hetzner: "https://api.hetzner.cloud/v1", token: os.Getenv("HCLOUD_TOKEN"),
-		client: &http.Client{Timeout: 30 * time.Second}, node: os.Args[2], pause: 10 * time.Second,
+		client: &http.Client{Timeout: 30 * time.Second}, pause: 10 * time.Second,
 	}
 	if err := o.step(ctx, os.Args[1]); err != nil {
 		return err
@@ -80,17 +80,46 @@ func run() error {
 }
 
 func (o operation) step(ctx context.Context, name string) error {
+	s, err := o.storage(ctx)
+	if err != nil {
+		return err
+	}
+	switch name {
+	case "empty":
+		o.node = s.next(func(server string) bool { return !s.leaving(server) || s.on(server) > 0 })
+	case "keep":
+		for _, server := range s.old() {
+			if s.leaving(server) {
+				o.node = server
+			}
+		}
+	case "remove":
+		o.node = s.next(func(string) bool { return true })
+	default:
+		return fmt.Errorf("%q is not a step", name)
+	}
+	if o.node == "" {
+		return errors.New("no old storage server is left for this step")
+	}
 	switch name {
 	case "empty":
 		return o.empty(ctx)
 	case "keep":
 		return o.keep(ctx)
-	case "drain":
-		return o.drain(ctx)
-	case "remove":
-		return o.remove(ctx)
 	default:
-		return fmt.Errorf("%q is not a step", name)
+		if o.token == "" {
+			return errors.New("the Hetzner credential is missing")
+		}
+		if gone, err := o.identified(ctx); err != nil {
+			return err
+		} else if gone {
+			return o.forget(ctx)
+		}
+		// One run for both: a deploy fails while a server is closed for new programs.
+		if err := o.drain(ctx); err != nil {
+			return err
+		}
+		return o.remove(ctx)
 	}
 }
 
