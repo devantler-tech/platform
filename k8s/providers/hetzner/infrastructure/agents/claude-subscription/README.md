@@ -5,11 +5,9 @@ Claude Code in kagent, signed in with the subscription and never billed per toke
 Agents, `agentic-engineer-claude-subscription`, `agentic-engineer-claude-subscription-2` and
 `agent-improver-claude-subscription`, share one template and one harness and run on
 their [kagent schedules](../../services/agent-schedules/).
-The first Engineer is offered a start every 30 minutes at `:20` and `:50` and the second at `:00` and
-`:30`, both except from 08:00 to 11:59 and from 19:00 to 21:59. Each has a memory of its own, so both can work at the same time.
-A start that finds its memory held ends after ten minutes. An Engineer ends at once
-while the week is used too fast (`LANE_PACE_LEAD`, `LANE_PACE_SLACK`). The Improver runs at 06:00 and 18:00
-(Europe/Copenhagen).
+Each Engineer uses a separate memory store. A start that finds its memory held ends
+after ten minutes. The harness checks `LANE_PACE_LEAD` and `LANE_PACE_SLACK` before
+a scheduled Engineer run and ends it if the usage limit is ahead of the configured pace.
 
 ## Stop it
 
