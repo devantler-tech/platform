@@ -138,6 +138,18 @@ jq -es 'length == 1 and (.[0] |
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
+# Two running pool servers have an extra storage disk (#5842). For any change at all KSail
+# rebuilds the settings of every server from Git, also when the plan names another server.
+# So a commit that does not declare the disk may only make an update that changes nothing.
+# That matters most for a heal: it goes back to an older commit. Remove this together with
+# scripts/guard-attached-disk-settings.sh.
+readonly disk_pool=autoscale-longhorn-v1 disk=longhorn-attached
+if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
+  pool_settings="$(POOL="${disk_pool}" yq -r '.spec.cluster.autoscaler.node.pools[] | select(.name == strenv(POOL)) | .talosPatches[]' ksail.prod.yaml 2>/dev/null)" || pool_settings=""
+  grep -Eq "^name: ${disk}\$" <<<"${pool_settings}" ||
+    stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
+fi
+
 rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");

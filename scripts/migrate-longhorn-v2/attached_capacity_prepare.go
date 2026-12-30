@@ -298,11 +298,17 @@ func preparedAttachedVolumeDigest(observation attachedRawDiskObservation, intent
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
+// declaredAttachedDiskSelector is the selector in ksail.prod.yaml. It matches no disk, so
+// Talos only opens the partition that carries this label. An update of the servers
+// replaces the selector of the preparation with it; the callers check the disk itself.
+const declaredAttachedDiskSelector = "false"
+
 func matchesAttachedVolumeConfig(config object, selector string) bool {
+	declared := text(config, "spec", "provisioning", "diskSelector", "match")
 	if text(config, "metadata", "id") != temporaryAttachedRawID ||
 		text(config, "metadata", "type") != "VolumeConfigs.block.talos.dev" ||
 		text(config, "metadata", "namespace") != "runtime" || text(config, "metadata", "phase") != "running" ||
-		text(config, "spec", "provisioning", "diskSelector", "match") != selector ||
+		declared != selector && declared != declaredAttachedDiskSelector ||
 		verifyStateLockedPartitionConfig(config) != nil {
 		return false
 	}
