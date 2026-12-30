@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,35 +156,35 @@ func TestNewWorkersSplitTheirDisk(t *testing.T) {
 	}
 }
 
-// KSail rebuilds a server's settings from Git. What Git declares for the servers with an
-// extra disk must be what the protected operation applied there, apart from the selector.
-func TestGitKeepsTheExtraDisk(t *testing.T) {
-	const applied = `"disk.size == 57u * GiB"`
-	pools := productionPoolPatches(t)
-	for name, patches := range pools {
-		declared := rawDiskLayouts(patchedDiskLayout(t, patches...))
-		attached, found := declared["longhorn-attached"]
-		if want := name == "autoscale-longhorn-v1"; found != want {
-			t.Fatalf("pool %s declares the extra disk: %t, want %t", name, found, want)
+// The old storage servers hold data on a disk that Git no longer declares. KSail leaves a
+// server alone only when its pool is gone and autoscalerNodePoolNames still lists the name.
+// That list replaces the one KSail derives from the pools, so it must name every pool.
+func TestKSailLeavesTheOldStorageServersAlone(t *testing.T) {
+	content, err := os.ReadFile("../../ksail.prod.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var production struct {
+		Spec struct {
+			Provider struct {
+				Hetzner struct {
+					Names []string `yaml:"autoscalerNodePoolNames"`
+				} `yaml:"hetzner"`
+			} `yaml:"provider"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(content, &production); err != nil {
+		t.Fatal(err)
+	}
+	names, pools := production.Spec.Provider.Hetzner.Names, productionPoolPatches(t)
+	for _, old := range []string{"autoscale-longhorn-v1", "autoscale-longhorn-v2"} {
+		if _, declared := pools[old]; declared || !slices.Contains(names, old) {
+			t.Errorf("KSail would change or report the servers of %s", old)
 		}
-		if !found {
-			continue
-		}
-		running := rawDiskLayouts(patchedDiskLayout(t, attachedEncryptedVolumePatch(applied)))["longhorn-attached"]
-		if running.Provisioning().MinSize() != attached.Provisioning().MinSize() ||
-			running.Provisioning().MaxSize() != attached.Provisioning().MaxSize() ||
-			running.Provisioning().Grow() != attached.Provisioning().Grow() {
-			t.Error("the declared extra disk differs from the one on the servers")
-		}
-		want, got := running.Encryption(), attached.Encryption()
-		if got.Provider() != want.Provider() || len(got.Keys()) != 1 || len(want.Keys()) != 1 ||
-			got.Keys()[0].NodeID() == nil || got.Keys()[0].Slot() != want.Keys()[0].Slot() ||
-			!got.Keys()[0].LockToSTATE() || !want.Keys()[0].LockToSTATE() {
-			t.Error("the declared extra disk is encrypted in another way than on the servers")
-		}
-		selector, ok := attached.Provisioning().DiskSelector().Get()
-		if !ok || selector.String() != declaredAttachedDiskSelector {
-			t.Errorf("the declared extra disk may be created on another disk: %q", selector.String())
+	}
+	for name := range pools {
+		if !slices.Contains(names, name) {
+			t.Errorf("the list lacks the pool %s", name)
 		}
 	}
 }

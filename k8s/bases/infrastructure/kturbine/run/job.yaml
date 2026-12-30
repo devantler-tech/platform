@@ -23,6 +23,16 @@ spec:
         # the records are backed up from a snapshot instead (#8786). The others hold nothing worth keeping.
         backup.velero.io/backup-volumes-excludes: state,checks,tmp
     spec:
+      # The old V2 storage server has no room to spare for the files of a check.
+      # Drop this rule when that server is gone (#5582).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: storage.platform.devantler.tech/migration-pool
+                    operator: NotIn
+                    values: [v2]
       restartPolicy: Never
       serviceAccountName: kturbine
       # It starts the Pods of a check with its own token, mounted below with a short lifetime.

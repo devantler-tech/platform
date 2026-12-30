@@ -233,6 +233,19 @@ for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'p
   if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
 done
 
+# A pool whose servers KSail leaves alone may go, with the Helm values that name it.
+cp "${tmp_dir}/repo/ksail.prod.yaml" "${tmp_dir}/pins"
+yq -i '.spec.provider.hetzner.autoscalerNodePoolNames = ["p-0", "p-1"]' "${tmp_dir}/repo/ksail.prod.yaml"
+printf '%s setting cluster.autoscaler.node.pools[p-1]\n%s setting cluster.autoscaler.node.pools[p-2]\n%s setting cluster.autoscaler.node.chartValues\n' \
+  "$(day 1)" "$(day 1)" "$(day 1)" >"${planned}"
+goes 'a removed pool whose servers stay' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-1]' Removed '' \
+  inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+stops 'a removed pool that is not named' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-0]' Removed '')"
+stops 'a removed pool whose servers KSail does not know' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-2]' Removed '')"
+stops 'a lower limit of such a pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-1].max' 2 1)"
+stops 'the Helm values alone' "$(plan inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+mv "${tmp_dir}/pins" "${tmp_dir}/repo/ksail.prod.yaml"
+
 # Named changes. Each name permits its own change at its own version only.
 for line in 'talos v0.2.0' 'image v0.1.0'; do
   printf '%s %s\n' "$(day 1)" "${line}" >"${planned}"

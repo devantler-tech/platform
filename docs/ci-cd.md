@@ -107,7 +107,8 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
     it needs a reviewed change of the check.
   - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
-    down; fewer workers; another number of control planes; any other pool change; another network plugin, disk quota or
+    down; fewer workers; another number of control planes; any other pool change except removing a pool that
+    `autoscalerNodePoolNames` still lists; another network plugin, disk quota or
     disk encryption. A settings diff that KSail cuts off stops too: split the change.
   - **Every server must run the pinned Talos version,** and both versions must be pinned in `ksail.prod.yaml`. KSail
     can replace a pool server on another version without saying so.

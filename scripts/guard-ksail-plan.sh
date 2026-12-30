@@ -107,6 +107,11 @@ if [[ -n "${before}" && "${before}" == "${running}" ]]; then strict=false; fi
 [[ "${strict}" == false || -n "${resize}" ]] ||
   echo "KSail is ${running:-unknown} and main had ${before:-unknown}, so only an empty plan or named changes pass."
 
+# KSail leaves the servers of a pool alone when autoscalerNodePoolNames still lists it, so
+# only such a pool may go.
+kept_pools="$(yq -o=json -I=0 '.spec.provider.hetzner.autoscalerNodePoolNames // []' ksail.prod.yaml 2>/dev/null)" ||
+  stop "ksail.prod.yaml cannot be read."
+
 # One "<kind> <name>" line for each change that is named and still valid today.
 [[ -f "${planned_file}" ]] || stop "${planned_file} is missing."
 today="$(date -u +%Y-%m-%d)"
@@ -138,7 +143,7 @@ jq -es 'length == 1 and (.[0] |
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
-rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" '
+rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def numbers: ltrimstr("v") | split(".") | map(tonumber? // -1);
@@ -152,7 +157,9 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
       elif $setting | test("^pools\\[[^]]+\\][.](min|max)$") then added > 0
       elif $setting == "maxNodesTotal" then added > 0 and .oldValue != "0"
       else false end;
-  any(.inPlaceChanges[]; adds_capacity) as $grows
+  def leaves_servers: .newValue == "" and .oldValue == "Removed" and
+    (.field as $field | any($kept[]; $field == "cluster.autoscaler.node.pools[\(.)]"));
+  any(.inPlaceChanges[]; adds_capacity or leaves_servers) as $pools_change
   # What a line in the file may permit at all.
   | def nameable:
     if .field | test("controlPlanes$") then false
@@ -160,8 +167,8 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
     elif .field | startswith("cluster.talos.") then false
     elif .field == "cluster.kubernetesVersion" then (.newValue | numbers) > (.oldValue | numbers)
     # The Helm values hold the pool sizes, so they change together with them.
-    elif .field == "cluster.autoscaler.node.chartValues" then $grows
-    elif .field | startswith("cluster.autoscaler.node.") then adds_capacity
+    elif .field == "cluster.autoscaler.node.chartValues" then $pools_change
+    elif .field | startswith("cluster.autoscaler.node.") then adds_capacity or leaves_servers
     else true end;
   def allowed:
     if nameable | not then false
@@ -185,7 +192,7 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
   stop "KSail's plan cannot be read."
 
 readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
-readonly pools_wait="A pool change may only add capacity for now, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
+readonly pools_wait="A pool change may only add capacity, or remove a pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {

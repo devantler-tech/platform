@@ -290,6 +290,15 @@ spec:
         - nbg1
         - hel1
       placementGroupFallbackToNone: true
+      # KSail leaves the servers of a listed pool alone when the pool itself is gone. The two
+      # longhorn pools stay listed until their servers are removed (#5582). The list replaces
+      # the one KSail derives from the pools, so it must name every pool.
+      autoscalerNodePoolNames:
+        - autoscale-cx43
+        - autoscale-cx53
+        - autoscale-arc-runners
+        - autoscale-longhorn-v1
+        - autoscale-longhorn-v2
   workload:
     sourceDirectory: k8s
     kustomizationFile: clusters/prod
