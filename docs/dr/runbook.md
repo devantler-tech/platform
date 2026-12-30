@@ -423,6 +423,10 @@ kubectl cnpg restore <new-cluster-name> \
 >      hcloud: <target-default-storageclass>
 >    ```
 >
+>    The same mapping is needed on production for a backup from before 30 December 2026.
+>    It names classes that ran on Longhorn's V1 engine, which is off: map `longhorn` and
+>    `longhorn-wffc` to `longhorn-v2`, and `email-encrypted` to `email-encrypted-v2`.
+>
 > 2. **Restore-side capabilities.** The destination Velero needs the **node-agent**
 >    (DaemonSet) to rehydrate Kopia data from FSB and Longhorn CSI data-mover
 >    backups. For the data-mover backups it also needs `features: EnableCSI`;
