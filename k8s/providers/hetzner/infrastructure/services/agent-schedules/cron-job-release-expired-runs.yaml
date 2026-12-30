@@ -1,5 +1,5 @@
 ---
-# Frees a scheduled run that kagent left RUNNING past its own deadline.
+# Frees a scheduled run that kagent left RUNNING although it is dead.
 #
 # kagent starts the runs itself (job-schedule-agents.yaml), and it cancels a
 # run that passes its deadline. A run whose actor lost the task store no longer
@@ -8,6 +8,13 @@
 # the sessions were deleted by hand (platform#7977). This CronJob does that
 # deletion on its own, for a run that is still RUNNING more than the grace
 # period after its deadline.
+#
+# A run that is cut off while it saves something, as in a database hand-over,
+# is just as dead hours before its deadline: on 29 December such runs held every
+# worker for over an hour and a half (platform#9066). A healthy run saves its
+# report every ten minutes, so a run is also freed when the last report is older
+# than SILENT_SECONDS. kagent's own session can't show this: its updated_at
+# doesn't change while a run works.
 #
 # Temporary: kagent-dev/kagent#4080 tracks the fix in kagent. Remove this
 # CronJob, its script in kustomization.yaml and its test cases once a kagent
@@ -37,6 +44,8 @@ spec:
             # The schedule Job's network policy selects this label: kagent's
             # API and DNS, nothing else.
             app: agentic-engineer-schedule
+            # And this one the reports of the runs (cilium-network-policy-schedule-reports.yaml).
+            reads-reports: "true"
         spec:
           restartPolicy: Never
           serviceAccountName: schedule
@@ -81,6 +90,19 @@ spec:
                 # chance to do so first.
                 - name: GRACE_SECONDS
                   value: "1800"
+                # How long a run's Agent must have saved no report. Three missed
+                # saves, so one slow or refused save frees nothing.
+                - name: SILENT_SECONDS
+                  value: "1800"
+                # Whether a silent run is freed. Off, the job only logs which run it
+                # would free. Turn it on, and then remove it, with platform#9066.
+                - name: FREE_SILENT_RUNS
+                  value: "false"
+                # The role stores that keep the reports. The job asks all of them.
+                - name: REPORT_STORES
+                  value: >-
+                    agentic-engineer agentic-engineer-claude-2 agentic-engineer-openai
+                    agentic-engineer-openai-2 agentic-engineer-openai-3 agent-improver
               command: ["/bin/sh", "/schedule/release-expired-runs.sh"]
               resources:
                 requests:

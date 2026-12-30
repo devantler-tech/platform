@@ -115,6 +115,17 @@ if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
   fail 'daily backups of the legacy Longhorn class must use Kopia without provisioning snapshot scratch volumes'
 fi
 
+# The kept V1 volumes of the WFFC class must stay out of the nightly backup:
+# copying one needs the V1 engine. The rule may name no other class, and the V2
+# classes, which hold the live data, must match no storage-class rule at all.
+if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
+  [.volumePolicies[] | select((.conditions.storageClass // []) | index("longhorn-wffc"))] ==
+    [{conditions: {storageClass: ["longhorn-wffc"]}, action: {type: "skip"}}] and
+  ([.volumePolicies[].conditions.storageClass // [] | .[] | select(startswith("longhorn-v2"))] | length) == 0
+' >/dev/null; then
+  fail 'the nightly volume policy must skip exactly the kept V1 WFFC volumes and no V2 volume'
+fi
+
 # Velero applies the first matching rule. An unbound claim has no volume, and
 # without a skip rule the CSI action fails on it and the whole nightly backup
 # ends PartiallyFailed. The rule must come first, match only the phase, and

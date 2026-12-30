@@ -27,13 +27,26 @@ patches:
     patch: |-
       - op: remove
         path: /metadata/labels/platform.devantler.tech~1storage-stage
-  # No Pod mounts the earlier claims. On a rebuilt cluster they stay unbound, so deployment
-  # must not wait for them. Velero would copy a claim without a Pod by a snapshot each
+  # The claims on Longhorn's V1 engine are retired (#5582). Declared here, they would come
+  # back empty. The live ones are not pruned: a reviewed operation deletes them.
+  - target:
+      version: v1
+      kind: PersistentVolumeClaim
+      name: private-mail-data|email-data-encrypted
+      namespace: private-mail
+    patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: retired-claim
+      $patch: delete
+  # No Pod mounts the earlier claim. On a rebuilt cluster it stays unbound, so deployment
+  # must not wait for it. Velero would copy a claim without a Pod by a snapshot each
   # night, and fail on an unbound one.
   - target:
       version: v1
       kind: PersistentVolumeClaim
-      name: private-mail-data|email-data-encrypted|email-data-encrypted-v2
+      name: email-data-encrypted-v2
       namespace: private-mail
     patch: |-
       apiVersion: v1
