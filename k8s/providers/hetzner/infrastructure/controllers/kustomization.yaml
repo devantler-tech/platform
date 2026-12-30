@@ -92,10 +92,6 @@ components:
   # silently-broken keda external-scaler and homepage Deployments.
   - ../../../../bases/components/helmrelease-drift-detection
   - ../../../../bases/components/helmrelease-flux-defaults
-  # Temporary controller placement for runtime adoption (#6073). Remove it
-  # after the migration's runtime and backup checks pass (#6073).
-  - ../../../../bases/components/longhorn-v1-runtime-headroom
-  - ../../../../bases/components/longhorn-v1-operator-headroom
   # ALWAYS-ON: the live private-NIC Cilium device pin (moved out of the
   # strict-mode patch so the homogeneous-devices/ successor below can
   # override it — parent `patches:` apply after component patches, so a value
@@ -160,28 +156,6 @@ patches:
           remediation:
             retries: -1
   - path: cilium/patches/keep-hubble-ready-during-drains.yaml
-  # Keep the two stateless canary-test endpoints on qualified workers during
-  # the Longhorn maintenance rollout. Retire this placement with #6432.
-  - target:
-      group: helm.toolkit.fluxcd.io
-      version: v2
-      kind: HelmRelease
-      name: flagger-loadtester
-      namespace: flagger-system
-    patch: |-
-      - op: add
-        path: /spec/values/affinity/nodeAffinity
-        value:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: In
-                    values: [prod-worker-1]
-              - matchExpressions:
-                  - key: storage.platform.devantler.tech/migration-pool
-                    operator: In
-                    values: [v2]
   - path: openbao/patches/store-data-on-longhorn-v2.yaml
   - path: openbao/patches/protect-claim-template-transition.yaml
   # Prod-only: HARD-pin OpenBao to the static baseline workers so its hcloud
@@ -306,24 +280,7 @@ patches:
       version: v2
       kind: HelmRelease
       name: kubescape
-  # Make room for the Longhorn engine update (#8282). None of these programs holds
-  # data, and each runs two copies with leader election.
-  - target:
-      group: helm.toolkit.fluxcd.io
-      version: v2
-      kind: HelmRelease
-      name: kro
-    patch: |-
-      - op: add
-        path: /spec/values/deployment/affinity
-        value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: kubernetes.io/hostname
-                      operator: NotIn
-                      values: [prod-worker-2, prod-worker-3]
+  # Keep the two copies of each program on different workers where possible.
   - target:
       group: helm.toolkit.fluxcd.io
       version: v2
@@ -333,13 +290,6 @@ patches:
       - op: add
         path: /spec/values/recommender/affinity
         value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: kubernetes.io/hostname
-                      operator: NotIn
-                      values: [prod-worker-2, prod-worker-3]
           podAntiAffinity:
             preferredDuringSchedulingIgnoredDuringExecution:
               - weight: 100
@@ -353,13 +303,6 @@ patches:
       - op: add
         path: /spec/values/updater/affinity
         value:
-          nodeAffinity:
-            requiredDuringSchedulingIgnoredDuringExecution:
-              nodeSelectorTerms:
-                - matchExpressions:
-                    - key: kubernetes.io/hostname
-                      operator: NotIn
-                      values: [prod-worker-2, prod-worker-3]
           podAntiAffinity:
             preferredDuringSchedulingIgnoredDuringExecution:
               - weight: 100
