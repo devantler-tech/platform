@@ -19,15 +19,19 @@ the configured LB11 load balancer.
 | Resource                 | Count | Unit/month |    Subtotal |
 | ------------------------ | ----: | ---------: | ----------: |
 | CPX42 control plane      |     3 |     €69.49 |     €208.47 |
-| CX43 worker              |     3 |     €15.99 |      €47.97 |
+| CPX62 worker             |     3 |    €129.99 |     €389.97 |
 | LB11                     |     1 |      €7.49 |       €7.49 |
 | Primary IPv4             |     6 |      €0.50 |       €3.00 |
 | Floating IPv4            |     1 |      €3.00 |       €3.00 |
-| **Compute + networking** |       |            | **€269.93** |
+| **Compute + networking** |       |            | **€611.93** |
 
 The control planes run CPX42 because CX43 had no capacity in any configured
 location on 18 December 2026. Moving them back to CX43 would cost €47.97
 instead of €208.47 (#7976). A CPX42 costs €58.99 in Helsinki.
+
+The workers run CPX62 because the cheaper CX53 had no capacity in any configured
+location on 29 December 2026. Three CX53 would cost €88.47 instead of €389.97.
+Their disk is half as large, so the volumes must fit before a move (#5582).
 
 Count the running servers when you state what an instance costs. Hetzner's
 invoice arrives about a month after the month it covers, so it misses every
@@ -38,12 +42,12 @@ Rates come from Hetzner's [server price list][servers],
 load balancers are billed hourly up to their monthly caps. Budget from current
 public rates rather than assuming a legacy price will survive a replacement.
 
-The production configuration also keeps one warm spare worker running, so new
+The production configuration can also keep one warm spare worker running, so new
 workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
 tiebreak picks the smaller CX43; the maintained instance ran a CX43 spare when
 checked on 11 October 2026. That is **€16.49/month** with its Primary IPv4, or
-**€286.42/month** for compute and networking. A CX53 spare would cost €29.99
+**€628.42/month** for compute and networking. A CX53 spare would cost €29.99
 instead.
 Remove the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml)
 to run at the six-node figure, at the cost of slower scale-up.
@@ -60,7 +64,7 @@ The subtotal above deliberately excludes these variable costs:
   application data. Hetzner [block storage][volumes] is charged only for
   volumes created through the Hetzner CSI driver, at €0.0572 per provisioned
   GB-month. As an illustration, three 50 GB volumes would add **€8.58/month**,
-  taking the six-node subtotal and that storage to **€278.51/month** before
+  taking the six-node subtotal and that storage to **€620.51/month** before
   VAT and the other items below. This is an example, not a claim about live volume
   sizes.
 - **Backups:** Cloudflare [R2 Standard storage][r2] costs $0.015 per GB-month

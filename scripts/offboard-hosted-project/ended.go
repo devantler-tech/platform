@@ -111,6 +111,7 @@ func (e ending) mayGo(now time.Time) error {
 type revision struct {
 	objects map[string]map[string]int // project → kind of data → how many
 	offline map[string]bool           // projects with the policy that takes them offline
+	domains map[string]bool           // approval or generated resources still present
 	backups map[string][]string       // namespace → where its databases are backed up
 	ended   []ending
 }
@@ -125,6 +126,7 @@ type rendered struct {
 	} `yaml:"metadata"`
 	Spec struct {
 		Name          string `yaml:"name"`
+		HostedDomain  any    `yaml:"hostedDomain"` // The entire declaration must be gone.
 		Configuration struct {
 			DestinationPath string `yaml:"destinationPath"`
 		} `yaml:"configuration"`
@@ -136,7 +138,10 @@ func readRevision(manifests, record []byte) (revision, error) {
 	if err != nil {
 		return revision{}, err
 	}
-	r := revision{objects: map[string]map[string]int{}, offline: map[string]bool{}, backups: map[string][]string{}, ended: ended}
+	r := revision{
+		objects: map[string]map[string]int{}, offline: map[string]bool{},
+		domains: map[string]bool{}, backups: map[string][]string{}, ended: ended,
+	}
 	var all []rendered
 	decoder := yaml.NewDecoder(bytes.NewReader(manifests))
 	for {
@@ -166,6 +171,15 @@ func readRevision(manifests, record []byte) (revision, error) {
 	}
 	for _, o := range all {
 		kind, project := o.Kind, o.Metadata.Namespace
+		if owner, ok := o.Metadata.Labels["platform.devantler.tech/hosted-project"]; ok {
+			r.domains[owner] = true
+		}
+		if kind == "Namespace" && o.Metadata.Labels["platform.devantler.tech/hosted-domain"] != "" {
+			r.domains[o.Metadata.Name] = true
+		}
+		if kind == "Tenant" && o.Spec.HostedDomain != nil {
+			r.domains[o.Spec.Name] = true
+		}
 		switch {
 		case kind == "Tenant" && o.Metadata.Name != o.Spec.Name+"-dev":
 			project = o.Spec.Name
@@ -197,6 +211,13 @@ const offlinePolicy = "hosting-ended"
 // are over. The entry must already be in the base, so ending and removing are two changes.
 func guard(base, head revision, now time.Time) error {
 	var problems []string
+	for project := range head.domains {
+		_, hosted := head.objects[project]
+		_, ended := endingOf(head.ended, project)
+		if !hosted || ended {
+			problems = append(problems, fmt.Sprintf("%s: remove the hosted domain and its approval when hosting ends", project))
+		}
+	}
 	for project, before := range base.objects {
 		after := head.objects[project]
 		for kind, count := range before {

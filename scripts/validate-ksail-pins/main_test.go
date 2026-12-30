@@ -18,7 +18,7 @@ import (
 var workflowPinFixtures = []string{
 	".github/workflows/ci.yaml", ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
 	".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
-	".github/workflows/resize-control-planes.yaml",
+	".github/workflows/resize-permanent-servers.yaml",
 	".github/workflows/rehearse-stage-infrastructure.yaml",
 	".github/workflows/rehearse-stage-rebuild.yaml",
 }

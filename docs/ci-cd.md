@@ -44,18 +44,22 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 
 - **`ci.yaml`** — runs on `pull_request` (static manifest validation + Kubescape scan, no cluster) and `merge_group` (deploys prod via the Hetzner provider). Concurrency is shared with `cd.yaml` so a manual deploy and a merge-queue deploy can never run against the prod cluster at the same time.
 - **`cd.yaml`** — runs on `workflow_dispatch` (manual). Deploys to the production Hetzner cluster using `ksail --config ksail.prod.yaml`. Covers direct pushes to `main`, which bypass the merge queue and so are not deployed by `ci.yaml`.
-- **`resize-control-planes.yaml`** — runs on `workflow_dispatch` with a Hetzner server type. It replaces the
-  control planes one at a time on that type (`cluster update --yes`, which the deploy never passes), after a
-  plan check that allows no other change. Dispatch it with the merge queue empty, then enqueue
-  the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
+- **`resize-permanent-servers.yaml`** — runs on `workflow_dispatch` with the control planes or the workers and
+  a Hetzner server type. It replaces those servers one at a time on that type (`cluster update --yes`, which
+  the deploy never passes), after a plan check that allows no other change. A new worker joins before the old
+  one leaves, so that needs room for one more server. Workers wait for the KSail release that does so.
+  They stay in the main location, and the run stops when the type is sold out there or costs more than the
+  highest price you give.
+  Dispatch it with the merge queue empty, then enqueue the pull request that writes the same type to
+  `ksail.prod.yaml`. The steps are in the workflow's header.
 - **`check-deploy-sign-ins.yaml`** — runs every Monday and on `workflow_dispatch`. It warns before a deploy
   certificate expires. Follow [Renew the deploy sign-ins](renew-deploy-sign-ins.md) when it warns. It also
   fails when the recorded Claude sign-in has 60 days or fewer left. The maintainer renews it using
   [Give it its sign-in](../k8s/providers/hetzner/infrastructure/agents/claude-subscription/README.md#give-it-its-sign-in).
   The public log shows the verdicts and the days left for the Claude sign-in.
 - **`watch-control-plane-price.yaml`** — runs once a day and on `workflow_dispatch`. It reads Hetzner's server
-  types and comments on #7976 when a cheaper type that is large enough for the control planes can be ordered. It
-  changes no server. Delete it with the change that closes the issue.
+  types and comments on #7976 (control planes) and #9106 (workers) when a cheaper type that is large enough can be
+  ordered. It changes no server. Delete it with the change that closes the last of the two issues.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a

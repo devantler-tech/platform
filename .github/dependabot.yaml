@@ -2,7 +2,10 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+      - "/.github/actions/deploy-prod/*"
     schedule:
       interval: "daily"
     cooldown:
@@ -16,3 +19,8 @@ updates:
       devantler-tech:
         patterns:
           - "devantler-tech/*"
+      # Keep the workflow and composite action on the same setup-go version.
+      setup-go-lockstep:
+        group-by: dependency-name
+        patterns:
+          - "actions/setup-go"
