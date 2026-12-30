@@ -308,10 +308,9 @@ a product must not expose a signing workflow other repositories can call.
 ## 5. Register the tenant on the platform
 
 Create `k8s/bases/apps/tenants/example-tenant/tenant.yaml` with the same name as
-the repository. For a static website, record that it stores no data:
+the repository.
 
 ```yaml
-# This static website stores no data.
 apiVersion: kro.run/v1alpha1
 kind: Tenant
 metadata:
@@ -323,10 +322,16 @@ spec:
 
 Copy the [directory's `kustomization.yaml`](../k8s/bases/apps/tenants/eksempelby-cykler/kustomization.yaml)
 and add the new directory to the [app tenant base](../k8s/bases/apps/tenants/kustomization.yaml).
-Use the [storage and backup checklist](#10-backups-of-a-hosted-projects-database)
-for an application that stores data. Render the changed app tenant layer with
-`kubectl kustomize k8s/bases/apps/tenants/` and check that it contains the new
-`Tenant`, then open the platform registration as a draft pull request.
+Record a storage decision for every tenant. For this static website, add `example-tenant`
+and the reason it stores no files to the [no-files list](../scripts/check-restored-projects/projects-without-files.yaml).
+Follow the [storage and backup checklist](#10-backups-of-a-hosted-projects-database)
+for file claims and databases.
+
+Render the app tenant layer with `kubectl kustomize k8s/bases/apps/tenants/` and
+check that it contains the new `Tenant`. Follow the [Tenant approval checks](#tenant-approval-checks)
+to review the RGD template scan and authorization-surface results, add the matching
+records to both ledgers, and rerun both checks. Then open the platform registration
+as a draft pull request.
 
 The [tenant graph](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml)
 creates the Flux source for `oci://ghcr.io/devantler-tech/example-tenant/manifests`.
@@ -733,9 +738,12 @@ transformers:
 ```
 
 Run `bash scripts/tests/test-hosted-domain.sh`. The transformer only reads the KRO Tenant.
-When changing `tenant.yaml`, review the checksums printed by
+
+### Tenant approval checks
+
+When adding or changing `tenant.yaml`, review the checksums printed by
 `bash scripts/scan-rgd-templates.sh` and `go run ./scripts/validate-eks-ci-role-policy .`.
-Update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
+Add or update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
 and `scripts/validate-eks-ci-role-policy/approved-surface.txt` and rerun both checks.
 
 ### Who can use the names
