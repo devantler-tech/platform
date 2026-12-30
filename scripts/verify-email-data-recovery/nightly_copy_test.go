@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newNightlyCopy(t *testing.T) *rehearsalFixture {
@@ -18,6 +19,7 @@ func newNightlyCopy(t *testing.T) *rehearsalFixture {
 		t.Fatalf("the confirmed check of the copy did not get its own scope: %v", err)
 	}
 	f.driver.i, f.mail.messages = i, len(f.mail.mails)
+	child(f.cluster.objects[cleanupKey("Backup", "velero", "daily")], "metadata")["labels"] = object{"velero.io/schedule-name": nightlySchedule}
 	return f
 }
 
@@ -64,6 +66,22 @@ func TestNightlyCopyReportsWhatItCannotRead(t *testing.T) {
 				t.Fatalf("exit %d, receipt %q, left %v", rc, receipt, f.left())
 			}
 		})
+	}
+}
+
+// A newer backup that somebody asked for is not the nightly one.
+func TestNightlyCopyComesFromTheSchedule(t *testing.T) {
+	f := newNightlyCopy(t)
+	f.driver.source = sourceIdentity{claimUID: "serving-claim-uid", volume: servingVolume}
+	manual, backup := backupReceipt("manual", time.Hour, 20*time.Hour)
+	child(manual, "status")["snapshotID"] = strings.Repeat("a", 32)
+	f.cluster.objects["manual"], f.cluster.objects[cleanupKey("Backup", "velero", "manual")] = manual, backup
+	if snapshot, _, err := f.driver.newestBackup(t.Context()); err != nil || snapshot != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("selected %q: %v", snapshot, err)
+	}
+	delete(f.cluster.objects, cleanupKey("Backup", "velero", "daily"))
+	if snapshot, _, err := f.driver.newestBackup(t.Context()); err == nil {
+		t.Fatalf("selected the backup that somebody asked for: %q", snapshot)
 	}
 }
 

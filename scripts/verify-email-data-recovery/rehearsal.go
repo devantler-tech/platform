@@ -203,11 +203,18 @@ func (d *recoveryDriver) newestBackup(ctx context.Context) (string, time.Duratio
 	if err != nil {
 		return "", 0, errors.New("backup-list")
 	}
+	scheduled := map[string]bool{}
+	if d.i.copyOnly {
+		if scheduled, err = d.scheduledBackups(ctx); err != nil {
+			return "", 0, err
+		}
+	}
 	var newest time.Time
 	var selected object
 	for _, volume := range volumes {
 		completed, err := time.Parse(time.RFC3339, text(child(volume, "status"), "completionTimestamp"))
-		if err == nil && sourceBackup(volume, d.source) && completed.After(newest) {
+		if err == nil && sourceBackup(volume, d.source) && completed.After(newest) &&
+			(!d.i.copyOnly || scheduled[text(items(child(volume, "metadata"), "ownerReferences")[0], "uid")]) {
 			newest, selected = completed, volume
 		}
 	}

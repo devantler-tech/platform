@@ -6,6 +6,25 @@ import (
 	"time"
 )
 
+const nightlySchedule = "velero-daily-full"
+
+// scheduledBackups is the identity of every backup that the nightly schedule made. A
+// backup that a person or a proof asked for says nothing about the nightly one.
+func (d *recoveryDriver) scheduledBackups(ctx context.Context) (map[string]bool, error) {
+	backups, err := d.list(ctx, "Backup", "velero", "velero.io/schedule-name="+nightlySchedule)
+	if err != nil {
+		return nil, errors.New("backup-schedule")
+	}
+	scheduled := map[string]bool{}
+	for _, backup := range backups {
+		meta := child(backup, "metadata")
+		if uid := text(meta, "uid"); uid != "" && text(child(meta, "labels"), "velero.io/schedule-name") == nightlySchedule {
+			scheduled[uid] = true
+		}
+	}
+	return scheduled, nil
+}
+
 // readNightlyCopy restores the newest backup that the normal schedule made, opens that
 // copy with the server that production runs, and reads the company mailbox from it. It
 // signs in to no serving account, so it can show that the copy is whole and readable,
