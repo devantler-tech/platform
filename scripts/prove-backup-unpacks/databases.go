@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -52,10 +53,12 @@ type databaseCopy struct {
 	claim, snapshot, image, database, size string
 }
 
-// proveDatabases shows that the newest nightly backup gives the databases back.
+// proveDatabases shows that the newest nightly backup gives databases back that
+// start, are whole in their structure and can be read. The files are copied while
+// PostgreSQL writes, so it cannot show that the newest changes are in them.
 // For each one it restores the files of one member to a new volume in a closed
-// namespace, starts PostgreSQL on them, and checks every table and index and
-// reads every value. The next member is tried only if one does not pass, because
+// namespace, starts PostgreSQL on them, and checks every table and B-tree index
+// and reads every value. The next member is tried only if one does not pass, because
 // a recovery can also choose between them. Everything is removed afterwards.
 func proveDatabases(ctx context.Context, kube dynamic.Interface, now time.Time) (err error) {
 	if err := outsideNightlyWindow(now); err != nil {
@@ -210,7 +213,9 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("read %s %s: %w", object.resource.Resource, object.name, err)
+			// The rest must still go: it may hold restored data.
+			failures = append(failures, fmt.Errorf("read %s %s: %w", object.resource.Resource, object.name, err))
+			continue
 		}
 		if found.GetLabels()[proofLabel] != databaseValue {
 			return fmt.Errorf("%s %s exists and does not belong to this proof", object.resource.Resource, object.name)
@@ -219,6 +224,9 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 	}
 	var left []string
 	err := poll(ctx, "the proof's objects to go", settleTimeout, func(ctx context.Context) (bool, error) {
+		if err := releaseKeptVolumes(ctx, kube); err != nil {
+			return false, err
+		}
 		found, err := databasesLeft(ctx, kube)
 		if err == nil {
 			left = found
@@ -227,6 +235,30 @@ func sweepDatabases(ctx context.Context, kube dynamic.Interface) error {
 	})
 	if err != nil {
 		failures = append(failures, fmt.Errorf("still present: %s: %w", strings.Join(left, ", "), err))
+	}
+	return errors.Join(failures...)
+}
+
+// releaseKeptVolumes lets the storage driver delete the proof's volumes that Velero
+// left with the policy Retain, which it sets while it copies. The namespace is the
+// proof's own, so no other volume can name it.
+func releaseKeptVolumes(ctx context.Context, kube dynamic.Interface) error {
+	list, err := kube.Resource(volumes).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list volumes: %w", err)
+	}
+	var failures []error
+	for _, volume := range list.Items {
+		space, _, _ := unstructured.NestedString(volume.Object, "spec", "claimRef", "namespace")
+		policy, _, _ := unstructured.NestedString(volume.Object, "spec", "persistentVolumeReclaimPolicy")
+		if space != databaseNamespace || policy != "Retain" || phase(&volume) != "Released" {
+			continue
+		}
+		patch := fmt.Appendf(nil, `{"metadata":{"uid":%q,"resourceVersion":%q},"spec":{"persistentVolumeReclaimPolicy":"Delete"}}`,
+			volume.GetUID(), volume.GetResourceVersion())
+		if _, err := kube.Resource(volumes).Patch(ctx, volume.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			failures = append(failures, fmt.Errorf("release volume %s: %w", volume.GetName(), err))
+		}
 	}
 	return errors.Join(failures...)
 }

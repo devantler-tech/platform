@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,9 +31,32 @@ type databaseProofCluster struct {
 	copyDone  int64
 	restored  []string
 	policed   bool
+	kept      bool // Velero leaves its volume with the policy Retain
+	refused   int  // reads of the download that fail
 }
 
 func (c *databaseProofCluster) RoundTrip(r *http.Request) (*http.Response, error) {
+	volume := volumePath + "/of-" + databaseNamespace
+	if r.Method == http.MethodGet && c.refused > 0 && r.URL.Path == downloadPath+"/"+databaseNamespace {
+		c.refused--
+		return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`))}, nil
+	}
+	if r.Method == http.MethodPatch && r.URL.Path == volume {
+		if c.objects[proofPath] != nil {
+			c.t.Error("the volume is given up before its namespace is gone")
+		}
+		delete(c.objects, volume)
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"kind":"PersistentVolume","apiVersion":"v1"}`))}, nil
+	}
+	if r.Method == http.MethodDelete && r.URL.Path == proofPath && c.kept && c.objects[volume] != nil {
+		defer func(kept map[string]any) { c.objects[volume] = kept }(map[string]any{
+			"apiVersion": "v1", "kind": "PersistentVolume", "metadata": map[string]any{"name": "of-" + databaseNamespace},
+			"spec":   map[string]any{"claimRef": map[string]any{"namespace": databaseNamespace}, "persistentVolumeReclaimPolicy": "Retain"},
+			"status": map[string]any{"phase": "Released"},
+		})
+	}
 	answer, err := c.proofCluster.RoundTrip(r)
 	if err != nil || r.Method != http.MethodPost {
 		return answer, err
@@ -179,6 +203,18 @@ func TestProveDatabases(t *testing.T) {
 			name: "a cancelled run still cleans up", wantErr: "context canceled",
 			change: func(c *databaseProofCluster, cancel context.CancelFunc) {
 				c.onCreate = map[string]func(){"CiliumNetworkPolicy": cancel}
+			},
+		},
+		{
+			name: "a volume that Velero kept goes too", wantRestored: []string{first, substrate},
+			change: func(c *databaseProofCluster, _ context.CancelFunc) { c.kept = true },
+		},
+		{
+			name: "a failed read does not keep the restored data", wantErr: "read datadownloads",
+			change: func(c *databaseProofCluster, _ context.CancelFunc) {
+				space := proofSpace(databaseNamespace, true)
+				space["metadata"].(map[string]any)["labels"] = map[string]any{proofLabel: databaseValue}
+				c.objects[proofPath], c.refused = space, 1
 			},
 		},
 		{name: "the nightly window is refused", hour: 2, wantErr: "refused between", untouched: true},

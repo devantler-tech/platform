@@ -2,8 +2,9 @@
 name: Prove Database Backups
 
 # Restores the kagent and Agent Substrate databases from the newest nightly file
-# copy into a closed namespace, one at a time, and checks every table, index and
-# value. The running databases are not touched, and everything the run
+# copy into a closed namespace, one at a time, and checks every table,
+# B-tree index and value. The files are copied while PostgreSQL writes, so the newest
+# changes may be missing from them. The running databases are not touched, and everything the run
 # made is removed. A cancelled run may be stopped before that; the next one then
 # removes the rest.
 "on":

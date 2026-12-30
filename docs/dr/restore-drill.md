@@ -338,14 +338,16 @@ For each database it copies the files of one member to a new volume in a closed 
 PostgreSQL on them. The run passes only when:
 
 - PostgreSQL recovers and starts on the copy;
-- every table and index is intact, in both directions between them;
+- every table and every B-tree index is intact, in both directions between them;
 - every value can be read, and at least one table holds data.
 
 If one member does not pass, it tries the next. The running databases are not touched, and everything
 it made is removed. The log names the step that stopped the check by its exit code; the codes are in
 `scripts/prove-backup-unpacks/check-database.sh`.
 
-It does not show that kagent or Agent Substrate work with the restored data.
+The files are copied while PostgreSQL writes. So the newest changes may be missing from the copy, and
+this check cannot see that. It also does not show that kagent or Agent Substrate work with the
+restored data.
 
 ## Full restore measurement
 
