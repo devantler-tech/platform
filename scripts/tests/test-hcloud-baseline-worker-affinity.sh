@@ -131,8 +131,10 @@ done
 # requirement would deadlock a rebuilt cluster. The kubelet sets
 # kubernetes.io/hostname at registration, so this rule holds from the first
 # reconcile. The single required term must name exactly
-# ${cluster_name}-worker-1..N, where N is the static worker count in
-# ksail.prod.yaml. The patch is shared by every Hetzner cluster, so the name
+# ${cluster_name}-worker-1..2N, where N is the static worker count in
+# ksail.prod.yaml. Twice N, because a replacement worker joins before the old
+# one leaves and takes the lowest free number, so N old and N new workers never
+# need a higher one. The patch is shared by every Hetzner cluster, so the name
 # prefix is the Flux substitution variable, never a literal; prod's value of it
 # must equal ksail.prod.yaml's metadata.name, which is what KSail names nodes by.
 controllers="${repo_root}/k8s/providers/hetzner/infrastructure/controllers"
@@ -164,7 +166,7 @@ if ! openbao_terms="$(yq -o=json -I=0 '.nodeAffinity.requiredDuringSchedulingIgn
   fail=1
 else
   want="$(jq -cn --argjson n "${workers}" \
-    '[{"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": [range(1; $n + 1) | "${cluster_name}-worker-\(.)"]}]}]')"
+    '[{"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": [range(1; 2 * $n + 1) | "${cluster_name}-worker-\(.)"]}]}]')"
   got="$(jq -c . <<<"${openbao_terms}")"
   if [ "${got}" != "${want}" ]; then
     echo "::error::OpenBao must require exactly one nodeSelectorTerm ${want}, got ${got}"
