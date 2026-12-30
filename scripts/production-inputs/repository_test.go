@@ -616,6 +616,9 @@ func TestHistoryReadsSeeEveryWayToCallGit(t *testing.T) {
 func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 	t.Helper()
 	reviewed := map[string]string{
+		// show reads only the KSail version pinned in the deploy action, a listed input,
+		// at the merge queue base or HEAD. The value is compared, never run.
+		"scripts/guard-ksail-plan.sh": "show",
 		// diff reads the lines the deployed commit adds to one listed file, the list of
 		// changes that may deploy while a permanent server is unavailable.
 		"scripts/check-production-servers.sh": "diff",

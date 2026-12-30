@@ -1,0 +1,56 @@
+---
+name: Validate KTurbine Agent Paths
+
+# Shows in a cluster of its own on the runner that KTurbine reaches its own agents in
+# kagent and nothing else there, and that a check reaches its files and nothing else.
+# No secret and no model is involved.
+
+"on":
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/validate-kturbine-agent-paths.yaml
+      - k8s/bases/infrastructure/kagent/cilium-network-policy.yaml
+      - k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml
+      - k8s/bases/infrastructure/kturbine/checks/**
+      - k8s/bases/infrastructure/kturbine/engine/cilium-network-policy.yaml
+      - scripts/tests/kturbine-agent-paths/**
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    name: KTurbine and its checks reach only what they may
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Check out platform
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the reviewed YAML parser
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-yq.sh
+
+      - name: Set up KSail
+        env:
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_VERSION: "7.225.12"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/setup-ksail.sh
+
+      - name: Try the ways out from KTurbine's place and from a check
+        run: scripts/tests/kturbine-agent-paths/test.sh

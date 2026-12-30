@@ -68,30 +68,55 @@ encryption:
 `, attachedRawConfigName, selector, attachedCapacityGB-1)
 }
 
+// attachedPreparationRefusal names the check that refused. The phase is one of
+// the fixed words above, so no server, disk or provider detail reaches the log.
+func attachedPreparationRefusal(phase string, err error) error {
+	return fmt.Errorf("%w: phase=%s", err, phase)
+}
+
 func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, transport http.RoundTripper,
-	token, selection, artifact, observedDigest string, plan attachedRawDiskPlan) (string, error) {
+	token, selection, artifact, observedDigest string, plan attachedRawDiskPlan) (receipt string, err error) {
+	phase := "disk-observation"
+	defer func() {
+		if err != nil {
+			receipt, err = "", attachedPreparationRefusal(phase, err)
+		}
+	}()
 	before, err := a.observeTemporaryAttachedRawDisk(ctx, transport, token, selection, artifact, plan)
-	if err != nil || before.Digest != observedDigest || before.SizeBytes != attachedDeviceSizeBytes {
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errAttachedCapacityPreparation, err)
+	}
+	phase = "disk-changed-since-observation"
+	if before.Digest != observedDigest || before.SizeBytes != attachedDeviceSizeBytes {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "acquisition-record"
 	acquired, err := a.c.readAttachedCapacityIntent(ctx, before.Plan)
 	if err != nil {
 		return "", err
 	}
+	phase = "existing-preparation-record"
 	name := attachedPreparationIntentName(selection)
 	previous, err := a.c.get(ctx, "configmap", "longhorn-system", name, true)
 	if err != nil || previous != nil {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "volume-configuration"
 	probe := temporaryPreparation{preparation: preparation{c: a.c}}
 	configs, err := probe.readRetainedVolumeConfigs(ctx, before.Address)
-	if err != nil || configs["EPHEMERAL"] == nil || configs[temporaryRawID(selection)] == nil {
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errAttachedCapacityPreparation, err)
+	}
+	phase = "volume-configuration-missing"
+	if configs["EPHEMERAL"] == nil || configs[temporaryRawID(selection)] == nil {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "system-volumes"
 	system, err := a.attachedSystemVolumes(ctx, before)
 	if err != nil {
 		return "", err
 	}
+	phase = "layout"
 	layout, err := attachedPreparationLayoutDigest(configs, system)
 	if err != nil {
 		return "", err
@@ -108,10 +133,12 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 			"bootID":  before.Plan.Temporary.BootID, "volume": strconv.FormatInt(before.Plan.VolumeID, 10),
 			"device": before.DevicePath, "selection": selection, "layout": layout},
 	}
+	phase = "record-creation"
 	intent, err := a.c.create(ctx, a.source, payload)
 	if err != nil {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "final-checks"
 	after, err := a.observeTemporaryAttachedRawDisk(ctx, transport, token, selection, artifact, plan)
 	if err != nil || !recoveryJSONEqual(before, after) {
 		return "", errAttachedCapacityPreparation
@@ -137,6 +164,7 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	if _, err := a.c.confirmAttachedV2Release(ctx, artifact); err != nil || sourceCurrent(ctx, a.c.run, a.source) != nil {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "apply"
 	apply, stop := context.WithTimeout(ctx, 30*time.Second)
 	_, err = a.c.run(apply, nil, "talosctl", "--nodes="+after.Address, "patch", "machineconfig", "--mode=no-reboot",
 		"--patch="+attachedEncryptedVolumePatch(selector))
@@ -144,6 +172,7 @@ func (a temporaryV2Activation) prepareAttachedCapacity(ctx context.Context, tran
 	if err != nil {
 		return "", errAttachedCapacityPreparation
 	}
+	phase = "readback"
 	return a.waitForPreparedAttachedVolume(ctx, transport, token, artifact, after, ownership)
 }
 
@@ -152,17 +181,30 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 	node, err := a.c.get(ctx, "node", "", binding.Name, false)
 	worker := journal{Target: binding.Name, NodeUID: binding.NodeUID, ProviderID: binding.ProviderID, MachineUUID: binding.MachineUUID}
 	address, nodeErr := verifyNode(node, worker, true)
-	if err != nil || nodeErr != nil || address != observation.Address || !recoveryAttachedNodeMatches(observation.Plan, node) ||
-		a.c.verifyHost(ctx, observation.Address, node) != nil {
-		return nil, errAttachedCapacityPreparation
+	if err != nil || nodeErr != nil || address != observation.Address || !recoveryAttachedNodeMatches(observation.Plan, node) {
+		return nil, fmt.Errorf("%w: server identity", errAttachedCapacityPreparation)
+	}
+	if a.c.verifyHost(ctx, observation.Address, node) != nil {
+		return nil, fmt.Errorf("%w: server hardware", errAttachedCapacityPreparation)
 	}
 	result := map[string]object{}
 	for _, id := range []string{"STATE", "EPHEMERAL", temporaryRawID(binding.Selection)} {
 		volume, err := a.c.talosVolume(ctx, observation.Address, id)
-		if err != nil || text(volume, "spec", "phase") != "ready" ||
-			!isolationUID.MatchString(strings.ToLower(text(volume, "spec", "partitionUUID"))) ||
-			text(volume, "spec", "parentLocation") == "" || text(volume, "spec", "parentLocation") == observation.DevicePath {
-			return nil, errAttachedCapacityPreparation
+		refusal := ""
+		switch {
+		case err != nil:
+			refusal = "unreadable"
+		case text(volume, "spec", "phase") != "ready":
+			refusal = "not ready"
+		case !isolationUID.MatchString(strings.ToLower(text(volume, "spec", "partitionUUID"))):
+			refusal = "no partition identity"
+		case text(volume, "spec", "parentLocation") == "":
+			refusal = "no parent disk"
+		case text(volume, "spec", "parentLocation") == observation.DevicePath:
+			refusal = "on the new disk"
+		}
+		if refusal != "" {
+			return nil, fmt.Errorf("%w: volume %s %s", errAttachedCapacityPreparation, id, refusal)
 		}
 		result[id] = valueObject(volume, "spec")
 	}
@@ -172,12 +214,12 @@ func (a temporaryV2Activation) attachedSystemVolumes(ctx context.Context, observ
 	}
 	native, closeReader, err := factory(ctx, observation.Address)
 	if err != nil || native == nil || closeReader == nil {
-		return nil, errAttachedCapacityPreparation
+		return nil, fmt.Errorf("%w: boot reader", errAttachedCapacityPreparation)
 	}
 	boot, err := native.BootID(ctx)
 	closeErr := closeReader()
 	if err != nil || closeErr != nil || boot != binding.BootID || !commandContextActive(ctx) {
-		return nil, errAttachedCapacityPreparation
+		return nil, fmt.Errorf("%w: boot identity", errAttachedCapacityPreparation)
 	}
 	return result, nil
 }

@@ -55,7 +55,7 @@ func cnpgNameFenceMessage(namespace string) string {
 	switch namespace {
 	case "wedding-app":
 		return "The retained Wedding claim name is being released"
-	case "customer-identity", "business-site":
+	case "customer-identity", "business-site", "kagent", "ate-system":
 		return "The retained database claim name is being released"
 	default:
 		return umamiNameFenceMessage

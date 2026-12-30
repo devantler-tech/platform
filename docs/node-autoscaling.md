@@ -42,10 +42,14 @@ Cluster Autoscaler (dynamic workers, managed by KSail)
   generates the worker config secret (`cluster-autoscaler-config`), and
   manages the Talos snapshot lifecycle. Node pool configuration lives in
   `ksail.prod.yaml`, not in Flux manifests.
-- **Storage architecture** — autoscaler nodes are **compute-only** (no
-  Longhorn storage). Static KSail workers are the Longhorn storage nodes and
-  keep replicas on their root filesystem under `/var/lib/longhorn`. Pods on
-  autoscaler nodes access Longhorn PVCs via the CSI driver (network).
+- **Storage architecture** — ⚠️ the three servers in the
+  `autoscale-longhorn-v1` and `autoscale-longhorn-v2` pools **hold data**: every
+  copy of every Longhorn V2 volume is on them. Never drain or delete one of them as
+  if it were spare capacity. Replace at most one at a time, and only after every
+  volume has all its copies back (#5582, #6351). The static KSail workers keep only
+  the remaining Longhorn V1 copies, on their root filesystem under
+  `/var/lib/longhorn`. The servers in the other pools are **compute-only**: their
+  pods reach Longhorn volumes over the network through the CSI driver.
   The Hetzner Cluster Autoscaler [does not support volume attachment](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/cloudprovider/hetzner/README.md).
 
 ### Elastic V2 retirement components (inactive)
@@ -181,8 +185,31 @@ spec:
 
 ### Adding more pools
 
-Add a new entry to the `pools` list in `ksail.prod.yaml` and run
-`ksail cluster update`. KSail updates the Helm release automatically.
+Add a new entry to the `pools` list in `ksail.prod.yaml` and name both changes in
+`scripts/planned-server-changes.txt`: `setting cluster.autoscaler.node.pools[<pool>]` and
+`setting cluster.autoscaler.node.chartValues`. The deploy then updates the Helm release. To raise a
+limit, name `setting cluster.autoscaler.node.pools[<pool>].max` (or `.min`) instead of the pool. Each line
+starts with its last day, at most 14 days ahead:
+
+```text
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.pools[<pool>].max
+<YYYY-MM-DD>  setting  cluster.autoscaler.node.chartValues
+```
+
+**Before you raise `max` above `min`,** check that the pool's servers are protected. The autoscaler may
+remove any idle server above `min`, also an old one, unless its node has the annotation
+`cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"`. If a server that must stay lacks it, ask
+the maintainer first. Look at every node with `autoscale` in its name; an older one may lack the label
+`ksail.io/autoscaled`.
+
+```bash
+kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.annotations.cluster-autoscaler\.kubernetes\.io/scale-down-disabled'
+```
+
+Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
+named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.
+They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
+reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 
 ---
 
@@ -281,9 +308,13 @@ After a full cluster rebuild (`ksail cluster delete` + `create`):
 
 ### Talos version upgrades
 
-When bumping the Talos (or Kubernetes) version in `ksail.prod.yaml`, the
-deploy's `ksail cluster update` brings **both** node classes onto the new
-baseline:
+**Talos upgrades wait** until production runs a KSail release with the fix of
+devantler-tech/ksail#9151; the deploy stops at them.
+[Runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade) says what
+to do until then. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
+same pull request.
+
+A Talos upgrade brings **both** node classes onto the new baseline:
 
 1. KSail's snapshot lifecycle manager creates or updates the Talos
    snapshot automatically during `cluster update`, and the worker machine
@@ -297,7 +328,11 @@ baseline:
    PodDisruptionBudgets) and deletes its Hetzner server; the autoscaler then
    re-provisions any still-needed capacity from the new snapshot on demand.
    This runs only when the version actually changes — a no-op `cluster update`
-   leaves autoscaler nodes untouched. See the KSail
+   leaves autoscaler nodes untouched. A change to the image extensions counts as a
+   new version. ⚠️ **Don't change the version or the extensions while production
+   pins a KSail release without the fix for devantler-tech/ksail#9151:** older
+   releases delete the storage servers one after another without waiting until their
+   copies are rebuilt. See the KSail
    [Autoscaler Node Upgrades](https://ksail.devantler.tech/providers/hetzner/#autoscaler-node-upgrades)
    docs.
 
@@ -309,4 +344,5 @@ baseline:
 
 Hetzner periodically renames or retires server types. Check the
 [Hetzner Cloud changelog](https://docs.hetzner.cloud/changelog) and update
-the `pools[].serverType` values in `ksail.prod.yaml`.
+the `pools[].serverType` values in `ksail.prod.yaml`. The deploy stops at such a change; ask the
+maintainer first.

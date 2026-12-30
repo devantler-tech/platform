@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	corootApplicationImageID           = "ghcr.io/devantler-tech/platform-coroot@sha256:349e38658eda82fb8d4e605d649bd4777f6c664ed1791920500254feed00786d"
+	corootApplicationImageID           = "ghcr.io/devantler-tech/platform-coroot@sha256:fa9afeebc331d783ca82c33b206178a5f35e447b1c3ead12d6ec4066b408f8d5"
 	corootApplicationShutdownFinalizer = "storage.platform.devantler.tech/coroot-application-copy"
 	corootApplicationShutdownGrace     = int64(30)
 )

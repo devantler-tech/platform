@@ -1,0 +1,13 @@
+# The hosted projects whose hosting has ended. A project's data may leave the platform only
+# when its entry here is on main and the customer's 30 days are over: CI refuses the removal
+# from Git before that, and the offboarding tool refuses the deletion.
+#
+# scripts/end-hosted-project.sh writes an entry. Take it out again when the last backup copy
+# is gone. docs/operations/offboard-hosted-project.md describes the whole procedure.
+#
+#   - project: example
+#     lastDay: "2027-02-28"             # the last day of hosting, in Danish time
+#     deletionRequested: "2027-03-05"   # only when the customer asked for an earlier deletion
+#     backups:                          # where its databases are backed up, as the manifests say
+#       - s3://example-db-backups/example-db
+projects: []

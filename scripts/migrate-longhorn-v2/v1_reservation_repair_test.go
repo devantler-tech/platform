@@ -225,7 +225,7 @@ func TestV1ReservationRepairRequiresItsOwnFixedDispatch(t *testing.T) {
 // Plans written for 100% overprovisioning must not run under the reviewed
 // larger percentage: they would lower a reservation that needs no change.
 func TestV1ReservationWritesRefuseTheLargerPercentage(t *testing.T) {
-	for _, percent := range []string{"300", "200", "100"} {
+	for _, percent := range []string{"320", "200", "100"} {
 		f, p := newPreparationAPI(t, "draining")
 		f.overProvisioning = percent
 		err := verifyV1ReservationWriteSettings(t.Context(), p.c)

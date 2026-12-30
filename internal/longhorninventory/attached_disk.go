@@ -20,8 +20,10 @@ import (
 // exclusions, stable native observations, empty holders and recovery keys.
 type attachedDiskCandidate struct {
 	DiskID, DevPath, SystemDiskID, Serial, WWID, Digest string
-	Size                                                uint64
-	SectorSize                                          uint
+	// DiskDigest binds this disk alone. Digest also covers every other device.
+	DiskDigest string
+	Size       uint64
+	SectorSize uint
 }
 
 func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum uint64, disks, systems, discovered resource.List) (attachedDiskCandidate, error) {
@@ -121,6 +123,7 @@ func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum u
 		}
 	}
 	seen, paths := map[string]bool{}, map[string]bool{}
+	var wholeVersion string
 	var whole *block.DiscoveredVolumeSpec
 	for _, item := range discovered.Items {
 		volume, valid := item.(*block.DiscoveredVolume)
@@ -134,6 +137,7 @@ func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum u
 		seen[vid], paths[s.DevPath] = true, true
 		if vid == id {
 			whole = s
+			wholeVersion = volume.Metadata().Version().String()
 		} else if s.Parent == id || s.ParentDevPath == disk.DevPath {
 			return attachedDiskCandidate{}, errNative
 		}
@@ -159,8 +163,17 @@ func qualifyAttachedDiskCandidate(providerID string, sources []string, minimum u
 		return attachedDiskCandidate{}, errNative
 	}
 	digest := sha256.Sum256(encoded)
+	// Other devices come and go on a running storage server. Every check above reads
+	// them again each time, but they do not belong to the identity of this disk.
+	own, err := json.Marshal([]any{providerID, sys,
+		id, selected.Metadata().Version().String(), disk, wholeVersion, whole})
+	if err != nil {
+		return attachedDiskCandidate{}, errNative
+	}
+	ownDigest := sha256.Sum256(own)
 	return attachedDiskCandidate{DiskID: id, DevPath: disk.DevPath, SystemDiskID: sys.DiskID, Size: disk.Size,
-		SectorSize: disk.SectorSize, Serial: disk.Serial, WWID: disk.WWID, Digest: hex.EncodeToString(digest[:])}, nil
+		SectorSize: disk.SectorSize, Serial: disk.Serial, WWID: disk.WWID, Digest: hex.EncodeToString(digest[:]),
+		DiskDigest: hex.EncodeToString(ownDigest[:])}, nil
 }
 
 func attachedProviderID(id string) bool {

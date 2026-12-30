@@ -25,6 +25,8 @@ resources:
   - external-secret-portal-db-web.yaml
   - password-portal-db-coroot-monitor.yaml
   - external-secret-portal-db-coroot-monitor.yaml
+  - password-portal-db-customer-retention.yaml
+  - external-secret-portal-db-customer-retention.yaml
   - external-secret-portal-db-backup.yaml
   - object-store-portal-db.yaml
   - scheduled-backup-portal-db.yaml
@@ -35,6 +37,14 @@ resources:
   - cilium-network-policy-portal-egress.yaml
   - cilium-network-policy-icloud-calendar-verifier.yaml
   - cilium-network-policy-portal-migration.yaml
+  # The daily check of closed customer sign-ins (platform#8761): the password of its
+  # database login in OpenBao, what that login may read, its Secret and its network.
+  - push-secret-portal-db-customer-retention.yaml
+  - cron-job-customer-retention-grants.yaml
+  - external-secret-customer-retention.yaml
+  - cilium-network-policy-customer-retention.yaml
+  # The daily check that a customer can still download finished code (business-site#1992).
+  - cilium-network-policy-project-code-check.yaml
   - practice/
   - bookkeeper-sandbox/
   # The WebApp's one projected Secret: disclosure and the portal's inputs.

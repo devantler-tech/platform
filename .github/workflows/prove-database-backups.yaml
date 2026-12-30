@@ -1,0 +1,34 @@
+---
+name: Prove Database Backups
+
+# Restores the kagent and Agent Substrate databases from the newest nightly file
+# copy into a closed namespace, one at a time, and checks every table,
+# B-tree index and value. The files are copied while PostgreSQL writes, so the newest
+# changes may be missing from them. The running databases are not touched, and everything the run
+# made is removed. A cancelled run may be stopped before that; the next one then
+# removes the rest.
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: prove-database-backups"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: prove-database-backups
+      confirm: ${{ inputs.confirm }}
+      program: scripts/prove-backup-unpacks
+      args: databases
+      timeout-minutes: 65

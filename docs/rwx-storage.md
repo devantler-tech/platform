@@ -66,11 +66,12 @@ there is no hand-maintained installer-image patch. Nodes boot from the standard
 Hetzner Talos ISO but install the custom image (with extensions) to disk during
 first boot or upgrade.
 
-To **change the extension set** (or bump the Talos version), edit
-`spec.cluster.talos.extensions` (or `spec.cluster.talos.version`) in
-`ksail.prod.yaml` and re-run `ksail cluster update`; KSail recomputes the
-schematic and rolls the new installer image to the nodes. You never derive or
-paste a schematic ID by hand.
+The **extension set** comes from `spec.cluster.talos.extensions` in
+`ksail.prod.yaml`. Changing it, or the Talos version, gives every node a new boot
+image, so it waits for now: see
+[runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade)
+first. Once possible, the deployment rolls the image out and KSail recomputes the
+schematic. You never derive or paste a schematic ID by hand.
 
 To **apply the image to a single node manually** (e.g. recovering a node that
 fell behind a roll), read the derived installer image off a healthy node and
@@ -92,9 +93,10 @@ Volumes at `/dev/sdb`, `/dev/sdc` and so on, and partitioning would destroy them
 
 ## Storage consumers on compute-only workers
 
-Compute-only (autoscaled) workers run the Longhorn volume client, so a pod can
-mount a Longhorn volume there, but they hold no replicas: replica storage stays
-on the storage workers. A volume consumer such as Kubescape's result store can
+Compute-only workers run the Longhorn volume client, so a pod can mount a Longhorn
+volume there, but they hold no replicas: replica storage stays on the storage
+workers. Autoscaled servers are compute-only except those in the
+`autoscale-longhorn-*` pools, which are storage workers. A volume consumer such as Kubescape's result store can
 therefore run on any Linux worker. Kyverno gives the store the soft
 `prefer-baseline-nodes` preference at admission, so it lands on a baseline worker
 whenever one has room.

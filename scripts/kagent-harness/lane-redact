@@ -15,9 +15,52 @@
 # assistant message marked <synthetic>, which is how Claude Code marks text of
 # its own that no model call produced, and it is only added between replies.
 # Its id carries the time, so two turns of one session never share one.
+#
+# A second line names the reasoning level the run was started with. Claude Code
+# lets that variable win over every other setting of the level, and no reply names
+# one. A run without it says "unknown".
+#
+# The event that ends the turn comes last here, once Claude Code has closed its output. A
+# background task that ends later wakes Claude Code for another reply, and kagent takes
+# that event for the end and fails a run that says anything after it. Claude Code does not
+# always write an event's type first, so that event is looked for in the whole line. What a
+# message or a tool holds can read the same, so an event known to be another is left out.
+#
+# A third line, right before that event, says how many tokens the run used, subagents and
+# such later replies included. Claude Code counts a session from its start, so what was
+# counted before this run (the third argument, four numbers) is taken off. Without all of
+# the figures there is no line: a part of them would mislead.
+#
+# A fourth line, before that event too, says how much of the plan's week is used and when it
+# ends, from the last event that named it. An API key has no such week and gets no line.
+#
+# --tokens <id> <session>: how --stream makes the third line, from every event on its input
+# that ends a reply. The highest count is the last one.
+# --week <id> <session>: the same for the fourth line.
+if [ "${1:-}" = --week ]; then
+  exec jq -c --arg id "$2" --arg session "$3" '
+  select(type == "object" and .type == "rate_limit_event") | .rate_limit_info | (.unifiedWindows.seven_day? // select(.rateLimitType == "seven_day")) |
+  select((.utilization | type) == "number" and (.resetsAt | type) == "number") |
+  select(.utilization >= 0 and .resetsAt > 0 and .resetsAt < 1e11) |
+  {type: "assistant", message: {id: $id, type: "message", role: "assistant", model: "<synthetic>", content: [{type: "text", text:
+    "\n[lane] the plan\u0027s week is \((.utilization * 1000 | round) / 10)% used and ends \(.resetsAt | floor | todate)\n"}]},
+    parent_tool_use_id: null, session_id: $session}'
+fi
+if [ "${1:-}" = --tokens ]; then
+  exec jq -sc --arg id "$2" --arg session "$3" '
+  (env.LANE_TOKENS_BEFORE | split(" ") | map(tonumber)) as $before |
+  (map(select(type == "object" and .type == "result") | .modelUsage |
+    [("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens") as $kind |
+      [.[][$kind]] | if length > 0 and all(type == "number") then add else error("no figure") end]) | max_by(add)) as $now |
+  [range(4) | $now[.] - $before[.]] | select(($before | length) == 4 and all(. >= 0) and add > 0) |
+  {type: "assistant", message: {id: $id, type: "message", role: "assistant", model: "<synthetic>", content: [{type: "text", text:
+    "\n[lane] this turn used \(.[0]) input, \(.[1]) cached, \(.[2]) written, \(.[3]) output tokens\n"}]},
+    parent_tool_use_id: null, session_id: $session}'
+fi
 stream=0
 note=""
 if [ "${1:-}" = --stream ]; then stream=1; note="${2:-}"; fi
+export LANE_TOKENS_BEFORE="${3:-unknown}" LANE_REDACT="$0"
 exec awk -v stream="${stream}" -v note="${note}" '
   function clean(text) {
     gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]", text)
@@ -38,13 +81,34 @@ exec awk -v stream="${stream}" -v note="${note}" '
     printf "{\"type\":\"assistant\",\"message\":{\"id\":\"lane-model-%d-%d\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"\\n[lane] %s\\n\"}]},\"parent_tool_use_id\":null,\"session_id\":\"%s\"}\n", born, said, clean(text), session
     fflush()
   }
+  function other(line) { return line ~ /^\{"type" *: *"(assistant|stream_event|system|user)"/ }
+  function count(kind, lines,    program) {
+    said++
+    if (!born) { srand(); born = srand() }
+    program = "sh \"$LANE_REDACT\" --" kind " lane-" kind "-" born "-" said " \"" session "\" 2>/dev/null"
+    fflush()
+    print lines | program
+    close(program)
+  }
   function served(model) {
     if (model == "" || model == "<synthetic>" || model == named) return
     named = model
     say("this reply is served by " model)
   }
   stream && /"type" *: *"content_block_delta"/ { next }
-  stream && /^\{"type" *: *"(user|result)"/ { served(waiting); waiting = "" }
+  stream && /"type" *: *"rate_limit_event"/ && /"seven_day"/ && !other($0) { limits = $0 }
+  stream && /"type" *: *"result"/ && !other($0) {
+    served(waiting)
+    waiting = ""
+    if ($0 ~ /"kind" *: *"task-notification"/) woken = $0
+    else {
+      if (ended != "") print ended
+      gsub(/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]+/, "[redacted]")
+      ended = $0
+      next
+    }
+  }
+  stream && /^\{"type" *: *"user"/ { served(waiting); waiting = "" }
   stream && /^\{"type" *: *"stream_event"/ && /"type" *: *"message_start"/ && /"parent_tool_use_id" *: *null/ {
     waiting = ""
     served(field($0, "model"))
@@ -58,5 +122,14 @@ exec awk -v stream="${stream}" -v note="${note}" '
     how = ""
     if (note != "" && (getline how < note) > 0) how = " (" how ")"
     say("the run starts on " (named == "" ? "a model Claude Code did not name" : named) how)
+    effort = ENVIRON["CLAUDE_CODE_EFFORT_LEVEL"]
+    say("this turn ran at " (effort ~ /^(low|medium|high|xhigh|max)$/ ? effort : "unknown") " effort")
   }
-  END { if (note != "") system("rm -f -- \"" note "\"") }'
+  END {
+    if (ended != "") {
+      if (limits != "") count("week", limits)
+      count("tokens", woken "\n" ended)
+      print ended
+    }
+    if (note != "") system("rm -f -- \"" note "\"")
+  }'

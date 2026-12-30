@@ -384,6 +384,10 @@ resources:
   - <tenant>/
 ```
 
+Decide whether the tenant stores files, and write that down as
+[section 10](#10-backups-of-a-hosted-projects-database) describes. CI refuses a new directory without
+that decision.
+
 Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
@@ -487,41 +491,187 @@ namespace holding an OCIRepository or GitRepository (`scripts/validate-alert-cov
 ## 9. Offboarding a tenant
 
 When hosting for a project ends, follow
-[Offboard a hosted project](operations/offboard-hosted-project.md): export for the customer on
-request, remove the tenant through Git and delete what production does not prune, check that the
-project's database backups expire, and send the confirmation. Removing the tenant directory alone can
-leave its data in the cluster.
+[Offboard a hosted project](operations/offboard-hosted-project.md). It takes the project offline first and
+keeps its data until the customer's 30 days are over. CI refuses to remove a tenant from Git before that.
+Removing the tenant directory alone can leave its data in the cluster.
 
 ## 10. Backups of a hosted project's database
 
 Each hosted project backs up its database to its own bucket with its own key, so one project can never
 reach another's backups. Before the database goes live:
 
-1. **Bucket.** In [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare), declare
-   `<project>-db-backups` in `deploy/r2-buckets.yaml` and a rule in `deploy/r2-bucket-lifecycles.yaml`
-   that deletes every object in it after 29 days.
-2. **Key.** The operator creates an R2 key that can read and write objects in that bucket only, and
+1. **Write the manifests.** Run `scripts/new-hosted-backup.sh <project>`. It writes the `ExternalSecret`,
+   the `ObjectStore` and the daily `ScheduledBackup` in the project's directory, and the OpenBao policy
+   that lets the platform read the key. List the three files in the project's `kustomization.yaml`, and the
+   project in [the tenants kustomization](../k8s/providers/hetzner/apps/tenants/kustomization.yaml). The
+   script also prints the bucket and its rule for the next step.
+2. **Bucket.** Add the printed `<project>-db-backups` and its rule to
+   [devantler-tech/cloudflare](https://github.com/devantler-tech/cloudflare). The rule deletes every
+   object after 29 days, for running projects too, so keep the `retentionPolicy` at 21 days or less.
+3. **Key.** The operator creates an R2 key with **Object Read & Write** for that bucket only, and
    stores it in OpenBao at `apps/<project>/backup/r2` as `access_key_id` and `secret_access_key`. This is
    the only step outside Git. The key goes nowhere else.
-3. **Read access.** The platform reads the key, and may read only the paths it is granted. Beside
-   [`policy-app-wedding-readonly.yaml`](../k8s/providers/hetzner/apps/openbao/policy-app-wedding-readonly.yaml),
-   add a policy `app-<project>-readonly` for `secret/data/apps/<project>/backup/r2` only. In
+4. **Read access.** List the policy in
+   [the OpenBao kustomization](../k8s/providers/hetzner/apps/openbao/kustomization.yaml). In
    [the OpenBao configuration job](../k8s/bases/infrastructure/openbao/config/job.yaml), grant its name
    to Crossplane in the `openbao-crossplane` policy, and add it to the policies of the
    `external-secrets` role. Without this, the database has no key and makes no backups.
-4. **Manifests.** In the project's directory, copy the `ExternalSecret` and the `ObjectStore` from
-   `wedding-app` (`external-secret-db-backup-dedicated.yaml`, `object-store-dedicated.yaml`) and set the
-   project's names, the path from step 2, `destinationPath: s3://<project>-db-backups/<database>` and
-   `retentionPolicy: 21d` or less. The bucket deletes by age for running projects too, so a longer
-   window would lose backups the database still needs.
-5. **Name the database `<project>-db`**, never exactly `<project>`: it would share the project's service
-   account, which gets no API token, and never start.
-6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
-   it, the storage maintenance tool refuses to restart a server. The test project of
-   [#8246](https://github.com/devantler-tech/platform/pull/8246) is a working example of this and of the
+5. **Database.** Name it `<project>-db`, never exactly `<project>`: it would share the project's service
+   account, which gets no API token, and never start. Let it archive through the `ObjectStore`, with the
+   `barman-cloud.cloudnative-pg.io` plugin, `isWALArchiver: true` and `barmanObjectName: <project>-db`.
+   The test project of [#8246](https://github.com/devantler-tech/platform/pull/8246) shows this, and the
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
+6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
+   it, the storage maintenance tool refuses to restart a server. A new entry also needs a higher
+   `hostRebootRecordVersion`, as in #8246.
 7. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-`scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's
-key, a bucket with another name and a longer window in a project's directory.
+8. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
+   name is the plugin's `serverName`, not the name of the `ObjectStore`. For a new database it is
+   `<project>-db`. For one that already writes to an archive, keep today's name: with another name, a
+   running database starts a new, empty archive.
+
+   Add the database to `scripts/restored-databases.yaml`:
+
+   ```yaml
+   <project>/<project>-db:
+     archive: <project>-db
+     variable: <project>_db_archive # underscores, no hyphens
+   ```
+
+   Add this patch to the project's Flux `Kustomization`, as
+   [`wedding-app`](../k8s/providers/hetzner/apps/tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml)
+   does. The name after `:=` must equal `archive` above:
+
+   ```yaml
+   - target:
+       group: postgresql.cnpg.io
+       kind: Cluster
+       name: <project>-db
+     patch: |
+       - op: add
+         path: /spec/plugins/0/parameters/serverName
+         value: ${<project>_db_archive:=<project>-db}
+   ```
+
+   If the database is declared in the project's directory here, write the same value in its manifest
+   instead. Last, add `<project>/<project>-db-*` to the claims of the databases that start from their
+   own archives in `scripts/restored-volumes-left-out.yaml`.
+
+**Files.** Every project directory needs a decision about files, with or without a database:
+
+- **It stores files:** before it stores the first one, add each claim as `<project>/<claim>` under
+  `after-mail` in `scripts/restored-volumes.yaml`. If only the project's own repository declares the claim,
+  also add `"<project>/<claim>": "apps"` to `charts` in `scripts/tests/test-restored-volumes-list.sh`.
+- **It stores none:** add the project to `scripts/check-restored-projects/projects-without-files.yaml`
+  with the reason.
+
+CI refuses a project without a decision, and a backup store whose database is not on the restore list.
+
+CI checks the backups in two tests:
+
+- `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
+  a bucket with another name and a longer window. It also reads what production would apply, and names
+  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups and
+  lives in the namespace of the project.
+  A project's database in its own repository is checked less: its schedule and archiving are not seen.
+- `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
+  manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
+  against a local object store, so step 7 is still needed for the real key.
+
+### What it costs
+
+A bucket and a key are free. Cloudflare charges for the stored backups: $0.015 per GB-month, and
+$0.0185 from 15 March 2027 ([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). A subscription
+that starts in 2027 pays the new price at once.
+
+At most 29 daily copies are kept. For each GB that one compressed copy takes, that is at most 29 GB, or
+**$0.44 a month per project, and $0.54 from 15 March 2027**. The change log between the copies comes on
+top and grows with how much the database writes, and so do requests beyond the free million a month.
+Cloudflare rounds the account's use up to a whole GB-month. All buckets share the account's free
+10 GB-month, so do not count on it.
+
+## 11. Sending email
+
+A project can write to its customer's own mailbox, for example from a contact form, without a password and
+without changes to the customer's DNS. It sends as `<project>@send.devantler.tech`, and it can write to that
+one mailbox only. So a project that somebody takes over can't send spam in our name or in another project's.
+
+Mail to anybody else, such as receipts and invitations, must come from the customer's own domain. That isn't
+built yet ([platform#8949](https://github.com/devantler-tech/platform/issues/8949)).
+
+### On the platform
+
+Create `k8s/providers/hetzner/apps/mail-senders/<project>/` with two files, and list the folder under
+`resources` in `k8s/providers/hetzner/apps/kustomization.yaml`:
+
+```yaml
+# mail-sender.yaml
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: <project>
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: <the customer's mailbox>
+```
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mail-sender.yaml
+  - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project
+```
+
+`<project>` is the project's namespace. The first file is only read while the manifests are built and never
+reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
+AWS role, a mail tenant of its own at Amazon SES, and a network rule.
+
+A made-up project, [`mail-check`](../k8s/providers/hetzner/apps/mail-senders/mail-check/kustomization.yaml), has a
+sender too. It proves every evening that Amazon takes a project's own mail and refuses everything else.
+
+This repository is public. If the mailbox is somebody's private address, agree with the customer on an address
+that may be seen, such as the one on their website.
+
+### In the project
+
+The pod shows Amazon who it is with a short-lived token. In `deploy/`, add a `ServiceAccount` named
+`mail-sender` with `automountServiceAccountToken: false`, set it as the pod's `serviceAccountName`, and mount
+the token in the container that sends:
+
+```yaml
+volumes:
+  - name: mail-identity
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: sts.amazonaws.com
+            expirationSeconds: 3600
+            path: token
+```
+
+Any AWS SDK then signs in by itself from `AWS_WEB_IDENTITY_TOKEN_FILE` (the mounted file), `AWS_ROLE_ARN`
+(`arn:aws:iam::939001610192:role/mail-sender-<project>`) and `AWS_REGION` (`eu-central-1`). Call `SendEmail` in
+the SES v2 API. Amazon refuses the mail unless all of these are set:
+
+| Field | Value |
+| --- | --- |
+| `TenantName` | `<project>` |
+| `ConfigurationSetName` | `mail-sender-<project>` |
+| `FromEmailAddress` | `<project>@send.devantler.tech` |
+| `FeedbackForwardingEmailAddress` | `postmaster@devantler.tech`, so that we see mail that bounces |
+| `Destination` | the mailbox in the declaration, and nobody else |
+
+Put the visitor's address in `ReplyToAddresses`, so that the customer can answer directly. An app that can
+only speak SMTP can't use this: SMTP needs a password that never expires.
+
+### Limits
+
+Amazon counts bounces and complaints for each project alone, and stops that project alone when there are too
+many. Limit how often the app sends as well, because Amazon has no limit on the number of messages for one project.

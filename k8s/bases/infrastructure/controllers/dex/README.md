@@ -11,10 +11,12 @@ A federated OpenID Connect provider for Kubernetes.
 builds a reviewed Dex release with the narrow dependency corrections in
 [`dex-v2.46.1-network.patch`](dex-v2.46.1-network.patch), the dedicated mail
 client profile in [`dex-v2.46.1-mail-administration.patch`](dex-v2.46.1-mail-administration.patch),
+a limit on the size of requests in
+[`dex-v2.46.1-request-size.patch`](dex-v2.46.1-request-size.patch),
 and Dex's own fix for sign-ins that overlap in PostgreSQL in
 [`dex-v2.46.1-login-retry.patch`](dex-v2.46.1-login-retry.patch)
 ([dexidp/dex#5313](https://github.com/dexidp/dex/pull/5313)). Drop that last patch when the
-pinned release contains the fix.
+pinned release contains the fix. A request address may be at most 4 KB and a request body at most 16 KB.
 It verifies the exact upstream commit and patched tree, runs the authentication,
 signing, command, server, memory-store, PostgreSQL-store and OIDC connector tests, then compiles a
 static executable with SQLite support.

@@ -413,6 +413,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'default-deny',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {},
@@ -433,6 +434,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'allow-dns',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {},
@@ -460,6 +462,7 @@ rules:
                'kind': 'CiliumNetworkPolicy',
                'name': 'allow-cnpg-operator',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'endpointSelector': {'matchExpressions': [
@@ -490,6 +493,7 @@ rules:
                'kind': 'NetworkPolicy',
                'name': 'default-deny',
                'synchronize': true,
+               'orphanDownstreamOnPolicyDelete': true,
                'namespace': '{{request.object.metadata.name}}',
                'data': {'spec': {
                  'podSelector': {},
@@ -728,12 +732,22 @@ rules:
   # change a network policy, or the labels network policies select Pods by. Its
   # whole spec is compared as written, so any change to it is refused until it
   # is reviewed here.
+  # The user-namespaces policy (#4997) acts only on Pods created in namespaces that
+  # opt in, and only gives them their own user namespace. It is compared as written.
+  # The baseline policy (#4997) acts only on Pods created in namespaces that opt in,
+  # and only adds two security-context fields that grant nothing. Compared as written.
   # The node-spread policy (#4997) acts only on Deployments and StatefulSets, and
   # only adds a topology spread to their pod template. It cannot change a network
   # policy, or the labels network policies select Pods by. Its whole spec is
   # compared as written, like the resolver policy's.
   # The anti-affinity policy (#4997) acts on the same workloads, and only adds a
   # preferred pod anti-affinity to their pod template. It is compared the same way.
+  # The Coroot baseline policy (#4997) acts only on workloads the Coroot operator
+  # manages, in namespaces that opt in, and only adds two security-context fields
+  # to their pod template. It is compared the same way.
+  # add-security-context (#4997) acts only on Pods created outside eleven namespaces,
+  # and only adds security-context fields that a Pod or its containers lack. It is
+  # compared the same way, its variables included.
   # Four more policies (#4997) are compared the same way. add-recommended-labels
   # only adds a name label that a Deployment, StatefulSet, DaemonSet or its pod
   # template lacks; it never replaces one. add-resource-defaults only adds missing
@@ -920,6 +934,62 @@ rules:
        object.kind == 'MutatingPolicy' &&
        has(object.spec) &&
        object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {
+             'pod-security.devantler.tech/baseline-context': 'enabled'
+           }},
+           'resourceRules': [{
+             'apiGroups': [''], 'apiVersions': ['v1'],
+             'operations': ['CREATE'], 'resources': ['pods']
+           }]
+         },
+         'matchConditions': [
+           {'name': 'not-a-mirror-pod',
+            'expression': "!('kubernetes.io/config.mirror' in object.metadata.?annotations.orValue({}))"}
+         ],
+         'mutations': [
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.?securityContext.fsGroupChangePolicy) ? [] : [has(object.spec.securityContext) ? JSONPatch{op: "add", path: "/spec/securityContext/fsGroupChangePolicy", value: "OnRootMismatch"} : JSONPatch{op: "add", path: "/spec/securityContext", value: {"fsGroupChangePolicy": "OnRootMismatch"}}]"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.containers)).filter(i, !has(object.spec.containers[i].?securityContext.seLinuxOptions)).map(i, """ +
+              """has(object.spec.containers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/containers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.?initContainers.orValue([]))).filter(i, !has(object.spec.initContainers[i].?securityContext.seLinuxOptions)).map(i, """ +
+              """has(object.spec.initContainers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/initContainers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/initContainers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}}
+         ]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {
+             'pod-security.devantler.tech/user-namespaces': 'enabled'
+           }},
+           'resourceRules': [{
+             'apiGroups': [''], 'apiVersions': ['v1'],
+             'operations': ['CREATE'], 'resources': ['pods']
+           }]
+         },
+         'matchConditions': [
+           {'name': 'not-a-cnpg-pod',
+            'expression': "!('cnpg.io/cluster' in object.metadata.?labels.orValue({}))"},
+           {'name': 'no-user-namespace-choice-of-its-own',
+            'expression': "!has(object.spec.hostUsers)"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': '[JSONPatch{op: "add", path: "/spec/hostUsers", value: false}]'}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
          'evaluation': {'background': {'enabled': false}},
          'matchConstraints': {'resourceRules': [{
            'apiGroups': ['apps'], 'apiVersions': ['v1'],
@@ -964,6 +1034,97 @@ rules:
          'mutations': [{
            'patchType': 'JSONPatch',
            'jsonPatch': {'expression': """[JSONPatch{op: "add", path: "/spec/template/spec/affinity", value: { "podAntiAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [{ "weight": dyn(1), "podAffinityTerm": dyn({ "topologyKey": dyn("kubernetes.io/hostname"), "labelSelector": dyn({"matchExpressions": [{ "key": dyn("app.kubernetes.io/name"), "operator": dyn("In"), "values": dyn([object.spec.template.metadata.labels["app.kubernetes.io/name"]])}]})})}]}}}]"""}
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {
+             'pod-security.devantler.tech/baseline-context-coroot': 'enabled'
+           }},
+           'objectSelector': {'matchLabels': {
+             'app.kubernetes.io/managed-by': 'coroot-operator'
+           }},
+           'resourceRules': [{
+             'apiGroups': ['apps'], 'apiVersions': ['v1'],
+             'operations': ['CREATE', 'UPDATE'],
+             'resources': ['deployments', 'statefulsets', 'daemonsets']
+           }]
+         },
+         'mutations': [
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.fsGroupChangePolicy) ? [] : [has(object.spec.template.spec.securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/securityContext/fsGroupChangePolicy", value: "OnRootMismatch"} : JSONPatch{op: "add", path: "/spec/template/spec/securityContext", value: {"fsGroupChangePolicy": "OnRootMismatch"}}]"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.template.spec.containers)).filter(i, !has(object.spec.template.spec.containers[i].?securityContext.seLinuxOptions)).map(i, """ +
+              """has(object.spec.template.spec.containers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/template/spec/containers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}},
+           {'patchType': 'JSONPatch',
+            'jsonPatch': {'expression': """has(object.spec.template.spec.?securityContext.seLinuxOptions) ? [] : lists.range(size(object.spec.template.spec.?initContainers.orValue([]))).filter(i, !has(object.spec.template.spec.initContainers[i].?securityContext.seLinuxOptions)).map(i, """ +
+              """has(object.spec.template.spec.initContainers[i].securityContext) ? JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext/seLinuxOptions", value: {}} : JSONPatch{op: "add", path: "/spec/template/spec/initContainers/" + string(i) + "/securityContext", value: {"seLinuxOptions": {}}})"""}}
+         ]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'matchConstraints': {'resourceRules': [{
+           'apiGroups': [''], 'apiVersions': ['v1'],
+           'operations': ['CREATE'], 'resources': ['pods']
+         }]},
+         'matchConditions': [
+           {'name': 'outside-excluded-namespaces',
+            'expression': "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease', 'flux-system', 'longhorn-system', 'local-path-storage', 'kubescape', 'observability', 'velero', 'ate-system', 'agentic-engineer'])"}
+         ],
+         'variables': [
+           {'name': 'namespace',
+            'expression': "object.metadata.?namespace.orValue('')"},
+           {'name': 'podName',
+            'expression': "object.metadata.?name.orValue('')"},
+           {'name': 'labels',
+            'expression': "object.metadata.?labels.orValue({})"},
+           {'name': 'annotations',
+            'expression': "object.metadata.?annotations.orValue({})"},
+           {'name': 'volumes',
+            'expression': "object.spec.?volumes.orValue([])"},
+           {'name': 'imageUserNamespaces',
+            'expression': "['cert-manager', 'keda']"},
+           {'name': 'onlyVerifies',
+            'expression': "object.spec.?automountServiceAccountToken.orValue(true) == false && size(object.spec.containers) == 1 && object.spec.containers[0].name == 'verify' && size(object.spec.?initContainers.orValue([])) == 0 && size(object.spec.?ephemeralContainers.orValue([])) == 0"},
+           {'name': 'mounts',
+            'expression': "object.spec.containers[0].?volumeMounts.orValue([])"},
+           {'name': 'isFleetdmRecheck',
+            'expression': "variables.namespace == 'fleetdm' && variables.onlyVerifies && variables.podName == 'fleetdm-mysql-recheck-' + variables.labels[?'storage.platform.devantler.tech/fleetdm-mysql-stage-run'].orValue('') && variables.annotations[?'storage.platform.devantler.tech/fleetdm-destination-recheck'].orValue('') .matches('^[1-9][0-9]{0,18}:[a-f0-9]{40}$') && " +
+              "variables.annotations['storage.platform.devantler.tech/fleetdm-destination-recheck'].split(':')[0] == variables.labels[?'storage.platform.devantler.tech/fleetdm-mysql-stage-run'].orValue('') && size(variables.volumes) == 1 && variables.volumes[0].name == 'destination' && variables.volumes[0].?persistentVolumeClaim.?claimName.orValue('') .matches('^fleetdm-mysql-v2-[1-9][0-9]{0,18}$') && " +
+              "variables.volumes[0].persistentVolumeClaim.?readOnly.orValue(false) == true && size(variables.mounts) == 1 && variables.mounts[0].name == 'destination' && variables.mounts[0].mountPath == '/destination' && variables.mounts[0].?readOnly.orValue(false) == true"},
+           {'name': 'isOpenbaoAuditComparison',
+            'expression': "variables.podName == 'compare-audit' && variables.onlyVerifies && variables.labels[?'storage.platform.devantler.tech/openbao-audit-restore'].orValue('') .matches('^[1-9][0-9]{0,18}$') && variables.namespace == 'openbao-audit-restore-' + variables.labels['storage.platform.devantler.tech/openbao-audit-restore'] && variables.labels[?'velero.io/exclude-from-backup'].orValue('') == 'true' && size(variables.volumes) == 2 " +
+              "&& size(variables.mounts) == 2 && lists.range(2).all(i, variables.volumes[i].name == ['original', 'restored'][i] && variables.volumes[i].?persistentVolumeClaim.?claimName.orValue('') == ['original-audit', 'restored-audit'][i] && variables.volumes[i].persistentVolumeClaim.?readOnly.orValue(false) == true && variables.mounts[i].name == ['original', 'restored'][i] && variables.mounts[i].mountPath == ['/audit-original', " +
+              "'/audit-restored'][i] && variables.mounts[i].?readOnly.orValue(false) == true)"},
+           {'name': 'isLonghornArchiveReader',
+            'expression': "variables.podName == 'copy-archive' && variables.namespace == 'longhorn-archive-' + variables.labels[?'storage.platform.devantler.tech/released-v1-archive-run'].orValue('') && variables.annotations[?'storage.platform.devantler.tech/released-v1-archive'].orValue('') .matches('^[1-9][0-9]{0,18}:[a-f0-9]{40}$') && variables.annotations['storage.platform.devantler.tech/released-v1-archive'].split(':')[0] == " +
+              "variables.labels[?'storage.platform.devantler.tech/released-v1-archive-run'].orValue('') && size(variables.volumes.filter(volume, volume.name == 'original' && volume.?persistentVolumeClaim.?claimName.orValue('') == 'original-v1' && volume.persistentVolumeClaim.?readOnly.orValue(false) == true)) == 1"},
+           {'name': 'isOpenbaoCopy',
+            'expression': "variables.namespace == 'openbao' && variables.podName == 'lh-openbao-copy-' + variables.labels[?'storage.platform.devantler.tech/openbao-copy-run'].orValue('') && variables.annotations[?'storage.platform.devantler.tech/openbao-copy-owner'].orValue('') .matches('^[1-9][0-9]{0,18}:[a-f0-9]{40}$') && variables.annotations['storage.platform.devantler.tech/openbao-copy-owner'].split(':')[0] == " +
+              "variables.labels[?'storage.platform.devantler.tech/openbao-copy-run'].orValue('')"},
+           {'name': 'keepsFileOwnership',
+            'expression': "variables.isFleetdmRecheck || variables.isOpenbaoAuditComparison || variables.isLonghornArchiveReader || variables.isOpenbaoCopy"},
+           {'name': 'podDefaults',
+            'expression': "[{'field': dyn('seccompProfile'), 'value': dyn({'type': 'RuntimeDefault'})}, {'field': dyn('runAsNonRoot'), 'value': dyn(true)}] + (variables.namespace in variables.imageUserNamespaces ? [] : [{'field': dyn('runAsUser'), 'value': dyn(1000)}, {'field': dyn('runAsGroup'), 'value': dyn(1000)}]) + (variables.keepsFileOwnership ? [] : [{'field': dyn('fsGroup'), 'value': dyn(1000)}, {'field': dyn('fsGroupChangePolicy'), " +
+              "'value': dyn('OnRootMismatch')}])"},
+           {'name': 'containerDefaults',
+            'expression': "[{'field': dyn('allowPrivilegeEscalation'), 'value': dyn(false)}, {'field': dyn('readOnlyRootFilesystem'), 'value': dyn(true)}, {'field': dyn('runAsNonRoot'), 'value': dyn(true)}, {'field': dyn('capabilities'), 'value': dyn({'drop': ['ALL']})}, {'field': dyn('seccompProfile'), 'value': dyn({'type': 'RuntimeDefault'})}] + (has(object.spec.?securityContext.seLinuxOptions) ? [] : [{'field': dyn('seLinuxOptions'), " +
+              "'value': dyn({})}])"},
+           {'name': 'targets',
+            'expression': "[{'path': dyn('/spec/securityContext'), 'missing': dyn(!has(object.spec.securityContext)), 'own': dyn(object.spec.?securityContext.orValue({})), 'defaults': dyn(variables.podDefaults)}] + ['containers', 'initContainers'].map(list, lists.range(size(object.spec[?list].orValue([]))).map(i, { 'path': dyn('/spec/' + list + '/' + string(i) + '/securityContext'), 'missing': dyn(!has(object.spec[list][i].securityContext)), " +
+              "'own': dyn(object.spec[list][i].?securityContext.orValue({})), 'defaults': dyn(variables.containerDefaults)})).flatten()"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {'expression': """variables.targets.map(target, (target.missing ? [JSONPatch{op: "add", path: target.path, value: {}}] : []) + target.defaults.filter(default, !(default.field in target.own)).map(default, JSONPatch{op: "add", path: target.path + "/" + default.field, value: default.value}) ).flatten()"""}
          }]
        }) ||
       (object.kind == 'MutatingPolicy' &&
@@ -1052,13 +1213,13 @@ rules:
          '^[^"\\x5c]*("[^"\\x5c\\s]*"[^"\\x5c]*)*$') &&
        ((object.spec.matchConstraints.resourceRules[0].resources == ['deployments'] &&
          object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') ==
-           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-deployment"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn("RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="crossplane-system"&&string(object.metadata.name)=="crossplane"?"1280Mi":string(object.metadata.namespace)=="crossplane-system"&&(string(object.metadata.name).startsWith("provider-aws-iam-")||string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")||string(object.metadata.name).startsWith("upbound-provider-family-aws-"))?"640Mi":"6Gi"})}]})})}])')
+           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-deployment"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"Deployment","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn(string(object.metadata.namespace)=="fleetdm"&&string(object.metadata.name)=="fleet"?"RequestsOnly":"RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="crossplane-system"&&string(object.metadata.name)=="crossplane"?"1280Mi":string(object.metadata.namespace)=="crossplane-system"&&(string(object.metadata.name).startsWith("provider-aws-iam-")||string(object.metadata.name).startsWith("upbound-provider-aws-sesv2-")||string(object.metadata.name).startsWith("upbound-provider-family-aws-"))?"640Mi":string(object.metadata.namespace)=="crossplane-system"&&(string(object.metadata.name).startsWith("devantler-tech-provider-anthropic-")||string(object.metadata.name).startsWith("devantler-tech-provider-cloudflare-")||string(object.metadata.name).startsWith("devantler-tech-provider-healthchecks-")||string(object.metadata.name).startsWith("devantler-tech-provider-stalwart-")||string(object.metadata.name).startsWith("devantler-tech-provider-umami-")||string(object.metadata.name).startsWith("loafoe-provider-zitadel-"))?"64Mi":"2Gi"})}]})})}])')
         || (object.spec.matchConstraints.resourceRules[0].resources == ['daemonsets'] &&
          object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') ==
            'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-daemonset"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"DaemonSet","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"DaemonSet","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"InPlaceOrRecreate"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu"]),"controlledValues":dyn("RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m"}),"maxAllowed":dyn({"cpu":"1"})}]})})}])')
         || (object.spec.matchConstraints.resourceRules[0].resources == ['statefulsets'] &&
          object.spec.generate[0].expression.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '') ==
-           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-statefulset"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"StatefulSet","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"StatefulSet","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"Initial"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn(string(object.metadata.namespace)=="observability"&&(string(object.metadata.name)=="coroot-coroot"||string(object.metadata.name)=="coroot-clickhouse-shard-0")?"RequestsOnly":"RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="observability"&&(string(object.metadata.name)=="coroot-coroot"||string(object.metadata.name)=="coroot-clickhouse-shard-0")?"1920Mi":"6Gi"})}]})})}])')))
+           'generator.Apply(string(object.metadata.namespace),[{"apiVersion":dyn("autoscaling.k8s.io/v1"),"kind":dyn("VerticalPodAutoscaler"),"metadata":dyn({"name":dyn(string(object.metadata.name)+"-statefulset"),"namespace":dyn(string(object.metadata.namespace)),"ownerReferences":dyn([{"apiVersion":"apps/v1","kind":"StatefulSet","name":string(object.metadata.name),"uid":string([object.metadata.uid].filter(uid,type(uid)==string&&size(uid)>0)[0])}])}),"spec":dyn({"targetRef":dyn({"apiVersion":"apps/v1","kind":"StatefulSet","name":string(object.metadata.name)}),"updatePolicy":dyn({"updateMode":"Initial"}),"resourcePolicy":dyn({"containerPolicies":[{"containerName":dyn("*"),"controlledResources":dyn(["cpu","memory"]),"controlledValues":dyn(string(object.metadata.namespace)=="observability"&&(string(object.metadata.name)=="coroot-coroot"||string(object.metadata.name)=="coroot-clickhouse-shard-0")?"RequestsOnly":"RequestsAndLimits"),"minAllowed":dyn({"cpu":"25m","memory":"64Mi"}),"maxAllowed":dyn({"cpu":"3","memory":string(object.metadata.namespace)=="observability"&&(string(object.metadata.name)=="coroot-coroot"||string(object.metadata.name)=="coroot-clickhouse-shard-0")?"1920Mi":"2Gi"})}]})})}])')))
     message: >-
       Helm-rendered CEL policy producers require explicit effective-policy
       review before deployment
