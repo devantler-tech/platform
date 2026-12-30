@@ -14,7 +14,8 @@ name: Resize Prod Permanent Servers
 # To resize:
 #   1. Wait until the merge queue is empty, and queue nothing meanwhile.
 #   2. Dispatch this workflow from main with the servers and the new type. It applies
-#      the type as an override of ksail.prod.yaml.
+#      the type as an override of ksail.prod.yaml. For workers, also give the highest
+#      price: the run stops when the type is sold out or costs more.
 #   3. Only once the run is green, straight after, enqueue the pull request that
 #      writes the same type to ksail.prod.yaml. Its deploy finds the servers
 #      already match.
@@ -47,6 +48,10 @@ name: Resize Prod Permanent Servers
       server-type:
         description: "Hetzner server type for these servers, for example cx43"
         required: true
+        type: string
+      highest-price:
+        description: "Workers only: the highest price of one server in EUR a month, without VAT and IPv4"
+        required: false
         type: string
 
 permissions: {}
@@ -100,6 +105,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+
+      # KSail tries the fallback locations when a type is sold out, and its plan does not
+      # say so. A worker elsewhere cannot use the Hetzner volumes, so workers stay home.
+      # When the type sells out during the run, KSail stops before it removes the next one.
+      - name: 💶 Check the stock and price, and keep workers in one location
+        if: inputs.servers == 'workers'
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          HIGHEST_PRICE: ${{ inputs.highest-price }}
+        run: |
+          set -euo pipefail
+          home=$(yq -er '.spec.provider.hetzner.location' ksail.prod.yaml)
+          printf 'Authorization: Bearer %s\n' "${HCLOUD_TOKEN}" |
+            curl --disable --fail --no-progress-meter --proto '=https' --proto-default https \
+              --connect-timeout 5 --max-time 20 --retry 2 --retry-max-time 60 --header @- \
+              --output "${RUNNER_TEMP}/server-types.json" \
+              'api.hetzner.cloud/v1/server_types?per_page=50'
+          bash scripts/require-orderable-server-type.sh \
+            "${RUNNER_TEMP}/server-types.json" "${SERVER_TYPE}" "${home}" "${HIGHEST_PRICE}"
+          HOME_LOCATION="${home}" yq -i '.spec.provider.hetzner.fallbackLocations = [strenv(HOME_LOCATION)]' ksail.prod.yaml
 
       - name: ⚙️ Setup KSail
         env:

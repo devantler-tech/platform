@@ -1308,10 +1308,12 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
-      - name: 💶 Validate the control-plane price watch
+      - name: 💶 Validate the server price checks
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+          shellcheck scripts/require-orderable-server-type.sh scripts/tests/test-require-orderable-server-type.sh
+          bash scripts/tests/test-require-orderable-server-type.sh
 
       - name: 🔎 Validate the website discovery report
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
