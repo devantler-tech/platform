@@ -7,6 +7,10 @@ All boundary tests still run before production credentials
 are restored. The original dispatch source must remain current: the production
 lock does not lock Git refs, and a stale source still refuses the operation.
 
+Most of these operations read the two migration pools from `ksail.prod.yaml`. Those pools are gone, so an
+operation that needs them, and every operation that runs after that check, now stops before it reaches
+the cluster. Nothing on the cluster needs them any more: all volumes run on V2 (platform#5582).
+
 ## Elastic worker storage checks
 
 Select `observe-elastic-v2-enrollment` with
