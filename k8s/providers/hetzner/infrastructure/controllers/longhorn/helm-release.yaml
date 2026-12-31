@@ -37,8 +37,8 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
-      # Nothing in use runs on V1 any more. The originals kept as the way back stay
-      # detached on their disks; mounting one needs this engine on again.
+      # Nothing is left on V1. Production also tells Longhorn to run V2 only, and
+      # Longhorn then refuses a volume of V1.
       v1DataEngine: false
       v2DataEngine: true
       # Each migration worker has eight CPUs. Reserve two polling reactors;
