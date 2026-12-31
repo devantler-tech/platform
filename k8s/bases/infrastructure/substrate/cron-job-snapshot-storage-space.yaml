@@ -1,0 +1,102 @@
+# Fails when the agents' snapshot storage has used USED_PERCENT of its volume (#9034).
+# cronjob-failure-alert reports a failed run, so this needs no alert route of its own.
+#
+# Every new Agent version starts from a copy in this store. A full one stops the
+# deployment that changes an Agent, and finished runs lose their state (#9030).
+#
+# It asks the file system itself. Coroot does not list this mount, and Longhorn's size
+# of the volume also counts snapshots and deleted files.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: snapshot-storage-space
+  namespace: ate-system
+  annotations:
+    # ${USED_PERCENT} below is a container variable, which Flux would blank.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  # cronjob-failure-alert reports a run that failed when the last success is an hour old,
+  # so an hourly check is reported on its first failure.
+  schedule: "23 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # A retry would only hide the first answer.
+      backoffLimit: 0
+      # Reading takes a second. The rest is for the image, and for a store that is restarting.
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: snapshot-storage-space
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # The volume can only be mounted on one server at a time: the store's own.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app: rustfs
+                  topologyKey: kubernetes.io/hostname
+          # The store's own user. No fsGroup: that would let the kubelet change the
+          # group of the files.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: USED_PERCENT
+                  value: "70"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  # One line for the mount: device, blocks, used, free, percent, path.
+                  line=$(df -P /data | tail -n 1)
+                  case "$line" in
+                    *"% /data") ;;
+                    *) echo "ERROR: df did not report the snapshot storage" >&2; exit 1 ;;
+                  esac
+                  used=${line%"% /data"}
+                  used=${used##* }
+                  case "$used" in
+                    ''|*[!0-9]*) echo "ERROR: df gave no fill level" >&2; exit 1 ;;
+                  esac
+                  if [ "$used" -ge "$USED_PERCENT" ]; then
+                    echo "The agents' snapshot storage is ${used}% full (limit ${USED_PERCENT}%). What to do: docs/dr/alerting.md" >&2
+                    exit 1
+                  fi
+                  echo "The agents' snapshot storage is ${used}% full."
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: rustfs-data-v2

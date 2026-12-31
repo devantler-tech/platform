@@ -21,10 +21,9 @@ Three more rules hold for every change that deploys:
   moment costs only its own volume's copy for that night. So queue changes as at any other hour. Two kinds wait until
   the newest `velero-daily-full-*` backup is `Completed`: a change to stored data that cannot be undone (step 4),
   because that backup is its way back, and a change that restarts Velero, because that ends the whole backup.
-  If you cannot read
-  Backup objects directly, run [Observe Runtime Health Read Only](../.github/workflows/observe-runtime-health.yaml)
-  from `main` with confirmation `observe-runtime-health`. Use a fresh result with
-  `nightly_backup_status` equal to `COMPLETED` for the latest scheduled backup slot.
+  If you cannot read Backup objects directly, dispatch
+  [Verify Nightly Backup Read Only](../.github/workflows/verify-nightly-backup.yaml) from `main` with confirmation
+  `observe-runtime-health`. Its success verifies that the latest scheduled backup is complete.
   After a deploy during the backup, read its result too. If a volume's copy failed, find out why the same day, as for
   [the alert](dr/alerting.md).
 - **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:

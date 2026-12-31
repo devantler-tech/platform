@@ -143,12 +143,10 @@ spec:
       # against it). Longhorn briefly attaches the volume in maintenance mode,
       # rebuilds, and detaches again.
       offlineReplicaRebuilding: true
-      # TEMPORARY (platform#5582): build one copy at a time on each server. Longhorn counts
-      # per receiving server and defaults to 5, so emptying an old storage server onto
-      # three new ones would read 15 copies at once from servers that also run programs.
-      # Remove this line when the old storage servers are gone, so that repairs after a
-      # lost server run in parallel again.
-      concurrentReplicaRebuildPerNodeLimit: 1
+      # Build up to five missing copies at once on each server, which is Longhorn's default, so
+      # that all volumes are complete again soon after a server restarted or was lost. Named
+      # here because Longhorn keeps the last value of a setting that is no longer declared.
+      concurrentReplicaRebuildPerNodeLimit: 5
       # Engine->replica gRPC timeout. Raised from the 8s chart default to the
       # 30s maximum after live prod saw otherwise-healthy replicas declared
       # `in error` during transient node/CNI churn, causing Faulted -> rebuild

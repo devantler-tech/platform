@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestNightlyBackupStatus(t *testing.T) {
+func TestNightlyBackupCheck(t *testing.T) {
 	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
 	yesterday := backupForTest("20261227021700", "Completed", 0, "2026-12-27T06:00:00Z")
 	complete := backupForTest("20261228021700", "Completed", 0, "2026-12-28T06:00:00Z")
@@ -54,8 +54,13 @@ func TestNightlyBackupStatus(t *testing.T) {
 				}
 				return []byte(tc.body), nil
 			}
-			if got := nightlyBackupStatus(context.Background(), read, tc.at); got != tc.want {
-				t.Fatalf("nightly backup status = %s, want %s", got, tc.want)
+			var out strings.Builder
+			ok := checkNightlyBackup(context.Background(), read, tc.at, &out)
+			if wantOK := tc.want == "COMPLETED"; ok != wantOK {
+				t.Fatalf("nightly backup check succeeded = %v, want %v", ok, wantOK)
+			}
+			if wantOutput := "nightly_backup_status=" + tc.want + "\n"; out.String() != wantOutput {
+				t.Fatalf("nightly backup output = %q, want %q", out.String(), wantOutput)
 			}
 		})
 	}
