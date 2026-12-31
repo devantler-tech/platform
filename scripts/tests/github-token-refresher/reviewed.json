@@ -2142,6 +2142,12 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
+            "name": "mattermost-db",
+            "namespace": "mattermost"
+          },
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
             "name": "substrate-db",
             "namespace": "ate-system"
           },
