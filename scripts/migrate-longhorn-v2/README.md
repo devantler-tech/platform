@@ -334,10 +334,10 @@ or runtime adoption. Serving-image adoption, resident memory, rollout health and
 benchmark/scratch retirement remain separate acceptance checks.
 
 `observe-database` is a protected, read-only PostgreSQL observation for
-platform#5842. Select one of the eight fixed databases with `database`, leave
+platform#5842. Select one of the seven fixed databases with `database`, leave
 `node` empty, and confirm with `observe-longhorn-v2-database-<database>`.
 It checks all expected healthy, owned instances, the stable primary, and the
-operator health conditions. The preview database has one expected instance.
+operator health conditions.
 Fixed SQL reads physical database identity, timeline and WAL positions. Each
 standby must have replayed the primary's captured flush position. The
 client uses the Pod's fixed local socket with a cleared connection environment
@@ -482,16 +482,17 @@ reboot intent. The single reboot request has no reset or disk-wipe selector.
 An unfinished or unreadable peer journal, another worker's cordon, or lost proof
 of a peer's recorded recovery prevents starting the next worker.
 
-New version-5 journals bind all nine production PostgreSQL clusters, including the
+New version-6 journals bind all eight production PostgreSQL clusters, including the
 Testkube database. Each must run the member count of a reviewed state: its steady
 profile, its V2 standby transition, the Substrate and KAgent streaming standby
 stage, or the portal database's documented one-member reduction. A test binds
 that roster to the declared manifests, so a change that adds a database or moves
 its member count updates this profile in the same pull request. Every cluster
-must recover before a reboot. Version-1 to version-4 journals remain readable
-with their original scopes.
+must recover before a reboot. Version-1 to version-5 journals remain readable
+with their original scopes. Versions 4 and 5 still require the retired database
+identity in the record. Only active databases enter the live comparison.
 A record that has yet to request a reboot must freshly bind the current roster
-before moving the worker, preserving each original identity. Post-request
+before moving the worker, preserving each active identity. Post-request
 recovery retains the original receipt's identities, but every read still requires
 the complete current roster: an older record cannot recover while a reviewed
 database is missing.

@@ -25,7 +25,7 @@ func authorizeCNPGStreamObservation(getenv func(string) string) error {
 }
 
 func knownCNPGStreamTarget(target string) bool {
-	return target == "substrate-db" || target == "kagent-db" || target == previewCNPGName
+	return target == "substrate-db" || target == "kagent-db"
 }
 
 type cnpgStreamSource struct {
@@ -202,27 +202,19 @@ func bindCNPGStreamSource(observation cnpgObservation) (cnpgStreamSource, error)
 		return binding, err
 	}
 	primary := text(cluster, "status", "currentPrimary")
-	suffix := "-rw"
-	member := cnpgStreamMember(pods, primary)
-	instance := float64(2)
-	size := "5Gi"
-	if name == previewCNPGName {
-		instance, size = 1, "2Gi"
-	} else {
-		for _, pod := range pods {
-			if text(pod, "metadata", "name") != primary {
-				member, suffix = pod, "-ro"
-			}
-		}
-	}
-	if value(cluster, "spec", "instances") != instance || len(pods) != int(instance) ||
-		text(cluster, "spec", "storage", "size") != size || (instance == 2 && suffix != "-ro") {
+	if value(cluster, "spec", "instances") != float64(2) || len(pods) != 2 ||
+		text(cluster, "spec", "storage", "size") != "5Gi" {
 		return binding, errCNPGStreamSource
 	}
-	return bindCNPGStreamMember(observation, member, suffix, size)
+	for _, pod := range pods {
+		if text(pod, "metadata", "name") != primary {
+			return bindCNPGStreamMember(observation, pod)
+		}
+	}
+	return binding, errCNPGStreamSource
 }
 
-func bindCNPGStreamMember(observation cnpgObservation, member object, suffix, size string) (cnpgStreamSource, error) {
+func bindCNPGStreamMember(observation cnpgObservation, member object) (cnpgStreamSource, error) {
 	var binding cnpgStreamSource
 	cluster := observation.Cluster
 	name, namespace := text(cluster, "metadata", "name"), text(cluster, "metadata", "namespace")
@@ -230,11 +222,11 @@ func bindCNPGStreamMember(observation cnpgObservation, member object, suffix, si
 	state, found := observation.States[text(member, "metadata", "name")]
 	endpoint, addressErr := netip.ParseAddr(text(member, "status", "podIP"))
 	if err != nil || !recoveredNativeObject(member, "v1", "Pod", namespace) ||
-		!found || validPostgresState(state) != nil || state.InRecovery != (suffix == "-ro") ||
+		!found || validPostgresState(state) != nil || !state.InRecovery ||
 		addressErr != nil || !endpoint.Is4() || !endpoint.IsPrivate() {
 		return binding, errCNPGStreamSource
 	}
-	host := name + suffix + "." + namespace + ".svc"
+	host := name + "-ro." + namespace + ".svc"
 	certs := valueObject(cluster, "status", "certificates")
 	names, _ := value(certs, "serverAltDNSNames").([]any)
 	serverCA, replication := text(certs, "serverCASecret"), text(certs, "replicationTLSSecret")
@@ -244,7 +236,7 @@ func bindCNPGStreamMember(observation cnpgObservation, member object, suffix, si
 	}
 	return cnpgStreamSource{Cluster: benchmarkIdentity(cluster), Member: benchmarkIdentity(member), Process: process,
 		State: state, Endpoint: endpoint.String(), CertificateHost: host, ServerCA: serverCA,
-		ReplicationSecret: replication, Capacity: size}, nil
+		ReplicationSecret: replication, Capacity: "5Gi"}, nil
 }
 
 func cnpgStreamMember(pods []object, name string) object {

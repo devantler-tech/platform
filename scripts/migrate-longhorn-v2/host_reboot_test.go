@@ -29,7 +29,7 @@ type hostRebootFixture struct {
 	evictUnfilteredRuntime     bool
 }
 
-// hostRebootAPI supplies a healthy V1 replica graph and seven healthy database
+// hostRebootAPI supplies a healthy V1 replica graph and eight healthy database
 // clusters around a worker that needs its huge-page reservation restored.
 func hostRebootAPI(t *testing.T) (*hostRebootFixture, hostMemoryReboot) {
 	t.Helper()
@@ -91,7 +91,7 @@ func hostRebootAPI(t *testing.T) (*hostRebootFixture, hostMemoryReboot) {
 }
 
 func hostMaintenanceDatabaseFixtures() []object {
-	databases := make([]object, 0, 9)
+	databases := make([]object, 0, 8)
 	for i, selected := range []struct {
 		namespace, name string
 		instances       float64
@@ -99,7 +99,7 @@ func hostMaintenanceDatabaseFixtures() []object {
 		{"observability", "coroot-db", 3}, {"umami", "umami-db", 3}, {"wedding-app", "wedding-db", 3},
 		{"ate-system", "substrate-db", 2}, {"kagent", "kagent-db", 2},
 		{"customer-identity", "customer-identity-db", 3}, {"business-site", "business-site-portal-db", 2},
-		{"business-site-dev", "portal-preview-db", 1}, {"testkube", "testkube-db", 2},
+		{"testkube", "testkube-db", 2},
 	} {
 		db := resource(selected.name)
 		db["metadata"].(object)["namespace"] = selected.namespace
@@ -115,19 +115,21 @@ func hostMaintenanceDatabaseFixtures() []object {
 func TestHostRebootRecordsEveryDeclaredDatabase(t *testing.T) {
 	f, h := hostRebootAPI(t)
 	r, err := h.initialize(context.Background())
-	if err != nil || r.Version != 5 || len(r.Databases) != 9 {
+	if err != nil || r.Version != 6 || len(r.Databases) != 8 {
 		t.Fatalf("current database roster was not bound: version=%d databases=%d err=%v", r.Version, len(r.Databases), err)
 	}
-	preview := valueObject(f.databases[7], "status")
-	delete(preview, "readyInstances")
+	// The portal can run with one member during its reviewed reduction.
+	valueObject(f.databases[6], "spec")["instances"] = float64(1)
+	portal := valueObject(f.databases[6], "status")
+	delete(portal, "readyInstances")
 	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabasesRecovering) {
 		t.Fatal("CNPG omits zero ready instances for a recovering singleton", err)
 	}
-	preview["readyInstances"] = nil
+	portal["readyInstances"] = nil
 	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabaseRoster) {
 		t.Fatal("a malformed ready instance count was accepted", err)
 	}
-	preview["readyInstances"] = float64(1)
+	portal["readyInstances"] = float64(1)
 	delete(valueObject(f.databases[4], "status"), "readyInstances")
 	if _, err = h.databases(context.Background(), r.Databases); !errors.Is(err, errHostDatabaseRoster) {
 		t.Fatal("a two-instance cluster without ready replicas entered the recovery wait", err)
@@ -156,7 +158,6 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	delete(r.Databases, "kagent/kagent-db")
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
-	delete(r.Databases, "business-site-dev/portal-preview-db")
 	delete(r.Databases, "testkube/testkube-db")
 	encoded, err := json.Marshal(r)
 	if err != nil {
@@ -165,7 +166,7 @@ func TestLegacyPreRebootJournalBindsNewDatabasesBeforeMovingTheWorker(t *testing
 	valueObject(f.base.cm, "data")["record"] = string(encoded)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 5 || len(current.Databases) != 9 {
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 6 || len(current.Databases) != 8 {
 			t.Fatal("the worker drained before the journal bound the current database roster")
 		}
 	}

@@ -71,7 +71,7 @@ func (a releasedV1Archive) databaseSource() bool {
 		return false
 	}
 	switch text(a.OriginalRef, "namespace") + "/" + text(a.OriginalRef, "name") {
-	case "wedding-app/wedding-db-2", "wedding-app/wedding-db-3", "business-site-dev/portal-preview-db-1":
+	case "wedding-app/wedding-db-2", "wedding-app/wedding-db-3":
 		return a.Capacity == "2Gi" && a.Bytes == int64(2*recoveryGiB)
 	case "umami/umami-db-1":
 		return a.Capacity == "5Gi" && a.Bytes == int64(5*recoveryGiB)

@@ -82,7 +82,7 @@ func TestNativeRestoreReclaimRequiresItsOwnFirstAttemptAndOriginalRun(t *testing
 			case "node selected":
 				env["LONGHORN_V2_NODE"] = "prod-worker-1"
 			case "database selected":
-				env["LONGHORN_V2_DATABASE"] = "portal-preview-db"
+				env["LONGHORN_V2_DATABASE"] = "kagent-db"
 			case "no run":
 				env["LONGHORN_V2_CONFIRM"] = "reclaim-longhorn-native-v2-seed"
 			case "leading zero":

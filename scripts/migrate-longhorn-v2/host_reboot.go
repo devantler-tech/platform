@@ -53,15 +53,14 @@ var hostDatabases = map[string]struct {
 	instances    float64
 	sinceVersion int
 }{
-	"observability/coroot-db":                    {instances: 3, sinceVersion: 1},
-	"umami/umami-db":                             {instances: 3, sinceVersion: 1},
-	"wedding-app/wedding-db":                     {instances: 3, sinceVersion: 1},
-	"ate-system/substrate-db":                    {instances: 2, sinceVersion: 2},
-	"kagent/kagent-db":                           {instances: 2, sinceVersion: 2},
-	"customer-identity/customer-identity-db":     {instances: 3, sinceVersion: 3},
-	"business-site/business-site-portal-db":      {instances: 2, sinceVersion: 3},
-	previewCNPGNamespace + "/" + previewCNPGName: {instances: 1, sinceVersion: 4},
-	"testkube/testkube-db":                       {instances: 2, sinceVersion: 5},
+	"observability/coroot-db":                {instances: 3, sinceVersion: 1},
+	"umami/umami-db":                         {instances: 3, sinceVersion: 1},
+	"wedding-app/wedding-db":                 {instances: 3, sinceVersion: 1},
+	"ate-system/substrate-db":                {instances: 2, sinceVersion: 2},
+	"kagent/kagent-db":                       {instances: 2, sinceVersion: 2},
+	"customer-identity/customer-identity-db": {instances: 3, sinceVersion: 3},
+	"business-site/business-site-portal-db":  {instances: 2, sinceVersion: 3},
+	"testkube/testkube-db":                   {instances: 2, sinceVersion: 5},
 }
 
 // hostDatabaseReductions are member reductions a database's manifest declares
@@ -87,7 +86,10 @@ func reviewedMembers(db object, key string, steady float64) float64 {
 	return steady
 }
 
-const hostRebootRecordVersion = 5
+const hostRebootRecordVersion = 6
+
+// Only versions 4 and 5 recorded this owner. An incomplete receipt still fails.
+const retiredHostDatabase = "business-site-dev/portal-preview-db"
 
 var hostSystemID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
@@ -114,6 +116,13 @@ func (r hostRebootRecord) validate(target string) error {
 		}
 		want++
 		if r.Databases[key].UID == "" || !hostSystemID.MatchString(r.Databases[key].SystemID) {
+			return errHostMemory
+		}
+	}
+	if r.Version == 4 || r.Version == 5 {
+		want++
+		identity := r.Databases[retiredHostDatabase]
+		if identity.UID == "" || !hostSystemID.MatchString(identity.SystemID) {
 			return errHostMemory
 		}
 	}
@@ -286,7 +295,8 @@ func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hos
 		recovering = recovering || ready != instances || phase != "Cluster in healthy state"
 	}
 	for key, identity := range expected {
-		if result[key] != identity {
+		// Old journals keep the retired identity. The exact live roster above excludes it.
+		if key != retiredHostDatabase && result[key] != identity {
 			return nil, errHostDatabaseRoster
 		}
 	}

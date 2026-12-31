@@ -36,9 +36,14 @@ func cnpgRecoveryResources(run string, source cnpgRecoverySource, image string, 
 	namespace := metadata(ns, "")
 	namespace["labels"].(object)["pod-security.kubernetes.io/enforce"] = "restricted"
 	deny := []any{}
-	for _, production := range cnpgSources() {
-		deny = append(deny, object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": production.Namespace}}}})
+	denyNamespace := func(name string) {
+		deny = append(deny, object{"toEndpoints": []any{object{"matchLabels": object{"k8s:io.kubernetes.pod.namespace": name}}}})
 	}
+	for _, production := range cnpgSources() {
+		denyNamespace(production.Namespace)
+	}
+	// The bookkeeping sandbox still needs isolation from restore workloads.
+	denyNamespace("business-site-dev")
 	credentials := object{}
 	for field, key := range map[string]string{"accessKeyId": "ACCESS_KEY_ID", "secretAccessKey": "SECRET_ACCESS_KEY", "region": "REGION"} {
 		credentials[field] = object{"name": "archive-read", "key": key}

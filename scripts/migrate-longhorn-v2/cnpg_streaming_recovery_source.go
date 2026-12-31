@@ -54,7 +54,7 @@ func bindCNPGStreamingRecoverySource(observation cnpgObservation, memberName str
 		verifyPostgresStandby(observation.States[primary], observation.States[memberName]) != nil {
 		return cnpgStreamSource{}, errCNPGStreamingRecoverySource
 	}
-	return bindCNPGStreamMember(observation, cnpgStreamMember(observation.Pods, memberName), "-ro", "5Gi")
+	return bindCNPGStreamMember(observation, cnpgStreamMember(observation.Pods, memberName))
 }
 
 func authorizeCNPGStreamingRecoveryObservation(getenv func(string) string) error {

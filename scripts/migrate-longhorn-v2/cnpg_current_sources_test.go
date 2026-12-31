@@ -12,7 +12,7 @@ import (
 )
 
 func TestCurrentMigrationDatabaseRoster(t *testing.T) {
-	want := map[cnpgSource]bool{{"observability", "coroot-db"}: true, {"umami", "umami-db"}: true, {"wedding-app", "wedding-db"}: true, {"ate-system", "substrate-db"}: true, {"kagent", "kagent-db"}: true, {"customer-identity", "customer-identity-db"}: true, {"business-site", "business-site-portal-db"}: true, {"business-site-dev", "portal-preview-db"}: true}
+	want := map[cnpgSource]bool{{"observability", "coroot-db"}: true, {"umami", "umami-db"}: true, {"wedding-app", "wedding-db"}: true, {"ate-system", "substrate-db"}: true, {"kagent", "kagent-db"}: true, {"customer-identity", "customer-identity-db"}: true, {"business-site", "business-site-portal-db"}: true}
 	for _, source := range cnpgSources() {
 		if !want[source] {
 			t.Fatal("unexpected or duplicated database owner", source)
@@ -25,10 +25,21 @@ func TestCurrentMigrationDatabaseRoster(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatal("migration omits current database owners", want)
 	}
+	checked := map[string]bool{}
+	for _, database := range platformStorageDatabases {
+		key := database.Namespace + "/" + database.Name
+		if _, ok := hostDatabases[key]; !ok || checked[key] {
+			t.Fatal("storage health checks an unexpected or duplicate database", key)
+		}
+		checked[key] = true
+	}
+	if len(checked) != len(hostDatabases) {
+		t.Fatal("storage health omits a current database")
+	}
 }
 
 func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
-	for _, version := range []int{1, 2, 3, 4} {
+	for _, version := range []int{1, 2, 3, 4, 5} {
 		for _, phase := range []string{"reboot-requested", "returning", "recovered"} {
 			f, h := hostRebootAPI(t)
 			r, err := h.initialize(context.Background())
@@ -44,6 +55,12 @@ func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
 			if phase != "reboot-requested" {
 				r.RecoveredBootID = "12345678-1234-4234-8234-000000000099"
 			}
+			if version == 4 || version == 5 {
+				if r.validate(h.target) == nil {
+					t.Fatal("an incomplete historical roster was accepted", version)
+				}
+				r.Databases[retiredHostDatabase] = hostDatabaseIdentity{UID: "retired", SystemID: "12345678"}
+			}
 			raw, err := json.Marshal(r)
 			if err != nil {
 				t.Fatal(err)
@@ -52,6 +69,13 @@ func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
 			_, read, err := h.read(context.Background())
 			if err != nil || !reflect.DeepEqual(r, read) {
 				t.Fatal("historical recovery receipt changed scope", version, phase, err)
+			}
+			if _, err := h.databases(t.Context(), read.Databases); err != nil {
+				t.Fatal("the current roster could not be verified against a historical receipt", version, err)
+			}
+			valueObject(f.databases[0], "metadata")["uid"] = "replacement"
+			if _, err := h.databases(t.Context(), read.Databases); err == nil {
+				t.Fatal("a surviving database changed identity", version)
 			}
 			r.Version = hostRebootRecordVersion
 			if r.validate(h.target) == nil {
@@ -62,7 +86,7 @@ func TestOlderPostRequestDatabaseJournalsKeepTheirOriginalScope(t *testing.T) {
 }
 
 func TestAddedDatabaseOwnersBlockDisruptionOnRecoveryOrReplacement(t *testing.T) {
-	for _, index := range []int{5, 6, 7, 8} {
+	for _, index := range []int{5, 6, 7} {
 		for _, fault := range []string{"recovering", "replaced cluster", "replaced system"} {
 			f, h := hostRebootAPI(t)
 			if _, err := h.initialize(context.Background()); err != nil {
@@ -142,7 +166,8 @@ func TestCurrentDatabaseWorkflowUsesFixedChoicesAndNativeMainGuard(t *testing.T)
 	if script == "" {
 		t.Fatal("native workflow guard is missing")
 	}
-	for _, name := range []string{"customer-identity-db", "business-site-portal-db", "portal-preview-db"} {
+	for _, source := range sources {
+		name := source.Name
 		for _, fault := range []string{"", "other database", "other node", "other ref", "later attempt", "wrong confirmation"} {
 			env := map[string]string{"PATH": os.Getenv("PATH"), "DISPATCH_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1", "LONGHORN_V2_OPERATION": "observe-database", "LONGHORN_V2_NODE": "", "LONGHORN_V2_DATABASE": name, "LONGHORN_V2_CONFIRM": "observe-longhorn-v2-database-" + name}
 			switch fault {
@@ -177,7 +202,6 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	r.Version = 2
 	delete(r.Databases, "customer-identity/customer-identity-db")
 	delete(r.Databases, "business-site/business-site-portal-db")
-	delete(r.Databases, "business-site-dev/portal-preview-db")
 	delete(r.Databases, "testkube/testkube-db")
 	if r.validate(h.target) != nil || len(r.Databases) != 5 {
 		t.Fatal("the original five-owner journal cannot be read")
@@ -189,7 +213,7 @@ func TestFiveDatabasePreRebootJournalBindsNewOwnersBeforeDrain(t *testing.T) {
 	valueObject(f.base.cm, "data")["record"] = string(raw)
 	f.afterDrain = func() {
 		var current hostRebootRecord
-		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 5 || len(current.Databases) != 9 {
+		if json.Unmarshal([]byte(text(f.base.cm, "data", "record")), &current) != nil || current.Version != 6 || len(current.Databases) != 8 {
 			t.Fatal("drain began without binding the current database roster")
 		}
 		for owner, identity := range r.Databases {

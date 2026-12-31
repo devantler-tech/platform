@@ -5,9 +5,6 @@
 - database: ate-system/substrate-db
   lost: Running actors, the records of their snapshots and their egress grants.
   reason: Agents start again, and their work is in Git.
-- database: business-site-dev/portal-preview-db
-  lost: The fictional customers of the preview.
-  reason: The preview holds no real data.
 - database: kagent/kagent-db
   lost: >-
     The history of agent sessions and tasks, and the runtime revisions. A running

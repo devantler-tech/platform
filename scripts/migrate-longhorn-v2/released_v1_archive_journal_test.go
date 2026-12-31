@@ -19,9 +19,8 @@ func TestReleasedV1DatabaseArchiveBindsOnlyTheReviewedHistoricalSources(t *testi
 		{"observability", "coroot-db-2", "10Gi", 10, false, true},
 		{"observability", "coroot-db-8", "10Gi", 10, false, true},
 		{"umami", "umami-db-1", "5Gi", 5, false, true},
-		{"business-site-dev", "portal-preview-db-1", "2Gi", 2, false, true},
 		{"wedding-app", "wedding-db-4", "2Gi", 2, false, false},
-		{"business-site", "portal-preview-db-1", "2Gi", 2, false, false},
+		{"business-site", "wedding-db-2", "2Gi", 2, false, false},
 		{"observability", "coroot-db-8", "20Gi", 20, false, false},
 	} {
 		t.Run(target.namespace+"/"+target.claim, func(t *testing.T) {

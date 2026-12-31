@@ -35,8 +35,8 @@ func TestCNPGStreamSourcePinsTheReplicaAndItsTLSNames(t *testing.T) {
 					valueObject(member, "status")["podIP"] = "203.0.113.22"
 				}
 				bound, err := bindCNPGStreamSource(observation)
-				if fault == "" {
-					if err != nil || bound.Member.Name != text(member, "metadata", "name") || bound.State.InRecovery != (count == 2) {
+				if count == 2 && fault == "" {
+					if err != nil || bound.Member.Name != text(member, "metadata", "name") || !bound.State.InRecovery {
 						t.Fatalf("the correct native member did not bind: %v", err)
 					}
 				} else if err == nil {
@@ -184,10 +184,7 @@ func cnpgStreamObservationFixture(t *testing.T, count int) cnpgObservation {
 	t.Helper()
 	r := cnpgObservationFixture(t)
 	const uid = "dc7a7f44-5101-4f1e-b768-4a19c670c458"
-	name, ns, size := "substrate-db", "ate-system", "5Gi"
-	if count == 1 {
-		name, ns, size = previewCNPGName, previewCNPGNamespace, "2Gi"
-	}
+	const name, ns, size = "substrate-db", "ate-system", "5Gi"
 	r.Cluster["apiVersion"], r.Cluster["kind"] = "postgresql.cnpg.io/v1", "Cluster"
 	meta := valueObject(r.Cluster, "metadata")
 	meta["uid"], meta["resourceVersion"], meta["name"], meta["namespace"] = uid, "10", name, ns

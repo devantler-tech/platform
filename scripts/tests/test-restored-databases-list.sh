@@ -27,8 +27,14 @@ while IFS=$'\t' read -r stage path; do
         name: (.patch | capture("/parameters/serverName\\n\\s*value: (?<name>\\S+)").name)}
     end'
 done < <(jq -r '.[] | [.metadata.name, .spec.path] | @tsv' "$work/stages.json") | jq -s 'unique' >"$work/databases.json"
-[[ "$(jq length "$work/databases.json")" -ge 9 ]] || {
-  echo 'FAIL: too few databases found; the test no longer reads the manifests' >&2
+# Require each database, including the tenant whose archive we patch.
+jq -e '
+  [ "ate-system/substrate-db", "business-site/business-site-portal-db",
+    "customer-identity/customer-identity-db", "kagent/kagent-db",
+    "observability/coroot-db", "testkube/testkube-db", "umami/umami-db",
+    "wedding-app/wedding-db" ] - [.[].database] == []
+' "$work/databases.json" >/dev/null || {
+  echo 'FAIL: a production database is missing from the rendered manifests' >&2
   exit 1
 }
 

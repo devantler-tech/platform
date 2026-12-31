@@ -97,7 +97,6 @@ func TestCNPGObservationCoversEveryInstanceOfSmallerSources(t *testing.T) {
 		{"kagent", "kagent-db", 2},
 		{"customer-identity", "customer-identity-db", 3},
 		{"business-site", "business-site-portal-db", 2},
-		{"business-site-dev", "portal-preview-db", 1},
 	} {
 		t.Run(scope.name, func(t *testing.T) {
 			before := cnpgObservationFixture(t)

@@ -151,8 +151,7 @@ spec:
         metadata:
           name: "${schema.metadata.name == schema.spec.name + '-dev' ? schema.metadata.name : schema.spec.name}"
           annotations:
-            # The operator practice database lives here. Preserve the Namespace
-            # when its separate workload preview Tenant is removed.
+            # Keep the Bookkeeper sandbox when its Tenant is removed.
             kro.run/deletion-policy: "${schema.metadata.name == 'business-site-dev' && schema.spec.name == 'business-site' ? 'Orphaned' : 'Delete'}"
           # The label exists only with a domain. Cilium counts namespace labels in
           # each pod's identity, so an empty one would change every project.

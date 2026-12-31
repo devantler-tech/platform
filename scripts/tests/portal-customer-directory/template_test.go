@@ -2,11 +2,9 @@ package portaldirectory
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -57,8 +55,6 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 		"portal_web_password":           "synthetic-password",
 		"portal_zitadel_org_id":         "123456789",
 		"portal_zitadel_token":          "synthetic-token",
-		"portal_preview_web_password":   previewFixturePassword,
-		"portal_preview_database_ca":    previewFixtureCA,
 		"company_stripe_key":            "rk_test_fixture",
 		"company_stripe_webhook_secret": "whsec_fixture",
 		"company_stripe_tax_rate":       "txr_fixture",
@@ -77,7 +73,6 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 // a map, dict makes an empty map, toString formats any other value with %v, and kindIs compares the
 // reflect kind ("invalid" for nil).
 var templateFuncs = template.FuncMap{
-	"b64enc": func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) },
 	"kindIs": func(kind string, value any) bool { return reflect.ValueOf(value).Kind().String() == kind },
 	"regexMatch": func(pattern, value string) bool {
 		matched, _ := regexp.MatchString(pattern, value)
@@ -133,11 +128,6 @@ func execute(source string, inputs map[string]string) (string, error) {
 	return output.String(), nil
 }
 
-const (
-	previewFixturePassword = "fictional+password"
-	previewFixtureCA       = "Fictional preview certificate\nSecond line\n"
-)
-
 func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
@@ -154,24 +144,15 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 		"PORTAL_ZITADEL_TOKEN_PROJECTION_FILE=/run/webapp-inputs/portal-zitadel-token\n",
 		"PORTAL_SMTP_USERNAME_FILE=/run/webapp-inputs/smtp-username\n",
 		"PORTAL_SMTP_PASSWORD_FILE=/run/webapp-inputs/smtp-password\n",
-		"PORTAL_CLIENT_PREVIEW_DATABASE_CA=" + base64.StdEncoding.EncodeToString([]byte(previewFixtureCA)) + "\n",
 	} {
 		if !strings.Contains(settings, expected) {
 			t.Errorf("production settings omitted %q", expected)
 		}
 	}
-	_, previewSettings, found := strings.Cut(settings, "\nPORTAL_CLIENT_PREVIEW_DATABASE_URL=")
-	rawURL, _, _ := strings.Cut(previewSettings, "\n")
-	previewURL, err := url.Parse(rawURL)
-	if !found || err != nil || previewURL.User == nil {
-		t.Fatal("rendering omitted the isolated preview database URL")
-	}
-	password, hasPassword := previewURL.User.Password()
-	if previewURL.Scheme != "postgres" || previewURL.User.Username() != "portal_preview_web" ||
-		!hasPassword || password != previewFixturePassword ||
-		previewURL.Host != "portal-preview-db-rw.business-site-dev.svc.cluster.local:5432" ||
-		previewURL.Path != "/portal_preview" || previewURL.RawQuery != "sslmode=verify-full" {
-		t.Fatal("rendering changed the isolated preview database inputs")
+	for _, retired := range []string{"PORTAL_CLIENT_PREVIEW_", "PORTAL_SUPPORT_FLAG"} {
+		if strings.Contains(settings, retired) {
+			t.Errorf("production settings still contain %q", retired)
+		}
 	}
 	if !strings.Contains(settings, "PORTAL_OIDC_CLIENT_ID=business-portal\n") {
 		t.Fatal("production settings omitted existing sign-in configuration")
@@ -195,7 +176,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	const on = `{"defaultVariant":"on","variants":[{"name":"on","value":true}]}`
 	const liveCompany = "8c0b3f83-3fcd-4e09-9601-f87c34f565ad"
 	decided := []string{
-		"PORTAL_IDENTITY_FLAG", "PORTAL_SUPPORT_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_HOSTING_NOTICES_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
+		"PORTAL_IDENTITY_FLAG", "PORTAL_ISSUE_REPORTS_FLAG", "PORTAL_HOSTING_NOTICES_FLAG", "PORTAL_REQUESTS_FLAG", "PORTAL_TRIAGE_FLAG",
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG", "PORTAL_DELIVERY_WINDOW_FLAG", "PORTAL_UPDATE_TERMS_FLAG", "PORTAL_PACE_PURCHASES_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG", "PORTAL_INTERNAL_REGISTRATION_FLAG", "PORTAL_PROJECT_PROGRESS_FLAG", "PORTAL_PROJECT_CODE_FLAG", "PORTAL_PROJECT_HANDOVER_FLAG", "PORTAL_PROJECT_SNAPSHOT_FLAG", "PORTAL_PROJECT_CONTENT_INVENTORY_FLAG", "PORTAL_NEWS_FLAG", "PORTAL_OPENING_HOURS_FLAG",
 		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",

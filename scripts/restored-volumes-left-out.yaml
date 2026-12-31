@@ -17,9 +17,6 @@
     - kagent/kagent-db-*
   reason: Running agents and the history of their sessions. Agents start again, and their work is in Git.
 - claims:
-    - business-site-dev/portal-preview-db-*
-  reason: The fictional customers of the preview.
-- claims:
     - openbao/data-openbao-*
   reason: The vault comes back from its own snapshot.
 - claims:

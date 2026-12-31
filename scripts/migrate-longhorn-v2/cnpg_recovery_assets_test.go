@@ -44,7 +44,7 @@ func TestDatabaseRecoveryIsIsolatedV2AndPinsItsOriginalArchiveAndWAL(t *testing.
 		}
 		ingress := value(policy, "spec", "ingress").([]any)
 		denied := value(policy, "spec", "egressDeny").([]any)
-		if value(policy, "spec", "enableDefaultDeny", "ingress") != true || value(policy, "spec", "enableDefaultDeny", "egress") != true || len(ingress) != 1 || len(denied) != len(productionSources) {
+		if value(policy, "spec", "enableDefaultDeny", "ingress") != true || value(policy, "spec", "enableDefaultDeny", "egress") != true || len(ingress) != 1 || len(denied) != len(productionSources)+1 {
 			t.Fatal("recovery omitted explicit default deny or a production database namespace fence")
 		}
 		for i, production := range productionSources {
@@ -52,6 +52,10 @@ func TestDatabaseRecoveryIsIsolatedV2AndPinsItsOriginalArchiveAndWAL(t *testing.
 			if len(peers) != 1 || text(peers[0].(object), "matchLabels", "k8s:io.kubernetes.pod.namespace") != production.Namespace {
 				t.Fatal("recovery omitted a production database namespace")
 			}
+		}
+		sandbox := value(denied[len(productionSources)].(object), "toEndpoints").([]any)
+		if len(sandbox) != 1 || text(sandbox[0].(object), "matchLabels", "k8s:io.kubernetes.pod.namespace") != "business-site-dev" {
+			t.Fatal("recovery omitted the bookkeeping sandbox namespace")
 		}
 		from := value(ingress[0].(object), "fromEndpoints").([]any)
 		ports := value(ingress[0].(object), "toPorts").([]any)
