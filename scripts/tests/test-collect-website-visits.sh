@@ -6,6 +6,12 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin" "$work/tmp"
+config="$root_dir/k8s/bases/infrastructure/website-visits/config-map.yaml"
+for script in collect-website-visits.sh report-website-visits.sh; do
+  SCRIPT_KEY="$script" yq -N -er '.data[strenv(SCRIPT_KEY)] | select(tag == "!!str" and length > 0)' \
+    "$config" >"$work/$script"
+done
+shellcheck "$work/collect-website-visits.sh" "$work/report-website-visits.sh"
 readonly token=synthetic-bearer_test-token
 readonly zone=0123456789abcdef0123456789abcdef
 printf '%s\n' "$token" >"$work/token"
@@ -40,7 +46,7 @@ expected=(--disable --silent --fail --proto '=https' --noproxy '*' --connect-tim
 [[ "${*:1:${#expected[@]}}" == "${expected[*]}" ]] || violation 'incorrect curl safety options'
 shift "${#expected[@]}"
 [[ $# == 6 && $1 == @* && $2 == --output && $4 == --write-out && $5 == '%{http_code}' &&
-  $6 == https://api.cloudflare.com/client/v4/graphql ]] || violation 'incorrect curl output or endpoint'
+  $6 == https://api.cloudflare.com/client/v4/graphql ]] || violation 'incorrect request output or endpoint'
 request="${1#@}"
 response="$3"
 [[ "$request" == "$TEST_WORK"/tmp/website-visits.*/request.json &&
@@ -112,7 +118,7 @@ run() {
   env -i PATH="$work/bin:$PATH" TZ=Pacific/Kiritimati TMPDIR="$work/tmp" \
     TEST_WORK="$work" TEST_TOKEN="$token" TEST_ZONE="$zone" TEST_MODE="$1" \
     token=exported-input zone_id=exported-input ROW_LIMIT=3 CLOUDFLARE_TOKEN_FILE="$work/token" \
-    "${@:2}" sh "$root_dir/k8s/bases/infrastructure/website-visits/collect-website-visits.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
+    "${@:2}" sh "$work/collect-website-visits.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
   [[ ! -s "$work/violations" ]] || fail "$(cat "$work/violations")"
   [[ -z $(ls -A "$work/tmp") ]] || fail 'collector left a temporary directory'
   if grep -Fq -e "$token" -e "$zone" -e 'raw-' "$work/stdout" "$work/stderr"; then

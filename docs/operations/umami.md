@@ -189,8 +189,9 @@ kubectl -n umami get pods -l app=umami-usage-report \
 
 ## How people find our websites
 
-The `website-visits` report covers the last two full weeks of HTML page requests to
-devantler.tech and ksail.devantler.tech. It uses Cloudflare's estimated daily counts.
+The `website-visits` report groups the last 14 completed UTC days into two seven-day periods.
+It uses Cloudflare’s estimated totals for successful HTML requests to devantler.tech and
+ksail.devantler.tech.
 Visits count page openings, and known bots are included. When a day or referrer breakdown
 cannot be read, the report marks the missing coverage. Referrers with fewer than five
 visits are grouped with other sources.
