@@ -54,6 +54,27 @@ the old check to end. The cancelled layer briefly reports `Ready` as `False` wit
 `HealthCheckCanceled`, and starts on the new revision at once. A layer still applies a recovery only after the
 layers it depends on are ready at that revision.
 
+## Restore the gateway's TCP health checks
+
+Before a rollout that changes the gateway load balancer's health checks, run
+[Restore Gateway Health Checks](../../.github/workflows/restore-gateway-health-checks.yaml)
+from `main` in `inspect` mode. Check that the run read both listener protocols.
+During the rollout, check target health in the provider console and verify the
+public sites from outside the cluster.
+
+If the HTTP checks leave the gateway without healthy targets, keep other
+changes out of the production queue and follow [Safe cancellation](../production-lane.md#when-a-change-leaves-the-queue-or-a-deploy-fails)
+for the failed rollout. The workflow takes the production lock. The maintainer
+dispatches it from `main` in `restore` mode with the confirmation
+`restore-gateway-health-checks`. A passing restore reports TCP for both
+listeners. If the run stops after changing one listener, inspect the state and
+start a fresh restore dispatch for the remaining listener.
+
+Confirm target health in the provider console and check that the public sites
+answer. Set `load-balancer.hetzner.cloud/health-check-protocol: tcp` explicitly in
+the Gateway configuration and deploy that change, then check both listeners
+again. Removing the annotation can leave a provider setting in place.
+
 ## Hold production without wedging the deploy lane
 
 Never hold production with a required reviewer, or any other approval, on the `prod` environment.

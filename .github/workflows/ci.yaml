@@ -958,6 +958,8 @@ jobs:
               - 'scripts/verify-gateway-routes-applied.sh'
               - 'scripts/tests/test-verify-gateway-routes-applied.sh'
               - 'scripts/tests/test-gateway-controller-recovery.sh'
+              - 'scripts/restore-gateway-health-checks.sh'
+              - 'scripts/tests/test-restore-gateway-health-checks.sh'
               - 'docs/dr/runbook.md'
               - '.github/actions/deploy-prod/**'
               - '.github/workflows/dr-rebuild.yaml'
@@ -2568,6 +2570,12 @@ jobs:
         run: |
           shellcheck scripts/tests/test-gateway-controller-recovery.sh
           bash scripts/tests/test-gateway-controller-recovery.sh
+
+      - name: Validate gateway health-check rollback
+        if: needs.changes.outputs.bridge_validation == 'true'
+        run: |
+          shellcheck scripts/restore-gateway-health-checks.sh scripts/tests/test-restore-gateway-health-checks.sh
+          bash scripts/tests/test-restore-gateway-health-checks.sh
 
       - name: 🧩 Validate embedded JSON blobs
         # ConfigMaps that embed whole JSON documents as block scalars (e.g. the
