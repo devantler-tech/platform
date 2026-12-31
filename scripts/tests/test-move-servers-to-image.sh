@@ -194,13 +194,14 @@ if grep -Eq 'pvc|"db' <<<"$(jq -c '[.wrong, .sick, .busy]' "${tmp_dir}/output")"
 # The run. Each fake reads and changes the state above.
 cat >"${tmp_dir}/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
-[[ "$1 $2 $3 $4" == "--context admin@prod --request-timeout=30s get" ]] || exit 91
 [[ ! -e "${STATE}/away" ]] || { echo 'Unable to connect to 192.0.2.1' >&2; exit 1; }
-if [[ "$5" == --raw ]]; then
-  [[ "$6" == *'/proxy/api/v1/query?query=pg_wal_receiver_status' ]] || exit 92
-  jq '{status: "success", data: {result: .streaming}}' "${STATE}/all.json"
-  exit
+if [[ "$*" == '--context admin@prod -n observability port-forward --address=127.0.0.1 service/coroot-prometheus :9090' ]]; then
+  [[ ! -e "${STATE}/no-forward" ]] || exit 1
+  echo 'Forwarding from 127.0.0.1:45678 -> 9090'
+  echo "$$" >>"${STATE}/forwards"
+  exec sleep 600
 fi
+[[ "$1 $2 $3 $4" == "--context admin@prod --request-timeout=30s get" ]] || exit 91
 case " $* " in
   *" nodes.longhorn.io "*) list=storageNodes ;; *" nodes "*) list=nodes ;; *" pods -A "*) list=pods ;; *" -A persistentvolumeclaims "*) list=claims ;; *" volumes.longhorn.io "*) list=volumes ;;
   *" replicas.longhorn.io "*) list=replicas ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
@@ -209,6 +210,12 @@ case " $* " in
   *" datauploads.velero.io "*) list=dataUploads ;; *" datadownloads.velero.io "*) list=dataDownloads ;; *) exit 93 ;;
 esac
 jq --arg list "${list}" '{items: .[$list]}' "${STATE}/all.json"
+FAKE
+cat >"${tmp_dir}/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+[[ "${*: -1}" == 'http://127.0.0.1:45678/api/v1/query?query=pg_wal_receiver_status' ]] || exit 92
+[[ ! -e "${STATE}/no-prometheus" ]] || exit 22
+jq '{status: "success", data: {result: .streaming}}' "${STATE}/all.json"
 FAKE
 # The layout that talosctl 1.13 prints.
 cat >"${tmp_dir}/bin/talosctl" <<'FAKE'
@@ -284,7 +291,7 @@ run() {
   jq "${1:-.}" "${tmp_dir}/healthy.json" >"${STATE}/all.json"
   : >"${STATE}/calls"
   code=0
-  (cd "${tmp_dir}" && KSAIL_PLANNED_IMAGE="${new}" MOVE_INTERVAL_SECONDS=0 MOVE_SICK_SECONDS="${SICK:-2}" MOVE_BUSY_SECONDS=3 \
+  (cd "${tmp_dir}" && KSAIL_PLANNED_IMAGE="${new}" MOVE_INTERVAL_SECONDS=0 MOVE_SICK_SECONDS="${SICK:-2}" MOVE_UNREAD_SECONDS=1 MOVE_BUSY_SECONDS=3 \
     MOVE_LAST_START_SECONDS="${LAST_START:-15000}" ./scripts/move-servers-to-image.sh) >"${tmp_dir}/output" 2>&1 || code=$?
 }
 calls() { [[ "$(paste -sd ' ' "${STATE}/calls")" == "$1" ]] || fail "$2: $(paste -sd ' ' "${STATE}/calls")"; }
@@ -348,6 +355,17 @@ run
 rm "${STATE}/away"
 [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail 'started without reading the cluster'
 if grep -Fq 192.0.2 "${tmp_dir}/output"; then fail 'the log shows an address'; fi
+grep -Eq 'cannot be read: .*databases' "${tmp_dir}/output" || fail 'it does not say what cannot be read'
+for broken in no-forward no-prometheus; do
+  touch "${STATE}/${broken}"
+  SICK=600 run
+  rm "${STATE}/${broken}"
+  [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail "started without an answer about the standbys: ${broken}"
+  grep -Fq 'cannot be read: the standbys in Prometheus' "${tmp_dir}/output" || fail "it does not name Prometheus: ${broken}"
+done
+while read -r forward; do
+  if kill -0 "${forward}" 2>/dev/null; then fail 'a forwarded port stays open'; fi
+done <"${STATE}/forwards"
 PLAN_EXIT=1 run
 [[ "${code}" != 0 ]] || fail 'went on after the plan check stopped'
 calls plan 'KSail started although its plan was refused'
