@@ -1,18 +1,17 @@
 # Reads the mail that has waited seven days, asks the closed agent about each and, with
 # --send, answers or flags it. The rules are in internal/mailreplies/.
 #
-# Suspended, and without --send. Its sign-in does not exist yet: the External Secret for it
-# comes in the change that starts the job, because one without a value holds up deploys. That
-# change also pins the first image whose program has the command `answer`.
+# Without --send it judges real mail, changes nothing and logs counts only. --send comes after the
+# test mails.
 #
-# A failed run is reported by cronjob-failure-alert, which leaves a suspended job alone.
+# A failed run is reported by cronjob-failure-alert.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: mail-replies
   namespace: private-mail
 spec:
-  suspend: true
+  suspend: false
   schedule: "20 5 * * *"
   timeZone: Europe/Copenhagen
   concurrencyPolicy: Forbid
@@ -44,7 +43,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: answer
-              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:2b2f0c2b8c3d52f1ed7737bcc536b86fde05a2a1ccb92702fa43fc5d5a346bd7
+              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:026f62cba5de2f72bc67e90fce5b941cf480b82b09c57fbc54f5600430e3dd51
               imagePullPolicy: IfNotPresent
               command:
                 - /usr/local/bin/private-mail-bootstrap

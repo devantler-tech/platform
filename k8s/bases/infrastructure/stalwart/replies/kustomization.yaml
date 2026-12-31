@@ -1,5 +1,5 @@
 # The program that answers mail nobody answered (#9178). docs/operations/mail-replies.md has
-# the design and what is left before it runs.
+# the design and what is left before it sends.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -7,3 +7,4 @@ resources:
   - cilium-network-policy-mail-replies.yaml
   - service-account-mail-replies.yaml
   - secret-store-mail-replies.yaml
+  - external-secret-mail-replies.yaml

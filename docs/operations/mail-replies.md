@@ -1,7 +1,7 @@
 # Answers to mail nobody answered
 
 A program answers mail in the maintainer's company mailbox that has waited seven days, and flags what looks
-like fraud. **It is suspended**: [what is left](#before-it-runs) comes first. Tracked in [#9178](https://github.com/devantler-tech/platform/issues/9178).
+like fraud. **It is on trial**: it judges mail and sends nothing until [the test mails](#before-it-sends) pass. Tracked in [#9178](https://github.com/devantler-tech/platform/issues/9178).
 
 Anybody can write a mail, so every mail is treated as an attack. The work is split in two:
 
@@ -53,22 +53,17 @@ database has no copy outside the cluster.
 The model provider sees each mail under the terms of the subscription. The maintainer decided on 31 December 2026
 that customers' mail may go through it: he asks customers not to send sensitive content.
 
-## Before it runs
+## Before it sends
 
-The agent, its network rules, the daily CronJob [`mail-replies`](../../k8s/bases/infrastructure/stalwart/replies/)
-and its access to one record in OpenBao are deployed. The CronJob is suspended and has no `--send`.
+The daily CronJob [`mail-replies`](../../k8s/bases/infrastructure/stalwart/replies/) runs without `--send`: it judges real
+mail, changes nothing and logs the counts.
 
-1. The maintainer makes an app password for his mailbox on the mail server's
-   [account page](https://stalwart.platform.devantler.tech/account), named `mail-replies`. When the page offers
-   limited permissions, it needs only: sign in; read, change and create mail; read and create mailboxes; read
-   threads and identities; create submissions; send mail.
-2. He stores it in OpenBao at `secret/infrastructure/email/replies`, with the properties `username` (the mailbox's
-   address) and `password`. Never paste it anywhere else.
-3. Then one change pins the harness image that has room for a fifth Agent without a role and binds the mail reader
-   to its sign-in in `LANE_MEMORY_STORE_BINDINGS`. With an older image, that entry stops every Claude Agent; without
-   the entry, the mail reader refuses to start. The same change adds the External Secret `mail-replies`, pins the
-   image with this program and resumes the CronJob. An External Secret without a value holds up deploys. The job now
-   judges real mail, changes nothing and logs the counts.
-4. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
+1. Check that the counts look right.
+2. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
+
+Its sign-in is an app password named `mail-replies`, which the maintainer made on the mail server's
+[account page](https://stalwart.platform.devantler.tech/account). It is in OpenBao at
+`secret/infrastructure/email/replies`, with the properties `username` and `password`. An External Secret without a
+value holds up deploys, so take `external-secret-mail-replies.yaml` out before removing that record.
 
 To stop it, suspend the CronJob, delete its running Job if there is one, and check that the pod is gone.
