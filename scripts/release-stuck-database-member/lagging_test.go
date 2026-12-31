@@ -169,7 +169,7 @@ func TestLaggingMemberIsOnlyReportedWhenObserving(t *testing.T) {
 
 func TestLaggingMemberIsRefused(t *testing.T) {
 	cases := map[string]func(t *testing.T, a *laggingAPI){
-		"another operator version": func(t *testing.T, a *laggingAPI) {
+		"another operator version": func(_ *testing.T, a *laggingAPI) {
 			containers := []any{map[string]any{"name": "manager", "image": "ghcr.io/cloudnative-pg/cloudnative-pg:1.32.0"}}
 			a.parts["operator"]["spec"] = map[string]any{"template": map[string]any{"spec": map[string]any{"containers": containers}}}
 		},
@@ -210,7 +210,7 @@ func TestLaggingMemberIsRefused(t *testing.T) {
 		"it is being removed": func(t *testing.T, a *laggingAPI) {
 			set(t, a.pods["kagent-db-2"], "2026-12-31T06:00:00Z", "metadata", "deletionTimestamp")
 		},
-		"it is someone else's": func(t *testing.T, a *laggingAPI) {
+		"it is someone else's": func(_ *testing.T, a *laggingAPI) {
 			a.pods["kagent-db-2"]["metadata"].(map[string]any)["ownerReferences"] = []any{}
 		},
 		"volume would be lost": func(t *testing.T, a *laggingAPI) {
