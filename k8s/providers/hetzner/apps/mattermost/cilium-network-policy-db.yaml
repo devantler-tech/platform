@@ -1,6 +1,6 @@
-# The database takes connections from the server, its own standby, the CNPG
-# operator and Coroot's cluster-agent. It reaches its standby, the API server
-# (the CNPG instance manager) and R2 for backups.
+# The database takes connections from the server, its own standby and the CNPG
+# operator. It reaches its standby, the API server (the CNPG instance manager)
+# and R2 for backups. Coroot comes in through cilium-network-policy-db-coroot.yaml.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -15,11 +15,6 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: mattermost
             k8s:app.kubernetes.io/name: mattermost
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: observability
-            app.kubernetes.io/managed-by: coroot-operator
-            app.kubernetes.io/part-of: coroot
-            app.kubernetes.io/component: coroot-cluster-agent
       toPorts:
         - ports:
             - port: "5432"

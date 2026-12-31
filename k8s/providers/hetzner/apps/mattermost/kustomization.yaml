@@ -8,6 +8,7 @@ resources:
   - network-policy.yaml
   - cilium-network-policy.yaml
   - cilium-network-policy-db.yaml
+  - cilium-network-policy-db-coroot.yaml
   - password-db-owner.yaml
   - external-secret-db-owner.yaml
   - password-db-coroot-monitor.yaml
