@@ -261,6 +261,10 @@ deployment="$(object Deployment openai-sign-in)"
 seed_image="$(jq -er '.spec.template.spec.initContainers[0].image' <<<"${deployment}")"
 seed_script="$(jq -er '.spec.template.spec.initContainers[0].args[0]' <<<"${deployment}")"
 store_image="$(jq -er '.spec.template.spec.containers[0].image' <<<"${deployment}")"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${seed_image}" >/dev/null || fail "${seed_image} was not downloaded"
+docker_download pull --quiet "${store_image}" >/dev/null || fail "${store_image} was not downloaded"
 store_args=()
 while IFS= read -r arg; do store_args+=("${arg}"); done < <(jq -er '.spec.template.spec.containers[0].args[]' <<<"${deployment}")
 mkdir -p "${work}/data" "${work}/seed" "${work}/memory" "${work}/codex-home"
@@ -270,7 +274,7 @@ seed() {
   [[ ! -e "${work}/seed/auth.json" ]] || chmod 0640 "${work}/seed/auth.json"
   printf '%s' "$1" >"${work}/seed/auth.json"
   chmod 0440 "${work}/seed/auth.json"
-  docker run --rm --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  docker run --pull=never --rm --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=${work}/data,dst=/data" --mount "type=bind,src=${work}/seed,dst=/seed,readonly" \
     "${seed_image}" /bin/sh -ec "${seed_script}" >/dev/null
 }
@@ -288,7 +292,7 @@ seed "${first}"
 serve() {
   local name="$1" data="$2"
   shift 2
-  docker run -d --name "${name}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
+  docker run --pull=never -d --name "${name}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges --mount "type=bind,src=${data},dst=/data" -p 127.0.0.1::8080 \
     "${store_image}" "$@" >/dev/null
   local address='' attempt

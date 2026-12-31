@@ -40,13 +40,13 @@ done
 printf 'FROM %s AS toolbox\nFROM %s\nUSER 0\nCOPY --from=toolbox /bin/busybox /tools/busybox\nRUN ["/tools/busybox", "--install", "-s", "/tools"]\nENV PATH=/tools:/usr/local/bin:/usr/bin:/bin\n' \
   "${tools_image}" "${mc_image}" >"${work_dir}/Dockerfile"
 docker_download build --network none --tag "${image}" "${work_dir}"
-docker run --rm --network none --read-only --user 65532:65532 \
+docker run --pull=never --rm --network none --read-only --user 65532:65532 \
   --cap-drop ALL --security-opt no-new-privileges --entrypoint /tools/sh \
   "${image}" -ec 'mc --version; for tool in sed grep awk sort tail sha256sum cut date cat sleep mkdir rm; do command -v "$tool" >/dev/null; done'
 
 # Exercise the retirement command's exact native flags with disposable local
 # files. No alias, object-store connection or cloud credential is available.
-docker run --rm --network none --read-only --user 65532:65532 \
+docker run --pull=never --rm --network none --read-only --user 65532:65532 \
   --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
   --entrypoint /tools/sh "${image}" -ec '
     export MC_CONFIG_DIR=/tmp/mc

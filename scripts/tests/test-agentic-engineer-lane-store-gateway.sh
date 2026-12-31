@@ -89,12 +89,16 @@ done < <(yq '.spec.template.spec.containers[] | select(.name == "webdav") | .arg
 [[ "${args[*]:0:4}" == 'serve webdav /data --addr=:8080' ]] ||
   fail "the store no longer serves WebDAV from /data on :8080: ${args[*]}"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${store_image}" >/dev/null || fail "${store_image} was not downloaded"
+docker_download pull --quiet "${gateway_image}" >/dev/null || fail "${gateway_image} was not downloaded"
 network="lane-store-gateway-$$-${RANDOM}"
 docker network create "${network}" >/dev/null
 store="${network}-store"
 containers+=("${store}")
 mkdir -p "${work}/data" "${work}/gateway"
-docker run -d --name "${store}" --network "${network}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
+docker run --pull=never -d --name "${store}" --network "${network}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=${work}/data,dst=/data" \
   "${store_image}" "${args[@]}" >/dev/null
 store_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${store}")"
@@ -114,7 +118,7 @@ YAML
 chmod -R a+rX "${work}/gateway"
 gateway="${network}-gateway"
 containers+=("${gateway}")
-docker run -d --name "${gateway}" --network "${network}" --read-only --tmpfs /tmp --cap-drop ALL \
+docker run --pull=never -d --name "${gateway}" --network "${network}" --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --mount "type=bind,src=${work}/gateway,dst=/etc/agentgateway,readonly" \
   -p 127.0.0.1::3000 "${gateway_image}" -f /etc/agentgateway/config.yaml >/dev/null
 

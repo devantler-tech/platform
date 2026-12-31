@@ -98,6 +98,10 @@ fi
   fail 'the ClickHouse fixture needs a digest-pinned image'
 command -v docker >/dev/null || fail 'Docker is required to exercise the ClickHouse view'
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
+
 fixture_queries() {
   cat <<'SQL'
 CREATE DATABASE privacy_fixture ENGINE = Memory;
@@ -131,7 +135,7 @@ SQL
 # Selecting every column checks the whole view contract, including that it
 # returns no log bodies. Keep engine diagnostics and unexpected rows out of stdout.
 queries="$(fixture_queries)" || fail 'the fixture SQL could not be assembled'
-actual="$(docker run --rm --network none --read-only --workdir /tmp \
+actual="$(docker run --pull=never --rm --network none --read-only --workdir /tmp \
   --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --user 65532:65532 \
   --cap-drop ALL --security-opt no-new-privileges --entrypoint clickhouse "${image}" \
   local --multiquery --path /tmp/privacy-fixture --query "${queries}" 2>/dev/null)" ||

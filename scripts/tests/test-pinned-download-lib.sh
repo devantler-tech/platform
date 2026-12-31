@@ -239,11 +239,9 @@ for message in 'invalid response status 503' 'exit code: 1'; do
     fail "the log must end with all output for: ${message}"
 done
 
-# Print the commands in the shell files under $1 that pull or build an image
-# without the helper. The Coroot proof is left out: its workflow does not run
-# when only the helper changes. `docker run` can still pull by itself.
-direct_images() {
-  local option='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+# Print every command in the shell files under $1 on one line, after its file name.
+# The Coroot proof is left out: its workflow does not run when only the helper changes.
+shell_commands() {
   find "$1" -type f \( -name '*.sh' -o -name '*.shlib' \) ! -name pinned-download.shlib \
     ! -name test-pinned-download-lib.sh ! -path '*/coroot-security-native/*' | sort | while IFS= read -r file; do
     awk -v file="${file#"$1"/}" '
@@ -252,7 +250,14 @@ direct_images() {
       /\\$/ { sub(/\\$/, " ", line); next }
       { print file ": " line; line = "" }
     ' "${file}"
-  done | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:];)]|\$)" || true
+  done
+}
+
+# Print the commands in the shell files under $1 that pull or build an image
+# without the helper.
+direct_images() {
+  local option='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  shell_commands "$1" | grep -E "(^|[^_[:alnum:]])docker${option}([[:space:]]+(image|buildx|builder|compose)${option})?[[:space:]]+(pull|build)([[:space:];)]|\$)" || true
 }
 mkdir -p "${scratch}/images"
 planted=0
@@ -281,6 +286,38 @@ printf '%s\n' '# docker pull x' 'docker_download pull x' 'docker run x' 'docker 
 [ -z "$(direct_images "${scratch}/images")" ] || fail 'the image scan must leave the helper alone'
 unguarded="$(direct_images "${root_dir}/scripts/tests")"
 [ -z "${unguarded}" ] || fail "use docker_download: ${unguarded}"
+
+# Print the commands in the shell files under $1 that start or create a container
+# and can download its image by themselves, without trying again. Tests download
+# the image with docker_download first and say `--pull=never` here (#6065).
+silent_pulls() {
+  local option='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
+  shell_commands "$1" |
+    grep -E "(: |[^_[:alnum:]'\"-])docker${option}([[:space:]]+container${option})?[[:space:]]+(run|create)([[:space:];)]|\$)" |
+    grep -vE '[[:space:]](run|create)([[:space:]].*)?[[:space:]]--pull=never[[:space:]]' || true
+}
+planted=0
+while IFS= read -r command; do
+  planted=$((planted + 1))
+  printf '%s\n' "${command}" >"${scratch}/images/a.shlib"
+  [ -n "$(silent_pulls "${scratch}/images")" ] || fail "the container scan misses: ${command}"
+done <<'PLANTED'
+docker run --rm "$image"
+container="$(docker create "$image")"
+if ! docker  run "$image"; then
+docker --context a run "$image"
+docker container run "$image"
+version() { docker run --pull missing "$image"; }
+docker run --pull=always "$image"
+PLANTED
+[ "${planted}" -eq 7 ] || fail 'the planted container commands were not read'
+printf "docker %s\n  run x\n" "\\" >"${scratch}/images/a.shlib"
+[ -n "$(silent_pulls "${scratch}/images")" ] || fail 'the container scan misses a command that spans lines'
+printf '%s\n' '# docker run x' 'docker run --pull=never x' 'docker run --rm --pull=never x' 'x="$(docker create --pull=never x)"' \
+  "grep -qF 'docker create x' file" 'docker network create x' 'docker exec x run' >"${scratch}/images/a.shlib"
+[ -z "$(silent_pulls "${scratch}/images")" ] || fail 'the container scan must leave these commands alone'
+unguarded="$(silent_pulls "${root_dir}/scripts/tests")"
+[ -z "${unguarded}" ] || fail "download the image with docker_download, then use --pull=never: ${unguarded}"
 # The workflow that publishes the mail start-up image builds it outside the tests (#8845).
 cp "${root_dir}/.github/workflows/publish-private-mail-bootstrap.yaml" "${scratch}/images/a.shlib"
 unguarded="$(direct_images "${scratch}/images")"

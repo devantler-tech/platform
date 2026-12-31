@@ -86,8 +86,11 @@ done < <(yq '.spec.template.spec.containers[] | select(.name == "webdav") | .arg
   fail "the store no longer serves WebDAV from /data on :8080: ${args[*]}"
 
 mkdir -p "${work}/data"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
 container="lane-store-lease-$$-${RANDOM}"
-docker run -d --name "${container}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
+docker run --pull=never -d --name "${container}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${work}/data,dst=/data" \
   -p 127.0.0.1::8080 "${image}" "${args[@]}" >/dev/null

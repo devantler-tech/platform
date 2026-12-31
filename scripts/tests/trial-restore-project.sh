@@ -16,6 +16,8 @@ set -euo pipefail
 export LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/tests/lib/pinned-download.shlib
+source "$root/scripts/tests/lib/pinned-download.shlib"
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
   exit 1
@@ -56,7 +58,8 @@ start_storage() {
   image=$(yq -e '.spec.template.spec.containers[0].image' "$root/k8s/providers/docker/infrastructure/controllers/minio/deployment.yaml")
   printf '{"identities":[{"name":"made-up","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}' \
     "$access_key" "$secret_key" >"$work/s3.json"
-  docker run -d --name made-up-storage --network kind -v "$work/s3.json:/etc/s3.json:ro" --entrypoint /usr/bin/weed "$image" \
+  docker_download pull --quiet "$image" >/dev/null
+  docker run --pull=never -d --name made-up-storage --network kind -v "$work/s3.json:/etc/s3.json:ro" --entrypoint /usr/bin/weed "$image" \
     server -dir=/data -filer -s3 -s3.port=9000 -s3.config=/etc/s3.json -master.telemetry=false \
     -master.volumeSizeLimitMB=64 -volume.max=100 >/dev/null
   address="$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' made-up-storage):9000"
