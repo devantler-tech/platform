@@ -11,12 +11,11 @@
 # does not move and the checklist does not name the file, and when the checklist
 # names a file that does not exist.
 #
-# It also holds the server image at what production runs today (devantler-tech/ksail#9151).
-# When the Talos version, the extensions or the kernel arguments change, KSail would delete
-# storage servers without waiting for their copies. The fix makes KSail stop there instead, so
-# on its own it is not enough. The hold stays until production runs a KSail with that fix and
-# every start condition on #8273 is met. The pull request that then updates Talos also removes
-# the hold, its cases and its line in the Renovate checklist.
+# It also holds the server image at what production runs today. When the Talos version, the
+# extensions or the kernel arguments change, every server has to restart. A deploy does not do
+# that, and it stops until all servers run what Git says. So a reviewed workflow moves the
+# servers first, and the pull request that writes the new image then also changes the values
+# below. For the Talos version, every start condition on #8273 must be met too.
 
 set -euo pipefail
 
@@ -124,7 +123,7 @@ check_root() {
   [ "$findings" -eq 0 ] || return 1
 }
 
-# What production runs today. Do not edit these to get a Talos change through: see check_image_hold.
+# What production runs today. Change these only after every server runs the new image.
 readonly held_version='v1.13.12'
 readonly held_extensions='siderolabs/qemu-guest-agent
 siderolabs/util-linux-tools'
@@ -218,8 +217,8 @@ check_image_hold() {
 rc=0
 out="$(check_image_hold "$root_dir")" || rc=$?
 [ "$rc" -eq 0 ] || fail "$(printf '%s\n' \
-  'this changes the Talos image, and KSail would delete storage servers without waiting for their copies.' \
-  'Blocked by https://github.com/devantler-tech/ksail/issues/9151. Do not change the held values to get past this.' \
+  'this changes the Talos image, and a deploy does not restart the servers for it.' \
+  'Move the servers first: docs/dr/runbook.md, scenario 2. Change the held values only when all of them run it.' \
   "$out")"
 
 rc=0
