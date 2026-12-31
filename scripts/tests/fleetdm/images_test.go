@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,11 +220,21 @@ func TestPreparationUsesServerImage(t *testing.T) {
 				}
 				metadata, _ := doc["metadata"].(map[string]any)
 				if doc["kind"] == "StatefulSet" && metadata["name"] == "fleetdm-mysql" {
+					type probe struct {
+						PeriodSeconds    int32 `yaml:"periodSeconds"`
+						FailureThreshold int32 `yaml:"failureThreshold"`
+						Exec             struct{ Command []string }
+					}
 					var statefulSet struct {
 						Spec struct {
 							Template struct {
 								Spec struct {
 									NodeSelector map[string]string `yaml:"nodeSelector"`
+									Containers   []struct {
+										Name          string
+										StartupProbe  probe `yaml:"startupProbe"`
+										LivenessProbe probe `yaml:"livenessProbe"`
+									}
 								}
 							}
 							VolumeClaimTemplates []struct {
@@ -245,6 +256,26 @@ func TestPreparationUsesServerImage(t *testing.T) {
 					persistentMySQL = len(claims) == 1 &&
 						claims[0].Spec.StorageClassName == "longhorn-v2" &&
 						nodeSelector["platform.devantler.tech/baseline-worker"] == "true"
+					var mysqlFound bool
+					for _, container := range statefulSet.Spec.Template.Spec.Containers {
+						if container.Name != "mysql" {
+							continue
+						}
+						mysqlFound = true
+						startup := container.StartupProbe
+						if startup.PeriodSeconds <= 0 || startup.FailureThreshold <= 0 ||
+							int64(startup.PeriodSeconds)*int64(startup.FailureThreshold) < 600 {
+							t.Errorf("MySQL startup probe requires at least 600 seconds with positive period and failure threshold, got periodSeconds=%d failureThreshold=%d",
+								startup.PeriodSeconds, startup.FailureThreshold)
+						}
+						command := startup.Exec.Command
+						if len(command) == 0 || command[0] == "" || !slices.Equal(command, container.LivenessProbe.Exec.Command) {
+							t.Error("MySQL startup and liveness probes must use the same nonempty exec command")
+						}
+					}
+					if !mysqlFound {
+						t.Error("fleetdm-mysql StatefulSet must contain the mysql container")
+					}
 				}
 				if doc["kind"] == "Service" && metadata["name"] == "fleetdm-valkey" {
 					spec, _ := doc["spec"].(map[string]any)
