@@ -1,0 +1,225 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cronjob
+  namespace: default
+spec:
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: placement-probe
+        spec:
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - preference:
+                    matchExpressions:
+                      - key: ksail.io/autoscaled
+                        operator: DoesNotExist
+                  weight: 100
+          containers:
+            - image: registry.k8s.io/pause:3.10
+              name: probe
+          restartPolicy: Never
+  schedule: 0 * * * *
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemonset
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: placement-probe
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: job
+  namespace: default
+spec:
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+      restartPolicy: Never
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-affinity
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: placement-probe
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod
+  namespace: default
+spec:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - preference:
+            matchExpressions:
+              - key: ksail.io/autoscaled
+                operator: DoesNotExist
+          weight: 100
+  containers:
+    - image: registry.k8s.io/pause:3.10
+      name: probe
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: replicaset
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: placement-probe
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: replicationcontroller
+  namespace: default
+spec:
+  selector:
+    app: placement-probe
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: statefulset
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: placement-probe
+  serviceName: placement-probe
+  template:
+    metadata:
+      labels:
+        app: placement-probe
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: ksail.io/autoscaled
+                    operator: DoesNotExist
+              weight: 100
+      containers:
+        - image: registry.k8s.io/pause:3.10
+          name: probe
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: with-anti-affinity
+  namespace: team-a
+spec:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - preference:
+            matchExpressions:
+              - key: ksail.io/autoscaled
+                operator: DoesNotExist
+          weight: 100
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app: web
+            topologyKey: kubernetes.io/hostname
+          weight: 1
+  containers:
+    - image: registry.k8s.io/pause:3.10
+      name: app

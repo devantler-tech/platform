@@ -65,7 +65,7 @@ resources:
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
   - openbao/backup-recovery/
-  # Prod-only FinOps: a Kyverno ClusterPolicy that biases pod scheduling toward
+  # Prod-only FinOps: a Kyverno MutatingPolicy that biases pod scheduling toward
   # the static baseline workers and away from the autoscaler nodes, so the
   # cost-optimized `autoscale-cx*` pools stay idle and scale to zero. Lives in
   # the hetzner overlay because autoscaling is Hetzner/prod-only; see the file

@@ -1,0 +1,58 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prefer-baseline-nodes
+policies:
+  - ../../k8s/providers/hetzner/infrastructure/cluster-policies/prefer-baseline-nodes.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: prefer-baseline-nodes
+    resources: [default/pod, team-a/with-anti-affinity]
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [kube-system/control-plane]
+    kind: Pod
+    result: skip
+  - policy: prefer-baseline-nodes
+    resources: [default/no-affinity]
+    kind: Deployment
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [flux-system/excluded-namespace, default/existing-affinity, default/existing-empty-affinity]
+    kind: Deployment
+    result: skip
+  - policy: prefer-baseline-nodes
+    resources: [default/daemonset]
+    kind: DaemonSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [default/job]
+    kind: Job
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [default/replicaset]
+    kind: ReplicaSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [default/replicationcontroller]
+    kind: ReplicationController
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [default/statefulset]
+    kind: StatefulSet
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prefer-baseline-nodes
+    resources: [default/cronjob]
+    kind: CronJob
+    result: pass
+    patchedResources: patched-resources.yaml
