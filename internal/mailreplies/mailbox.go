@@ -1,0 +1,288 @@
+package mailreplies
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	folderAnswered = "Answered by agent"
+	folderBlock    = "To block"
+
+	markAnswered = "agent_answered" // Set before sending, so that no mail is answered twice.
+	markBlock    = "agent_block"
+	markLeft     = "agent_left"
+	markReply    = "agent_reply" // On the agent's own replies.
+)
+
+// errMailbox carries no detail, because a detail could name a person.
+var errMailbox = errors.New("the mail server gave no usable answer")
+
+var errChanged = errors.New("the mailbox changed")
+
+type mailbox struct {
+	url, user, password string
+	http                *http.Client
+
+	account    string
+	folders    map[string]string // by role, or by name for the two folders above
+	identities map[string]string // identity id by own address
+	own        map[string]bool
+}
+
+func (b *mailbox) request(ctx context.Context, method, path string, body, result any) error {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return errMailbox
+	}
+	request, err := http.NewRequestWithContext(ctx, method, b.url+path, bytes.NewReader(encoded))
+	if err != nil {
+		return errMailbox
+	}
+	request.SetBasicAuth(b.user, b.password)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := b.http.Do(request)
+	if err != nil {
+		return errMailbox
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(result) != nil {
+		return errMailbox
+	}
+	return nil
+}
+
+// call runs one JMAP method. A later call may follow it in the server's answer; only the first is read.
+func (b *mailbox) call(ctx context.Context, method string, arguments map[string]any, result any) error {
+	arguments["accountId"] = b.account
+	var response struct {
+		Responses [][]json.RawMessage `json:"methodResponses"`
+	}
+	if err := b.request(ctx, http.MethodPost, "/jmap", map[string]any{
+		"using":       []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"},
+		"methodCalls": []any{[]any{method, arguments, "0"}},
+	}, &response); err != nil {
+		return err
+	}
+	if len(response.Responses) == 0 || len(response.Responses[0]) != 3 {
+		return errMailbox
+	}
+	var name string
+	if json.Unmarshal(response.Responses[0][0], &name) != nil {
+		return errMailbox
+	}
+	if name == "error" && bytes.Contains(response.Responses[0][1], []byte(`"stateMismatch"`)) {
+		return errChanged
+	}
+	if name != method || json.Unmarshal(response.Responses[0][1], result) != nil {
+		return errMailbox
+	}
+	return nil
+}
+
+func (b *mailbox) open(ctx context.Context) error {
+	var session struct {
+		Primary map[string]string `json:"primaryAccounts"`
+	}
+	if err := b.request(ctx, http.MethodGet, "/jmap/session", nil, &session); err != nil {
+		return err
+	}
+	if b.account = session.Primary["urn:ietf:params:jmap:mail"]; b.account == "" {
+		return errMailbox
+	}
+	var folders struct {
+		List []struct{ ID, Name, Role string } `json:"list"`
+	}
+	if err := b.call(ctx, "Mailbox/get", map[string]any{"properties": []string{"id", "name", "role"}}, &folders); err != nil {
+		return err
+	}
+	b.folders = map[string]string{}
+	for _, folder := range folders.List {
+		if folder.Role != "" {
+			b.folders[folder.Role] = folder.ID
+		} else if folder.Name == folderAnswered || folder.Name == folderBlock {
+			b.folders[folder.Name] = folder.ID
+		}
+	}
+	if b.folders["inbox"] == "" || b.folders["sent"] == "" || b.folders["drafts"] == "" {
+		return errMailbox
+	}
+	var identities struct {
+		List []struct{ ID, Email string } `json:"list"`
+	}
+	if err := b.call(ctx, "Identity/get", map[string]any{"properties": []string{"id", "email"}}, &identities); err != nil {
+		return err
+	}
+	b.identities, b.own = map[string]string{}, map[string]bool{}
+	for _, identity := range identities.List {
+		email := strings.ToLower(identity.Email)
+		b.identities[email], b.own[email] = identity.ID, true
+	}
+	if len(b.own) == 0 {
+		return errMailbox
+	}
+	return nil
+}
+
+func (b *mailbox) query(ctx context.Context, conditions []any, limit int) ([]string, error) {
+	var found struct {
+		IDs []string `json:"ids"`
+	}
+	err := b.call(ctx, "Email/query", map[string]any{
+		"filter": map[string]any{"operator": "AND", "conditions": conditions},
+		"sort":   []any{map[string]any{"property": "receivedAt", "isAscending": true}}, "limit": limit,
+	}, &found)
+	return found.IDs, err
+}
+
+// waiting returns the mail in the inbox that is old enough, not too old and not yet handled.
+func (b *mailbox) waiting(ctx context.Context, now time.Time) ([]message, error) {
+	conditions := []any{map[string]any{
+		"inMailbox": b.folders["inbox"],
+		"after":     now.Add(-forgottenAfter).UTC().Format(time.RFC3339), "before": now.Add(-unansweredFor).UTC().Format(time.RFC3339),
+	}}
+	for _, mark := range []string{"$answered", "$draft", "$junk", markAnswered, markBlock, markLeft} {
+		conditions = append(conditions, map[string]any{"notKeyword": mark})
+	}
+	ids, err := b.query(ctx, conditions, 200)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	var mails struct {
+		List []message `json:"list"`
+	}
+	err = b.call(ctx, "Email/get", map[string]any{
+		"ids": ids, "fetchTextBodyValues": true, "maxBodyValueBytes": 4 * maxMailText,
+		"properties": []string{"id", "threadId", "mailboxIds", "keywords", "receivedAt", "from", "replyTo", "to", "subject", "messageId",
+			"references", "textBody", "bodyValues", "header:Authentication-Results:all", "header:Return-Path:all", "header:List-Id:all",
+			"header:List-Unsubscribe:all", "header:Precedence:all", "header:Auto-Submitted:all", "header:Feedback-ID:all"},
+	}, &mails)
+	return mails.List, err
+}
+
+// last says whether the mail is still the last word in its conversation, with no draft and no earlier
+// reply of the agent's in it, and returns the mailbox state that was true for.
+func (b *mailbox) last(ctx context.Context, m message) (bool, string, error) {
+	var threads struct {
+		List []struct {
+			IDs []string `json:"emailIds"`
+		} `json:"list"`
+	}
+	if err := b.call(ctx, "Thread/get", map[string]any{"ids": []string{m.ThreadID}}, &threads); err != nil {
+		return false, "", err
+	}
+	if len(threads.List) != 1 || !slices.Contains(threads.List[0].IDs, m.ID) {
+		return false, "", nil
+	}
+	var mails struct {
+		State string    `json:"state"`
+		List  []message `json:"list"`
+	}
+	if err := b.call(ctx, "Email/get", map[string]any{
+		"ids": threads.List[0].IDs, "properties": []string{"id", "keywords", "mailboxIds", "receivedAt"},
+	}, &mails); err != nil {
+		return false, "", err
+	}
+	present := false
+	for _, other := range mails.List {
+		if other.ID == m.ID {
+			present = other.MailboxIDs[b.folders["inbox"]] && !other.Keywords["$answered"]
+			continue
+		}
+		if other.ReceivedAt.After(m.ReceivedAt) || other.Keywords["$draft"] || other.Keywords[markReply] {
+			return false, "", nil
+		}
+	}
+	return present && mails.State != "", mails.State, nil
+}
+
+func (b *mailbox) answeredLately(ctx context.Context, email string, now time.Time) (bool, error) {
+	ids, err := b.query(ctx, []any{
+		map[string]any{"to": email, "after": now.Add(-senderPause).UTC().Format(time.RFC3339)},
+		map[string]any{"hasKeyword": markReply},
+	}, 1)
+	return len(ids) > 0, err
+}
+
+func (b *mailbox) set(ctx context.Context, kind string, arguments map[string]any) (map[string]struct{ ID string }, error) {
+	var done struct {
+		Created    map[string]struct{ ID string } `json:"created"`
+		NotCreated map[string]any                 `json:"notCreated"`
+		NotUpdated map[string]any                 `json:"notUpdated"`
+	}
+	if err := b.call(ctx, kind+"/set", arguments, &done); err != nil {
+		return nil, err
+	}
+	if len(done.NotCreated)+len(done.NotUpdated) > 0 {
+		return nil, errMailbox
+	}
+	return done.Created, nil
+}
+
+func (b *mailbox) folder(ctx context.Context, name string) (string, error) {
+	if b.folders[name] == "" {
+		made, err := b.set(ctx, "Mailbox", map[string]any{"create": map[string]any{"new": map[string]any{"name": name, "isSubscribed": true}}})
+		if err != nil || made["new"].ID == "" {
+			return "", errMailbox
+		}
+		b.folders[name] = made["new"].ID
+	}
+	return b.folders[name], nil
+}
+
+// mark adds a keyword and, when named, a folder. The mail also stays in the inbox, so a wrong verdict
+// hides nothing. With a state, nothing happens if the mailbox changed since.
+func (b *mailbox) mark(ctx context.Context, id, keyword, folder, state string) error {
+	patch := map[string]any{"keywords/" + keyword: true}
+	if folder != "" {
+		into, err := b.folder(ctx, folder)
+		if err != nil {
+			return err
+		}
+		patch["mailboxIds/"+into] = true
+	}
+	arguments := map[string]any{"update": map[string]any{id: patch}}
+	if state != "" {
+		arguments["ifInState"] = state
+	}
+	_, err := b.set(ctx, "Email", arguments)
+	return err
+}
+
+// send writes the reply as a draft and submits it to the sender alone. If the server refuses it, the draft
+// stays for the maintainer, and a conversation with a draft is never answered again.
+func (b *mailbox) send(ctx context.Context, m message, name, body string) error {
+	from, to := addressed(m, b.own), sender(m)
+	made, err := b.set(ctx, "Email", map[string]any{"create": map[string]any{"reply": map[string]any{
+		"mailboxIds": map[string]bool{b.folders["drafts"]: true},
+		"keywords":   map[string]bool{"$draft": true, "$seen": true, markReply: true},
+		"from":       []address{{Name: name, Email: from}}, "to": []address{{Email: to}},
+		"subject": replySubject(m.Subject), "inReplyTo": m.MessageID, "references": append(slices.Clone(m.References), m.MessageID...),
+		"header:Auto-Submitted:asText": "auto-replied",
+		"bodyValues":                   map[string]any{"text": map[string]string{"value": body}},
+		"textBody":                     []any{map[string]string{"partId": "text", "type": "text/plain"}},
+	}}})
+	if err != nil || made["reply"].ID == "" {
+		return errMailbox
+	}
+	sent, err := b.set(ctx, "EmailSubmission", map[string]any{
+		"create": map[string]any{"send": map[string]any{
+			"identityId": b.identities[from], "emailId": made["reply"].ID,
+			"envelope": map[string]any{"mailFrom": address{Email: from}, "rcptTo": []address{{Email: to}}},
+		}},
+		"onSuccessUpdateEmail": map[string]any{"#send": map[string]any{
+			"keywords/$draft": nil, "mailboxIds/" + b.folders["drafts"]: nil, "mailboxIds/" + b.folders["sent"]: true,
+		}},
+	})
+	if err != nil || sent["send"].ID == "" {
+		return errMailbox
+	}
+	return nil
+}
