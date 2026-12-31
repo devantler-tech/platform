@@ -1,0 +1,91 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: installations.mattermost.m.crossplane.io
+spec:
+  group: mattermost.m.crossplane.io
+  names:
+    categories: [crossplane, managed, mattermost]
+    kind: Installation
+    plural: installations
+    singular: installation
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Synced
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Synced")].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [forProvider, managementPolicies, writeConnectionSecretToRef]
+              properties:
+                managementPolicies:
+                  description: Reconcile additions and drift. Deletion orphans the installation and its history.
+                  type: array
+                  items:
+                    type: string
+                    enum: [Observe, Create, Update]
+                  minItems: 3
+                  maxItems: 3
+                  x-kubernetes-validations:
+                    - rule: 'self[0] == "Observe" && self[1] == "Create" && self[2] == "Update"'
+                writeConnectionSecretToRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, enum: [example-connection]}
+                forProvider:
+                  type: object
+                  required: [owner, employees, bridge, internal, announcements, workspaces, tokenRevision]
+                  x-kubernetes-validations:
+                    - rule: "self.owner == oldSelf.owner && self.bridge == oldSelf.bridge"
+                      message: Account replacements require an explicit migration.
+                    - rule: "self.owner != self.bridge && !(self.owner in self.employees) && !(self.bridge in self.employees)"
+                  properties:
+                    owner: &user
+                      type: string
+                      pattern: '^[a-z][a-z0-9._-]{2,31}$'
+                      maxLength: 32
+                    employees:
+                      type: array
+                      x-kubernetes-list-type: set
+                      maxItems: 50
+                      items: *user
+                    bridge: *user
+                    internal: {type: string, enum: [internal]}
+                    announcements: {type: string, enum: [announcements]}
+                    workspaces: {type: string, enum: [ActivePortalWorkspaces]}
+                    tokenRevision:
+                      type: integer
+                      minimum: 1
+                      maximum: 2147483647
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, reason, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      lastTransitionTime: {type: string, format: date-time}
+                      observedGeneration: {type: integer, format: int64}
