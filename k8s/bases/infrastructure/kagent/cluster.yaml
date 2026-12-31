@@ -104,9 +104,11 @@ spec:
           - pg_monitor
         passwordSecret:
           name: kagent-db-coroot-monitor
+  # The primary serves every agent run and uses far more than the standbys. At
+  # 512Mi it was stopped at its limit, which moved the primary and cut off runs.
   resources:
     requests:
       cpu: 50m
-      memory: 256Mi
-    limits:
       memory: 512Mi
+    limits:
+      memory: 1Gi
