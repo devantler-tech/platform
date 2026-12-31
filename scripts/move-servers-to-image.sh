@@ -66,28 +66,43 @@ etcd_healthy() {
     leaders+="${BASH_REMATCH[2]}"$'\n'
   done < <(sed '1d;/^$/d' "${work}/etcd")
   [[ "$(sort -u <<<"${members%$'\n'}" | grep -c .)" == 3 && "$(grep -c . <<<"${members}")" == 3 &&
-    "$(sort -u <<<"${leaders%$'\n'}" | grep -c .)" == 1 ]] || return 1
+  "$(sort -u <<<"${leaders%$'\n'}" | grep -c .)" == 1 ]] || return 1
   grep -Fxq "$(head -n 1 <<<"${leaders}")" <<<"${members}"
 }
 
 # look: writes the verdict to verdict.json. Fails when something cannot be read.
 look() {
   local pid failed=0 pids=()
-  read_list nodes nodes & pids+=($!)
-  read_list pods pods -A & pids+=($!)
-  read_list volumes -n longhorn-system volumes.longhorn.io & pids+=($!)
-  read_list replicas -n longhorn-system replicas.longhorn.io & pids+=($!)
-  read_list engines -n longhorn-system engines.longhorn.io & pids+=($!)
-  read_list storageNodes -n longhorn-system nodes.longhorn.io & pids+=($!)
-  read_list managers -n longhorn-system daemonsets.apps -l app=longhorn-manager & pids+=($!)
-  read_list databases -A clusters.postgresql.cnpg.io & pids+=($!)
-  read_list databaseBackups -A backups.postgresql.cnpg.io & pids+=($!)
-  read_list backups -n velero backups.velero.io & pids+=($!)
-  read_list restores -n velero restores.velero.io & pids+=($!)
-  read_list fileCopies -n velero podvolumebackups.velero.io & pids+=($!)
-  read_list fileRestores -n velero podvolumerestores.velero.io & pids+=($!)
-  read_list dataUploads -n velero datauploads.velero.io & pids+=($!)
-  read_list dataDownloads -n velero datadownloads.velero.io & pids+=($!)
+  read_list nodes nodes &
+  pids+=($!)
+  read_list pods pods -A &
+  pids+=($!)
+  read_list volumes -n longhorn-system volumes.longhorn.io &
+  pids+=($!)
+  read_list replicas -n longhorn-system replicas.longhorn.io &
+  pids+=($!)
+  read_list engines -n longhorn-system engines.longhorn.io &
+  pids+=($!)
+  read_list storageNodes -n longhorn-system nodes.longhorn.io &
+  pids+=($!)
+  read_list managers -n longhorn-system daemonsets.apps -l app=longhorn-manager &
+  pids+=($!)
+  read_list databases -A clusters.postgresql.cnpg.io &
+  pids+=($!)
+  read_list databaseBackups -A backups.postgresql.cnpg.io &
+  pids+=($!)
+  read_list backups -n velero backups.velero.io &
+  pids+=($!)
+  read_list restores -n velero restores.velero.io &
+  pids+=($!)
+  read_list fileCopies -n velero podvolumebackups.velero.io &
+  pids+=($!)
+  read_list fileRestores -n velero podvolumerestores.velero.io &
+  pids+=($!)
+  read_list dataUploads -n velero datauploads.velero.io &
+  pids+=($!)
+  read_list dataDownloads -n velero datadownloads.velero.io &
+  pids+=($!)
   for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done
   ((failed == 0)) || return 1
   kubectl --context admin@prod --request-timeout=30s get --raw "${prometheus}" 2>/dev/null |
