@@ -85,12 +85,14 @@ IMAGE=$(talosctl --nodes <healthy-IP> get machineconfig -o jsonpath='{.spec.mach
 talosctl upgrade --nodes <IP> --image "$IMAGE" --preserve
 ```
 
-### 2. Longhorn data directory on workers
+### 2. Longhorn disk on workers
 
-Longhorn needs no extra disk. The Talos patch `talos/workers/mount-longhorn-data.yaml`
-bind-mounts `/var/lib/longhorn` from the worker's root filesystem into the kubelet so the CSI
-driver can reach it. Do not partition `/dev/sdb` for Longhorn: hcloud-csi attaches its Cloud
-Volumes at `/dev/sdb`, `/dev/sdc` and so on, and partitioning would destroy them.
+Longhorn needs no extra disk. Talos sets aside an encrypted partition of the worker's own disk for it
+(`talos/workers/reserve-longhorn-data.yaml`), and Longhorn uses that partition as a raw block device
+(`talos/workers/label-nodes.yaml`). `/var/lib/longhorn` on the root filesystem is only for Longhorn's own
+files. `talos/workers/mount-longhorn-data.yaml` makes it reachable for the CSI driver. Do not partition
+`/dev/sdb` for Longhorn: hcloud-csi attaches its Cloud Volumes at `/dev/sdb`, `/dev/sdc` and so on, and
+partitioning would destroy them.
 
 ## Storage consumers on compute-only workers
 
@@ -173,6 +175,6 @@ See [Longhorn Talos Linux Support](https://longhorn.io/docs/1.13.0/advanced-reso
 
 ## Scaling
 
-Longhorn's capacity on each storage worker is the free space on that worker's root filesystem.
-There is no separate volume to resize; capacity follows the worker's disk and the number of
-storage workers.
+Longhorn's capacity on a storage worker is the size of its Longhorn partition, not the free space on the
+root filesystem. Talos creates the partition when it installs the worker and does not grow it later. More
+capacity therefore comes from another storage worker, or from replacing one with a larger type.
