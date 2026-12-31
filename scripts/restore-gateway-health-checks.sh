@@ -8,7 +8,7 @@ fail() {
   exit 1
 }
 
-if [[ "$#" != 1 || ( "$1" != inspect && "$1" != restore ) ]]; then
+if [[ "$#" != 1 || ("$1" != inspect && "$1" != restore) ]]; then
   printf 'Usage: %s inspect|restore\n' "${0##*/}" >&2
   exit 2
 fi
