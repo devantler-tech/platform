@@ -1,5 +1,5 @@
 # Judges whether the next server may restart. Reads one object that holds the lists named
-# below, and $servers, $old and $new. Prints:
+# below, and $servers, $old, $new and $left_out, the backup's rules for claims it skips. Prints:
 #   left     the servers still on the old image, in the order in which KSail takes them
 #   finish   true when a server already runs the new image but is still closed
 #   wrong    reasons that waiting does not change
@@ -34,7 +34,7 @@ def total: {pods: (map(.pods) | add // 0), cpu: (map(.cpu) | add // 0), memory: 
 def some($n; $text): if $n > 0 then "\($n) \($text)" else empty end;
 def must_be_list: if type == "array" then . else error("a list is missing") end;
 
-(.nodes | must_be_list) as $nodes | (.pods | must_be_list) as $pods
+(.nodes | must_be_list) as $nodes | (.pods | must_be_list) as $pods | (.claims | must_be_list) as $claims
 | (.volumes | must_be_list) as $volumes | (.replicas | must_be_list) as $replicas
 | (.storageNodes | must_be_list) as $storage_nodes | (.managers | must_be_list) as $managers
 | (.databases | must_be_list) as $databases | (.streaming | must_be_list) as $streaming
@@ -88,12 +88,21 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
     | {key: "\(.metadata.labels["velero.io/backup-uid"]) \(.spec.pod.uid) \(.spec.volume)", value: true}] | from_entries) as $saved
 | [$running[] | select(.spec.nodeName == $next and .metadata.labels["cnpg.io/instanceRole"] == "primary")
     | "\(.metadata.namespace)/\(.metadata.labels["cnpg.io/cluster"])"] as $switching
+# The backup skips some volumes on purpose, named by the claim's labels or by the program.
+| ([$claims[] | . as $claim
+    | select(any($left_out[];
+        ((.storageClass // []) as $c | ($c | length) == 0 or ($c | index($claim.spec.storageClassName // ""))) and
+        all(.pvcLabels | to_entries[]; $claim.metadata.labels[.key] == .value)))
+    | {key: "\(.metadata.namespace)/\(.metadata.name)", value: true}] | from_entries) as $skipped
 | [$running[]
     | select(.spec.nodeName == $next or
         ("\(.metadata.namespace)/\(.metadata.labels["cnpg.io/cluster"] // "")" as $d | $switching | index($d)))
-    | .metadata.uid as $uid
+    | .metadata.uid as $uid | .metadata.namespace as $ns
+    | (.metadata.annotations["backup.velero.io/backup-volumes-excludes"] // "" | split(",")) as $excluded
     | select(($copying | index($uid)) or
-        any(.spec.volumes[]? | select(.persistentVolumeClaim or .ephemeral) | .name; . as $v
+        any(.spec.volumes[]? | select(.persistentVolumeClaim or .ephemeral)
+            | select(.name | IN($excluded[]) | not)
+            | select($skipped["\($ns)/\(.persistentVolumeClaim.claimName // "")"] | not) | .name; . as $v
           | any($active[]; $saved["\(.) \($uid) \($v)"] | not)))] as $uncopied
 | [$uploads[] | select(.status.phase | IN($settled[]) | not) | select((.status.node // $next) == $next)] as $uploading
 | [$database_backups[] | select(.status.phase | IN("pending", "started", "running", "finalizing"))
@@ -102,10 +111,11 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
         "\(.metadata.namespace)/\(.metadata.labels["cnpg.io/cluster"] // "")" == $d))] as $database_copying
 | [$restores[] | select(.status.phase | IN($ended[], "Canceled") | not)] as $restoring
 
-# The programs of every worker that still has to restart must fit on the other workers.
+# The programs of every worker that still has to restart must fit on the other workers. A
+# worker that KSail holds closed counts, because it opens again before another one closes.
 | [$permanent[] | select(control_plane | not) | .metadata.name as $n
     | [$running[] | select(.spec.nodeName == $n)] as $here
-    | {name: $n, open: (ready and ((closed | not) or (closed_by_ksail and image == $new))), room: (.status.allocatable | {pods: (.pods | tonumber), cpu: (.cpu | cpu), memory: (.memory | bytes)}),
+    | {name: $n, open: (ready and ((closed | not) or closed_by_ksail)), room: (.status.allocatable | {pods: (.pods | tonumber), cpu: (.cpu | cpu), memory: (.memory | bytes)}),
        used: ($here | map(size) | total),
        moves: [$here[] | select(owned_by(["DaemonSet", "Node", "InstanceManager"]) | not) | size]}] as $workers
 | [$left[] as $n | $workers[] | select(.name == $n) | .moves as $moves

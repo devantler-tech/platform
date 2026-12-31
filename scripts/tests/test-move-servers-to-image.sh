@@ -8,6 +8,9 @@ tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 mkdir -p "${tmp_dir}/scripts" "${tmp_dir}/bin" "${tmp_dir}/state"
 cp "${repo_root}/scripts/move-servers-to-image.sh" "${repo_root}/scripts/move-servers-to-image.jq" "${tmp_dir}/scripts/"
+policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
+mkdir -p "${tmp_dir}/${policy%/*}"
+cp "${repo_root}/${policy}" "${tmp_dir}/${policy}"
 export STATE="${tmp_dir}/state" PATH="${tmp_dir}/bin:${PATH}"
 
 old=93f5f26de33d6534dcd3444c2b244d125f8e72eac7d6b9eddd17e11046cf50d1
@@ -42,6 +45,7 @@ jq -n --arg old "${old}" '
       + [$workers[] | pod("agent-\(.)"; .; "DaemonSet"; {}; "10.1.1.1"; [])]),
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
     replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, nodeID: ., healthyAt: "x", failedAt: ""}}],
+    claims: [range(1; 4) | {metadata: {name: "db-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
     engines: [], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
@@ -53,8 +57,9 @@ jq -n --arg old "${old}" '
   }' >"${tmp_dir}/healthy.json"
 
 # judge <jq change> [<jq filter for the result>]
+left_out='[{"pvcLabels": {"kind": "logs", "part": "x"}}, {"pvcLabels": {"kind": "mirrored"}, "storageClass": ["hcloud"]}]'
 judge() {
-  jq "$1" "${tmp_dir}/healthy.json" | jq -c --argjson servers "${servers}" --arg old "${old}" --arg new "${new}" \
+  jq "$1" "${tmp_dir}/healthy.json" | jq -c --argjson servers "${servers}" --arg old "${old}" --arg new "${new}" --argjson left_out "${left_out}" \
     -f "${repo_root}/scripts/move-servers-to-image.jq" >"${tmp_dir}/output" 2>&1 || fail "cannot judge: $1"
 }
 # clear <what> <change>, and says <list> <text> <what> <change>
@@ -120,6 +125,7 @@ clear 'a full worker that has restarted already' "${moved} | .pods[3].spec.conta
 # A run that was stopped while a server was closed. Its database member cannot start there.
 cut=".pods[1].status.conditions = [] | .databases[0].status.phase = \"Waiting\" | .nodes[4] |= (${held})"
 clear 'the same server goes on' "${cut}"
+clear 'the others count on the closed server' "${cut} | .pods[2].spec.containers[0].resources.requests.memory = \"4Gi\" | .pods[0].spec.containers[0].resources.requests.memory = \"4Gi\""
 clear 'a closed server that has the new image already' "${cut} | ${moved}"
 [[ "$(jq .finish "${tmp_dir}/output")" == true ]] || fail 'the closed server is not finished first'
 says sick "${database}" 'two members are missing' "${cut} | .pods[2].status.conditions = []"
@@ -131,6 +137,12 @@ says busy 'copied by the running backup' 'nothing is copied yet' "${active}"
 says busy 'copied by the running backup' 'the copy runs' "${active} | $(copy 2 InProgress)"
 says busy 'copied by the running backup' 'the copy failed' "${active} | $(copy 2 Failed)"
 says busy 'copied by the running backup' 'only another server is copied' "${active} | $(copy 1 Completed)"
+clear 'the program leaves the volume out' "${active} | .pods[1].metadata.annotations[\"backup.velero.io/backup-volumes-excludes\"] = \"tmp,pgdata\""
+says busy 'copied by the running backup' 'it leaves out another volume' "${active} | .pods[1].metadata.annotations[\"backup.velero.io/backup-volumes-excludes\"] = \"tmp\""
+clear 'the backup leaves the claim out' "${active} | .claims[1].metadata.labels = {kind: \"logs\", part: \"x\", more: \"y\"}"
+says busy 'copied by the running backup' 'only one label fits' "${active} | .claims[1].metadata.labels.kind = \"logs\""
+says busy 'copied by the running backup' 'the rule is for another storage class' "${active} | .claims[1].metadata.labels.kind = \"mirrored\""
+says busy 'copied by the running backup' 'another claim is left out' "${active} | .claims[0].metadata.labels = {kind: \"logs\", part: \"x\"}"
 clear 'the next server is copied' "${active} | $(copy 2 Completed)"
 main='.pods[0].metadata.labels["cnpg.io/instanceRole"] = "replica" | .pods[1].metadata.labels["cnpg.io/instanceRole"] = "primary" | .streaming[0].metric.address = "10.1.0.1:5432"'
 clear 'another main database' "${main}"
@@ -155,7 +167,7 @@ if [[ "$5" == --raw ]]; then
   exit
 fi
 case " $* " in
-  *" nodes.longhorn.io "*) list=storageNodes ;; *" nodes "*) list=nodes ;; *" pods -A "*) list=pods ;; *" volumes.longhorn.io "*) list=volumes ;;
+  *" nodes.longhorn.io "*) list=storageNodes ;; *" nodes "*) list=nodes ;; *" pods -A "*) list=pods ;; *" -A persistentvolumeclaims "*) list=claims ;; *" volumes.longhorn.io "*) list=volumes ;;
   *" replicas.longhorn.io "*) list=replicas ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
   *" clusters.postgresql.cnpg.io "*) list=databases ;; *" backups.postgresql.cnpg.io "*) list=databaseBackups ;; *" backups.velero.io "*) list=backups ;;
   *" restores.velero.io "*) list=restores ;; *" podvolumebackups.velero.io "*) list=fileCopies ;; *" podvolumerestores.velero.io "*) list=fileRestores ;;
@@ -185,6 +197,7 @@ for server in prod-worker-5 prod-worker-4 prod-worker-6 prod-control-plane-2 pro
   if jq -e --arg s "${server}" --arg i "${KSAIL_PLANNED_IMAGE}" '.nodes[] | select(.metadata.name == $s) | .metadata.annotations["extensions.talos.dev/schematic"] == $i' "${STATE}/all.json" >/dev/null; then
     if [[ "${closed}" == "${server}" ]]; then
       echo "  ${server} already runs the target image but is still cordoned; finishing its upgrade..."
+      echo "    Uncordoning ${server}..."
       change --arg s "${server}" --arg note "${note}" '(.nodes[] | select(.metadata.name == $s)) |= (del(.spec.unschedulable) | del(.metadata.annotations[$note]))'
       echo "finished ${server}" >>"${STATE}/calls"
     fi
@@ -192,13 +205,25 @@ for server in prod-worker-5 prod-worker-4 prod-worker-6 prod-control-plane-2 pro
   fi
   echo "  [${n}/6] Upgrading ${server} (worker)..."
   sleep 0.3
+  echo "    Draining ${server}..."
+  echo '    Waiting for storage volumes to rebuild before next node: app/pvc-0a1b2c3d-1111'
+  sleep 0.3
   echo "closed ${server}" >>"${STATE}/calls"
   if [[ "${FAIL_AT:-}" == "${server}" ]]; then echo "Error: storage health gate: volumes unhealthy after 1h0m0s: app/pvc-0a1b2c3d-1111, app/claim"; exit 1; fi
   change --arg s "${server}" --arg i "${KSAIL_PLANNED_IMAGE}" '(.nodes[] | select(.metadata.name == $s)).metadata.annotations["extensions.talos.dev/schematic"] = $i'
   if [[ "${BREAK_AT:-}" == "${server}" ]]; then change "${BREAK_WITH}"; fi
+  change --arg s "${server}" --arg note "${note}" '(.nodes[] | select(.metadata.name == $s)) |= (del(.spec.unschedulable) | del(.metadata.annotations[$note]))'
+  echo "    Uncordoning ${server}..."
   if [[ "${server}" == *worker* ]]; then
     echo '    Waiting for storage volumes to rebuild before next node: app/pvc-0a1b2c3d-1111'
     sleep 0.3
+  fi
+  # FAST: KSail has closed that server before anyone reads that this one is finished.
+  if [[ "${FAST_AFTER:-}" == "${server}" ]]; then
+    change --arg s "${FAST}" --arg note "${note}" '(.nodes[] | select(.metadata.name == $s)) |= (.spec.unschedulable = true | .metadata.annotations[$note] = "true")'
+    echo "early ${FAST}" >>"${STATE}/calls"
+    printf '  ✓ Node %s (worker) upgraded successfully\n  [5/6] Upgrading %s (worker)...\n    Draining %s...\n' "${server}" "${FAST}" "${FAST}"
+    sleep 5
   fi
   echo "  ✓ Node ${server} (worker) upgraded successfully"
 done
@@ -243,6 +268,14 @@ calls 'plan start done' 'a finished round restarted a server'
 run "${cut} | ${moved} | (.nodes[0], .nodes[1], .nodes[2], .nodes[5]).metadata.annotations[\"extensions.talos.dev/schematic\"] = \"${new}\" | .pods[1].status.conditions = .pods[0].status.conditions | .databases[0].status.phase = \"Cluster in healthy state\""
 [[ "$(sed -n 1,3p "${STATE}/calls" | paste -sd ' ' -)" == 'plan start finished prod-worker-5' && "$(sed -n 4p "${STATE}/calls")" == plan ]] ||
   fail "the next server restarted right after a closed one was finished: $(paste -sd ' ' "${STATE}/calls")"
+
+# KSail is faster than the script: the next server is closed, and gets every check before it goes on.
+export FAST_AFTER=prod-control-plane-2 FAST=prod-control-plane-3
+run "(.nodes[3], .nodes[4], .nodes[5]).metadata.annotations[\"extensions.talos.dev/schematic\"] = \"${new}\""
+unset FAST_AFTER FAST
+[[ "${code}" == 0 ]] || fail 'a server that was closed early stopped the round'
+calls 'plan start closed prod-control-plane-2 early prod-control-plane-3 plan start closed prod-control-plane-3 plan start closed prod-control-plane-1 done' 'a server that was closed early was not checked first'
+grep -Fq 'had closed the next server already' "${tmp_dir}/output" || fail 'the early closing was not reported'
 
 # Something stays broken after the first server: no second one.
 export BREAK_AT=prod-worker-5

@@ -30,6 +30,8 @@ readonly interval="${MOVE_INTERVAL_SECONDS:-20}"
 readonly sick_limit="${MOVE_SICK_SECONDS:-1200}" busy_limit="${MOVE_BUSY_SECONDS:-3600}"
 # The job ends after 350 minutes. A worker may need about 70 minutes until it is open again.
 readonly last_start="${MOVE_LAST_START_SECONDS:-15000}"
+# What the nightly backup leaves out on purpose.
+readonly backup_policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
 readonly prometheus='/api/v1/namespaces/observability/services/coroot-prometheus:9090/proxy/api/v1/query?query=pg_wal_receiver_status'
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +39,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 umask 077
 mkfifo "${work}/output"
+
+# Rules that name the claims whose files the backup skips. An unreadable file ends the run here.
+left_out="$(yq -r '.data["policy.yaml"]' "${backup_policy}" | yq -o=json '.' |
+  jq -ec '[.volumePolicies[] | select(.action.type == "skip" and .conditions.pvcLabels) | .conditions]')"
+readonly left_out
 
 stop() {
   echo "::error::$1" >&2
@@ -77,6 +84,8 @@ look() {
   pids+=($!)
   read_list pods pods -A &
   pids+=($!)
+  read_list claims -A persistentvolumeclaims &
+  pids+=($!)
   read_list volumes -n longhorn-system volumes.longhorn.io &
   pids+=($!)
   read_list replicas -n longhorn-system replicas.longhorn.io &
@@ -108,10 +117,10 @@ look() {
   kubectl --context admin@prod --request-timeout=30s get --raw "${prometheus}" 2>/dev/null |
     jq -ec 'select(.status == "success") | .data.result' >"${work}/streaming.json" 2>/dev/null || return 1
   local name
-  for name in nodes pods volumes replicas engines storageNodes managers databases databaseBackups \
+  for name in nodes pods claims volumes replicas engines storageNodes managers databases databaseBackups \
     backups restores fileCopies fileRestores dataUploads dataDownloads streaming; do
     jq -c --arg name "${name}" '{($name): .}' "${work}/${name}.json" || return 1
-  done | jq -cs add | jq -c --argjson servers "${servers}" --arg old "${old_image}" --arg new "${new_image}" \
+  done | jq -cs add | jq -c --argjson servers "${servers}" --arg old "${old_image}" --arg new "${new_image}" --argjson left_out "${left_out}" \
     -f "${here}/move-servers-to-image.jq" >"${work}/verdict.json" 2>/dev/null
 }
 
@@ -150,35 +159,34 @@ settle() {
   done
 }
 
-# move <one more server follows> <only finish>: runs KSail until the server it takes is open
-# again. Returns 0 when KSail was ended there, and 1 when it finished by itself.
+# move <one more server follows>: runs KSail until the server it takes is open again.
+# Returns 0 when KSail was ended there, and 1 when it finished by itself.
+#
+# KSail also waits for storage before it restarts a server it has emptied, so that line counts
+# only after it opened the server. KSail does not wait for this script. Before it can restart
+# the next server it has to close and empty it, so it is ended long before that. If it did
+# close the next one, everything is still checked before KSail goes on with it.
 move() {
-  local more="$1" finish="$2" pid line started=false ended=false code=0
+  local more="$1" pid line opened=false ended=false code=0
   ksail --config ksail.prod.yaml cluster update --yes >"${work}/output" 2>&1 </dev/null &
   pid=$!
   while IFS= read -r line || [[ -n "${line}" ]]; do
-    if [[ "${line}" == *"] Upgrading "* ]]; then
-      started=true
-      # A stopped run left a server closed. KSail has just opened it, and everything is
-      # checked again before the next one.
-      if [[ "${finish}" == true && "${ended}" == false ]]; then
-        kill -KILL "${pid}" 2>/dev/null || true
-        ended=true
-        continue
-      fi
+    if [[ "${ended}" == true ]]; then
+      if [[ "${line}" == *"    Draining "* ]]; then echo "    KSail had closed the next server already. It goes on after the checks."; fi
+      continue
     fi
-    if [[ "${ended}" == true ]]; then continue; fi
-    if [[ "${line}" == *"Waiting for storage volumes to rebuild"* ]]; then
-      echo "    The server is open again. Its volumes are being rebuilt."
-    else
-      # KSail names the volumes it waited for.
-      sed -E 's/( after [0-9hms.]+: ).*/\1(names hidden)/; s/pvc-[0-9a-f-]{8,}/(volume)/g' <<<"${line}"
-    fi
-    if [[ "${more}" == true && "${started}" == true ]] &&
-      [[ "${line}" == *"Waiting for storage volumes to rebuild"* || "${line}" == *"✓ Node "*" upgraded successfully"* ]]; then
-      # KILL, so KSail cannot begin with the next server while it ends.
+    if [[ "${more}" == true ]] && { [[ "${line}" == *"✓ Node "*" upgraded successfully"* ]] ||
+      [[ "${opened}" == true && ("${line}" == *"Waiting for storage volumes to rebuild"* || "${line}" == *"] Upgrading "*) ]]; }; then
+      # KILL, and before anything else, so KSail cannot go on while it ends.
       kill -KILL "${pid}" 2>/dev/null || true
       ended=true
+    fi
+    if [[ "${line}" == *"    Uncordoning "* ]]; then opened=true; fi
+    if [[ "${line}" == *"Waiting for storage volumes to rebuild"* ]]; then
+      echo "    Waiting for storage volumes to rebuild."
+    elif [[ "${ended}" == false || "${line}" != *"] Upgrading "* ]]; then
+      # KSail names the volumes it waited for.
+      sed -E 's/( after [0-9hms.]+: ).*/\1(names hidden)/; s/pvc-[0-9a-f-]{8,}/(volume)/g' <<<"${line}"
     fi
   done <"${work}/output"
   wait "${pid}" 2>/dev/null || code=$?
@@ -198,7 +206,7 @@ for ((start = 1; start <= 14; start++)); do
     stop "Too little time is left for another server. Nothing is wrong: start the workflow again, and it goes on with the next one."
   "${here}/guard-ksail-plan.sh"
   if ((left > 1)) || [[ "${finish}" == true && "${left}" -gt 0 ]]; then more=true; else more=false; fi
-  if ! move "${more}" "${finish}"; then
+  if ! move "${more}"; then
     settle
     [[ "$(jq '.left | length' "${work}/verdict.json")" == 0 ]] ||
       stop "KSail finished, but a server still runs the old image."
