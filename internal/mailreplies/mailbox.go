@@ -168,8 +168,15 @@ func (b *mailbox) waiting(ctx context.Context, now time.Time) ([]message, error)
 }
 
 // last says whether the mail is still the last word in its conversation, with no draft and no earlier
-// reply of the agent's in it, and returns the mailbox state that was true for.
+// reply of the agent's in it. It also returns the mailbox state from before it looked, so that a mail
+// arriving in between counts as a change.
 func (b *mailbox) last(ctx context.Context, m message) (bool, string, error) {
+	var before struct {
+		State string `json:"state"`
+	}
+	if err := b.call(ctx, "Email/get", map[string]any{"ids": []string{}, "properties": []string{"id"}}, &before); err != nil {
+		return false, "", err
+	}
 	var threads struct {
 		List []struct {
 			IDs []string `json:"emailIds"`
@@ -182,8 +189,7 @@ func (b *mailbox) last(ctx context.Context, m message) (bool, string, error) {
 		return false, "", nil
 	}
 	var mails struct {
-		State string    `json:"state"`
-		List  []message `json:"list"`
+		List []message `json:"list"`
 	}
 	if err := b.call(ctx, "Email/get", map[string]any{
 		"ids": threads.List[0].IDs, "properties": []string{"id", "keywords", "mailboxIds", "receivedAt"},
@@ -193,14 +199,14 @@ func (b *mailbox) last(ctx context.Context, m message) (bool, string, error) {
 	present := false
 	for _, other := range mails.List {
 		if other.ID == m.ID {
-			present = other.MailboxIDs[b.folders["inbox"]] && !other.Keywords["$answered"]
+			present = other.MailboxIDs[b.folders["inbox"]] && !other.Keywords["$answered"] && !other.Keywords[markAnswered]
 			continue
 		}
 		if other.ReceivedAt.After(m.ReceivedAt) || other.Keywords["$draft"] || other.Keywords[markReply] {
 			return false, "", nil
 		}
 	}
-	return present && mails.State != "", mails.State, nil
+	return present && before.State != "", before.State, nil
 }
 
 func (b *mailbox) answeredLately(ctx context.Context, email string, now time.Time) (bool, error) {
@@ -256,9 +262,18 @@ func (b *mailbox) mark(ctx context.Context, id, keyword, folder, state string) e
 	return err
 }
 
-// send writes the reply as a draft and submits it to the sender alone. If the server refuses it, the draft
-// stays for the maintainer, and a conversation with a draft is never answered again.
-func (b *mailbox) send(ctx context.Context, m message, name, body string) error {
+// unmark takes back that a mail was answered, also when the run has no time left.
+func (b *mailbox) unmark(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	_, err := b.set(ctx, "Email", map[string]any{"update": map[string]any{id: map[string]any{
+		"keywords/" + markAnswered: nil, "mailboxIds/" + b.folders[folderAnswered]: nil,
+	}}})
+	return err
+}
+
+// draft writes the reply without sending it.
+func (b *mailbox) draft(ctx context.Context, m message, name, body string) (string, error) {
 	from, to := addressed(m, b.own), sender(m)
 	made, err := b.set(ctx, "Email", map[string]any{"create": map[string]any{"reply": map[string]any{
 		"mailboxIds": map[string]bool{b.folders["drafts"]: true},
@@ -270,11 +285,18 @@ func (b *mailbox) send(ctx context.Context, m message, name, body string) error 
 		"textBody":                     []any{map[string]string{"partId": "text", "type": "text/plain"}},
 	}}})
 	if err != nil || made["reply"].ID == "" {
-		return errMailbox
+		return "", errMailbox
 	}
+	return made["reply"].ID, nil
+}
+
+// submit sends a draft to the sender alone. If the server refuses it, the draft stays for the maintainer,
+// and a conversation with a draft is never answered again.
+func (b *mailbox) submit(ctx context.Context, m message, draft string) error {
+	from, to := addressed(m, b.own), sender(m)
 	sent, err := b.set(ctx, "EmailSubmission", map[string]any{
 		"create": map[string]any{"send": map[string]any{
-			"identityId": b.identities[from], "emailId": made["reply"].ID,
+			"identityId": b.identities[from], "emailId": draft,
 			"envelope": map[string]any{"mailFrom": address{Email: from}, "rcptTo": []address{{Email: to}}},
 		}},
 		"onSuccessUpdateEmail": map[string]any{"#send": map[string]any{

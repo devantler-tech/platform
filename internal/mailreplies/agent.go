@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -112,7 +113,7 @@ and the term "AI". Use no pronoun for ` + name + `.
 reply: what you can say from the mail itself. You know nothing else about ` + name + `, the business or the sender, so say
 what you do not know. Never agree, accept, promise, order, cancel, confirm, quote a price or time, give private
 details, or state as fact what only the mail claims. You may ask for what ` + name + ` will need to answer.
-Write no digits, links, addresses, currency or markup: such a reply is thrown away.
+Write no digits, links, addresses, currency, markup or abbreviations with a full stop inside: such a reply is thrown away.
 language: da for Danish, otherwise en.
 
 The mail, as JSON:
@@ -147,6 +148,10 @@ func (a agent) judge(ctx context.Context, name string, m message, mayReply bool)
 	for {
 		var current task
 		if a.call(ctx, "GetTask", id, &current) == nil {
+			if usedTool(current) {
+				a.cancel(ctx, id)
+				return verdict{}, errTools
+			}
 			switch current.Status.State {
 			case "TASK_STATE_COMPLETED":
 				return readVerdict(current, mark)
@@ -156,18 +161,22 @@ func (a agent) judge(ctx context.Context, name string, m message, mayReply bool)
 		}
 		select {
 		case <-ctx.Done():
-			stop, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-			defer done()
-			_ = a.call(stop, "CancelTask", id, &json.RawMessage{})
+			a.cancel(ctx, id)
 			return verdict{}, errAgent
 		case <-time.After(a.poll):
 		}
 	}
 }
 
-// readVerdict takes the one marked line the agent wrote. Two different ones are no verdict.
-func readVerdict(t task, mark string) (verdict, error) {
-	parts := t.Status.Message.Parts
+func (a agent) cancel(ctx context.Context, id map[string]string) {
+	stop, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer done()
+	_ = a.call(stop, "CancelTask", id, &json.RawMessage{})
+}
+
+// written returns everything the agent, and not this program, put in the task.
+func written(t task) []taskPart {
+	parts := slices.Clone(t.Status.Message.Parts)
 	for _, artifact := range t.Artifacts {
 		parts = append(parts, artifact.Parts...)
 	}
@@ -176,15 +185,27 @@ func readVerdict(t task, mark string) (verdict, error) {
 			parts = append(parts, entry.Parts...)
 		}
 	}
-	line := ""
-	for _, part := range parts {
+	return parts
+}
+
+// usedTool looks at a task in any state: one that failed or still runs may have used a tool too.
+func usedTool(t task) bool {
+	for _, part := range written(t) {
 		var tool struct {
 			Name     string          `json:"name"`
 			Response json.RawMessage `json:"response"`
 		}
 		if json.Unmarshal(part.Data, &tool) == nil && (tool.Name != "" || len(tool.Response) > 0) {
-			return verdict{}, errTools
+			return true
 		}
+	}
+	return false
+}
+
+// readVerdict takes the one marked line the agent wrote. Two different ones are no verdict.
+func readVerdict(t task, mark string) (verdict, error) {
+	line := ""
+	for _, part := range written(t) {
 		for candidate := range strings.Lines(part.Text) {
 			found, ok := strings.CutPrefix(strings.TrimSpace(candidate), "VERDICT-"+mark+" ")
 			if !ok {

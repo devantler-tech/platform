@@ -101,7 +101,7 @@ func TestComposeKeepsTheDisclosureAndDropsWhatIsNotHarmless(t *testing.T) {
 			}
 		}
 	}
-	for _, reply := range []string{"", "It costs 500", "It costs ٥", "Five € then", "Go to https://evil.test", "See evil.com", "Write x@evil", "<b>Hi</b>",
+	for _, reply := range []string{"", "It costs 500", "It costs ٥", "Five € then", "Go to https://evil.test", "See evil.com", "See evil.de", "See bit.ly", "See t.me", "See x.com", "See evil。com", "See www.evil", "Write x@evil", "<b>Hi</b>",
 		strings.Repeat("a", 41), strings.Repeat("word ", 400), "Hidden\u200btext", "A `command`"} {
 		if got := compose(verdict{Opening: own, Reply: reply}, "Robin"); got != "" {
 			t.Errorf("%q would be sent", reply)
@@ -133,6 +133,9 @@ type world struct {
 	others  map[string][]map[string]any // more mail of a thread
 	lately  bool
 	refuse  bool
+	noDraft bool
+	state   string // of the agent's task
+	arrives func() // runs when the conversation was read
 	verdict func(from string, mark string) []map[string]any
 	calls   []string
 	sets    []string
@@ -169,7 +172,11 @@ func (w *world) agent(out http.ResponseWriter, in *http.Request) {
 		if w.during != nil {
 			w.during()
 		}
-		result = map[string]any{"id": "task", "status": map[string]any{"state": "TASK_STATE_COMPLETED"},
+		state := "TASK_STATE_COMPLETED"
+		if w.state != "" {
+			state = w.state
+		}
+		result = map[string]any{"id": "task", "status": map[string]any{"state": state},
 			"artifacts": []any{map[string]any{"parts": w.verdict(from, w.pending)}},
 			"history":   []any{map[string]any{"role": "ROLE_USER", "parts": []any{map[string]any{"text": "VERDICT-" + w.pending + " {}"}}}}}
 	}
@@ -224,6 +231,9 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 			ids = append(ids, m["id"].(string))
 		}
 		result = map[string]any{"list": []any{map[string]any{"emailIds": ids}}}
+		if w.arrives != nil {
+			w.arrives()
+		}
 	case "Email/get":
 		all := slices.Clone(w.mails)
 		for _, more := range w.others {
@@ -235,7 +245,7 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 				list = append(list, m)
 			}
 		}
-		result = map[string]any{"list": list, "state": "s"}
+		result = map[string]any{"list": list, "state": w.now()}
 	default:
 		w.sets = append(w.sets, method+" "+raw)
 		created := map[string]any{}
@@ -245,11 +255,26 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 			}
 		}
 		result = map[string]any{"created": created}
+		if w.noDraft && strings.Contains(raw, `"create":{"reply"`) {
+			result = map[string]any{"notCreated": map[string]any{"reply": map[string]any{"type": "overQuota"}}}
+		}
+		if strings.Contains(raw, `"ifInState"`) && !strings.Contains(raw, `"ifInState":"`+w.now()+`"`) {
+			method, result = "error", map[string]any{"type": "stateMismatch"}
+		}
 		if w.refuse && method == "EmailSubmission/set" {
 			result = map[string]any{"notCreated": map[string]any{"send": map[string]any{"type": "forbiddenToSend"}}}
 		}
 	}
 	_ = json.NewEncoder(out).Encode(map[string]any{"methodResponses": []any{[]any{method, result, "0"}}})
+}
+
+// now is the mailbox state: it changes with every mail that arrives.
+func (w *world) now() string {
+	arrived := len(w.mails)
+	for _, more := range w.others {
+		arrived += len(more)
+	}
+	return fmt.Sprintf("s%d", arrived)
 }
 
 func (w *world) run(send bool) (int, string) {
@@ -279,7 +304,7 @@ func TestAReplyGoesToTheSenderAlone(t *testing.T) {
 	if status != 0 || !strings.Contains(log, "replied=1") || strings.Contains(log, "example.com") || strings.Contains(log, "question") {
 		t.Fatalf("status %d, log %q", status, log)
 	}
-	if len(w.sets) != 4 || !strings.HasPrefix(w.sets[0], "Mailbox/set") || !strings.Contains(w.sets[1], markAnswered) || !strings.Contains(w.sets[1], `"ifInState":"s"`) {
+	if len(w.sets) != 4 || !strings.HasPrefix(w.sets[0], "Mailbox/set") || !strings.Contains(w.sets[1], markAnswered) || !strings.Contains(w.sets[1], `"ifInState":"s1"`) {
 		t.Fatalf("the mail was not marked before the reply: %q", w.sets)
 	}
 	for _, want := range []string{`"to":[{"email":"eve@example.com"}]`, `"header:Auto-Submitted:asText":"auto-replied"`, `"inReplyTo":["eve@id"]`, "autonomous AI agent"} {
@@ -327,6 +352,17 @@ func TestNothingIsSentWhenItShouldNotBe(t *testing.T) {
 		"the maintainer answers while the agent reads": func(w *world) {
 			w.during = func() { w.others = map[string][]map[string]any{"eve": {newer}} }
 		},
+		"a mail arrives while the conversation is read": func(w *world) {
+			reads := 0
+			w.arrives = func() {
+				if reads++; reads == 2 {
+					w.others = map[string][]map[string]any{"eve": {newer}}
+				}
+			}
+		},
+		"another run is answering it": func(w *world) {
+			w.during = func() { w.mails[0]["keywords"] = map[string]bool{markAnswered: true} }
+		},
 		"the sender had an answer lately": func(w *world) { w.lately = true },
 		"the sender is not proven":        func(w *world) { w.mails[0]["header:Authentication-Results:all"] = []string{} },
 		"a newsletter":                    func(w *world) { w.mails[0]["header:List-Id:all"] = []string{"x"} },
@@ -352,13 +388,50 @@ func TestNothingIsSentWhenItShouldNotBe(t *testing.T) {
 }
 
 func TestAnAgentWithToolsStopsTheRun(t *testing.T) {
-	w := &world{t: t, mails: []map[string]any{letter("eve", nil), letter("bob", nil)}}
-	w.verdict = func(from, mark string) []map[string]any {
-		return append(say(polite)(from, mark), map[string]any{"data": map[string]any{"name": "Bash"}})
+	tool := map[string]any{"data": map[string]any{"name": "Bash"}}
+	for name, test := range map[string]struct {
+		state string
+		says  []verdict
+	}{
+		"after a verdict":          {"", []verdict{polite}},
+		"after two verdicts":       {"", []verdict{polite, {Verdict: "block"}}},
+		"in a task that failed":    {"TASK_STATE_FAILED", nil},
+		"in a task still going on": {"TASK_STATE_WORKING", nil},
+	} {
+		w := &world{t: t, state: test.state, mails: []map[string]any{letter("eve", nil), letter("bob", nil)}}
+		w.verdict = func(from, mark string) []map[string]any {
+			parts := []map[string]any{}
+			for _, v := range test.says {
+				parts = append(parts, say(v)(from, mark)...)
+			}
+			return append(parts, tool)
+		}
+		status, log := w.run(true)
+		if status != 1 || !strings.Contains(log, "judged=1") || !strings.Contains(log, "not closed") || len(w.sets) != 0 {
+			t.Errorf("%s: status %d, log %q, writes %q", name, status, log, w.sets)
+		}
 	}
-	status, log := w.run(true)
-	if status != 1 || !strings.Contains(log, "judged=1") || !strings.Contains(log, "not closed") || len(w.sets) != 0 {
-		t.Errorf("status %d, log %q, writes %q", status, log, w.sets)
+}
+
+func TestAMailWithoutADraftIsTriedAgain(t *testing.T) {
+	w := &world{t: t, mails: []map[string]any{letter("eve", nil)}, verdict: say(polite), noDraft: true}
+	status, _ := w.run(true)
+	if last := w.sets[len(w.sets)-1]; status != 1 || !strings.Contains(last, `"keywords/`+markAnswered+`":null`) || !strings.Contains(last, `"mailboxIds/new-id":null`) ||
+		slices.Contains(w.calls, "EmailSubmission/set") {
+		t.Errorf("status %d, writes %q", status, w.sets)
+	}
+}
+
+func TestTheAddressStaysAsWritten(t *testing.T) {
+	w := &world{t: t, verdict: say(polite), mails: []map[string]any{letter("eve", func(m map[string]any) { m["from"] = []address{{Email: "Eve.B@Example.COM"}} })}}
+	w.run(true)
+	if sent := w.sets[len(w.sets)-1]; !strings.Contains(sent, `"rcptTo":[{"email":"Eve.B@example.com"}]`) {
+		t.Error(sent)
+	}
+	mine := letter("me", func(m map[string]any) { m["from"] = []address{{Email: "Me@example.org"}} })
+	w = &world{t: t, verdict: say(polite), mails: []map[string]any{mine}}
+	if _, log := w.run(true); !strings.Contains(log, "judged=0") {
+		t.Error("the maintainer's own mail was judged")
 	}
 }
 

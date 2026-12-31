@@ -72,7 +72,7 @@ func run(ctx context.Context, box *mailbox, reader agent, name, server string, s
 		}
 		from := sender(m)
 		// Genuine newsletters and notices need neither an answer nor a verdict.
-		if box.own[from] || automated(m) && authenticated(m, server) {
+		if box.own[strings.ToLower(from)] || automated(m) && authenticated(m, server) {
 			continue
 		}
 		last, _, err := box.last(ctx, m)
@@ -150,5 +150,11 @@ func answer(ctx context.Context, box *mailbox, m message, name, body string) err
 	if err := box.mark(ctx, m.ID, markAnswered, folderAnswered, state); err != nil {
 		return err
 	}
-	return box.send(ctx, m, name, body)
+	draft, err := box.draft(ctx, m, name, body)
+	if err != nil {
+		// Nothing was sent, so the next run may try again. Should the server have kept a draft after all,
+		// that draft holds the next run back.
+		return errors.Join(err, box.unmark(ctx, m.ID))
+	}
+	return box.submit(ctx, m, draft)
 }

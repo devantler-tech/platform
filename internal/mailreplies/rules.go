@@ -67,10 +67,12 @@ var (
 	robotName  = regexp.MustCompile(`(?i)^(no-?_?reply|do-?_?not-?_?reply|mailer-daemon|postmaster|bounces?|notifications?|newsletter|alerts?)([.+_-].*)?$`)
 	htmlHidden = regexp.MustCompile(`(?is)<(script|style|head|title)\b.*?</(script|style|head|title)\s*>|<!--.*?-->`)
 	htmlTag    = regexp.MustCompile(`(?s)<[^>]*>`)
-	linkLike   = regexp.MustCompile(`(?i)://|\bwww\.|\bmailto:|\b[a-z][a-z-]+\.(com|net|org|io|dev|tech|dk|eu|app|info|biz|ru|cn|xyz|top)\b`)
+	linkLike   = regexp.MustCompile(`(?i)://|\bmailto:|[\p{L}\p{M}-][.\x{2024}\x{3002}\x{FF0E}\x{FF61}]\p{L}`) // Any dot inside a word can be a domain.
 	saysAI     = regexp.MustCompile(`\bAI\b`)
 )
 
+// sender returns the one address in From. The part before the @ stays as written, because a server may
+// tell Alice from alice.
 func sender(m message) string {
 	if len(m.From) != 1 {
 		return ""
@@ -79,7 +81,8 @@ func sender(m message) string {
 	if err != nil || strings.ContainsAny(parsed.Address, " \t\r\n\"<>,;") || strings.Count(parsed.Address, "@") != 1 {
 		return ""
 	}
-	return strings.ToLower(parsed.Address)
+	local, domain, _ := strings.Cut(parsed.Address, "@")
+	return local + "@" + strings.ToLower(domain)
 }
 
 // authenticated says whether our own server found that the mail really comes from the domain in From.
@@ -137,7 +140,7 @@ func automated(m message) bool {
 // answerable holds every fixed condition for a reply. The agent's verdict can only take one away.
 func answerable(m message, own map[string]bool, server string) bool {
 	from := sender(m)
-	if from == "" || own[from] || automated(m) || !authenticated(m, server) || len(m.MessageID) != 1 {
+	if from == "" || own[strings.ToLower(from)] || automated(m) || !authenticated(m, server) || len(m.MessageID) != 1 {
 		return false
 	}
 	// An answer that would go somewhere else than to the proven sender is a common trick.

@@ -22,7 +22,7 @@ The Agentic Engineer and the Agent Improver have no part in it and never get the
 - **Left alone:** every doubt, and law, contracts, complaints, money and private matters.
 
 A mail always stays in the inbox. An answered one also shows up in `Answered by agent`, and the reply is in Sent.
-A reply the server refuses stays a draft.
+A reply the server refuses stays a draft. When not even the draft could be written, the next run tries again.
 
 ## What a reply says
 
@@ -31,7 +31,7 @@ sender still deserves an answer, and that the maintainer will read it and get ba
 this itself. The program puts a standard opening in its place when the name or the word AI is missing, and
 always adds a last line saying that an AI agent wrote it and cannot make agreements.
 
-A reply with a digit, a link, an address, a currency sign or markup is not sent. So it cannot carry a price, a
+A reply with a digit, a link, a dot inside a word, an address, a currency sign or markup is not sent. So it cannot carry a price, a
 date, a phone number or an account number.
 
 ## Limits
@@ -53,4 +53,4 @@ into leaving a fraud unflagged. It cannot reach anything else.
 4. Add the daily CronJob without `--send`. It then judges real mail, changes nothing and logs the counts.
 5. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
 
-To stop it, suspend the CronJob.
+To stop it, suspend the CronJob, delete its running Job if there is one, and check that the pod is gone.
