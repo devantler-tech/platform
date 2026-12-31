@@ -44,9 +44,9 @@ jq -n --arg old "${old}" '
     pods: ([member(1; "primary"), member(2; "replica"), member(3; "replica"), pod("web"; "prod-worker-5"; "ReplicaSet"; {}; "10.1.0.9"; [])]
       + [$workers[] | pod("agent-\(.)"; .; "DaemonSet"; {}; "10.1.1.1"; [])]),
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
-    replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, nodeID: ., healthyAt: "x", failedAt: ""}}],
+    replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, engineName: "\($v)-e", active: true, nodeID: ., healthyAt: "x", failedAt: ""}}],
     claims: [range(1; 4) | {metadata: {name: "db-\(.)", uid: "claim-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
-    engines: [], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes}}],
+    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
     databases: [{metadata: {name: "db", namespace: "app"}, spec: {instances: 3},
@@ -100,6 +100,9 @@ says sick 'Longhorn is still starting' 'a manager is missing' '.managers[0].stat
 for state in degraded faulted unknown; do says sick 'in use are not healthy' "a volume is ${state}" ".volumes[0].status.robustness = \"${state}\""; done
 says sick 'fewer than three' 'a detached volume lacks a copy' '.replicas[5].spec.failedAt = "x"'
 says sick 'fewer than three' 'a copy was never complete' '.replicas[5].spec.healthyAt = ""'
+says sick 'fewer than three' 'a copy is not in use any more' '.replicas[3].spec.active = false'
+says sick 'fewer than three' 'a copy of an earlier engine' '.replicas[3].spec.engineName = "pvc-idle-e-old"'
+says sick 'fewer than three' 'no engine is current' '.engines[1].spec.active = false'
 says sick 'fewer than three' 'a copy is being deleted' '.replicas[0].metadata.deletionTimestamp = "x"'
 says sick 'fewer than three' 'two copies on one server' '.replicas[5].spec.nodeID = "prod-worker-4"'
 database='database(s) are not complete'
@@ -126,12 +129,32 @@ clear 'a full worker that has restarted already' "${moved} | .pods[3].spec.conta
 cut=".pods[1].status.conditions = [] | .databases[0].status.phase = \"Waiting\" | .nodes[4] |= (${held})"
 clear 'the same server goes on' "${cut}"
 clear 'the others count on the closed server' "${cut} | .pods[2].spec.containers[0].resources.requests.memory = \"4Gi\" | .pods[0].spec.containers[0].resources.requests.memory = \"4Gi\""
+lost="${cut} | .volumes[0].status.robustness = \"degraded\" | (.replicas[] | select(.spec.nodeID == \"prod-worker-5\")).spec.failedAt = \"x\""
+clear 'the closed server has lost its copies' "${lost}"
+clear 'the closed server has lost its copies and has the new image' "${lost} | ${moved}"
+says sick 'fewer than three' 'a copy is missing elsewhere too' "${lost} | .replicas[5].spec.failedAt = \"x\""
+says sick 'in use are not healthy' 'no copy works' "${lost} | .volumes[0].status.robustness = \"faulted\""
+says sick 'fewer than three' 'the closed server opened again without its copies' "${lost} | .nodes[4].spec.unschedulable = false | .nodes[4].metadata.annotations |= del(.[\"ksail.devantler.tech/image-upgrade-cordon\"])"
+control="(.nodes[1]) |= (${held})"
+says sick "${database}" 'a closed control plane is no reason' "${control} | .pods[1].status.conditions = []"
+says sick 'fewer than three' 'a closed control plane is no reason' "${control} | .replicas[5].spec.failedAt = \"x\""
 clear 'a closed server that has the new image already' "${cut} | ${moved}"
 [[ "$(jq .finish "${tmp_dir}/output")" == true ]] || fail 'the closed server is not finished first'
 says sick "${database}" 'a member is missing elsewhere, and the closed server still has one' ".pods[2].status.conditions = [] | .nodes[4] |= (${held})"
 says sick "${database}" 'a standby elsewhere does not follow, and the closed server still has one' ".streaming[1].value[1] = \"0\" | .nodes[4] |= (${held})"
 says sick "${database}" 'the main one is on the closed server, and a standby is missing' ".pods[2].status.conditions = [] | .nodes[3] |= (${held})"
 says sick "${database}" 'two members are missing' "${cut} | .pods[2].status.conditions = []"
+
+# Programs that everything else needs.
+for space in openbao private-mail customer-identity; do
+  vital=".pods += [.pods[3] | .metadata.namespace = \"${space}\" | .metadata.uid = \"uid-vital\" | .metadata.ownerReferences[0].kind = \"StatefulSet\"]"
+  clear "${space} is ready" "${vital}"
+  says sick 'OpenBao, mail or sign-in' "${space} is not ready" "${vital} | .pods[-1].status.conditions = []"
+  says sick 'OpenBao, mail or sign-in' "${space} finds no place" "${vital} | .pods[-1].status = {phase: \"Pending\"} | del(.pods[-1].spec.nodeName)"
+  clear "${space} waits for the closed server" "${vital} | .pods[-1].status = {phase: \"Pending\"} | del(.pods[-1].spec.nodeName) | .nodes[4] |= (${held})"
+  says sick 'OpenBao, mail or sign-in' "${space} is not ready elsewhere" "${vital} | .pods[-1].status.conditions = [] | .pods[-1].spec.nodeName = \"prod-worker-6\" | .nodes[4] |= (${held})"
+done
+clear 'another program is not ready' '.pods[3].status.conditions = []'
 
 # Backups: only what the next server holds has to be copied first. The next one is worker 5.
 active='.backups[0].status.phase = "InProgress"'
@@ -213,6 +236,9 @@ for server in prod-worker-5 prod-worker-4 prod-worker-6 prod-control-plane-2 pro
   echo "  [${n}/6] Upgrading ${server} (worker)..."
   sleep 0.3
   echo "    Draining ${server}..."
+  echo 'evicting pod secret-space/secret-db-1'
+  echo 'error when evicting pods/"secret-db-1" -n "secret-space" (will retry after 5s): Cannot evict pod'
+  echo 'Warning: ignoring DaemonSet-managed Pods: secret-space/secret-agent, secret-space/secret-b'
   echo '    Waiting for storage volumes to rebuild before next node: app/pvc-0a1b2c3d-1111'
   sleep 0.3
   echo "closed ${server}" >>"${STATE}/calls"
@@ -264,7 +290,8 @@ run
 [[ "${code}" == 0 ]] || fail 'the whole round was stopped'
 calls 'plan start closed prod-worker-5 plan start closed prod-worker-4 plan start closed prod-worker-6 plan start closed prod-control-plane-2 plan start closed prod-control-plane-3 plan start closed prod-control-plane-1 done' \
   'KSail did not start once for each server'
-if grep -Eq 'pvc-|192\.0\.2' "${tmp_dir}/output"; then fail 'the log names a volume or an address'; fi
+if grep -Eq 'pvc-|192\.0\.2|secret' "${tmp_dir}/output"; then fail 'the log names a volume, an address or a program'; fi
+grep -Fq 'will retry after 5s' "${tmp_dir}/output" || fail 'the log hides that a program could not be moved'
 
 run "${moved} | (.nodes[3], .nodes[5]).metadata.annotations[\"extensions.talos.dev/schematic\"] = \"${new}\""
 [[ "${code}" == 0 ]] || fail 'a second start was stopped'

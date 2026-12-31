@@ -245,8 +245,8 @@ no disk is erased: the copies of the volumes stay on their server's disk and cat
 after the restart. Expect about three hours. The steps to run it are in its header.
 
 Before each server it checks the servers, etcd, every volume (detached ones too), every
-database with its standbys, running backups and restores, the room on the other workers
-and KSail's plan. It waits when something is not ready. If nothing gets better for 10
+database with its standbys, OpenBao, mail and sign-in, running backups and restores, the room on the other workers
+and KSail's plan. It waits when something is not ready. If nothing gets better for 20
 minutes, it stops before the next server. It waits up to an hour for a backup that still
 copies files from the next server. A backup of another server does not hold it up. A
 backup that starts while a server is being emptied can lose the copy of a volume there,

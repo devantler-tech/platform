@@ -182,11 +182,13 @@ move() {
       ended=true
     fi
     if [[ "${line}" == *"    Uncordoning "* ]]; then opened=true; fi
+    if [[ "${line}" == *"evicting pod "* ]]; then continue; fi
     if [[ "${line}" == *"Waiting for storage volumes to rebuild"* ]]; then
       echo "    Waiting for storage volumes to rebuild."
     elif [[ "${ended}" == false || "${line}" != *"] Upgrading "* ]]; then
-      # KSail names the volumes it waited for.
-      sed -E 's/( after [0-9hms.]+: ).*/\1(names hidden)/; s/pvc-[0-9a-f-]{8,}/(volume)/g' <<<"${line}"
+      # KSail names the volumes it waited for, and the programs it could not move.
+      sed -E -e 's/( after [0-9hms.]+: ).*/\1(names hidden)/; s/pvc-[0-9a-f-]{8,}/(volume)/g' \
+        -e '/evict|[Pp]ods?[^a-z]/{s/"[^"]*"/(name)/g;s#[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9.-]*#(name)#g;}' <<<"${line}"
     fi
   done <"${work}/output"
   wait "${pid}" 2>/dev/null || code=$?

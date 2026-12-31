@@ -35,7 +35,7 @@ def some($n; $text): if $n > 0 then "\($n) \($text)" else empty end;
 def must_be_list: if type == "array" then . else error("a list is missing") end;
 
 (.nodes | must_be_list) as $nodes | (.pods | must_be_list) as $pods | (.claims | must_be_list) as $claims
-| (.volumes | must_be_list) as $volumes | (.replicas | must_be_list) as $replicas
+| (.engines | must_be_list) as $engines | (.volumes | must_be_list) as $volumes | (.replicas | must_be_list) as $replicas
 | (.storageNodes | must_be_list) as $storage_nodes | (.managers | must_be_list) as $managers
 | (.databases | must_be_list) as $databases | (.streaming | must_be_list) as $streaming
 | (.databaseBackups | must_be_list) as $database_backups | (.backups | must_be_list) as $backups
@@ -51,21 +51,32 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
 
 # Every volume needs three healthy copies on three servers whose storage works. A detached
 # volume reports no health at all, and KSail does not wait for it, so the copies are counted.
+# A copy of an earlier engine can still look healthy, so only the current engine's count.
+| ([$engines[] | select(.spec.active != false and .metadata.deletionTimestamp == null)
+    | {key: "\(.spec.volumeName) \(.metadata.name)", value: true}] | from_entries) as $current
 | ([$storage_nodes[] | {key: .metadata.name, value: ready}] | from_entries) as $storage_up
 | ([$replicas[]
     | select($storage_up[.spec.nodeID // ""] and .metadata.deletionTimestamp == null and
+        .spec.active == true and $current["\(.spec.volumeName) \(.spec.engineName)"] and
         (.spec.healthyAt // "") != "" and (.spec.failedAt // "") == "")
     | {volume: .spec.volumeName, node: .spec.nodeID}]
-    | group_by(.volume) | map({key: .[0].volume, value: (map(.node) | unique | length)}) | from_entries) as $copies
+    | group_by(.volume) | map({key: .[0].volume, value: (map(.node) | unique)}) | from_entries) as $copies
+# A server that KSail holds closed has lost its copies when it was emptied, and Longhorn builds
+# none there before it opens. Only KSail opens it, so then the copies on all other servers are enough.
+| [$held[] | select(control_plane | not) | .metadata.name] as $held_workers
+| ([$storage_nodes[].metadata.name] - $held_workers) as $other_storage
+| def complete: ($copies[.metadata.name] // []) as $c
+    | ($c | length) >= 3 or (($held_workers | length) == 1 and ($other_storage | length) >= 2 and ($other_storage - $c) == []);
+  .
 # A backup reads from a temporary volume with one copy.
 | [$volumes[] | select(.status.kubernetesStatus.namespace != "velero")] as $kept
-| [$kept[] | select(.status.state != "detached" and (.status.state != "attached" or .status.robustness != "healthy"))] as $ill
-| [$kept[] | select(($copies[.metadata.name] // 0) < 3)] as $thin
+| [$kept[] | select(.status.state != "detached" and (.status.state != "attached" or
+    (.status.robustness != "healthy" and (.status.robustness == "degraded" and ($held_workers | length) == 1 | not))))] as $ill
+| [$kept[] | select(complete | not)] as $thin
 
 # A database is complete when all its servers are ready and every standby receives from the
-# main one. While KSail holds a server closed, one member may wait for it, but only when no
+# main one. While KSail holds a worker closed, one member may wait for it, but only when no
 # working member of that database is left there: that one would go away as well.
-| ($held | map(.metadata.name)) as $held_names
 | [$streaming[] | select(.value[1] == "1") | .metric.address] as $receiving
 | [$databases[]
     | .metadata.namespace as $ns | .metadata.name as $name
@@ -74,12 +85,20 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
     | [$up[] | select(.metadata.labels["cnpg.io/instanceRole"] == "primary")] as $main
     | [$up[] | select(.metadata.labels["cnpg.io/instanceRole"] == "replica")
         | select((.status.podIP + ":5432") as $a | $receiving | index($a))] as $following
-    | (if ($held_names | length) > 0 and
-        ([$main[], $following[] | select(.spec.nodeName as $n | $held_names | index($n))] | length) == 0
+    | (if ($held_workers | length) > 0 and
+        ([$main[], $following[] | select(.spec.nodeName as $n | $held_workers | index($n))] | length) == 0
         then 1 else 0 end) as $spare
     | select(($main | length) != 1 or .status.currentPrimary != .status.targetPrimary or
         ($main | length) + ($following | length) < .spec.instances - ([$spare, .spec.instances - 1] | min) or
         ($spare == 0 and .status.phase != "Cluster in healthy state"))] as $incomplete
+
+# OpenBao, mail and sign-in come back before the next server closes. One that waits for a
+# server KSail holds closed cannot.
+| [$running[]
+    | select(.metadata.namespace | IN("openbao", "private-mail", "customer-identity"))
+    | select(owned_by(["StatefulSet", "ReplicaSet"]) and (ready | not))
+    | select((($held | length) > 0 and ((.spec.nodeName // "") as $n
+        | $n == "" or any($held[]; .metadata.name == $n))) | not)] as $away
 
 # Velero copies the files of a volume on the server where its program runs. So a program on
 # the next server must be copied before it moves. When a main database is there, its role
@@ -163,6 +182,7 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
       some($ill | length; "volume(s) in use are not healthy"),
       some($thin | length; "volume(s) have fewer than three healthy copies"),
       some($incomplete | length; "database(s) are not complete, or a standby does not follow"),
+      some($away | length; "program(s) of OpenBao, mail or sign-in are not ready"),
       some($crowded | add // 0; "program(s) would find no room on the other workers")
     ],
     busy: [
@@ -171,8 +191,8 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
       some($database_copying | length; "database backup(s) are running"),
       some($restoring | length; "restore(s) are running")
     ],
-    progress: {ill: ($ill | map(.metadata.name) | sort), copies: $copies,
+    progress: {ill: ($ill | map(.metadata.name) | sort), copies: ($copies | map_values(length)), away: ($away | map(.metadata.name) | sort),
       incomplete: ($incomplete | map([.metadata.namespace, .metadata.name, .status.readyInstances])),
-      rebuilt: [.engines[]? | .status.rebuildStatus // {} | to_entries[] | [.key, .value.progress]] | sort,
+      rebuilt: [$engines[] | .status.rebuildStatus // {} | to_entries[] | [.key, .value.progress]] | sort,
       ready: [$permanent[] | select(ready) | .metadata.name], saved: ($saved | length), crowded: $crowded}
   }
