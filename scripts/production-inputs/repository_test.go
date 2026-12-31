@@ -500,7 +500,7 @@ func checkReachableInputList(t *testing.T, root string, traced, missing []string
 		"scripts/run-ksail-prod.sh",
 		"scripts/tests/test-pvc-prune-safety.sh",
 		"scripts/verify-merge-group-queued/main.go",
-		"internal/longhornmigration/pools.go",
+		"internal/strictjson/strictjson.go",
 		// A module another module imports, and what the cluster configuration names.
 		"scripts/wedding-backup-io.mjs",
 		"scripts/wedding-backup-projection.mjs",
@@ -622,20 +622,6 @@ func checkReviewedGitHistoryReads(t *testing.T, root string, traced []string) {
 		// diff reads the lines the deployed commit adds to one listed file, the list of
 		// changes that may deploy while a permanent server is unavailable.
 		"scripts/check-production-servers.sh": "diff",
-		// diff --quiet compares the embedded Coroot recovery pathspec between
-		// related, authenticated commits and returns only a status.
-		"scripts/migrate-longhorn-v2/coroot_application_cutover_resume.go": "diff",
-		// diff --quiet checks explicit archive and protected proof inputs at
-		// authenticated first-parent revisions without returning file contents.
-		"scripts/migrate-longhorn-v2/historical_root_archive_proof.go": "diff",
-		// diff compares commit path names and the listed working-tree producer
-		// inputs. show reads only the controllers root Kustomization and the
-		// explicitly listed authorization ledger at the validated current-main
-		// base, never an unlisted file.
-		"scripts/migrate-longhorn-v2/runtime_publication_check.go": "diff show",
-		// diff checks scope and tracked inputs. show reads only the named
-		// Longhorn Helm release at the authenticated base for a one-setting comparison.
-		"scripts/migrate-longhorn-v2/runtime_publication_v1_shutdown.go": "diff show",
 		// cat-file -e checks that a commit and its list exist, show reads the
 		// list at two commits, diff --name-only lists the files that differ.
 		"scripts/production-inputs/main.go": "cat-file diff show",

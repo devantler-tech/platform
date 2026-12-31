@@ -384,9 +384,6 @@ func (o offboarding) removed(ctx context.Context, project string) error {
 	}); err != nil {
 		return err
 	}
-	if err := read(filepath.Join(o.root, "scripts/migrate-longhorn-v2/host_reboot.go")); err != nil {
-		return err
-	}
 	if len(found) > 0 {
 		return fmt.Errorf("the manifests in Git still name the project, so remove it there first:\n  %s", strings.Join(found, "\n  "))
 	}

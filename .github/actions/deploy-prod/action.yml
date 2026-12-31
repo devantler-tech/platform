@@ -83,16 +83,6 @@ runs:
       shell: bash
       run: go run ./scripts/production-inputs restrict
 
-    - name: 🔥 Start compiling the publication check
-      id: publication_build
-      # The publisher runs this Go program at its required gates. Compiling it
-      # beside the setup steps fills this runner's own build cache in time.
-      # A failed or slow build changes nothing: the publisher compiles it then.
-      shell: bash
-      run: |
-        nohup timeout --kill-after=5s 90s go build -o /dev/null ./scripts/migrate-longhorn-v2 >/dev/null 2>&1 &
-        printf 'pid=%s\n' "$!" >>"${GITHUB_OUTPUT}"
-
     - name: ⚙️ Setup KSail
       # Install the KSail CLI from the release tarball and verify the
       # downloaded asset against GitHub's published release checksum before
@@ -249,17 +239,6 @@ runs:
       run: |
         shellcheck scripts/tests/test-pvc-prune-safety.sh
         bash scripts/tests/test-pvc-prune-safety.sh
-
-    - name: 🔥 Wait for the publication check to compile
-      shell: bash
-      env:
-        PUBLICATION_BUILD_PID: ${{ steps.publication_build.outputs.pid }}
-      # Two builds at once would compile the same packages twice.
-      run: |
-        for ((second = 0; second < 100; second++)); do
-          kill -0 "${PUBLICATION_BUILD_PID}" 2>/dev/null || break
-          sleep 1
-        done
 
     - name: 🚧 Look at the servers again before the first change
       id: servers_still_ready
@@ -542,23 +521,12 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-revision-ready
 
-    - name: 🧭 Leave the servers alone while they change their image
-      id: servers_change_image
-      # Only while remove-iscsi-from-servers.yaml (#5781) is half done. KSail would move
-      # the finished servers back, so without this no deploy could end green.
-      if: >-
-        steps.cilium_rollout_gate.outputs.active != 'true' &&
-        steps.wait_flux_revision.outcome == 'success'
-      shell: bash
-      run: ./scripts/servers-change-image.sh
-
     - name: 🚧 Keep the cluster update away from an unavailable server
       id: servers_ready_for_update
       # Publishing manifests changes no server, but the next step does. A server can fail
       # while Flux applies the manifests, and a heal comes this far with a server missing.
       if: >-
         steps.cilium_rollout_gate.outputs.active != 'true' &&
-        steps.servers_change_image.outputs.running != 'true' &&
         steps.wait_flux_revision.outcome == 'success'
       shell: bash
       env:
@@ -580,7 +548,6 @@ runs:
       # cluster update runs again.
       if: >-
         steps.cilium_rollout_gate.outputs.active != 'true' &&
-        steps.servers_change_image.outputs.running != 'true' &&
         steps.wait_flux_revision.outcome == 'success'
       shell: bash
       env:
