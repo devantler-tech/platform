@@ -760,6 +760,7 @@ jobs:
               - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
+              - 'scripts/tests/test-page-reader-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
@@ -4021,6 +4022,13 @@ jobs:
         run: |
           shellcheck scripts/tests/test-model-proxy-envoy-config.sh
           bash scripts/tests/test-model-proxy-envoy-config.sh
+
+      - name: 📖 Prove the page reader reads public pages only
+        # Runs its Envoy configuration in the pinned image against a stand-in website, and asks for
+        # internal addresses, other methods and too many pages.
+        run: |
+          shellcheck scripts/tests/test-page-reader-envoy-config.sh
+          bash scripts/tests/test-page-reader-envoy-config.sh
 
       - name: 🔑 Validate the GitHub token broker's caller gate
         # Runs the gate's Envoy config in its pinned image with signed test
