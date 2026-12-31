@@ -632,6 +632,18 @@ v1_classes="$(yq -N -r 'select(.kind == "StorageClass" and .provisioner == "driv
 yq -N -e 'select(.kind == "HelmRelease" and .metadata.name == "longhorn") | .spec.values.persistence.createStorageClass == false' \
   "${rendered_controllers}" >/dev/null || fail 'the Longhorn chart may not create its own V1 class'
 
+# Longhorn matches owner API group and kind. Preserve workload recovery while
+# excluding the Velero upload and download pods, which Velero does not restart.
+if ! yq -N -o=json -I0 '
+  select(.kind == "HelmRelease" and .metadata.name == "longhorn") |
+  {"namespace": .metadata.namespace,
+   "autoDelete": .spec.values.defaultSettings.autoDeletePodWhenVolumeDetachedUnexpectedly,
+   "blacklist": .spec.values.defaultSettings.blacklistForAutoDeletePodWhenVolumeDetachedUnexpectedly}
+' "${rendered_controllers}" | jq -e -s '. == [{namespace: "longhorn-system", autoDelete: true,
+  blacklist: "velero.io/DataUpload;velero.io/DataDownload"}]' >/dev/null; then
+  fail 'the single production Longhorn HelmRelease must keep workload pod auto-delete enabled and exempt only Velero data movers'
+fi
+
 hcloud_pvcs="$(
   yq -N -r '
     select(.kind == "PersistentVolumeClaim" and .spec.storageClassName == "hcloud") |

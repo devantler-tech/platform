@@ -204,6 +204,11 @@ The routing is declarative through storage attributes, not per-pod annotations:
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
+- **prod only — data mover pod recovery.** Longhorn keeps pods owned by Velero
+  `DataUpload` and `DataDownload` controllers during an unexpected detach.
+  Deleting a mover pod can cancel the transfer. Check the phase of each
+  expected transfer as well as the overall backup or restore status.
+  [Longhorn chart settings](https://github.com/longhorn/longhorn/blob/v1.13.1/chart/values.yaml)
 - **prod only: Coroot's ClickHouse telemetry is not backed up.** The nightly
   policy skips the Coroot ClickHouse data and Keeper claims by the labels the
   Coroot operator sets. Kopia stops a volume backup at the first file that
