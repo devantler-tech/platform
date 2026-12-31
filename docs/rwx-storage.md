@@ -98,8 +98,7 @@ partitioning would destroy them.
 
 Compute-only workers run the Longhorn volume client, so a pod can mount a Longhorn
 volume there, but they hold no replicas: replica storage stays on the storage
-workers. Autoscaled servers are compute-only except those in the
-`autoscale-longhorn-*` pools, which are storage workers. A volume consumer such as Kubescape's result store can
+workers. Autoscaled servers are compute-only. A volume consumer such as Kubescape's result store can
 therefore run on any Linux worker. Kyverno gives the store the soft
 `prefer-baseline-nodes` preference at admission, so it lands on a baseline worker
 whenever one has room.

@@ -832,9 +832,8 @@ Common causes:
 `ksail cluster delete` may not remove servers created by the Cluster
 Autoscaler. Clean up manually.
 
-⚠️ Only after the whole cluster was deleted on purpose. On a live cluster this list
-also contains the storage servers of the `autoscale-longhorn-*` pools, which hold
-every copy of the Longhorn V2 volumes.
+⚠️ Only after the whole cluster was deleted on purpose. On a live cluster these
+servers run programs.
 
 ```bash
 hcloud server list --selector hcloud/node-group

@@ -267,6 +267,27 @@ for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'p
   if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
 done
 
+# An old storage pool whose servers KSail leaves alone may go, with the Helm values that name it.
+# The pool with the extra disk is then no longer declared, only listed.
+cp "${tmp_dir}/repo/ksail.prod.yaml" "${tmp_dir}/pins"
+pools=cluster.autoscaler.node.pools
+yq -i 'del(.spec.cluster.autoscaler.node.pools[0]) | .spec.provider.hetzner.autoscalerNodePoolNames = ["autoscale-cx43", "autoscale-longhorn-v1"]' "${tmp_dir}/repo/ksail.prod.yaml"
+printf '%s setting %s\n' "$(day 1)" "${pools}[autoscale-longhorn-v1]" "$(day 1)" "${pools}[autoscale-longhorn-v2]" \
+  "$(day 1)" "${pools}[autoscale-cx43]" "$(day 1)" cluster.autoscaler.node.chartValues >"${planned}"
+removed="$(plan inPlaceChanges "${pools}[autoscale-longhorn-v1]" Removed '' inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+goes 'a removed storage pool whose servers stay' "${removed}"
+goes 'new settings after that' "$(plan inPlaceChanges machine.config aa bb)"
+stops 'a removed storage pool that is not listed' "$(plan inPlaceChanges "${pools}[autoscale-longhorn-v2]" Removed '')"
+stops 'a removed pool of another kind, although it is listed' "$(plan inPlaceChanges "${pools}[autoscale-cx43]" Removed '')"
+stops 'a lower limit of such a pool' "$(plan inPlaceChanges "${pools}[autoscale-longhorn-v1].max" 2 1)"
+stops 'the Helm values alone' "$(plan inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+printf '# nothing planned\n' >"${planned}"
+stops 'a removed storage pool that is not named' "${removed}"
+yq -i '.spec.cluster.autoscaler.node.pools = [{"name": "autoscale-longhorn-v1"}]' "${tmp_dir}/repo/ksail.prod.yaml"
+stops 'the pool declared without its disk, although it is listed' "$(plan inPlaceChanges machine.config aa bb)"
+grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing disk was not the reason'
+mv "${tmp_dir}/pins" "${tmp_dir}/repo/ksail.prod.yaml"
+
 # Named changes. Each name permits its own change at its own version only.
 for line in 'talos v0.2.0' 'image v0.1.0'; do
   printf '%s %s\n' "$(day 1)" "${line}" >"${planned}"

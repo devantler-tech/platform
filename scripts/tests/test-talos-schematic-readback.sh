@@ -34,7 +34,7 @@ if [[ -z "$update_line" || -z "$stability_line" || -z "$readback_line" ]] ||
 fi
 
 tmp_dir=$(mktemp -d)
-trap 'rm -f "$tmp_dir/kubectl" "$tmp_dir/nodes.json" "$tmp_dir/changed.json" "$tmp_dir/first-used" "$tmp_dir/journal.json" "$tmp_dir/held.out"; rmdir "$tmp_dir"' EXIT
+trap 'rm -rf "$tmp_dir"' EXIT
 mock_kubectl="$tmp_dir/kubectl"
 cat >"$mock_kubectl" <<'MOCK'
 #!/usr/bin/env bash
@@ -53,6 +53,21 @@ fi
 cat "$MOCK_NODES_FILE"
 MOCK
 chmod +x "$mock_kubectl"
+
+# Production no longer has the two old storage pools. The checks for them are proven on a copy
+# that still declares them.
+with_pools="$tmp_dir/with-pools"
+mkdir -p "$with_pools/scripts" "$with_pools/talos"
+cp "$readback" "$with_pools/scripts/"
+cp "$root_dir/talos/factory-schematic.yaml" "$with_pools/talos/"
+yq '.spec.cluster.autoscaler.node.pools += [
+  {"name": "autoscale-longhorn-v1", "serverType": "cpx42", "min": 2, "max": 2,
+   "labels": {"storage.platform.devantler.tech/migration-pool": "v1"}},
+  {"name": "autoscale-longhorn-v2", "serverType": "cpx42", "min": 1, "max": 1,
+   "labels": {"storage.platform.devantler.tech/migration-pool": "v2"}}]' \
+  "$root_dir/ksail.prod.yaml" >"$with_pools/ksail.prod.yaml"
+production_readback=$readback
+readback="$with_pools/scripts/verify-talos-schematic-readback.sh"
 
 if command -v sha256sum >/dev/null 2>&1; then
   desired_schematic=$(sha256sum "$root_dir/talos/factory-schematic.yaml" | awk '{print $1}')
@@ -94,6 +109,13 @@ run_readback() {
 }
 
 run_readback "$tmp_dir/nodes.json"
+
+# Production itself needs no storage pool, and goes on while the old servers are still there.
+jq '.items |= map(select(.metadata.name | startswith("autoscale-longhorn-") | not))' \
+  "$tmp_dir/nodes.json" >"$tmp_dir/without-pools.json"
+for nodes in nodes without-pools; do
+  readback=$production_readback run_readback "$tmp_dir/$nodes.json"
+done
 MOCK_NODES_FILE="$tmp_dir/nodes.json" \
   MOCK_EXPECTED_ARGS='--context oidc@prod --request-timeout=15s get nodes -o json' \
   KUBE_CONTEXT=oidc@prod KUBECTL_BIN="$mock_kubectl" \
