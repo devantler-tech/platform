@@ -151,6 +151,10 @@ func (s storage) healthy(without string) error {
 		if text(volume, "spec", "dataEngine") != "v2" {
 			return errors.New("a volume does not run on V2")
 		}
+		// A backup reads from a temporary volume that has one copy and is deleted right after.
+		if text(volume, "status", "kubernetesStatus", "namespace") == veleroNamespace {
+			continue
+		}
 		state, robustness := text(volume, "status", "state"), text(volume, "status", "robustness")
 		if state != "detached" && (state != "attached" || robustness != "healthy") {
 			return errors.New("a volume in use is not healthy")

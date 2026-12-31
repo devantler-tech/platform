@@ -128,7 +128,7 @@ func TestRemoveLeavesTheLoadBalancersFirst(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			const linger = 30 * time.Millisecond
-			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: linger}
+			o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: linger}
 			err := o.step(ctx, "remove")
 			if test.want == "" {
 				waited := time.Duration(stopped.Load() - asked.Load())
@@ -160,7 +160,7 @@ func TestRemoveStoppedDuringTheShutdown(t *testing.T) {
 		behind.Config.Handler.ServeHTTP(w, r)
 	}))
 	defer hetzner.Close()
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 300 * time.Millisecond}
+	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 300 * time.Millisecond}
 	err := o.step(ctx, "remove")
 	if err == nil || !strings.Contains(err.Error(), "not deleted yet") || slices.Contains(calls(), http.MethodDelete) || !closed(t, kube) || outsideAgain(t, kube) {
 		t.Fatalf("remove = %v after %v", err, calls())
@@ -173,12 +173,14 @@ func TestALaterRunDoesNotOpenAServerThatWasShutDown(t *testing.T) {
 	set(t, objects["Server/"+target], false, "spec", "unschedulable")
 	kube := client(objects)
 	hetzner, calls := provider(t, http.MethodDelete+" locked")
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
+	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err == nil || !slices.Contains(calls(), "shutdown") {
 		t.Fatalf("remove = %v after %v", err, calls())
 	}
-	o.now = func() time.Time { return noon().Add(-9 * time.Hour) }
-	if err := o.step(context.Background(), "remove"); err == nil || !strings.Contains(err.Error(), "nightly backup") {
+	if err := kube.Tracker().Create(restores, restore("InProgress"), veleroNamespace); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.step(context.Background(), "remove"); err == nil || !strings.Contains(err.Error(), "restore is running") {
 		t.Fatalf("the second run = %v", err)
 	}
 	if !closed(t, kube) || outsideAgain(t, kube) {
@@ -190,7 +192,7 @@ func TestALaterRunDoesNotOpenAServerThatWasShutDown(t *testing.T) {
 func TestRemoveDeletesAServerThatDoesNotTurnOff(t *testing.T) {
 	kube := client(cluster(true))
 	hetzner, calls := provider(t, "never off")
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
+	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond, linger: 20 * time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +246,7 @@ func TestAStoppedRemovalOpensTheServerAgain(t *testing.T) {
 			hetzner, calls := provider(t, test.failing)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+			o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 			err := o.step(ctx, "remove")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("remove = %v, want %q", err, test.want)
@@ -272,7 +274,7 @@ func TestAStoppedRemovalLeavesAServerClosedThatWasClosed(t *testing.T) {
 		return true, nil, errors.New("two budgets")
 	})
 	hetzner, _ := provider(t, "")
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err == nil || !closed(t, kube) {
 		t.Fatalf("remove = %v, closed = %v", err, closed(t, kube))
 	}
@@ -304,7 +306,7 @@ func TestKeepOpensOnlyWhatThisProgramClosed(t *testing.T) {
 				objects["Server/"+target].SetAnnotations(map[string]string{ours: "true"})
 			}
 			kube := client(objects)
-			if err := (operation{now: noon, kube: kube}).step(context.Background(), "keep"); err != nil {
+			if err := (operation{kube: kube}).step(context.Background(), "keep"); err != nil {
 				t.Fatal(err)
 			}
 			if closed(t, kube) == mine {
@@ -348,24 +350,11 @@ func TestRemoveWaitsForVolumesThatMove(t *testing.T) {
 		return false, nil, nil
 	})
 	hetzner, calls := provider(t, "")
-	o := operation{now: noon, kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
+	o := operation{kube: kube, hetzner: hetzner.URL, token: "test", client: hetzner.Client(), pause: time.Millisecond}
 	if err := o.step(context.Background(), "remove"); err != nil {
 		t.Fatal(err)
 	}
 	if reads < 4 || !slices.Contains(calls(), http.MethodDelete) {
 		t.Fatalf("%d reads, asked Hetzner %v", reads, calls())
-	}
-}
-
-func TestRemoveAvoidsTheNightlyBackup(t *testing.T) {
-	for clock, allowed := range map[string]bool{"01:29": true, "01:30": false, "05:44": false, "05:45": true} {
-		at, err := time.Parse("15:04", clock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		o := operation{now: func() time.Time { return at }, kube: client(cluster(true))}
-		if err := o.idleBackups(context.Background()); (err == nil) != allowed {
-			t.Errorf("at %s: %v", clock, err)
-		}
 	}
 }
