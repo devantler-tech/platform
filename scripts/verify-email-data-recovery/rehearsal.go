@@ -20,9 +20,11 @@ import (
 // schedule made, migrates that copy, and proves the result. It only reads the serving
 // objects, and takes every fact that the setup needs from the restored copy.
 const (
-	rehearsalConfirm = "rehearse-email-store-migration"
-	migratedClaim    = "migrated"
-	setupInputs      = "setup-inputs"
+	rehearsalConfirm  = "rehearse-email-store-migration"
+	rehearsalRuntime  = "1.2.1"
+	rehearsalV1Server = "v" + rehearsalRuntime + "@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea"
+	migratedClaim     = "migrated"
+	setupInputs       = "setup-inputs"
 	// The size that the serving claim of 1.2.1 needs at least.
 	migratedSize = "4Gi"
 	// The rules of the candidate's pinned release (spam_rules.go).
@@ -193,7 +195,7 @@ func publishedCandidate() error {
 		return err
 	}
 	defer func() { _ = publisher.Close() }()
-	return publishedV1Server(publisher)
+	return publishedV1Server(publisher, rehearsalV1Server)
 }
 
 // newestBackup selects the newest complete receipt of the serving claim. The backup's
@@ -582,7 +584,7 @@ func rehearsalMigrate(i invocation, image string) object {
 var (
 	migrateArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--rerun", "--attempt=email-data-encrypted-1x"}
 	setupArguments   = []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.platform.devantler.tech",
-		"--mta-sts-enforce", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.platform.devantler.tech",
+		"--mta-sts-enforce", "--runtime-version=" + rehearsalRuntime, "--migrated-store", "--webmail-hostname=mail.platform.devantler.tech",
 		"--portal-booking-account", "--bookkeeper-sandbox-mailbox"}
 	retireArguments = []any{"--source=/var/lib/stalwart-v2", "--target=/var/lib/stalwart", "--attempt=email-data-encrypted-1x"}
 )

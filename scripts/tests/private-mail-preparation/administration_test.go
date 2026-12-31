@@ -217,9 +217,13 @@ func TestAdministrationExposesOnlyNormalManagement(t *testing.T) {
 	target := mapping(t, relaySecret["target"])
 	template := mapping(t, target["template"])
 	fields := mapping(t, template["data"])
-	wantFields := map[string]any{"username": "{{ .username }}", "password": "{{ .password }}"}
+	wantFields := map[string]any{
+		"username": "{{ .username }}",
+		"password": "{{ .password }}",
+		"auth":     `{{ dict "@type" "Basic" "username" .username "secret" (dict "@type" "File" "filePath" "/etc/private-mail-relay/password") | toJson }}`,
+	}
 	if target["name"] != "private-mail-relay" || template["mergePolicy"] != "Replace" || !reflect.DeepEqual(fields, wantFields) {
-		t.Fatal("the relay ExternalSecret must project each SES login field from its matching source field")
+		t.Fatal("the relay ExternalSecret must preserve both login fields and provide JSON sign-in with a mounted password reference")
 	}
 	route := object(t, objects, "HTTPRoute", "private-mail")
 	meta := mapping(t, route["metadata"])
