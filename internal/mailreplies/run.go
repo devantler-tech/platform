@@ -62,11 +62,10 @@ func run(ctx context.Context, box *mailbox, reader agent, name, server string, s
 	if err := box.open(ctx); err != nil {
 		return done, err
 	}
-	mails, err := box.waiting(ctx, now)
-	if err != nil {
-		return done, err
-	}
-	for _, m := range mails {
+	for m, err := range box.waiting(ctx, now) {
+		if err != nil {
+			return done, err
+		}
 		if done.judged == maxJudged || done.replied == maxReplies {
 			break
 		}
@@ -107,12 +106,12 @@ func run(ctx context.Context, box *mailbox, reader agent, name, server string, s
 		case v.Verdict == "block":
 			done.blocked++
 			if send {
-				err = box.mark(ctx, m.ID, markBlock, folderBlock, "")
+				err = box.mark(ctx, m.ID, markBlock, folderBlock)
 			}
 		case body == "":
 			done.left++
 			if send {
-				err = box.mark(ctx, m.ID, markLeft, "", "")
+				err = box.mark(ctx, m.ID, markLeft, "")
 			}
 		default:
 			if !send {
@@ -136,7 +135,7 @@ func run(ctx context.Context, box *mailbox, reader agent, name, server string, s
 }
 
 func answer(ctx context.Context, box *mailbox, m message, name, body string) error {
-	// The folder first: making it changes the mailbox, and the mark below refuses a changed one.
+	// The folder first: making it changes the mailbox, and the draft below refuses a changed one.
 	if _, err := box.folder(ctx, folderAnswered); err != nil {
 		return err
 	}
@@ -147,14 +146,14 @@ func answer(ctx context.Context, box *mailbox, m message, name, body string) err
 	if !last {
 		return errChanged
 	}
-	if err := box.mark(ctx, m.ID, markAnswered, folderAnswered, state); err != nil {
+	// The draft comes before the mark. Wherever this stops, either nothing was written and the next run tries
+	// again, or a draft is there that the maintainer sees and that holds every later run back.
+	draft, err := box.draft(ctx, m, name, body, state)
+	if err != nil {
 		return err
 	}
-	draft, err := box.draft(ctx, m, name, body)
-	if err != nil {
-		// Nothing was sent, so the next run may try again. Should the server have kept a draft after all,
-		// that draft holds the next run back.
-		return errors.Join(err, box.unmark(ctx, m.ID))
+	if err := box.mark(ctx, m.ID, markAnswered, folderAnswered); err != nil {
+		return err
 	}
 	return box.submit(ctx, m, draft)
 }

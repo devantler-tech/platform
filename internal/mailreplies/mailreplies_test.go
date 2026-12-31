@@ -134,6 +134,7 @@ type world struct {
 	lately  bool
 	refuse  bool
 	noDraft bool
+	noMark  bool
 	state   string // of the agent's task
 	arrives func() // runs when the conversation was read
 	verdict func(from string, mark string) []map[string]any
@@ -200,7 +201,8 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 	_ = json.Unmarshal(body.MethodCalls[0][0], &method)
 	raw := string(body.MethodCalls[0][1])
 	var arguments struct {
-		IDs []string `json:"ids"`
+		IDs             []string `json:"ids"`
+		Position, Limit int
 	}
 	_ = json.Unmarshal(body.MethodCalls[0][1], &arguments)
 	w.calls = append(w.calls, method)
@@ -222,6 +224,8 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 			for _, m := range w.mails {
 				ids = append(ids, m["id"].(string))
 			}
+			ids = ids[min(arguments.Position, len(ids)):]
+			ids = ids[:min(arguments.Limit, len(ids))]
 		}
 		result = map[string]any{"ids": ids}
 	case "Thread/get":
@@ -257,6 +261,9 @@ func (w *world) mail(out http.ResponseWriter, in *http.Request) {
 		result = map[string]any{"created": created}
 		if w.noDraft && strings.Contains(raw, `"create":{"reply"`) {
 			result = map[string]any{"notCreated": map[string]any{"reply": map[string]any{"type": "overQuota"}}}
+		}
+		if w.noMark && strings.Contains(raw, `"keywords/`+markAnswered) {
+			result = map[string]any{"notUpdated": map[string]any{"eve": map[string]any{"type": "overQuota"}}}
 		}
 		if strings.Contains(raw, `"ifInState"`) && !strings.Contains(raw, `"ifInState":"`+w.now()+`"`) {
 			method, result = "error", map[string]any{"type": "stateMismatch"}
@@ -304,12 +311,12 @@ func TestAReplyGoesToTheSenderAlone(t *testing.T) {
 	if status != 0 || !strings.Contains(log, "replied=1") || strings.Contains(log, "example.com") || strings.Contains(log, "question") {
 		t.Fatalf("status %d, log %q", status, log)
 	}
-	if len(w.sets) != 4 || !strings.HasPrefix(w.sets[0], "Mailbox/set") || !strings.Contains(w.sets[1], markAnswered) || !strings.Contains(w.sets[1], `"ifInState":"s1"`) {
-		t.Fatalf("the mail was not marked before the reply: %q", w.sets)
+	if len(w.sets) != 4 || !strings.HasPrefix(w.sets[0], "Mailbox/set") || !strings.Contains(w.sets[1], `"ifInState":"s1"`) || !strings.Contains(w.sets[2], markAnswered) {
+		t.Fatalf("the mail was not marked between the draft and the sending: %q", w.sets)
 	}
 	for _, want := range []string{`"to":[{"email":"eve@example.com"}]`, `"header:Auto-Submitted:asText":"auto-replied"`, `"inReplyTo":["eve@id"]`, "autonomous AI agent"} {
-		if !strings.Contains(w.sets[2], want) {
-			t.Errorf("the reply misses %s: %s", want, w.sets[2])
+		if !strings.Contains(w.sets[1], want) {
+			t.Errorf("the reply misses %s: %s", want, w.sets[1])
 		}
 	}
 	if !strings.Contains(w.sets[3], `"rcptTo":[{"email":"eve@example.com"}]`) || strings.Contains(strings.Join(w.sets, ""), "destroy") {
@@ -415,10 +422,26 @@ func TestAnAgentWithToolsStopsTheRun(t *testing.T) {
 
 func TestAMailWithoutADraftIsTriedAgain(t *testing.T) {
 	w := &world{t: t, mails: []map[string]any{letter("eve", nil)}, verdict: say(polite), noDraft: true}
-	status, _ := w.run(true)
-	if last := w.sets[len(w.sets)-1]; status != 1 || !strings.Contains(last, `"keywords/`+markAnswered+`":null`) || !strings.Contains(last, `"mailboxIds/new-id":null`) ||
-		slices.Contains(w.calls, "EmailSubmission/set") {
+	if status, _ := w.run(true); status != 1 || len(w.sets) != 2 || strings.Contains(strings.Join(w.sets, ""), markAnswered) {
 		t.Errorf("status %d, writes %q", status, w.sets)
+	}
+}
+
+func TestAReplyIsNotSentWithoutTheMark(t *testing.T) {
+	w := &world{t: t, mails: []map[string]any{letter("eve", nil)}, verdict: say(polite), noMark: true}
+	if status, _ := w.run(true); status != 1 || len(w.sets) != 3 || !strings.Contains(w.sets[1], `"$draft":true`) {
+		t.Errorf("status %d, writes %q", status, w.sets)
+	}
+}
+
+func TestSkippedMailHidesNoOther(t *testing.T) {
+	w := &world{t: t, verdict: say(polite)}
+	for i := range 2*pageSize + 1 {
+		w.mails = append(w.mails, letter(fmt.Sprintf("news%d", i), func(m map[string]any) { m["header:List-Id:all"] = []string{"x"} }))
+	}
+	w.mails = append(w.mails, letter("eve", nil))
+	if _, log := w.run(true); !strings.Contains(log, "replied=1") {
+		t.Error(log)
 	}
 }
 
@@ -437,7 +460,7 @@ func TestTheAddressStaysAsWritten(t *testing.T) {
 
 func TestARefusedReplyStaysADraft(t *testing.T) {
 	w := &world{t: t, mails: []map[string]any{letter("eve", nil)}, verdict: say(polite), refuse: true}
-	if status, _ := w.run(true); status != 1 || len(w.sets) != 4 || !strings.Contains(w.sets[2], `"$draft":true`) {
+	if status, _ := w.run(true); status != 1 || len(w.sets) != 4 || !strings.Contains(w.sets[1], `"$draft":true`) {
 		t.Errorf("status %d, writes %q", status, w.sets)
 	}
 }

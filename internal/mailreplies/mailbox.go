@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"iter"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 const (
 	folderAnswered = "Answered by agent"
 	folderBlock    = "To block"
+
+	pageSize = 50 // How many mails are read at a time.
 
 	markAnswered = "agent_answered" // Set before sending, so that no mail is answered twice.
 	markBlock    = "agent_block"
@@ -131,19 +134,42 @@ func (b *mailbox) open(ctx context.Context) error {
 	return nil
 }
 
-func (b *mailbox) query(ctx context.Context, conditions []any, limit int) ([]string, error) {
+func (b *mailbox) query(ctx context.Context, conditions []any, position, limit int) ([]string, error) {
 	var found struct {
 		IDs []string `json:"ids"`
 	}
 	err := b.call(ctx, "Email/query", map[string]any{
 		"filter": map[string]any{"operator": "AND", "conditions": conditions},
-		"sort":   []any{map[string]any{"property": "receivedAt", "isAscending": true}}, "limit": limit,
+		"sort":   []any{map[string]any{"property": "receivedAt", "isAscending": true}}, "position": position, "limit": limit,
 	}, &found)
 	return found.IDs, err
 }
 
-// waiting returns the mail in the inbox that is old enough, not too old and not yet handled.
-func (b *mailbox) waiting(ctx context.Context, now time.Time) ([]message, error) {
+// waiting goes through the mail in the inbox that is old enough, not too old and not yet handled. It lists
+// all of it first, because a mark set on the way takes a mail off the list and would shift the pages.
+func (b *mailbox) waiting(ctx context.Context, now time.Time) iter.Seq2[message, error] {
+	return func(yield func(message, error) bool) {
+		ids, err := b.waitingIDs(ctx, now)
+		if err != nil {
+			yield(message{}, err)
+			return
+		}
+		for page := range slices.Chunk(ids, pageSize) {
+			mails, err := b.read(ctx, page)
+			if err != nil {
+				yield(message{}, err)
+				return
+			}
+			for _, m := range mails {
+				if !yield(m, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (b *mailbox) waitingIDs(ctx context.Context, now time.Time) ([]string, error) {
 	conditions := []any{map[string]any{
 		"inMailbox": b.folders["inbox"],
 		"after":     now.Add(-forgottenAfter).UTC().Format(time.RFC3339), "before": now.Add(-unansweredFor).UTC().Format(time.RFC3339),
@@ -151,14 +177,22 @@ func (b *mailbox) waiting(ctx context.Context, now time.Time) ([]message, error)
 	for _, mark := range []string{"$answered", "$draft", "$junk", markAnswered, markBlock, markLeft} {
 		conditions = append(conditions, map[string]any{"notKeyword": mark})
 	}
-	ids, err := b.query(ctx, conditions, 200)
-	if err != nil || len(ids) == 0 {
-		return nil, err
+	var all []string
+	for {
+		// The server may give fewer than asked for, so only an empty page is the end.
+		ids, err := b.query(ctx, conditions, len(all), pageSize)
+		if err != nil || len(ids) == 0 {
+			return all, err
+		}
+		all = append(all, ids...)
 	}
+}
+
+func (b *mailbox) read(ctx context.Context, ids []string) ([]message, error) {
 	var mails struct {
 		List []message `json:"list"`
 	}
-	err = b.call(ctx, "Email/get", map[string]any{
+	err := b.call(ctx, "Email/get", map[string]any{
 		"ids": ids, "fetchTextBodyValues": true, "maxBodyValueBytes": 4 * maxMailText,
 		"properties": []string{"id", "threadId", "mailboxIds", "keywords", "receivedAt", "from", "replyTo", "to", "subject", "messageId",
 			"references", "textBody", "bodyValues", "header:Authentication-Results:all", "header:Return-Path:all", "header:List-Id:all",
@@ -213,7 +247,7 @@ func (b *mailbox) answeredLately(ctx context.Context, email string, now time.Tim
 	ids, err := b.query(ctx, []any{
 		map[string]any{"to": email, "after": now.Add(-senderPause).UTC().Format(time.RFC3339)},
 		map[string]any{"hasKeyword": markReply},
-	}, 1)
+	}, 0, 1)
 	return len(ids) > 0, err
 }
 
@@ -244,8 +278,8 @@ func (b *mailbox) folder(ctx context.Context, name string) (string, error) {
 }
 
 // mark adds a keyword and, when named, a folder. The mail also stays in the inbox, so a wrong verdict
-// hides nothing. With a state, nothing happens if the mailbox changed since.
-func (b *mailbox) mark(ctx context.Context, id, keyword, folder, state string) error {
+// hides nothing.
+func (b *mailbox) mark(ctx context.Context, id, keyword, folder string) error {
 	patch := map[string]any{"keywords/" + keyword: true}
 	if folder != "" {
 		into, err := b.folder(ctx, folder)
@@ -254,28 +288,14 @@ func (b *mailbox) mark(ctx context.Context, id, keyword, folder, state string) e
 		}
 		patch["mailboxIds/"+into] = true
 	}
-	arguments := map[string]any{"update": map[string]any{id: patch}}
-	if state != "" {
-		arguments["ifInState"] = state
-	}
-	_, err := b.set(ctx, "Email", arguments)
+	_, err := b.set(ctx, "Email", map[string]any{"update": map[string]any{id: patch}})
 	return err
 }
 
-// unmark takes back that a mail was answered, also when the run has no time left.
-func (b *mailbox) unmark(ctx context.Context, id string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	defer cancel()
-	_, err := b.set(ctx, "Email", map[string]any{"update": map[string]any{id: map[string]any{
-		"keywords/" + markAnswered: nil, "mailboxIds/" + b.folders[folderAnswered]: nil,
-	}}})
-	return err
-}
-
-// draft writes the reply without sending it.
-func (b *mailbox) draft(ctx context.Context, m message, name, body string) (string, error) {
+// draft writes the reply without sending it, and nothing if the mailbox changed since the given state.
+func (b *mailbox) draft(ctx context.Context, m message, name, body, state string) (string, error) {
 	from, to := addressed(m, b.own), sender(m)
-	made, err := b.set(ctx, "Email", map[string]any{"create": map[string]any{"reply": map[string]any{
+	made, err := b.set(ctx, "Email", map[string]any{"ifInState": state, "create": map[string]any{"reply": map[string]any{
 		"mailboxIds": map[string]bool{b.folders["drafts"]: true},
 		"keywords":   map[string]bool{"$draft": true, "$seen": true, markReply: true},
 		"from":       []address{{Name: name, Email: from}}, "to": []address{{Email: to}},
@@ -284,7 +304,10 @@ func (b *mailbox) draft(ctx context.Context, m message, name, body string) (stri
 		"bodyValues":                   map[string]any{"text": map[string]string{"value": body}},
 		"textBody":                     []any{map[string]string{"partId": "text", "type": "text/plain"}},
 	}}})
-	if err != nil || made["reply"].ID == "" {
+	if err != nil {
+		return "", err
+	}
+	if made["reply"].ID == "" {
 		return "", errMailbox
 	}
 	return made["reply"].ID, nil
