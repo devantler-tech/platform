@@ -28,12 +28,13 @@ spec:
           type: object
           required: [spec]
           properties:
-            apiVersion: {type: string}
-            kind: {type: string}
-            metadata: {type: object}
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
             spec:
               type: object
-              required: [forProvider, managementPolicies, writeConnectionSecretToRef]
+              required:
+                [forProvider, managementPolicies, writeConnectionSecretToRef]
               properties:
                 managementPolicies:
                   description: Reconcile additions and drift. Deletion orphans the installation and its history.
@@ -49,10 +50,19 @@ spec:
                   type: object
                   required: [name]
                   properties:
-                    name: {type: string, enum: [example-connection]}
+                    name: { type: string, enum: [example-connection] }
                 forProvider:
                   type: object
-                  required: [owner, employees, bridge, internal, announcements, workspaces, tokenRevision]
+                  required:
+                    [
+                      owner,
+                      employees,
+                      bridge,
+                      internal,
+                      announcements,
+                      workspaces,
+                      tokenRevision,
+                    ]
                   x-kubernetes-validations:
                     - rule: "self.owner == oldSelf.owner && self.bridge == oldSelf.bridge"
                       message: Account replacements require an explicit migration.
@@ -60,7 +70,7 @@ spec:
                   properties:
                     owner: &user
                       type: string
-                      pattern: '^[a-z][a-z0-9._-]{2,31}$'
+                      pattern: "^[a-z][a-z0-9._-]{2,31}$"
                       maxLength: 32
                     employees:
                       type: array
@@ -68,9 +78,9 @@ spec:
                       maxItems: 50
                       items: *user
                     bridge: *user
-                    internal: {type: string, enum: [internal]}
-                    announcements: {type: string, enum: [announcements]}
-                    workspaces: {type: string, enum: [ActivePortalWorkspaces]}
+                    internal: { type: string, enum: [internal] }
+                    announcements: { type: string, enum: [announcements] }
+                    workspaces: { type: string, enum: [ActivePortalWorkspaces] }
                     tokenRevision:
                       type: integer
                       minimum: 1
@@ -84,8 +94,8 @@ spec:
                     type: object
                     required: [type, status, reason, lastTransitionTime]
                     properties:
-                      type: {type: string}
-                      status: {type: string}
-                      reason: {type: string}
-                      lastTransitionTime: {type: string, format: date-time}
-                      observedGeneration: {type: integer, format: int64}
+                      type: { type: string }
+                      status: { type: string }
+                      reason: { type: string }
+                      lastTransitionTime: { type: string, format: date-time }
+                      observedGeneration: { type: integer, format: int64 }

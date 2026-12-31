@@ -45,7 +45,7 @@ jobs:
           cache: false
       - name: Compile the installation test
         env:
-          CGO_ENABLED: '0'
+          CGO_ENABLED: "0"
           GOTOOLCHAIN: local
         run: go test -mod=readonly -tags=mattermostintegration -c -o "$RUNNER_TEMP/mattermost-installation.test" ./provider-mattermost
       - name: Check the fixture runner

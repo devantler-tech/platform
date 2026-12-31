@@ -81,7 +81,7 @@ until tls=$(PGPASSWORD=$password docker exec --user postgres --env PGPASSWORD --
   --command='SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()' 2>/dev/null) && [[ $tls == t ]]; do
   [[ $(docker inspect --format '{{.State.Running}}' "$database") == true ]] ||
     fail 'PostgreSQL stopped before the verified TLS connection was ready.'
-  (( SECONDS < deadline )) || fail 'PostgreSQL did not accept a verified TLS connection.'
+  ((SECONDS < deadline)) || fail 'PostgreSQL did not accept a verified TLS connection.'
   sleep 1
 done
 
