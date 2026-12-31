@@ -524,13 +524,10 @@ reach another's backups. Before the database goes live:
    `barman-cloud.cloudnative-pg.io` plugin, `isWALArchiver: true` and `barmanObjectName: <project>-db`.
    The test project of [#8246](https://github.com/devantler-tech/platform/pull/8246) shows this, and the
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
-6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
-   it, the storage maintenance tool refuses to restart a server. A new entry also needs a higher
-   `hostRebootRecordVersion`, as in #8246.
-7. **Restore once** into a scratch database with only this key, and check that the key is refused for
+6. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-8. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
+7. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
    name is the plugin's `serverName`, not the name of the `ObjectStore`. For a new database it is
    `<project>-db`. For one that already writes to an archive, keep today's name: with another name, a
    running database starts a new, empty archive.
@@ -576,12 +573,12 @@ CI checks the backups in two tests:
 
 - `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
   a bucket with another name and a longer window. It also reads what production would apply, and names
-  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups and
+  what is missing from steps 1, 4 and 5. Every database of a hosted project needs its own backups and
   lives in the namespace of the project.
   A project's database in its own repository is checked less: its schedule and archiving are not seen.
 - `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
   manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
-  against a local object store, so step 7 is still needed for the real key.
+  against a local object store, so step 6 is still needed for the real key.
 
 ### What it costs
 

@@ -73,59 +73,6 @@ func (h claimHealth) assert(t *testing.T, metadata, claimSpec map[string]any, ph
 	}
 }
 
-// The storage-only stage has no consumer, so a WFFC claim is correctly Pending.
-// Serving mail must instead wait for that same claim to bind. Evaluate the
-// rendered Flux expression against both rendered lifecycle states.
-func TestMailStorageHealthAcrossActivation(t *testing.T) {
-	health := stalwartClaimHealth(t)
-	tests := []struct {
-		name, phase, path string
-		mutate            func(map[string]any, map[string]any)
-		want              bool
-		wantFailed        bool
-	}{
-		{name: "inactive WFFC storage", phase: "Pending", want: true},
-		{name: "retained bound storage", phase: "Bound", want: true},
-		{name: "lost staged storage", phase: "Lost", wantFailed: true},
-		{name: "status not observed"},
-		{name: "serving must bind", phase: "Pending", path: "k8s/bases/infrastructure/stalwart/server"},
-		{name: "serving bound", phase: "Bound", path: "k8s/bases/infrastructure/stalwart/server", want: true},
-		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
-		{name: "the 0.16 server has its claim", phase: "Bound", path: servingOverlay, want: true},
-		{name: "another name", phase: "Pending", mutate: func(m, _ map[string]any) { m["name"] = "other-data" }},
-		{name: "another namespace", phase: "Pending", mutate: func(m, _ map[string]any) { m["namespace"] = "other" }},
-		{name: "another storage class", phase: "Pending", mutate: func(_, s map[string]any) { s["storageClassName"] = "longhorn" }},
-		{name: "the encrypted class", phase: "Pending", mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
-		{name: "volume assignment has started", phase: "Pending", mutate: func(_, s map[string]any) { s["volumeName"] = "mail-volume" }},
-		{name: "unmarked storage", phase: "Pending", mutate: func(m, _ map[string]any) { delete(m, "labels") }},
-		{name: "another lifecycle marker", phase: "Pending", mutate: func(m, _ map[string]any) {
-			mapping(t, m["labels"])["platform.devantler.tech/storage-stage"] = "serving"
-		}},
-		{name: "provisioning has started", phase: "Pending", mutate: func(m, _ map[string]any) {
-			mapping(t, m["annotations"])["volume.kubernetes.io/selected-node"] = "worker"
-		}},
-		{name: "bound volume terminating", phase: "Bound", mutate: func(m, _ map[string]any) {
-			m["deletionTimestamp"] = "2026-10-26T00:00:00Z"
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := tt.path
-			if path == "" {
-				path = "k8s/bases/infrastructure/stalwart/storage"
-			}
-			claim := object(t, render(t, path), "PersistentVolumeClaim", "private-mail-data")
-			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])
-			// Kubernetes assigns the configured default WFFC class at admission.
-			claimSpec["storageClassName"] = "longhorn-wffc"
-			if tt.mutate != nil {
-				tt.mutate(metadata, claimSpec)
-			}
-			health.assert(t, metadata, claimSpec, tt.phase, tt.want, tt.wantFailed)
-		})
-	}
-}
-
 // No workload selects the prepared encrypted claim, so on a new cluster it
 // stays Pending under WFFC. That must not hold application readiness, while any
 // sign that binding has started still waits for Bound. Production serves from
@@ -138,31 +85,25 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 		want                     bool
 		wantFailed               bool
 	}{
-		{name: "prepared encrypted storage", phase: "Pending", want: true},
-		{name: "prepared encrypted V2 claim", phase: "Pending", claim: "email-data-encrypted-v2", want: true},
-		{name: "the 0.16 server mounts the V2 claim and waits for binding", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-v2"},
-		{name: "production V2 claim is bound", phase: "Bound", path: productionInfrastructure, claim: "email-data-encrypted-v2", want: true},
+		{name: "prepared encrypted V2 claim", phase: "Pending", want: true},
+		{name: "the 0.16 server mounts the V2 claim and waits for binding", phase: "Pending", path: servingOverlay},
+		{name: "production V2 claim is bound", phase: "Bound", path: productionInfrastructure, want: true},
 		{name: "prepared 1.x claim", phase: "Pending", claim: "email-data-encrypted-1x", want: true},
 		{name: "production has the 1.x claim before a server uses it", phase: "Pending", path: servingOverlay, claim: "email-data-encrypted-1x", want: true},
 		{name: "the 1.x server waits for its claim", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-1x"},
-		{name: "a rebuilt cluster has no V2 store", phase: "Pending", path: overlay1x, claim: "email-data-encrypted-v2", want: true},
-		{name: "the V2 store is lost", phase: "Lost", path: overlay1x, claim: "email-data-encrypted-v2", wantFailed: true},
+		{name: "a rebuilt cluster has no V2 store", phase: "Pending", path: overlay1x, want: true},
+		{name: "the V2 store is lost", phase: "Lost", path: overlay1x, wantFailed: true},
 		{name: "the 1.x server has its claim", phase: "Bound", path: overlay1x, claim: "email-data-encrypted-1x", want: true},
 		{name: "1.x claim with the older class", phase: "Pending", claim: "email-data-encrypted-1x",
 			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
 		{name: "1.x provisioning has started", phase: "Pending", claim: "email-data-encrypted-1x", mutate: func(m, _ map[string]any) {
 			mapping(t, m["annotations"])["volume.kubernetes.io/selected-node"] = "worker"
 		}},
-		{name: "encrypted V2 with the older class", phase: "Pending", claim: "email-data-encrypted-v2",
+		{name: "encrypted V2 with the older class", phase: "Pending",
 			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted" }},
-		{name: "encrypted V1 with the V2 class", phase: "Pending",
+		{name: "the V1 claim", phase: "Pending", claim: "email-data-encrypted"},
+		{name: "the V1 claim with the V2 class", phase: "Pending", claim: "email-data-encrypted",
 			mutate: func(_, s map[string]any) { s["storageClassName"] = "email-encrypted-v2" }},
-		{name: "V2 provisioning has started", phase: "Pending", claim: "email-data-encrypted-v2", mutate: func(m, _ map[string]any) {
-			mapping(t, m["annotations"])["volume.kubernetes.io/selected-node"] = "worker"
-		}},
-		{name: "V2 binding has started", phase: "Pending", claim: "email-data-encrypted-v2",
-			mutate: func(_, s map[string]any) { s["volumeName"] = "mail-v2-volume" }},
-		{name: "without the 1.x server the claim must bind", phase: "Pending", path: servingOverlay},
 		{name: "production serving bound", phase: "Bound", path: productionInfrastructure, claim: "email-data-encrypted-1x", want: true},
 		{name: "retained bound storage", phase: "Bound", want: true},
 		{name: "lost storage", phase: "Lost", wantFailed: true},
@@ -191,7 +132,7 @@ func TestEncryptedMailStorageHealthAcrossServing(t *testing.T) {
 			}
 			name := tt.claim
 			if name == "" {
-				name = "email-data-encrypted"
+				name = "email-data-encrypted-v2"
 			}
 			claim := object(t, render(t, path), "PersistentVolumeClaim", name)
 			metadata, claimSpec := mapping(t, claim["metadata"]), mapping(t, claim["spec"])

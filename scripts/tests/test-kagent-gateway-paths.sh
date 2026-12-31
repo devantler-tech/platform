@@ -27,7 +27,7 @@ done
 # The reviewed policy, whole. A run needs its start-up bundle and its task's state, and nothing else.
 cat >"${work}/expected.json" <<'EXPECTED'
 {
-  "endpointSelector": {"matchExpressions": [{"key": "k8s:storage.platform.devantler.tech/stream-recovery-run", "operator": "DoesNotExist"}]},
+  "endpointSelector": {},
   "ingress": [
     {"fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kagent"}}]},
     {

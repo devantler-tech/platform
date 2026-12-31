@@ -31,7 +31,7 @@ func TestUnsignalledDeadlineBoundsHeldResponseClose(t *testing.T) {
 	endpoint, _ := url.Parse("https://reviewed.invalid")
 	done := make(chan error, 1)
 	go func() {
-		result, err := Observe(ctx, client, endpoint, testNamespace, "namespace-uid")
+		result, err := ObserveEmailRecovery(ctx, client, endpoint, testNamespace, "namespace-uid")
 		if len(result.Bindings()) != 0 {
 			t.Error("held cleanup retained evidence")
 		}

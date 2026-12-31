@@ -299,7 +299,6 @@ func setup(t *testing.T) *fixture {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants/kustomization.yaml"), "resources:\n  - "+staying+"/\n")
 	write(t, filepath.Join(root, "k8s/bases/apps/tenants", staying, "tenant.yaml"), "name: "+staying+"\n")
-	write(t, filepath.Join(root, "scripts/migrate-longhorn-v2/host_reboot.go"), "\""+staying+"/"+staying+"-db\": {},\n")
 	f := &fixture{newPlatform(), t, root, func() time.Time { return today }}
 	f.end(ended, "")
 	return f
@@ -610,8 +609,6 @@ func TestEveryGeneratedManifestIsFoundInGit(t *testing.T) {
 	only := setup(t)
 	write(t, filepath.Join(only.root, "k8s/other.yaml"), "name: harbour-two\nnamespace: old-harbour-x\n")
 	only.must("list", leaving)
-	write(t, filepath.Join(only.root, "scripts/migrate-longhorn-v2/host_reboot.go"), "\t\"harbour/harbour-db\": {},\n")
-	only.refused("host_reboot.go:1", "list", leaving)
 }
 
 func TestSimilarNamesAreShownAndDoNotBlock(t *testing.T) {

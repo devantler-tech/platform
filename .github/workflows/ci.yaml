@@ -774,7 +774,6 @@ jobs:
               - 'scripts/tests/test-hosted-backup-isolation.sh'
               - 'scripts/tests/test-hosted-backup-restore.sh'
               - 'scripts/new-hosted-backup.sh'
-              - 'scripts/migrate-longhorn-v2/host_reboot.go'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'

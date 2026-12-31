@@ -36,17 +36,10 @@ schemas/
 .github/actions/
 .github/scripts/
 
-# Kubescape replay verifies the reviewed publisher patch against its signed source.
-.github/kubescape/storage-replay.patch
-
 # The Go toolchain pin, the module graph and the shared package the programs
 # below import.
 go.mod
 go.sum
-internal/hubblepolicy/
-internal/longhornmigration/
-internal/longhorninventory/
-internal/namespaceinventory/
 internal/productioninputs/
 internal/recipient/production.go
 internal/strictflag/
@@ -58,7 +51,6 @@ scripts/gateway-receiver-binding/
 scripts/guard-arc-recovery/
 scripts/judge-openbao-health/
 scripts/judge-openbao-quorum/
-scripts/migrate-longhorn-v2/
 scripts/production-inputs/
 scripts/recover-private-mail-probes/
 scripts/restore-umami-rebuild/

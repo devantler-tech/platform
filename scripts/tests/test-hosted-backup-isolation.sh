@@ -155,11 +155,10 @@ printf 'PASS: shared buckets, shared keys and windows the bucket would cut short
 
 # setup_findings <repository root>: prints what is missing before the databases
 # of the hosted projects make backups. Without any one of these a database runs,
-# and nobody notices that it has none, or that server maintenance now refuses to
-# start. It reads what production applies, so a file nobody lists and a patch
-# count for what they are. Returns 2 if a manifest cannot be read.
+# and nobody notices that it has none. It reads what production
+# applies, so a file nobody lists and a patch count for what they are. Returns 2 if a manifest cannot be read.
 setup_findings() {
-  local job="$1/k8s/bases/infrastructure/openbao/config/job.yaml" maintenance="$1/scripts/migrate-longhorn-v2/host_reboot.go"
+  local job="$1/k8s/bases/infrastructure/openbao/config/job.yaml"
   local files file project rendered applied written policies policy databases database
   files="$(find "$1/k8s" -type f -path '*/apps/tenants/*/*' \( -name '*.yaml' -o -name '*.yml' \))" || return 2
   policies="$(yq -er '.. | select(tag == "!!str")' "$job")" || return 2
@@ -230,8 +229,6 @@ setup_findings() {
       printf '%s: the external-secrets role lacks the policy %s\n' "$project" "$policy"
     while IFS= read -r database; do
       [[ "$database" != "$project" ]] || printf '%s: the database has exactly the name of the project, so it never starts\n' "$project"
-      grep -Eq "^[[:space:]]*\"$project/$database\":" "$maintenance" ||
-        printf '%s: %s is not in hostDatabases in scripts/migrate-longhorn-v2/host_reboot.go\n' "$project" "$database"
     done <<<"$databases"
   done <<<"$(awk -F '/apps/tenants/' '{split($2, part, "/"); print part[1]}' <<<"$files" | sort -u)"
 }
@@ -264,7 +261,7 @@ apps=k8s/providers/hetzner/apps
 tenant=$apps/tenants/case
 bao=$apps/openbao
 job=k8s/bases/infrastructure/openbao/config/job.yaml
-mkdir -p "$complete/$bao" "$complete/${job%/*}" "$complete/scripts/migrate-longhorn-v2"
+mkdir -p "$complete/$bao" "$complete/${job%/*}"
 bash "$root/scripts/new-hosted-backup.sh" case "$complete" >/dev/null
 cat >"$complete/$tenant/cluster.yaml" <<'YAML'
 apiVersion: postgresql.cnpg.io/v1
@@ -292,7 +289,6 @@ spec:
         policies=infra-dns-readonly,app-case-readonly,vault-seed-write \
         ttl=1h
 YAML
-printf 'var hostDatabases = map[string]int{\n\t"case/case-db": 1,\n}\n' >"$complete/scripts/migrate-longhorn-v2/host_reboot.go"
 
 # setup <expected text, or nothing> <description> <command run in a copy of the complete project>
 # Every finding must hold the expected text, so an unrelated one fails the case.
@@ -315,8 +311,8 @@ setup '' 'the complete project' ':'
 setup '' 'a project without a database' "rm $tenant/*; printf 'resources: []\n' >$tenant/kustomization.yaml"
 setup '' 'a database in the project repository' "$(drop cluster.yaml)"
 setup '' 'a list of patches beside the manifests' "mkdir $tenant/patches; printf -- '- op: add\n  path: /spec/instances\n  value: 2\n' >$tenant/patches/x.yaml"
-setup 'case-two-db is not in hostDatabases' 'a second complete database' "$second"
-setup 'does not archive' 'two databases in one place' "$second; sed -i.bak 's#/case-two-db\$#/case-db#' $tenant/two-object-store.yaml; sed -i.bak 's#\"case/case-db\": 1,#&\n\t\"case/case-two-db\": 1,#' scripts/migrate-longhorn-v2/host_reboot.go"
+setup '' 'a second complete database' "$second"
+setup 'does not archive' 'two databases in one place' "$second; sed -i.bak 's#/case-two-db\$#/case-db#' $tenant/two-object-store.yaml"
 setup 'is not applied' 'a project nobody lists' "printf 'resources: []\n' >$apps/tenants/kustomization.yaml"
 setup 'is not applied' 'an unlisted manifest beside a database in the project repository' "$(drop cluster.yaml); yq -i '.resources -= [\"scheduled-backup.yaml\"]' $tenant/kustomization.yaml"
 setup 'want 1d to 21d' 'a longer window from a JSON patch file' "printf '[{\"op\": \"replace\", \"path\": \"/spec/retentionPolicy\", \"value\": \"60d\"}]' >$tenant/x.json; yq -i '.patches = [{\"target\": {\"kind\": \"ObjectStore\"}, \"path\": \"x.json\"}]' $tenant/kustomization.yaml"
@@ -330,7 +326,7 @@ setup 'does not archive' 'no archiving' "yq -i 'del(.spec.plugins)' $tenant/clus
 setup 'does not archive' 'archiving switched off' "yq -i '.spec.plugins[0].enabled = false' $tenant/cluster.yaml"
 setup 'does not archive' 'archiving to an unknown place' "yq -i '.spec.plugins[0].parameters.barmanObjectName = \"other\"' $tenant/cluster.yaml"
 setup 'does not archive' 'archiving removed by a patch' "yq -i '.patches = [{\"target\": {\"kind\": \"Cluster\"}, \"patch\": \"- {op: remove, path: /spec/plugins}\"}]' $tenant/kustomization.yaml"
-setup 'exactly the name of the project' 'the name of the project' "sed -i.bak 's/{name: case-db, /{name: case, /' $tenant/cluster.yaml; sed -i.bak 's#s3://case-db-backups/case-db#s3://case-db-backups/case#' $tenant/object-store.yaml; yq -i '.spec.cluster.name = \"case\"' $tenant/scheduled-backup.yaml; sed -i.bak 's#case/case-db#case/case#' scripts/migrate-longhorn-v2/host_reboot.go"
+setup 'exactly the name of the project' 'the name of the project' "sed -i.bak 's/{name: case-db, /{name: case, /' $tenant/cluster.yaml; sed -i.bak 's#s3://case-db-backups/case-db#s3://case-db-backups/case#' $tenant/object-store.yaml; yq -i '.spec.cluster.name = \"case\"' $tenant/scheduled-backup.yaml"
 setup 'no ExternalSecret gives' 'no key' "$(drop external-secret-db-backup.yaml)"
 setup 'no ExternalSecret gives' 'a Secret nobody writes' "yq -i '.spec.target.name = \"other\"' $tenant/external-secret-db-backup.yaml"
 setup 'no ExternalSecret gives' 'half a key' "yq -i '.spec.data[1].remoteRef.key = \"apps/case/other\"' $tenant/external-secret-db-backup.yaml"
@@ -343,7 +339,6 @@ setup 'no applied OpenBao policy' 'a policy that refuses' "sed -i.bak 's/\"read\
 setup 'no applied OpenBao policy' 'an unlisted policy' "printf 'resources: []\n' >$bao/kustomization.yaml"
 setup 'Crossplane may not write' 'no right to write the policy' "sed -i.bak 's#sys/policies/acl/app-case#sys/policies/acl/app-other#' $job"
 setup 'role lacks the policy' 'no right to read the key' "sed -i.bak 's/,app-case-readonly,/,app-case-readonly-2,/' $job"
-setup 'not in hostDatabases' 'an unregistered database' "sed -i.bak '/case-db/d' scripts/migrate-longhorn-v2/host_reboot.go"
 setup 'cannot be read' 'an unreadable manifest' "printf 'kind: [\n' >$tenant/cluster.yaml"
 printf 'PASS: every step a hosted database needs is missed when it is left out\n'
 

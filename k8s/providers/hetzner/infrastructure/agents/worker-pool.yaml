@@ -1,6 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run. Four until the old storage servers are gone (platform#5582). A deploy that
-# changes an Agent template needs a free worker. Then go back to seven: seven let two
+# run. Four since the move off the old storage servers, which is finished (platform#5582).
+# A deploy that changes an Agent template needs a free worker. Going back to seven is a
+# change of its own: seven let two
 # Engineers and the Improver of two providers overlap and still leave room for the
 # golden actor a deploy needs for each Agent template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
@@ -50,8 +51,8 @@ spec:
     # scheduler divide them. The number of permanent workers is fixed, so the
     # autoscaler takes none of them away.
     #
-    # Keep workers off the old storage servers. They are being removed (platform#5582),
-    # and a server can only go once no run is on it. Drop this rule when they are gone.
+    # The rule about migration-pool matches no server any more: the old storage servers are
+    # gone (platform#5582). Drop it with the next change that replaces the workers anyway.
     #
     # Any change to this template replaces every worker, and so does a new
     # spread-again value. kagent stops a run 20 minutes after its worker is told to go,
