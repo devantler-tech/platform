@@ -225,7 +225,10 @@ spec:
       # --force-drain is NOT the alternative here: it deletes pods bypassing
       # PodDisruptionBudgets, which on Longhorn risks removing the
       # instance-manager still serving a volume's last healthy replica.
-      drainTimeout: 40m
+      #
+      # An agent worker gets an hour to finish its agent's run (platform#9208), so the limit is
+      # that hour plus five minutes. With less, an update can stop halfway.
+      drainTimeout: 65m
       # How long KSail waits after a server restarted until every volume in use has all its
       # copies again, before it takes the next server. Without it KSail does not wait at all.
       # It does not look at detached volumes. Do not add requireStorageHealth: that also waits
