@@ -3,12 +3,13 @@
 # Only remove-iscsi-from-servers.yaml runs this.
 #
 # KSail does the work on each server: it moves the programs away, installs the image,
-# restarts the server and opens it again. But between two servers it looks only at volumes in
-# use. So this script starts KSail once for each server, ends it as soon as that server is back
-# and open, and starts it again only when all of this holds:
+# restarts the server and opens it again. The workflow turns off KSail's own wait for storage
+# between two servers, because it never ends. So this script starts KSail once for each server,
+# ends it as soon as that server is back and open, and starts it again only when all of this
+# holds:
 #   - every server is ready, and no one else closed one;
 #   - etcd has three healthy members with one leader;
-#   - every volume has three healthy copies, detached ones too;
+#   - every volume has three healthy copies, detached ones too, and no snapshot is being removed;
 #   - every database is complete, and its standbys follow;
 #   - no restore runs, and no backup still copies files from the next server;
 #   - the programs of each worker that still has to restart fit on the others;
@@ -123,6 +124,8 @@ look() {
   pids+=($!)
   read_list engines -n longhorn-system engines.longhorn.io &
   pids+=($!)
+  read_list snapshots -n longhorn-system snapshots.longhorn.io &
+  pids+=($!)
   read_list storageNodes -n longhorn-system nodes.longhorn.io &
   pids+=($!)
   read_list managers -n longhorn-system daemonsets.apps -l app=longhorn-manager &
@@ -146,7 +149,7 @@ look() {
   for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done
   ((failed == 0)) || return 1
   local name
-  for name in nodes pods claims volumes replicas engines storageNodes managers databases databaseBackups \
+  for name in nodes pods claims volumes replicas engines snapshots storageNodes managers databases databaseBackups \
     backups restores fileCopies fileRestores dataUploads dataDownloads streaming; do
     jq -c --arg name "${name}" '{($name): .}' "${work}/${name}.json" || return 1
   done | jq -cs add | jq -c --argjson servers "${servers}" --arg old "${old_image}" --arg new "${new_image}" --argjson left_out "${left_out}" \

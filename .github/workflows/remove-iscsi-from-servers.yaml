@@ -84,7 +84,12 @@ jobs:
             echo "::error::ksail.prod.yaml and talos/factory-schematic.yaml name different extensions."
             exit 1
           fi
-          yq -e '.spec.cluster.talos.storageHealthTimeout == "60m" and (.spec.cluster.talos | has("requireStorageHealth") | not)' ksail.prod.yaml >/dev/null
+          # KSail's own wait for storage never ends: it cannot read the state of a volume that is
+          # not in use, and then waits out its hour, also at a server that is finished already.
+          # move-servers-to-image.sh checks more than that wait does, before every server.
+          sed -i.bak '/^ *storageHealthTimeout: /d' ksail.prod.yaml
+          rm ksail.prod.yaml.bak
+          yq -e '.spec.cluster.talos | (has("storageHealthTimeout") or has("requireStorageHealth")) | not' ksail.prod.yaml >/dev/null
 
       - name: 🏭 Register the image with the Talos Image Factory
         run: ./scripts/register-talos-factory-schematic.sh
