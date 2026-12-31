@@ -47,7 +47,12 @@ printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on'
 printf '%s\n' "$DF_LINE"
 exit "${DF_STATUS:-0}"
 STUB
-chmod +x "${tmp}/bin/df"
+cat >"${tmp}/bin/find" <<'STUB'
+#!/bin/sh
+[ "$1 $2 $3" = "/data -type f" ] || exit 2
+[ -z "${FILES:-}" ] || cat "$FILES"
+STUB
+chmod +x "${tmp}/bin/df" "${tmp}/bin/find"
 
 # case <expected status> <expected text> <what it shows> <df line>
 check() {
@@ -62,3 +67,26 @@ check 1 'is 70% full' '70% fails' '/dev/longhorn/pvc-1 30787492 21400000 9200000
 check 1 'is 100% full' 'a full volume fails' '/dev/longhorn/pvc-1 30787492 30787492 0 100% /data'
 check 1 'did not report' "another file system's figure is not used" 'overlay 100 10 90 10% /'
 check 1 'no fill level' 'a missing figure fails' '/dev/longhorn/pvc-1 0 0 0 -% /data'
+
+line='/dev/longhorn/pvc-1 30787492 21000000 9400000 69% /data'
+check 0 'What fills it could not be read.' 'an unreadable store does not hide the fill level' "$line"
+grep -qF 'is 69% full' "${tmp}/out" || fail 'the fill level must still be reported'
+
+now="$(date +%s)"
+store=/data/ate-snapshots/openai/atespaces/agentic-engineer
+export FILES="${tmp}/files"
+{
+  printf '%s %s %s\n' 104857600 "$((now - 60))" "${store}/actors/run-1/snapshots/a/fs/pages.img/x/part.1"
+  printf '%s %s %s\n' 52428800 "$((now - 60))" "${store}/actors/run-1/snapshots/a/fs/multitar.img/x/part.1"
+  printf '%s %s %s\n' 20971520 "$((now - 2 * 86400 - 60))" "${store}/actors/run-2/snapshots/b/fs/multitar.img/x/part.1"
+  printf '%s %s %s\n' 31457280 "$((now - 9 * 86400))" "${store}/tags/version-1/fs/pages.img/x/part.1"
+  printf '%s %s %s\n' 1048576 "$((now - 4 * 86400))" '/data/.rustfs.sys/tmp/left-over'
+} >"$FILES"
+check 0 'states of runs: 2 copies, 170 MiB, of it memory 100. By age in days: under 1: 150, 1 to 2: 20, 3 to 6: 0, 7 or more: 0' \
+  'the states of runs are counted by run, memory and age' "$line"
+grep -qF 'starting copies: 1 copies, 30 MiB, of it memory 30. By age in days: under 1: 0, 1 to 2: 0, 3 to 6: 0, 7 or more: 30' "${tmp}/out" ||
+  fail 'the starting copies must be counted on their own'
+grep -qF 'other files: 0 copies, 1 MiB' "${tmp}/out" || fail 'what belongs to neither must be shown too'
+if grep -qE 'run-1|version-1|left-over' "${tmp}/out"; then fail 'the output must name no copy'; fi
+pass 'starting copies and other files are shown apart, without names'
+check 1 'states of runs: 2 copies' 'a full store shows what fills it as well' '/dev/longhorn/pvc-1 30787492 21400000 9200000 70% /data'
