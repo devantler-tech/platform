@@ -71,11 +71,10 @@ spec:
       # 90 GiB per disk. Reservations may therefore reach 3.2 times a disk, while
       # the free-space floor below still limits what is really stored.
       storageOverProvisioningPercentage: 320
-      # TEMPORARY (platform#7947): 15 instead of the Longhorn default of 25. Below this
-      # share of free space Longhorn places no new copy and takes no interrupted copy
-      # back. The lower value frees nothing; it keeps repairs possible until deleted
-      # space is returned (platform#8373). Goes back to 25 by 8 January 2027.
-      storageMinimalAvailablePercentage: 15
+      # Longhorn's default, written out so that it replaces the lower value production
+      # had for a time (platform#7947). Below this share of free space Longhorn places
+      # no new copy and takes no interrupted copy back.
+      storageMinimalAvailablePercentage: 25
       # Redistribute replicas onto fresh nodes as the worker pool changes.
       # With auto-balance disabled (the Longhorn default), a worker roll — the
       # cx33→cx43 server-type migration, a Talos version bump, or autoscaler
