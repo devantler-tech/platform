@@ -84,11 +84,12 @@ jobs:
           done
           BASH
 
-          DATABASE_URL="postgresql://umami:$db_password@$db:5432/umami" APP_SECRET="$app_secret" \
+          printf -v database_url 'postgresql://%s:%s@%s:5432/%s' umami "$db_password" "$db" umami
+          DATABASE_URL="$database_url" APP_SECRET="$app_secret" \
             docker run --detach --name "$app" --network "$network" --publish 127.0.0.1::3000 \
               --env DATABASE_URL --env APP_SECRET --env DISABLE_TELEMETRY=1 --env DISABLE_UPDATES=1 \
               "$UMAMI_IMAGE" >/dev/null
-          unset db_password app_secret
+          unset db_password database_url app_secret
           address=$(docker port "$app" 3000/tcp)
           [[ "$address" =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] || fail 'Umami is missing its loopback binding.'
           api="http://$address/api"
