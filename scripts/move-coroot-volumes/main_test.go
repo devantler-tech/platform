@@ -16,7 +16,7 @@ import (
 )
 
 // attempt runs the program and says whether it was killed.
-func (c *cluster) attempt(ctx context.Context) (err error, dead bool) {
+func (c *cluster) attempt(ctx context.Context) (dead bool, err error) {
 	defer func() {
 		if thrown := recover(); thrown != nil {
 			if _, ok := thrown.(killed); !ok {
@@ -25,7 +25,7 @@ func (c *cluster) attempt(ctx context.Context) (err error, dead bool) {
 			dead = true
 		}
 	}()
-	return c.operation().move(ctx), false
+	return false, c.operation().move(ctx)
 }
 
 func TestMove(t *testing.T) {
@@ -79,10 +79,10 @@ func TestKilledAnywhere(t *testing.T) {
 						panic(killed{})
 					}
 				}
-				if err, dead := c.attempt(t.Context()); !dead {
+				if dead, err := c.attempt(t.Context()); !dead {
 					t.Fatal("was not killed:", err)
 				}
-				if err, _ := c.attempt(t.Context()); err != nil {
+				if _, err := c.attempt(t.Context()); err != nil {
 					t.Fatalf("after %q: %v", c.changes[number], err)
 				}
 				c.wants(newClass)
@@ -102,12 +102,12 @@ func TestKilledAndOperatorStarted(t *testing.T) {
 					panic(killed{})
 				}
 			}
-			if err, dead := c.attempt(t.Context()); !dead {
+			if dead, err := c.attempt(t.Context()); !dead {
 				t.Fatal("was not killed:", err)
 			}
 			c.edit(deployments, space, operator.name, int64(1), "spec", "replicas")
 			c.settle()
-			err, _ := c.attempt(t.Context())
+			_, err := c.attempt(t.Context())
 			if err == nil {
 				c.wants(newClass)
 				return
@@ -136,7 +136,7 @@ func TestCancelledAnywhere(t *testing.T) {
 					cancel()
 				}
 			}
-			if err, _ := c.attempt(ctx); err != nil {
+			if _, err := c.attempt(ctx); err != nil {
 				back++
 				c.wants(oldClass)
 			} else {
@@ -285,7 +285,7 @@ func TestTooLittleTimeAfterAKilledRun(t *testing.T) {
 			panic(killed{})
 		}
 	}
-	if err, dead := c.attempt(t.Context()); !dead {
+	if dead, err := c.attempt(t.Context()); !dead {
 		t.Fatal(err)
 	}
 	c.after = nil
@@ -305,7 +305,7 @@ func TestRefusedAfterAKilledRun(t *testing.T) {
 			panic(killed{})
 		}
 	}
-	if err, dead := c.attempt(t.Context()); !dead {
+	if dead, err := c.attempt(t.Context()); !dead {
 		t.Fatal(err)
 	}
 	c.after = nil
@@ -617,7 +617,7 @@ func TestCopy(t *testing.T) {
 		t.Log("the group differs from the user, so the script must refuse")
 	}
 	type volumes struct{ source, target, mounts string }
-	run := func(t *testing.T, id string, v volumes) (string, error) {
+	run := func(id string, v volumes) (string, error) {
 		out, err := exec.Command("bash", "-c", copyScript, "copy", v.source, v.target, id, v.mounts).CombinedOutput()
 		return string(out), err
 	}
@@ -672,12 +672,12 @@ func TestCopy(t *testing.T) {
 			}
 			id := strconv.Itoa(os.Getuid())
 			if os.Getuid() != os.Getgid() {
-				if out, err := run(t, id, v); err == nil || !strings.Contains(out, "check=identity") {
+				if out, err := run(id, v); err == nil || !strings.Contains(out, "check=identity") {
 					t.Fatalf("%v: %s", err, out)
 				}
 				return
 			}
-			out, err := run(t, id, v)
+			out, err := run(id, v)
 			if (tt.want == "VERIFIED") != (err == nil) || !strings.Contains(out, tt.want) {
 				t.Fatalf("%v: %s, want %s", err, out, tt.want)
 			}
