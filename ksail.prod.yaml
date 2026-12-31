@@ -231,11 +231,9 @@ spec:
       # machine.install.image (derived during config generation — there is no
       # hand-maintained install-image patch) and for the Hetzner snapshot the
       # Cluster Autoscaler boots new nodes from.
-      #   - siderolabs/iscsi-tools      (Longhorn data plane)
       #   - siderolabs/util-linux-tools (Longhorn fstrim)
       #   - siderolabs/qemu-guest-agent (Hetzner Cloud VM integration)
       extensions:
-        - siderolabs/iscsi-tools
         - siderolabs/util-linux-tools
         - siderolabs/qemu-guest-agent
     # The root manifests package is public (platform#6272), so Flux pulls it

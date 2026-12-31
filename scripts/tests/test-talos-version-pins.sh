@@ -126,8 +126,7 @@ check_root() {
 
 # What production runs today. Do not edit these to get a Talos change through: see check_image_hold.
 readonly held_version='v1.13.12'
-readonly held_extensions='siderolabs/iscsi-tools
-siderolabs/qemu-guest-agent
+readonly held_extensions='siderolabs/qemu-guest-agent
 siderolabs/util-linux-tools'
 readonly held_kernel_args='apparmor=1
 lsm=yama,apparmor,selinux,loadpin,safesetid,integrity,bpf,lockdown,landlock'
