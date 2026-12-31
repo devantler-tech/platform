@@ -13,11 +13,14 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -96,7 +99,7 @@ func (k endpoint) control(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if cm.Metadata.ResourceVersion == "" {
-		return invalid
+		return errInvalidState
 	}
 	m := cr.Metadata
 	paused := m.Annotations["crossplane.io/paused"] == "true"
@@ -104,9 +107,18 @@ func (k endpoint) control(ctx context.Context, now time.Time) error {
 		slices.Equal(cr.Spec.ManagementPolicies, []string{"Observe", "Create", "Update"}) && cr.Spec.WriteConnectionSecretToRef.Name == "example-connection"
 	if !apply {
 		if cm.Data["plan"] != "" || cm.Data["observed"] != "" {
-			return k.call(ctx, "PATCH", config, patch(cm.Metadata.ResourceVersion, "data", map[string]any{"plan": nil, "observed": nil}), nil)
+			if err := k.call(ctx, "PATCH", config, patch(cm.Metadata.ResourceVersion, "data", map[string]any{"plan": nil, "observed": nil}), nil); err != nil {
+				return err
+			}
 		}
-		return nil
+		if err != nil || m.DeletionTimestamp != nil || m.UID == "" || m.Generation <= 0 || m.ResourceVersion == "" {
+			return nil
+		}
+		reason := "InvalidConfiguration"
+		if paused {
+			reason = "ReconcilePaused"
+		}
+		return k.reportConditions(ctx, cr, []condition{{"Ready", "False", "Unavailable", now, m.Generation}, {"Synced", "False", reason, now, m.Generation}})
 	}
 	var p plan
 	current := json.Unmarshal([]byte(cm.Data["plan"]), &p) == nil && p.validAt(now) &&
@@ -115,7 +127,7 @@ func (k endpoint) control(ctx context.Context, now time.Time) error {
 		p = plan{m.UID, m.Generation, now.Add(2 * time.Minute), cr.Spec.ForProvider}
 		data, err := json.Marshal(p)
 		if err != nil {
-			return invalid
+			return errInvalidState
 		}
 		updates := map[string]any{"plan": string(data)}
 		if !current {
@@ -133,6 +145,10 @@ func (k endpoint) control(ctx context.Context, now time.Time) error {
 		conditions[0].Status, conditions[0].Reason = "True", "Available"
 		conditions[1].Status, conditions[1].Reason = "True", "ReconcileSuccess"
 	}
+	return k.reportConditions(ctx, cr, conditions)
+}
+
+func (k endpoint) reportConditions(ctx context.Context, cr installation, conditions []condition) error {
 	for i, c := range conditions {
 		for _, prev := range cr.Status.Conditions {
 			if c.Type == prev.Type && c.Status == prev.Status {
@@ -143,7 +159,7 @@ func (k endpoint) control(ctx context.Context, now time.Time) error {
 	if slices.Equal(cr.Status.Conditions, conditions) {
 		return nil
 	}
-	return k.call(ctx, "PATCH", resource+"/status", patch(m.ResourceVersion, "status", map[string]any{"conditions": conditions}), nil)
+	return k.call(ctx, "PATCH", resource+"/status", patch(cr.Metadata.ResourceVersion, "status", map[string]any{"conditions": conditions}), nil)
 }
 
 func (k endpoint) actuate(ctx context.Context, mm endpoint, now time.Time) error {
@@ -157,7 +173,7 @@ func (k endpoint) actuate(ctx context.Context, mm endpoint, now time.Time) error
 	}
 	var p plan
 	if cm.Metadata.ResourceVersion == "" || json.Unmarshal([]byte(issued), &p) != nil || !p.validAt(now) {
-		return invalid
+		return errInvalidState
 	}
 	ctx, cancel := context.WithDeadline(ctx, p.ValidUntil)
 	defer cancel()
@@ -187,11 +203,11 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 		return err
 	}
 	if out.Metadata.ResourceVersion == "" || initial.Metadata.ResourceVersion == "" {
-		return invalid
+		return errInvalidState
 	}
 	var old connection
 	if b := out.Data["connection"]; len(b) > 0 && json.Unmarshal(b, &old) != nil {
-		return invalid
+		return errInvalidState
 	}
 	previous, err := managedStaff(initial, d)
 	if err != nil {
@@ -218,8 +234,7 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 	managed := maps.Clone(previous)
 	maps.Copy(managed, verified)
 	if !maps.Equal(managed, previous) {
-		version, err = k.saveManagedStaff(ctx, version, managed)
-		if err != nil {
+		if err := k.saveManagedStaff(ctx, version, managed); err != nil {
 			return errors.Join(reconcileErr, err)
 		}
 	}
@@ -229,7 +244,7 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 	if c != old {
 		data, err := json.Marshal(c)
 		if err != nil {
-			return invalid
+			return errInvalidState
 		}
 		if err := current(ctx); err != nil {
 			return err
@@ -238,12 +253,6 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 			return err
 		}
 	}
-	if maps.Equal(managed, verified) {
-		return nil
-	}
-	if err := current(ctx); err != nil {
-		return err
-	}
 	for name, accountID := range managed {
 		if _, active := verified[name]; !active && name != ownerCustody && name != bridgeCustody {
 			if err := mm.retire(ctx, name, accountID); err != nil {
@@ -251,42 +260,31 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 			}
 		}
 	}
-	if err := current(ctx); err != nil {
-		return err
-	}
-	_, err = k.saveManagedStaff(ctx, version, verified)
-	return err
+	return nil
 }
 
 func managedStaff(initial secret, d desired) (map[string]string, error) {
 	managed := map[string]string{}
 	if raw, exists := initial.Data[staffIDs]; exists && (json.Unmarshal(raw, &managed) != nil || managed == nil) {
-		return nil, invalid
+		return nil, errInvalidState
 	}
 	seen := map[string]bool{}
 	for name, accountID := range managed {
 		staffName := name != d.Owner && name != d.Bridge && username.MatchString(name)
 		if !(staffName || name == ownerCustody || name == bridgeCustody) || !id.MatchString(accountID) || seen[accountID] {
-			return nil, invalid
+			return nil, errInvalidState
 		}
 		seen[accountID] = true
 	}
 	return managed, nil
 }
 
-func (k endpoint) saveManagedStaff(ctx context.Context, version string, managed map[string]string) (string, error) {
+func (k endpoint) saveManagedStaff(ctx context.Context, version string, managed map[string]string) error {
 	data, err := json.Marshal(managed)
 	if err != nil {
-		return "", invalid
+		return errInvalidState
 	}
-	var saved secret
-	if err := k.call(ctx, "PATCH", staff, patch(version, "data", map[string][]byte{staffIDs: data}), &saved); err != nil {
-		return "", err
-	}
-	if saved.Metadata.ResourceVersion == "" {
-		return "", invalid
-	}
-	return saved.Metadata.ResourceVersion, nil
+	return k.call(ctx, "PATCH", staff, patch(version, "data", map[string][]byte{staffIDs: data}), nil)
 }
 
 func (k endpoint) staffPasswords(ctx context.Context, d desired, initial secret) (map[string]string, string, error) {
@@ -325,21 +323,25 @@ func (k endpoint) staffPasswords(ctx context.Context, d desired, initial secret)
 
 const mount = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
-func kubernetes() (endpoint, error) {
-	ca, err := os.ReadFile(mount + "ca.crt")
+func kubernetes(host, port, trustDirectory string) (endpoint, error) {
+	portNumber, portErr := strconv.ParseUint(port, 10, 16)
+	if net.ParseIP(host) == nil || portErr != nil || portNumber == 0 {
+		return endpoint{}, errInvalidState
+	}
+	ca, err := os.ReadFile(filepath.Join(trustDirectory, "ca.crt"))
 	pool := x509.NewCertPool()
 	if err != nil || !pool.AppendCertsFromPEM(ca) {
-		return endpoint{}, invalid
+		return endpoint{}, errInvalidState
 	}
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
-	return endpoint{client: client, base: "https://api.example.invalid", auth: func() (string, error) {
-		data, err := os.ReadFile(mount + "token")
+	return endpoint{client: client, base: "https://" + net.JoinHostPort(host, port), auth: func() (string, error) {
+		data, err := os.ReadFile(filepath.Join(trustDirectory, "token"))
 		return string(data), err
 	}}, nil
 }
 
 func main() {
-	k, err := kubernetes()
+	k, err := kubernetes(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"), mount)
 	if err != nil {
 		log.Fatal("Kubernetes trust unavailable")
 	}

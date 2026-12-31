@@ -47,18 +47,33 @@ func TestMattermostInstallation(t *testing.T) {
 		case resource + "/status":
 			var change installation
 			if r.Method == "PATCH" && json.NewDecoder(r.Body).Decode(&change) == nil {
+				if change.Metadata.ResourceVersion != cr.Metadata.ResourceVersion {
+					return http.StatusConflict, nil
+				}
 				cr.Status = change.Status
+				cr.Metadata.ResourceVersion += "1"
 				return 200, cr
 			}
 		case config:
 			if r.Method == "GET" {
 				return 200, cm
 			}
-			var change configMap
+			var change struct {
+				Metadata metadata
+				Data     map[string]*string
+			}
 			if r.Method == "PATCH" && json.NewDecoder(r.Body).Decode(&change) == nil {
-				for name, value := range change.Data {
-					cm.Data[name] = value
+				if change.Metadata.ResourceVersion != cm.Metadata.ResourceVersion {
+					return http.StatusConflict, nil
 				}
+				for name, value := range change.Data {
+					if value == nil {
+						delete(cm.Data, name)
+					} else {
+						cm.Data[name] = *value
+					}
+				}
+				cm.Metadata.ResourceVersion += "1"
 				return 200, cm
 			}
 		case credentials, staff:
@@ -166,6 +181,18 @@ func TestMattermostInstallation(t *testing.T) {
 	verify(first, true)
 	t.Log("fresh install, repeat, owner and employee sign-in, membership and bridge isolation passed")
 	stop()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := k.actuate(ctx, mm, now); err == nil {
+		t.Fatal("installation reported success while Mattermost was stopped")
+	}
+	if err := k.control(ctx, now); err != nil {
+		t.Fatal("could not report the outage", err)
+	}
+	for _, condition := range cr.Status.Conditions {
+		if condition.Status != "False" || condition.ObservedGeneration != cr.Metadata.Generation {
+			t.Fatal("the controller kept its readiness through a Mattermost outage")
+		}
+	}
 	stop = startFixture(t, ctx, public)
 	if first != apply() {
 		t.Fatal("restart changed the projection")
@@ -184,8 +211,14 @@ func TestMattermostInstallation(t *testing.T) {
 		t.Fatal("rotation did not converge")
 	}
 	verify(next, false)
+	d.Employees = []string{colleague}
+	cr.Metadata.Generation++
+	if next != apply() {
+		t.Fatal("employee reactivation rotated the bridge")
+	}
+	verify(next, true)
 	stop()
-	t.Log("restart, employee removal and token revision passed")
+	t.Log("outage, restart, employee removal and reactivation, and token revision passed")
 }
 
 func startFixture(t *testing.T, ctx context.Context, public endpoint) func() {

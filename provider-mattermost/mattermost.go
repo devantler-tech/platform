@@ -31,10 +31,10 @@ type desired struct {
 
 var username = regexp.MustCompile("^[a-z][a-z0-9._-]{2,31}$")
 var id = regexp.MustCompile("^[a-z0-9]{26}$")
-var invalid = errors.New("unexpected Mattermost state")
+var errInvalidState = errors.New("unexpected Mattermost state")
 
 func (d desired) valid() bool {
-	if d.Internal != "internal" || d.Announcements != "announcements" || d.Workspaces != "ActivePortalWorkspaces" || d.TokenRevision < 1 || len(d.Employees) > 50 {
+	if d.Internal != "internal" || d.Announcements != "announcements" || d.Workspaces != "ActivePortalWorkspaces" || d.TokenRevision < 1 || d.TokenRevision > 2147483647 || len(d.Employees) > 50 {
 		return false
 	}
 	seen := map[string]bool{}
@@ -87,18 +87,18 @@ func (e endpoint) call(ctx context.Context, method, path string, body, out any) 
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return invalid
+			return errInvalidState
 		}
 		reader = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, e.base+path, reader)
 	if err != nil {
-		return invalid
+		return errInvalidState
 	}
 	if e.auth != nil {
 		token, err := e.auth()
 		if err != nil {
-			return invalid
+			return errInvalidState
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -110,7 +110,7 @@ func (e endpoint) call(ctx context.Context, method, path string, body, out any) 
 	if err != nil {
 		return errors.New("API unavailable")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return status(resp.StatusCode)
 	}
@@ -120,7 +120,7 @@ func (e endpoint) call(ctx context.Context, method, path string, body, out any) 
 	const maxResponse = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil || len(data) > maxResponse || json.Unmarshal(data, out) != nil {
-		return invalid
+		return errInvalidState
 	}
 	return nil
 }
@@ -135,14 +135,14 @@ type record struct {
 	Purpose                                string `json:"purpose"`
 }
 
-func (e endpoint) user(ctx context.Context, name, password string, admin bool, expectedID string) (string, error) {
+func (e endpoint) user(ctx context.Context, name, password string, admin, reactivate bool, expectedID string) (string, error) {
 	var u record
 	email := name + "\x40staff.invalid"
 	err := e.call(ctx, "GET", "/users/username/"+name, nil, &u)
 	if err == status(404) && expectedID == "" {
 		err = e.call(ctx, "POST", "/users", map[string]string{"email": email, "username": name, "password": password}, &u)
 	} else if err == nil && expectedID == "" {
-		return "", invalid
+		return "", errInvalidState
 	}
 	if err != nil {
 		return "", err
@@ -152,15 +152,23 @@ func (e endpoint) user(ctx context.Context, name, password string, admin bool, e
 	if admin {
 		validRoles = len(roles) == 2 && slices.Contains(roles, "system_user") && slices.Contains(roles, "system_admin")
 	}
-	if !id.MatchString(u.ID) || (expectedID != "" && u.ID != expectedID) || u.Deleted != 0 || u.Username != name || u.Email != email || !validRoles {
-		return "", invalid
+	if !id.MatchString(u.ID) || (expectedID != "" && u.ID != expectedID) || u.Username != name || u.Email != email || !validRoles {
+		return "", errInvalidState
+	}
+	if u.Deleted != 0 {
+		if !reactivate || expectedID == "" {
+			return "", errInvalidState
+		}
+		if err := e.call(ctx, "PUT", "/users/"+u.ID+"/active", map[string]bool{"active": true}, nil); err != nil {
+			return "", err
+		}
 	}
 	return u.ID, nil
 }
 
 func (e endpoint) retire(ctx context.Context, name, expectedID string) error {
 	if !username.MatchString(name) || !id.MatchString(expectedID) {
-		return invalid
+		return errInvalidState
 	}
 	var u record
 	err := e.call(ctx, "GET", "/users/username/"+name, nil, &u)
@@ -171,7 +179,7 @@ func (e endpoint) retire(ctx context.Context, name, expectedID string) error {
 		return err
 	}
 	if u.ID != expectedID || u.Username != name || u.Email != name+"\x40staff.invalid" || u.Roles != "system_user" {
-		return invalid
+		return errInvalidState
 	}
 	if u.Deleted != 0 {
 		return nil
@@ -186,7 +194,9 @@ const (
 	ownerCustody  = "_owner"
 )
 
-func (e endpoint) group(ctx context.Context, team, name, display, expectedID string, members []string) (string, error) {
+// reconcileGroup manages an exclusive roster unless pruneOther describes which
+// additional members it must remove from a portal-managed customer group.
+func (e endpoint) reconcileGroup(ctx context.Context, team, name, display, expectedID string, members []string, pruneOther func(string) bool) (string, error) {
 	var obj record
 	collection, lookup, kind := "/teams", "/teams/name/"+name, "I"
 	markerField := "description"
@@ -210,27 +220,16 @@ func (e endpoint) group(ctx context.Context, team, name, display, expectedID str
 		marker = obj.Purpose
 	}
 	if !id.MatchString(obj.ID) || (expectedID != "" && obj.ID != expectedID) || marker != managedGroup || obj.Deleted != 0 || obj.Name != name || obj.Type != kind || obj.Open || obj.Team != team {
-		return "", invalid
+		return "", errInvalidState
 	}
 	path := collection + "/" + obj.ID + "/members"
-	var current []record
 	filter := "in_team="
 	if team != "" {
 		filter = "in_channel="
 	}
-	if err = e.call(ctx, "GET", "/users?per_page=200&"+filter+obj.ID, nil, &current); err != nil {
+	present, err := e.groupMembers(ctx, filter+obj.ID)
+	if err != nil {
 		return "", err
-	}
-	// A complete set is required before editing an exclusive membership list.
-	if len(current) >= 200 {
-		return "", invalid
-	}
-	present := map[string]bool{}
-	for _, m := range current {
-		if _, duplicate := present[m.ID]; !id.MatchString(m.ID) || duplicate {
-			return "", invalid
-		}
-		present[m.ID] = m.Deleted == 0
 	}
 	for _, member := range members {
 		if present[member] {
@@ -245,7 +244,7 @@ func (e endpoint) group(ctx context.Context, team, name, display, expectedID str
 		}
 	}
 	for member, active := range present {
-		if !active || slices.Contains(members, member) {
+		if !active || slices.Contains(members, member) || (pruneOther != nil && !pruneOther(member)) {
 			continue
 		}
 		if err = e.call(ctx, "DELETE", path+"/"+member, nil, nil); err != nil {
@@ -255,11 +254,36 @@ func (e endpoint) group(ctx context.Context, team, name, display, expectedID str
 	return obj.ID, nil
 }
 
+func (e endpoint) groupMembers(ctx context.Context, filter string) (map[string]bool, error) {
+	const pageSize = 200
+	present := map[string]bool{}
+	for page := range 3 {
+		var current []record
+		path := fmt.Sprintf("/users?per_page=%d&page=%d&%s", pageSize, page, filter)
+		if err := e.call(ctx, "GET", path, nil, &current); err != nil {
+			return nil, err
+		}
+		if len(current) > pageSize {
+			return nil, errInvalidState
+		}
+		for _, member := range current {
+			if _, duplicate := present[member.ID]; !id.MatchString(member.ID) || duplicate {
+				return nil, errInvalidState
+			}
+			present[member.ID] = member.Deleted == 0
+		}
+		if len(current) < pageSize {
+			return present, nil
+		}
+	}
+	return nil, errInvalidState
+}
+
 // A successful pass returns connection data only for an ordinary portal user.
 // The first pass on a new database creates the staff owner before anyone else.
 func (e endpoint) reconcile(ctx context.Context, d desired, passwords map[string]string, old connection, previousStaff map[string]string) (connection, map[string]string, error) {
 	if !d.valid() {
-		return connection{}, nil, invalid
+		return connection{}, nil, errInvalidState
 	}
 	var c connection
 	var err error
@@ -267,19 +291,19 @@ func (e endpoint) reconcile(ctx context.Context, d desired, passwords map[string
 	staffIDs := make(map[string]string, len(staffNames)+1)
 	for _, name := range staffNames {
 		if len(passwords[name]) < 20 {
-			return connection{}, nil, invalid
+			return connection{}, nil, errInvalidState
 		}
 	}
 	ownerID, bridgeID := previousStaff[ownerCustody], previousStaff[bridgeCustody]
 	if old.Bridge != "" || old.Owner != "" {
 		if !id.MatchString(old.Owner) || !id.MatchString(old.Bridge) ||
 			(ownerID != "" && ownerID != old.Owner) || (bridgeID != "" && bridgeID != old.Bridge) {
-			return connection{}, nil, invalid
+			return connection{}, nil, errInvalidState
 		}
 		ownerID, bridgeID = old.Owner, old.Bridge
 	}
 	if bridgeID != "" {
-		c.Bridge, err = e.user(ctx, d.Bridge, "", false, bridgeID)
+		c.Bridge, err = e.user(ctx, d.Bridge, "", false, false, bridgeID)
 		if err != nil {
 			return connection{}, nil, fmt.Errorf("bridge: %w", err)
 		}
@@ -291,7 +315,7 @@ func (e endpoint) reconcile(ctx context.Context, d desired, passwords map[string
 		if name == d.Owner {
 			wantedID = ownerID
 		}
-		uid, err := e.user(ctx, name, passwords[name], name == d.Owner, wantedID)
+		uid, err := e.user(ctx, name, passwords[name], name == d.Owner, name != d.Owner, wantedID)
 		if err != nil {
 			return connection{}, staffIDs, fmt.Errorf("employee: %w", err)
 		}
@@ -304,25 +328,33 @@ func (e endpoint) reconcile(ctx context.Context, d desired, passwords map[string
 		employees = append(employees, uid)
 	}
 	if c.Bridge == "" {
-		c.Bridge, err = e.user(ctx, d.Bridge, rand.Text()+"!7aA", false, "")
+		c.Bridge, err = e.user(ctx, d.Bridge, rand.Text()+"!7aA", false, false, "")
 		if err != nil {
 			return connection{}, staffIDs, fmt.Errorf("bridge: %w", err)
 		}
 		staffIDs[bridgeCustody] = c.Bridge
 	}
-	staff, err := e.group(ctx, "", "employees", "Employees", "", employees)
+	staff, err := e.reconcileGroup(ctx, "", "employees", "Employees", "", employees, nil)
 	if err != nil {
 		return connection{}, staffIDs, fmt.Errorf("employees: %w", err)
 	}
-	if _, err = e.group(ctx, staff, d.Internal, "Internal", "", employees); err != nil {
+	if _, err = e.reconcileGroup(ctx, staff, d.Internal, "Internal", "", employees, nil); err != nil {
 		return connection{}, staffIDs, fmt.Errorf("internal: %w", err)
 	}
 	portal := []string{c.Owner, c.Bridge}
-	c.Team, err = e.group(ctx, "", "customers", "Customers", old.Team, portal)
+	removeStaff := func(accountID string) bool {
+		for name, previousID := range previousStaff {
+			if name != ownerCustody && name != bridgeCustody && previousID == accountID {
+				return true
+			}
+		}
+		return slices.Contains(employees, accountID)
+	}
+	c.Team, err = e.reconcileGroup(ctx, "", "customers", "Customers", old.Team, portal, removeStaff)
 	if err != nil {
 		return connection{}, staffIDs, fmt.Errorf("customers: %w", err)
 	}
-	c.Announcements, err = e.group(ctx, c.Team, d.Announcements, "Announcements", old.Announcements, portal)
+	c.Announcements, err = e.reconcileGroup(ctx, c.Team, d.Announcements, "Announcements", old.Announcements, portal, removeStaff)
 	if err != nil {
 		return connection{}, staffIDs, fmt.Errorf("announcements: %w", err)
 	}
@@ -348,7 +380,7 @@ func (e endpoint) ensureToken(ctx context.Context, c, old connection) (connectio
 		return connection{}, err
 	}
 	if len(tokens) >= 200 {
-		return connection{}, invalid
+		return connection{}, errInvalidState
 	}
 	const prefix = "portal-managed-"
 	var stale []string
@@ -360,7 +392,7 @@ func (e endpoint) ensureToken(ctx context.Context, c, old connection) (connectio
 		label, managed := strings.CutPrefix(t.Description, prefix)
 		revision, revisionErr := strconv.ParseUint(label, 10, 31)
 		if t.User != c.Bridge || !id.MatchString(t.ID) || ids[t.ID] || !managed || revisionErr != nil || revision == 0 || strconv.FormatUint(revision, 10) != label {
-			return connection{}, invalid
+			return connection{}, errInvalidState
 		}
 		ids[t.ID] = true
 		if t.ID == old.TokenID && old.Revision == c.Revision && int(revision) == c.Revision && id.MatchString(old.Token) {
@@ -383,7 +415,7 @@ func (e endpoint) ensureToken(ctx context.Context, c, old connection) (connectio
 		return connection{}, err
 	}
 	if !t.Active || t.User != c.Bridge || !id.MatchString(t.ID) || !id.MatchString(t.Token) {
-		return connection{}, invalid
+		return connection{}, errInvalidState
 	}
 	c.TokenID, c.Token = t.ID, t.Token
 	return c, nil

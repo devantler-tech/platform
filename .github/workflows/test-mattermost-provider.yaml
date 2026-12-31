@@ -1,0 +1,56 @@
+# cspell:ignore mattermostintegration
+name: Test Mattermost Provider
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &source_paths
+      - .github/workflows/test-mattermost-provider.yaml
+      - provider-mattermost/**
+      - go.mod
+      - go.sum
+  push:
+    branches: [main]
+    paths: *source_paths
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installation:
+    name: Reconcile a disposable Mattermost installation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+    env:
+      MATTERMOST_IMAGE: docker.io/mattermost/mattermost-team-edition:11.7.18@sha256:04b62e4b9160bd087935a0e0c9072134fc63c522547c3f86696422d5c4914846
+      POSTGRES_IMAGE: docker.io/library/postgres:18.7@sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile the installation test
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: go test -mod=readonly -tags=mattermostintegration -c -o "$RUNNER_TEMP/mattermost-installation.test" ./provider-mattermost
+      - name: Check the fixture runner
+        run: shellcheck provider-mattermost/test-installation.sh
+      - name: Verify the installation and reconciliation over TLS
+        run: |
+          bash provider-mattermost/test-installation.sh \
+            "$MATTERMOST_IMAGE" "$POSTGRES_IMAGE" "$RUNNER_TEMP/mattermost-installation.test"

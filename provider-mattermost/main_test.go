@@ -3,9 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +31,41 @@ func api(h handler) endpoint {
 
 func example() desired {
 	return desired{Owner: "owner", Bridge: "bridge", Internal: "internal", Announcements: "announcements", Workspaces: "ActivePortalWorkspaces", Employees: []string{"colleague"}, TokenRevision: 1}
+}
+
+func TestKubernetesConnectsToTheClusterServiceWithMountedTrust(t *testing.T) {
+	const fixtureToken = "fictional-service-account"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != config || r.Header.Get("Authorization") != "Bearer "+fixtureToken {
+			t.Error("the client did not use the fixed API path and mounted service account")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"5"}}`))
+	}))
+	defer server.Close()
+	trustDirectory := t.TempDir()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	for name, data := range map[string][]byte{"ca.crt": ca, "token": []byte(fixtureToken)} {
+		if err := os.WriteFile(filepath.Join(trustDirectory, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := kubernetes(host, port, trustDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observed configMap
+	if err := client.call(t.Context(), http.MethodGet, config, nil, &observed); err != nil || observed.Metadata.ResourceVersion != "5" {
+		t.Fatalf("the in-cluster configuration did not reach the API: %v", err)
+	}
+	if _, err := kubernetes("", port, trustDirectory); err == nil {
+		t.Fatal("an absent cluster service address was accepted")
+	}
 }
 
 func TestControl(t *testing.T) {
@@ -115,13 +155,14 @@ func TestControl(t *testing.T) {
 	cm.Data["observed"] = good
 	check("True")
 	cr.Metadata.Annotations = map[string]string{"crossplane.io/paused": "true"}
-	if k.control(t.Context(), now) != nil || cm.Data["plan"] != "" || cm.Data["observed"] != "" {
-		t.Fatal("pause left an active plan or observation")
+	check("False")
+	if conditions[1].Reason != "ReconcilePaused" || cm.Data["plan"] != "" || cm.Data["observed"] != "" {
+		t.Fatal("pause left an active plan, observation or readiness condition")
 	}
 	cr.Metadata.Annotations = nil
 	check("False")
 	cm.Metadata.ResourceVersion = ""
-	if !errors.Is(k.control(t.Context(), now), invalid) {
+	if !errors.Is(k.control(t.Context(), now), errInvalidState) {
 		t.Fatal("the controller accepted a ConfigMap with no resource version")
 	}
 }
@@ -156,10 +197,10 @@ func TestNoAdoptionOrTokenLeak(t *testing.T) {
 			return 403, map[string]string{"message": "sensitive"}
 		}
 	})
-	if _, err := mm.group(ctx, "", "employees", "Employees", "", []string{u}); err == nil {
+	if _, err := mm.reconcileGroup(ctx, "", "employees", "Employees", "", []string{u}, nil); err == nil {
 		t.Fatal("open team adopted")
 	}
-	if _, err := mm.user(ctx, "bridge", "", false, ""); err == nil {
+	if _, err := mm.user(ctx, "bridge", "", false, false, ""); err == nil {
 		t.Fatal("admin bridge accepted")
 	}
 	if _, err := mm.ensureToken(ctx, connection{Bridge: u}, connection{}); err == nil || strings.Contains(err.Error(), "sensitive") {
@@ -225,7 +266,7 @@ func TestStaffCustodyRequiresRecordedIDs(t *testing.T) {
 	for _, invalidRecord := range []map[string]string{nil, {"../colleague": account}, {"colleague": "bad"},
 		{d.Owner: account}, {d.Bridge: account}, {ownerCustody: account, bridgeCustody: account}} {
 		initial.Data[staffIDs], _ = json.Marshal(invalidRecord)
-		if _, err := managedStaff(initial, d); !errors.Is(err, invalid) {
+		if _, err := managedStaff(initial, d); !errors.Is(err, errInvalidState) {
 			t.Fatal("invalid custody accepted", err)
 		}
 	}
