@@ -1,8 +1,4 @@
-# Prod-only: keep Longhorn replica storage OFF ordinary autoscaler compute nodes.
-# For #5582 only, the fixed-size migration pools may be explicitly armed after
-# the protected workflow verifies their source, identity, encryption and owned
-# scale-down pins. Exact pool names AND the enabled label are required; new
-# migration nodes start fenced, just like every ordinary compute node.
+# Prod-only: keep Longhorn replica storage OFF the autoscaler nodes, which are compute-only.
 #
 # WHY THIS EXISTS: autoscaler nodes boot from the SAME Talos worker config as
 # the static workers (talos/workers/label-nodes.yaml), so they inherit the
@@ -78,12 +74,6 @@ spec:
                 - longhorn.io/v1beta2/Node
               names:
                 - "autoscale-*"
-      preconditions:
-        all:
-          - key: >-
-              {{ regex_match('^autoscale-longhorn-v[12]-[0-9a-f]{1,16}$', request.object.metadata.name) && (request.object.metadata.labels."storage.platform.devantler.tech/migration-enabled" || '') == 'true' }}
-            operator: Equals
-            value: false
       mutate:
         patchStrategicMerge:
           spec:

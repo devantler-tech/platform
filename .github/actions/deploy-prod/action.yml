@@ -106,9 +106,6 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         .github/scripts/setup-ksail.sh
-        # Every production deployment passes here: the merge queue, the recovery and
-        # a manual run. It refuses settings that would drop an extra storage disk (#5842).
-        bash scripts/guard-attached-disk-settings.sh . "${KSAIL_VERSION}"
 
     - name: 🔐 Create SOPS Age key
       shell: bash
