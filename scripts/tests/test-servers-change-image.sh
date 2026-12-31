@@ -58,7 +58,10 @@ nodes "${new}" "${old}" "${old}" "${old}" "${old}"
 expect false 'a server is missing'
 nodes "${new}" "${old}" "${old}" "${old}" "${old}" "${old}" "${old}"
 expect false 'a server too many'
-jq 'del(.items[5].metadata.annotations)' <<<"$(nodes "${new}" "${old}" "${old}" "${old}" "${old}" "${old}"; cat "${NODES}")" >"${NODES}.new" && mv "${NODES}.new" "${NODES}"
+jq 'del(.items[5].metadata.annotations)' <<<"$(
+  nodes "${new}" "${old}" "${old}" "${old}" "${old}" "${old}"
+  cat "${NODES}"
+)" >"${NODES}.new" && mv "${NODES}.new" "${NODES}"
 expect false 'an image that is not known'
 echo 'no answer' >"${NODES}"
 expect false 'an answer that cannot be read'
