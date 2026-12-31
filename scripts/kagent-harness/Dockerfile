@@ -71,6 +71,8 @@ WORKDIR /upstream/go
 
 FROM kagent-source AS native-claude
 COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
+COPY comparison-workspace.patch /tmp/comparison-workspace.patch
+COPY workspace/workspace.go /upstream/go/harness/claude/internal/driver/workspace/workspace.go
 # The adapter exits at start unless Claude Code reports the release named in
 # the config the kagent controller sends it, and the controller names the one
 # upstream's own image ships (2.1.285). That release cannot serve the lane's
@@ -80,12 +82,14 @@ COPY scheduled-invocation.patch /tmp/scheduled-invocation.patch
 # The report of a run names its kagent session, which the driver passes on.
 ARG CLAUDE_CODE_VERSION
 RUN git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/scheduled-invocation.patch && \
+    git -C /upstream apply --unidiff-zero --whitespace=error-all /tmp/comparison-workspace.patch && \
     sed -i "s/PinnedClaudeVersion *= \"2\\.1\\.285\"/PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"/" harness/claude/config/config.go && \
     grep -q "PinnedClaudeVersion = \"${CLAUDE_CODE_VERSION}\"" harness/claude/config/config.go && \
     sed -i "s/ExpectedVersion: cfg\.ExpectedClaudeVersion,/ExpectedVersion: config.PinnedClaudeVersion,/" harness/claude/internal/adapter/adapter.go && \
     grep -q "ExpectedVersion: config.PinnedClaudeVersion," harness/claude/internal/adapter/adapter.go && \
     sed -i 's/\(cmd\.Env = append(environment, .*\))$/\1, "LANE_KAGENT_SESSION="+turn.ContextID)/' harness/claude/internal/driver/process.go && \
     grep -q 'cmd\.Env = append(environment, .*, "LANE_KAGENT_SESSION="+turn\.ContextID)$' harness/claude/internal/driver/process.go && \
+    CGO_ENABLED=0 go test -mod=readonly -run '^TestComparisonWorkspaceEndsWithTheProcess$' ./harness/claude/internal/driver && \
     CGO_ENABLED=0 go build -trimpath -o /kagent-claude ./harness/claude/cmd
 
 FROM kagent-source AS native-codex
