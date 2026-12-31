@@ -10,7 +10,7 @@ metadata:
   namespace: agentic-engineer
 spec:
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0be3c98b7e0d40811ed217f3c9839d064fdb1aca30a9e198e5729fbcf1741a70
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:280b75d0fb07d2599f8ff93889cf1b8ef21efce05a3e6c4f14428cecb73977d2
   substrate:
     snapshotPolicy:
       location: gs://ate-snapshots/claude-subscription/
