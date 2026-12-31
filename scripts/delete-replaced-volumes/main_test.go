@@ -292,7 +292,7 @@ func TestKeepsADatabaseThatIsNotRetired(t *testing.T) {
 		kube   *fake.FakeDynamicClient
 		reason string
 	}{
-		"still declared":   {withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment", databaseEntry)), "still declares"},
+		"still declared":   {withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment", databaseEntry)), "still declared"},
 		"another database": {withDatabase("other", declared("shop_shop_apps_Deployment")), "not the reviewed one"},
 		"empty inventory":  {withDatabase(string(databaseUID), declared()), "is empty"},
 	} {

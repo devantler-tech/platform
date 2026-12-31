@@ -182,7 +182,7 @@ func removeDatabase(ctx context.Context, kube dynamic.Interface, list []string, 
 		for _, entry := range entries {
 			known++
 			if fields, ok := entry.(map[string]any); !ok || fields["id"] == databaseEntry {
-				return errors.New("Flux still declares the database")
+				return errors.New("the database is still declared in Git")
 			}
 		}
 	}
