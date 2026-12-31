@@ -8,7 +8,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 manifest="${root}/k8s/providers/hetzner/infrastructure/agents/mail-reader/cron-job-forget-mail.yaml"
-# shellcheck source=scripts/tests/lib/pinned-download.shlib
+# shellcheck source=/dev/null
 source "${root}/scripts/tests/lib/pinned-download.shlib"
 # Print one failure reason and stop.
 fail() {
