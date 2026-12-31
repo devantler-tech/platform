@@ -15,13 +15,17 @@ Nobody keeps this queue. Any run that is about to queue a change follows these s
 
 Three more rules hold for every change that deploys:
 
-- **Keep the queue empty during the nightly backup.** Its start is `schedules.daily-full.schedule` in
-  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). Queue a change only if it can be live and
-  checked before that. Queue the next one when the newest `velero-daily-full-*` backup is `Completed`. Only the
-  repair of something that is broken right now does not wait. If you cannot read
-  Backup objects directly, dispatch [Verify Nightly Backup Read Only](../.github/workflows/verify-nightly-backup.yaml)
-  from `main` after the backup window with confirmation `observe-runtime-health`. Wait for that fresh
-  run to succeed. Its success verifies completion of the latest scheduled backup slot.
+- **Work goes on during the nightly backup.** Its start is `schedules.daily-full.schedule` in
+  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). It copies each volume by itself,
+  most of them in less than half a minute and the largest in about seven minutes. A pod that restarts in just that
+  moment costs only its own volume's copy for that night. So queue changes as at any other hour. Two kinds wait until
+  the newest `velero-daily-full-*` backup is `Completed`: a change to stored data that cannot be undone (step 4),
+  because that backup is its way back, and a change that restarts Velero, because that ends the whole backup.
+  If you cannot read Backup objects directly, dispatch
+  [Verify Nightly Backup Read Only](../.github/workflows/verify-nightly-backup.yaml) from `main` with confirmation
+  `observe-runtime-health`. Its success verifies that the latest scheduled backup is complete.
+  After a deploy during the backup, read its result too. If a volume's copy failed, find out why the same day, as for
+  [the alert](dr/alerting.md).
 - **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
   Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
   `storageScheduled` plus the new size must stay below

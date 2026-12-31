@@ -214,6 +214,9 @@ func runtimePublicationRelease(o object, platformChart bool) (string, error) {
 	case nil, true:
 		return image, nil
 	case false:
+		if platformChart && text(o, "spec", "values", "dataEngineMode") == "v2-only" {
+			return runtimePlatformV2OnlyPublication, nil
+		}
 		if platformChart {
 			return runtimePlatformV1DisabledPublication, nil
 		}
@@ -231,11 +234,12 @@ func runtimePublicationHelmSource(o object) bool {
 }
 
 func runtimePublicationPlatformRelease(o object) bool {
-	// This signed chart pins the instance-manager default. Both transitions
-	// preserve its V1-capable manager and chart identity until V1 is retired.
-	_, v1Specified := value(o, "spec", "values", "defaultSettings", "v1DataEngine").(bool)
+	// This signed chart pins the instance-manager default. Its manager can run V1 until
+	// Longhorn is told to run V2 only, which needs V1 to be off.
+	v1, v1Specified := value(o, "spec", "values", "defaultSettings", "v1DataEngine").(bool)
+	mode := text(o, "spec", "values", "dataEngineMode")
 	return reflect.DeepEqual(value(o, "spec", "chartRef"), object{"kind": "OCIRepository", "name": runtimePlatformChart}) &&
-		text(o, "spec", "values", "dataEngineMode") == "v1-capable" &&
+		(mode == "v1-capable" || (mode == "v2-only" && !v1)) &&
 		v1Specified &&
 		value(o, "spec", "values", "defaultSettings", "v2DataEngine") == true &&
 		text(o, "spec", "postRenderStrategy") == "combined" &&

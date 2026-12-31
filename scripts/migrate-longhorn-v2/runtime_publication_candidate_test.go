@@ -168,6 +168,25 @@ func TestRuntimePublicationAcceptsOnlyThePinnedCoexistenceChart(t *testing.T) {
 			valueObject(release, "spec", "values", "defaultSettings")["v1DataEngine"] = false
 			return source
 		}, want: "platform-v1-disabled"},
+		{name: "v2 only", change: func(release object) []byte {
+			values := valueObject(release, "spec", "values")
+			values["dataEngineMode"], values["defaultSettings"] = "v2-only", object{"v1DataEngine": false, "v2DataEngine": true}
+			return source
+		}, want: "platform-v2-only"},
+		{name: "v2 only with v1 still on", change: func(release object) []byte {
+			valueObject(release, "spec", "values")["dataEngineMode"] = "v2-only"
+			return source
+		}},
+		{name: "v2 only without a v1 setting", change: func(release object) []byte {
+			values := valueObject(release, "spec", "values")
+			values["dataEngineMode"], values["defaultSettings"] = "v2-only", object{"v2DataEngine": true}
+			return source
+		}},
+		{name: "unknown mode", change: func(release object) []byte {
+			values := valueObject(release, "spec", "values")
+			values["dataEngineMode"], values["defaultSettings"] = "v1-only", object{"v1DataEngine": false, "v2DataEngine": true}
+			return source
+		}},
 		{name: "v1 disabled and v2 disabled", change: func(release object) []byte {
 			valueObject(release, "spec", "values")["defaultSettings"] = object{"v1DataEngine": false, "v2DataEngine": false}
 			return source

@@ -15,6 +15,9 @@ fail() {
 
 yq -er '.spec.jobTemplate.spec.template.spec.containers[0].command[2]' \
   "${source_dir}/cron-job.yaml" >"${tmp_dir}/recovery.sh"
+deployed_restart="$(yq -er \
+  '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "RESTART" and (.value | tag == "!!str")) | .value' \
+  "${source_dir}/cron-job.yaml")" || fail 'the job must declare RESTART as a string'
 
 cat >"${tmp_dir}/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
@@ -66,7 +69,7 @@ check() {
   local name="$1" want="$2" evicted="$3" code=0
   shift 3
   : >"${CASE_DIR}/evicted"
-  env RESTART=true "$@" CASE_DIR="${CASE_DIR}" HOME="${CASE_DIR}" PATH="${tmp_dir}/bin:${PATH}" \
+  env RESTART="${deployed_restart}" "$@" CASE_DIR="${CASE_DIR}" HOME="${CASE_DIR}" PATH="${tmp_dir}/bin:${PATH}" \
     sh "${tmp_dir}/recovery.sh" >"${CASE_DIR}/output" 2>&1 || code=$?
   [[ "${code}" == "${want}" ]] || fail "${name}: exit ${code}, want ${want}: $(<"${CASE_DIR}/output")"
   [[ "$(<"${CASE_DIR}/evicted")" == "${evicted}" ]] || fail "${name}: evicted '$(<"${CASE_DIR}/evicted")', want '${evicted}'"
@@ -80,8 +83,9 @@ printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-a.log"
 printf 'level=info msg="Waiting for leader election"\n' >"${CASE_DIR}/operator-b.log"
 check 'healthy operators stay' 0 ''
 
-printf '%s\n%s\n' "${broken}" 'level=info msg="Initialization complete"' >"${CASE_DIR}/operator-a.log"
-check 'only the broken operator is evicted' 0 'operator-a'
+printf '%s\n' "${broken}" "${broken}" 'level=info msg="Initialization complete"' >"${CASE_DIR}/operator-a.log"
+printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-b.log"
+check 'the broken operator is evicted once and the healthy operator stays' 0 'operator-a'
 check "a broken operator is only reported while restarts are off" 1 "" RESTART=false
 check 'a refused eviction fails the job' 1 '' FAIL_EVICTION=true
 check 'no eviction while the Gateway API does not answer' 1 '' FAIL_API=true
@@ -112,10 +116,8 @@ check 'an unreadable log fails the job and does not hide the other pod' 1 'opera
 : >"${CASE_DIR}/pods"
 check 'no running operator fails the job' 1 ''
 
-# The job starts without restarts. Change this line in the pull request that turns them on.
-yq -e '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "RESTART") | .value == "false"' \
-  "${source_dir}/cron-job.yaml" >/dev/null || fail 'the job restarts operators, but the test expects reports only'
-printf 'ok: the job only reports\n'
+[[ "${deployed_restart}" == true ]] || fail 'the job must enable restarts'
+printf 'ok: the job enables restarts\n'
 
 # The job may read and evict pods in kube-system, and nothing else.
 # kubectl logs needs `get` on the pod itself as well as on its log.

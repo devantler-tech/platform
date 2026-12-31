@@ -156,22 +156,20 @@ rebuild workflow for a single worker.
 
 ## Scenario 2 — Planned rolling Talos / Kubernetes upgrade
 
-> **Talos versions and boot images wait.** The deploy and the command below stop at
-> such a change until production runs a KSail release with the fix of
-> devantler-tech/ksail#9151, because KSail replaces the pool servers for it. Until
-> then:
+> **A deploy never changes the Talos version or the boot image.** The deploy and the
+> command below stop at such a change, because it restarts every server. That takes
+> hours, and between two servers KSail checks only the volumes in use.
 >
-> - **If it can wait,** keep the version in `ksail.prod.yaml` and the pull request
->   out of the merge queue. Machine settings and Kubernetes upgrades still work.
-> - **If it cannot wait,** the maintainer decides first. The only way is a reviewed
->   pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly
->   that change. No agent decides that alone.
+> - **To take iSCSI out of the image** (#5781), use the workflow
+>   [described below](#restart-the-servers-on-the-image-without-iscsi).
+> - **For any other such change,** keep it out of the merge queue. It needs a reviewed
+>   pull request that adds a workflow like that one, and the matching exception in
+>   `scripts/guard-ksail-plan.sh`.
 > - **If the servers already run a newer version than `main` pins,** every deploy
 >   stops, step 5 of scenario 1 included. If all servers run the same version, merge
 >   a pull request that pins it. If they differ, ask the maintainer.
 >
-> The rest of this scenario applies to Kubernetes upgrades now, and to Talos
-> upgrades once they are possible again.
+> The rest of this scenario applies to Kubernetes upgrades.
 
 Talos OS and Kubernetes upgrades are driven by the **version pins**, not by the
 ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
@@ -216,7 +214,7 @@ If anything reports `maxUnavailable` other than `0`, that workload was
 either added without an HA configuration or has a chart limitation — fix
 before upgrading.
 
-> **If a Talos upgrade stops halfway**, the servers run different versions and every
+> **If servers run different Talos versions**, every
 > later `cluster update` stops, the heal's included. Leave the servers as they are and
 > ask the maintainer: the way back is a reviewed pull request that changes the rule in
 > `scripts/guard-ksail-plan.sh` for exactly that step.
@@ -238,6 +236,45 @@ before upgrading.
 > IMAGE=$(talosctl --nodes <healthy-ip> get machineconfig -o jsonpath='{.spec.machine.install.image}')
 > talosctl --nodes <node-ip> upgrade --image "$IMAGE"
 > ```
+
+### Restart the servers on the image without iSCSI
+
+[`remove-iscsi-from-servers.yaml`](../../.github/workflows/remove-iscsi-from-servers.yaml)
+restarts the six permanent servers one at a time. No server is replaced or deleted, and
+no disk is erased: the copies of the volumes stay on their server's disk and catch up
+after the restart. Expect about three hours. The steps to run it are in its header.
+
+Before each server it checks the servers, etcd, every volume (detached ones too), every
+database with its standbys, OpenBao, mail and sign-in, running backups and restores, the room on the other workers
+and KSail's plan. It waits when something is not ready. If nothing gets better for 20
+minutes, it stops before the next server. It waits up to an hour for a backup that still
+copies files from the next server. A backup of another server does not hold it up. A
+backup that starts while a server is being emptied can lose the copy of a volume there,
+so look at the next backup's result.
+
+**If the run stops, or you cancel it,** start it again. It continues with the servers that
+still run the old image. Between two servers a stop leaves nothing behind. If it stopped
+while a server was being changed, that server can stay closed for new programs. KSail
+marked it, so the next run finishes it. Do not open or empty it by hand. If the server
+itself does not come back, follow [scenario 1](#scenario-1--single-node-loss).
+
+**Until the pull request that takes iSCSI out of `ksail.prod.yaml` has merged,** some or
+all servers run another image than `main` describes. Keep the merge queue empty:
+
+- **A normal deploy** waits while the workflow runs. If the run left a server closed, the
+  deploy stops before it changes anything. Otherwise it publishes its manifests and then
+  stops at the plan check, because KSail would move the servers back to the image with
+  iSCSI. No server restarts.
+- **The heal** after that failed deploy puts the manifests of `main` back, and then stops
+  at the same check. No server restarts. Its red result does not mean that the
+  manifests are wrong.
+- **So nothing goes live** until the round is green and that pull request has merged. In
+  an emergency, finish the round first. If that is impossible, publish the manifests with
+  a deploy, and accept that it ends red.
+
+**Way back:** a server without iSCSI runs everything that Longhorn's V2 engine needs, so a
+half-finished round can stay as it is for a while. Putting iSCSI back on every server is
+another round and needs its own reviewed pull request.
 
 ---
 
@@ -832,9 +869,8 @@ Common causes:
 `ksail cluster delete` may not remove servers created by the Cluster
 Autoscaler. Clean up manually.
 
-⚠️ Only after the whole cluster was deleted on purpose. On a live cluster this list
-also contains the storage servers of the `autoscale-longhorn-*` pools, which hold
-every copy of the Longhorn V2 volumes.
+⚠️ Only after the whole cluster was deleted on purpose. On a live cluster these
+servers run programs.
 
 ```bash
 hcloud server list --selector hcloud/node-group
@@ -961,6 +997,26 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json |
 ```
 
 #### Removal sequence
+
+For a server of the `autoscale-longhorn-*` pools, use the two workflows below instead of the commands.
+Each run takes one server and chooses it itself. It checks first that the step before it is complete, and
+changes nothing if not.
+
+1. **Empty a Storage Server** starts the move of the volume copies. Wait until no copy is left on the
+   server, then run it again for the next one.
+2. When all servers of both pools are empty, take the pools out of `ksail.prod.yaml`. The autoscaler would
+   buy new servers otherwise. This has to come before the next step: a deploy fails while a server is
+   closed for new programs.
+3. **Remove a Storage Server** moves the remaining programs away and deletes the server. It also
+   works during a backup, but takes longer then: a program with a volume moves once the backup has
+   copied it. The server stays open until the backup has copied the databases that have their main
+   copy on it. It refuses while a restore runs.
+
+If a removal stops before the deletion, it opens the server for programs again. If a server is closed and no
+run is active, run **Empty a Storage Server** with `keep-storage-server`: it opens a server that a removal
+left closed. Otherwise it lets the last emptied server take copies again.
+
+Disks that were attached to the server stay at Hetzner.
 
 ```bash
 kubectl drain <node> --ignore-daemonsets --delete-emptydir-data --timeout=20m
