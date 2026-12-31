@@ -27,6 +27,8 @@ set -euo pipefail
 [[ "$*" != *--request-timeout* ]] || { printf 'kubectl would look for the API server on localhost\n' >&2; exit 93; }
 case "$*" in
   "-n kube-system get pods -l io.cilium/app=operator --field-selector=status.phase=Running -o jsonpath="*)
+    [[ "${9}" == 'jsonpath={range .items[*]}{.metadata.name}{":"}{.metadata.uid}{"\n"}{end}' ]] ||
+      { printf 'pod list must return a name and UID for each pod\n' >&2; exit 95; }
     [[ "${FAIL_PODS:-}" != true ]] || exit 1
     cat "${CASE_DIR}/pods"
     ;;
@@ -37,11 +39,15 @@ case "$*" in
     [[ "${FAIL_API:-}" != true ]] || exit 1
     ;;
   "create --raw /api/v1/namespaces/kube-system/pods/"*"/eviction -f "*)
-    [[ "${FAIL_EVICTION:-}" != true ]] || exit 1
     name="${3#/api/v1/namespaces/kube-system/pods/}"
-    jq -e --arg name "${name%/eviction}" \
-      '. == {apiVersion: "policy/v1", kind: "Eviction", metadata: {name: $name, namespace: "kube-system"}}' "$5" >/dev/null
-    printf '%s\n' "${name%/eviction}" >>"${CASE_DIR}/evicted"
+    name="${name%/eviction}"
+    printf '%s\n' "${name}" >>"${CASE_DIR}/eviction-requests"
+    uid="$(awk -F ':' -v name="${name}" '$1 == name {print $2}' "${CASE_DIR}/pods")"
+    [[ -n "${uid}" ]]
+    jq -e --arg name "${name}" --arg uid "${uid}" \
+      '. == {apiVersion: "policy/v1", kind: "Eviction", metadata: {name: $name, namespace: "kube-system"},
+             deleteOptions: {preconditions: {uid: $uid}}}' "$5" >/dev/null
+    [[ "${FAIL_EVICTION:-}" != true ]] || exit 1
     ;;
   *)
     printf 'unexpected kubectl arguments: %s\n' "$*" >&2
@@ -63,31 +69,37 @@ readonly healthy='level=info msg="Starting Controller" controller=gateway contro
 readonly line_start='time=2026-12-25T14:04:20.325Z level=error msg="Required GatewayAPI resources are not found, please refer to docs for installation instructions" module=operator.operator-controlplane.leader-lifecycle.gateway-api error='
 readonly broken="${line_start}"'"Get \"https://api.test:6443/apis/apiextensions.k8s.io/v1/customresourcedefinitions/gatewayclasses.gateway.networking.k8s.io\": net/http: TLS handshake timeout"'
 
-# check <name> <expected exit code> <expected evicted pods> [VAR=value]...
+# check <name> <expected exit code> <expected eviction requests> [VAR=value]...
 # The case directory holds the pods and their logs.
 check() {
-  local name="$1" want="$2" evicted="$3" code=0
+  local name="$1" want="$2" requests="$3" code=0 actual_requests
   shift 3
-  : >"${CASE_DIR}/evicted"
+  : >"${CASE_DIR}/eviction-requests"
   env RESTART="${deployed_restart}" "$@" CASE_DIR="${CASE_DIR}" HOME="${CASE_DIR}" PATH="${tmp_dir}/bin:${PATH}" \
     sh "${tmp_dir}/recovery.sh" >"${CASE_DIR}/output" 2>&1 || code=$?
   [[ "${code}" == "${want}" ]] || fail "${name}: exit ${code}, want ${want}: $(<"${CASE_DIR}/output")"
-  [[ "$(<"${CASE_DIR}/evicted")" == "${evicted}" ]] || fail "${name}: evicted '$(<"${CASE_DIR}/evicted")', want '${evicted}'"
+  actual_requests="$(<"${CASE_DIR}/eviction-requests")"
+  [[ "${actual_requests}" == "${requests}" ]] || fail "${name}: eviction requests '${actual_requests}', want '${requests}'"
   printf 'ok: %s\n' "${name}"
 }
 
 CASE_DIR="${tmp_dir}/case"
 mkdir "${CASE_DIR}"
-printf 'operator-a\noperator-b\n' >"${CASE_DIR}/pods"
+readonly operator_a_uid='7d7a132c-ad79-4ead-8756-d45ec3500ff7'
+readonly operator_b_uid='d76d14d5-f981-4065-8e37-8947258a7b5e'
+printf 'operator-a:%s\noperator-b:%s\n' "${operator_a_uid}" "${operator_b_uid}" >"${CASE_DIR}/pods"
 printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-a.log"
 printf 'level=info msg="Waiting for leader election"\n' >"${CASE_DIR}/operator-b.log"
 check 'healthy operators stay' 0 ''
+
+printf '%s\n' "${broken}" >"${CASE_DIR}/operator-b.log"
+check 'the second operator is evicted with its own UID when it fails' 0 'operator-b'
 
 printf '%s\n' "${broken}" "${broken}" 'level=info msg="Initialization complete"' >"${CASE_DIR}/operator-a.log"
 printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-b.log"
 check 'the broken operator is evicted once and the healthy operator stays' 0 'operator-a'
 check "a broken operator is only reported while restarts are off" 1 "" RESTART=false
-check 'a refused eviction fails the job' 1 '' FAIL_EVICTION=true
+check 'a refused eviction fails the job' 1 'operator-a' FAIL_EVICTION=true
 check 'no eviction while the Gateway API does not answer' 1 '' FAIL_API=true
 check 'an unreadable pod list fails the job' 1 '' FAIL_PODS=true
 
@@ -112,6 +124,15 @@ printf '%s\n' "${broken}" >"${CASE_DIR}/operator-a.log"
 
 rm "${CASE_DIR}/operator-b.log"
 check 'an unreadable log fails the job and does not hide the other pod' 1 'operator-a'
+
+printf 'operator-a:\n' >"${CASE_DIR}/pods"
+check 'a broken operator without a UID is never sent for eviction' 1 ''
+
+printf 'operator-a:%s:extra\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
+check 'a broken operator with a malformed identity is never sent for eviction' 1 ''
+
+printf 'operator-a::%s\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
+check 'an extra field cannot fill an empty UID column' 1 ''
 
 : >"${CASE_DIR}/pods"
 check 'no running operator fails the job' 1 ''
