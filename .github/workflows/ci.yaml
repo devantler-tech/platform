@@ -1900,10 +1900,14 @@ jobs:
           # to be reported as the matcher failing to verify (#3545), so an
           # outage, a refused credential or an unrecognised failure is now named
           # as what it is.
+          #
+          # ghcr.io sometimes answers that an existing signature is not there.
+          # The helper reads again after that and after an outage, and never
+          # after a refused identity.
           source scripts/cosign-failure-lib.shlib
           COSIGN_LOG="$(mktemp)"
           trap 'rm -f "${COSIGN_LOG}"' EXIT
-          if ! cosign verify \
+          if ! .github/scripts/retry-signing.sh cosign verify \
             --certificate-oidc-issuer-regexp "${ISSUER}" \
             --certificate-identity-regexp "${SUBJECT}" \
             "${ARTIFACT}" 2>&1 > /dev/null | tee "${COSIGN_LOG}" >&2; then
@@ -1939,7 +1943,7 @@ jobs:
           # was a real refusal rather than an outage. This is a liveness
           # sandwich, deliberately not a match on cosign's error text, which is
           # not a stable interface.
-          if ! cosign verify \
+          if ! .github/scripts/retry-signing.sh cosign verify \
             --certificate-oidc-issuer-regexp "${ISSUER}" \
             --certificate-identity-regexp "${SUBJECT}" \
             "${ARTIFACT}" > /dev/null; then
