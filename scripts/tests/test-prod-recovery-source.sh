@@ -157,7 +157,7 @@ check_promotion() {
   if [[ -n "$expected_puts" ]]; then
     local puts=0
     if [[ -e "$work_dir/puts" ]]; then puts="$(wc -l <"$work_dir/puts")"; fi
-    if (( puts != expected_puts )); then
+    if ((puts != expected_puts)); then
       echo "FAIL: $label made $puts PUT attempts, wanted $expected_puts" >&2
       cat "$work_dir/log" >&2
       exit 1
