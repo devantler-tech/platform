@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -55,8 +54,6 @@ func fixture() []runtime.Object {
 	out := append(volume(bound, "old-data", "Bound", "detached"), volume(released, "data", "Released", "detached")...)
 	out = append(out, volume(live, "data", "Bound", "attached")...)
 	return append(out,
-		object("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "", guardName, string(guard[0].uid), nil),
-		object("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicy", "", guardName, string(guard[1].uid), nil),
 		object("v1", "PersistentVolumeClaim", "shop", "old-data", bound, map[string]any{"spec": map[string]any{"volumeName": "pvc-" + bound}}),
 		object("v1", "PersistentVolumeClaim", "shop", "data", live, map[string]any{"spec": map[string]any{"volumeName": "pvc-" + live}}),
 		object("apps/v1", "Deployment", "shop", "shop", "d", mounts("data")))
@@ -72,9 +69,7 @@ func mounts(claim string) map[string]any {
 // volume with the policy Delete goes away with its storage.
 func cluster(objects ...runtime.Object) *fake.FakeDynamicClient {
 	kinds := map[schema.GroupVersionResource]string{
-		policies: "ValidatingAdmissionPolicyList", bindings: "ValidatingAdmissionPolicyBindingList",
 		claims: "PersistentVolumeClaimList", volumes: "PersistentVolumeList", attachments: "VolumeAttachmentList", longhorn: "VolumeList",
-		databases: "ClusterList", layers: "KustomizationList",
 	}
 	for i, kind := range []string{"PodList", "DeploymentList", "StatefulSetList", "DaemonSetList", "JobList", "CronJobList"} {
 		kinds[workloads[i]] = kind
@@ -108,34 +103,6 @@ func cluster(objects ...runtime.Object) *fake.FakeDynamicClient {
 		return false, nil, nil
 	})
 	return kube
-}
-
-// guarded refuses the reclaim policy Delete while the leftover rule exists, and once more
-// after its removal, as an API server does that has not noticed it yet.
-func guarded(kube *fake.FakeDynamicClient) (refusals *int) {
-	refusals = new(int)
-	kube.PrependReactor("patch", "persistentvolumes", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		_, err := kube.Tracker().Get(bindings, "", guardName)
-		if err == nil || *refusals == 0 {
-			*refusals++
-			return true, nil, apierrors.NewForbidden(volumes.GroupResource(), action.(clienttesting.PatchAction).GetName(), nil)
-		}
-		return false, nil, nil
-	})
-	return refusals
-}
-
-func TestRemovesTheLeftoverRuleBeforeTheVolumes(t *testing.T) {
-	kube := cluster(fixture()...)
-	refusals := guarded(kube)
-	if deleted, err := try(kube); err != nil || deleted != 2 || *refusals != 1 {
-		t.Fatalf("deleted %d after %d refusals: %v", deleted, *refusals, err)
-	}
-	for _, g := range guard {
-		if _, err := kube.Tracker().Get(g.resource, "", guardName); !apierrors.IsNotFound(err) {
-			t.Fatalf("the leftover %s is still there", g.resource.Resource)
-		}
-	}
 }
 
 func try(kube *fake.FakeDynamicClient) (int, error) {
@@ -176,6 +143,50 @@ func TestDeletesOnlyTheApprovedVolumes(t *testing.T) {
 	}
 }
 
+// backup is a Job that names the claim "old-data" and has the condition.
+func backup(condition string) runtime.Object {
+	job := mounts("old-data")
+	job["status"] = map[string]any{"conditions": []any{map[string]any{"type": condition, "status": "True"}}}
+	return object("batch/v1", "Job", "shop", "backup", "j", job)
+}
+
+// onHetzner turns a Longhorn volume of the fixture into a Hetzner disk, which has no
+// storage object in the cluster.
+func onHetzner(objects []runtime.Object, uid string) (out []runtime.Object) {
+	for _, o := range objects {
+		u := o.(*unstructured.Unstructured)
+		if u.GetName() == "pvc-"+uid && u.GetKind() == "Volume" {
+			continue
+		}
+		if u.GetName() == "pvc-"+uid && u.GetKind() == "PersistentVolume" {
+			_ = unstructured.SetNestedField(u.Object, hetznerDriver, "spec", "csi", "driver")
+			_ = unstructured.SetNestedField(u.Object, "107478562", "spec", "csi", "volumeHandle")
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func TestDeletesHetznerDisks(t *testing.T) {
+	kube := cluster(append(onHetzner(onHetzner(fixture(), bound), released), backup("Failed"))...)
+	if deleted, err := try(kube); err != nil || deleted != 2 {
+		t.Fatalf("deleted %d: %v", deleted, err)
+	}
+	left, err := kube.Tracker().List(volumes, volumes.GroupVersion().WithKind("PersistentVolume"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := left.(*unstructured.UnstructuredList).Items; len(items) != 1 || items[0].GetName() != "pvc-"+live {
+		t.Fatalf("want only the live volume, got %d", len(items))
+	}
+	attached := append(onHetzner(fixture(), released), object("storage.k8s.io/v1", "VolumeAttachment", "", "a", "a",
+		map[string]any{"spec": map[string]any{"source": map[string]any{"persistentVolumeName": "pvc-" + released}}}))
+	kube = cluster(attached...)
+	if deleted, err := try(kube); err == nil || deleted != 0 || changes(kube) != 0 {
+		t.Fatalf("an attached disk must be refused before any change: deleted %d: %v", deleted, err)
+	}
+}
+
 func TestRefusesBeforeAnyChange(t *testing.T) {
 	edit := func(kind, name string, change func(*unstructured.Unstructured)) []runtime.Object {
 		objects := fixture()
@@ -199,15 +210,17 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 		reason  string
 	}{
 		"attached storage":   {edit("Volume", "pvc-"+released, set("attached", "status", "state")), "not detached"},
-		"another driver":     {edit("PersistentVolume", "pvc-"+released, set("csi.hetzner.cloud", "spec", "csi", "driver")), "not the Longhorn volume"},
+		"another driver":     {edit("PersistentVolume", "pvc-"+released, set("nfs.example", "spec", "csi", "driver")), "unknown storage driver"},
+		"another storage":    {edit("PersistentVolume", "pvc-"+released, set("pvc-"+live, "spec", "csi", "volumeHandle")), "not the Longhorn volume"},
+		"no Hetzner disk":    {edit("PersistentVolume", "pvc-"+released, set(hetznerDriver, "spec", "csi", "driver")), "not a Hetzner disk"},
 		"another claim":      {edit("PersistentVolume", "pvc-"+released, set(live, "spec", "claimRef", "uid")), "claim it was made for"},
 		"reused by a claim":  {edit("PersistentVolumeClaim", "data", set("pvc-"+released, "spec", "volumeName")), "a newer claim"},
 		"finished pod":       {append(fixture(), pod), "pods names the claim"},
 		"idle deployment":    {append(fixture(), object("apps/v1", "Deployment", "shop", "idle", "i", mounts("old-data"))), "deployments names the claim"},
 		"scheduled job":      {append(fixture(), object("batch/v1", "CronJob", "shop", "nightly", "c", job)), "cronjobs names the claim"},
+		"running job":        {append(fixture(), backup("Suspended")), "jobs names the claim"},
 		"volume attachment":  {append(fixture(), object("storage.k8s.io/v1", "VolumeAttachment", "", "a", "a", map[string]any{"spec": map[string]any{"source": map[string]any{"persistentVolumeName": "pvc-" + released}}})), "is attached"},
 		"storage without PV": {append(fixture()[1:2], fixture()[2:]...), "outlived"},
-		"another rule":       {edit("ValidatingAdmissionPolicy", guardName, func(u *unstructured.Unstructured) { u.SetUID("other") }), "not the reviewed one"},
 		"owned claim": {edit("PersistentVolumeClaim", "old-data", func(u *unstructured.Unstructured) {
 			_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{"apiVersion": "v1", "kind": "Cluster", "name": "db", "uid": "o"}}, "metadata", "ownerReferences")
 		}), "an operator owns"},
@@ -224,87 +237,7 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 	}
 }
 
-// declared is a Flux layer that has applied these inventory entries.
-func declared(ids ...string) runtime.Object {
-	entries := []any{}
-	for _, id := range ids {
-		entries = append(entries, map[string]any{"id": id, "v": "v1"})
-	}
-	return object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", "k", map[string]any{
-		"status": map[string]any{"inventory": map[string]any{"entries": entries}},
-	})
-}
-
-// withDatabase adds a database that owns the claim "old-data", and lets its deletion take
-// the claim along, as the garbage collector does.
-func withDatabase(uid string, layer runtime.Object) *fake.FakeDynamicClient {
-	objects := append(fixture(), layer, object("postgresql.cnpg.io/v1", "Cluster", databaseNamespace, databaseName, uid, nil))
-	for _, o := range objects {
-		if u := o.(*unstructured.Unstructured); u.GetKind() == "PersistentVolumeClaim" && u.GetName() == "old-data" {
-			_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
-				"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": databaseName, "uid": uid,
-			}}, "metadata", "ownerReferences")
-		}
-	}
-	kube := cluster(objects...)
-	kube.PrependReactor("delete", "clusters", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		if want := action.(clienttesting.DeleteActionImpl).DeleteOptions.Preconditions; want == nil || want.UID == nil || *want.UID != databaseUID {
-			panic("the database was deleted without its UID")
-		}
-		pv, err := kube.Tracker().Get(volumes, "", "pvc-"+bound)
-		if err != nil {
-			return true, nil, err
-		}
-		_ = unstructured.SetNestedField(pv.(*unstructured.Unstructured).Object, "Released", "status", "phase")
-		if err := kube.Tracker().Update(volumes, pv, ""); err != nil {
-			return true, nil, err
-		}
-		return false, nil, kube.Tracker().Delete(claims, "shop", "old-data")
-	})
-	return kube
-}
-
-func retire(kube *fake.FakeDynamicClient) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return removeDatabase(ctx, kube, approvedInTest, time.Millisecond)
-}
-
-func TestDeletesTheRetiredDatabaseBeforeItsVolume(t *testing.T) {
-	kube := withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment"))
-	if deleted, err := try(kube); err == nil || deleted != 0 || changes(kube) != 0 {
-		t.Fatalf("the volume of a running database must be refused: deleted %d: %v", deleted, err)
-	}
-	if err := retire(kube); err != nil {
-		t.Fatal(err)
-	}
-	if deleted, err := try(kube); err != nil || deleted != 2 {
-		t.Fatalf("deleted %d: %v", deleted, err)
-	}
-	before := changes(kube)
-	if err := retire(kube); err != nil || changes(kube) != before {
-		t.Fatalf("a repeated run must change nothing: %v", err)
-	}
-}
-
-func TestKeepsADatabaseThatIsNotRetired(t *testing.T) {
-	for name, test := range map[string]struct {
-		kube   *fake.FakeDynamicClient
-		reason string
-	}{
-		"still declared":   {withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment", databaseEntry)), "still declared"},
-		"another database": {withDatabase("other", declared("shop_shop_apps_Deployment")), "not the reviewed one"},
-		"empty inventory":  {withDatabase(string(databaseUID), declared()), "is empty"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := retire(test.kube); err == nil || !strings.Contains(err.Error(), test.reason) || changes(test.kube) != 0 {
-				t.Fatalf("want a refusal for %q before any change: %v", test.reason, err)
-			}
-		})
-	}
-}
-
-func TestTheApprovedListHoldsOneVolume(t *testing.T) {
+func TestTheApprovedListHoldsTheAskedDisks(t *testing.T) {
 	seen := map[string]bool{}
 	for _, hash := range approved {
 		if raw, err := hex.DecodeString(hash); err != nil || len(raw) != 32 || seen[hash] {
@@ -312,7 +245,7 @@ func TestTheApprovedListHoldsOneVolume(t *testing.T) {
 		}
 		seen[hash] = true
 	}
-	if len(seen) != 1 {
-		t.Fatalf("this run has 1 approved volume, the list has %d", len(seen))
+	if len(seen) != 22 {
+		t.Fatalf("the maintainer approved 22 disks, the list has %d", len(seen))
 	}
 }
