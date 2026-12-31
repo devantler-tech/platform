@@ -1,14 +1,14 @@
 # Answers to mail nobody answered
 
 A program answers mail in the maintainer's company mailbox that has waited seven days, and flags what looks
-like fraud. **It is not deployed yet**: [what is left](#before-it-runs) comes first. Tracked in [#9178](https://github.com/devantler-tech/platform/issues/9178).
+like fraud. **It is suspended**: [what is left](#before-it-runs) comes first. Tracked in [#9178](https://github.com/devantler-tech/platform/issues/9178).
 
 Anybody can write a mail, so every mail is treated as an attack. The work is split in two:
 
 | Part | Holds | Cannot |
 | --- | --- | --- |
 | [`private-mail-bootstrap answer`](../../internal/mailreplies/) follows fixed rules | The mailbox sign-in | Be told anything by a mail: it takes one of three verdicts and at most two short texts |
-| A kagent agent, `mail-reader`, reads one mail at a time and gives the verdict | Nothing but that one mail | Use a tool, search the web, or see another mail, a secret, GitHub or the cluster |
+| A kagent agent, [`mail-reader`](../../k8s/providers/hetzner/infrastructure/agents/mail-reader/), reads one mail at a time and gives the verdict | Nothing but that one mail | Use a tool, search the web, or see another mail, a secret, GitHub or the cluster |
 
 The Agentic Engineer and the Agent Improver have no part in it and never get the mailbox.
 
@@ -42,15 +42,30 @@ A run stops at once if the agent used a tool. The log holds counts only.
 **What stays possible:** a mail can still talk the agent into an odd or impolite sentence to its own sender, or
 into leaving a fraud unflagged. It cannot reach anything else.
 
+## How long a mail is kept elsewhere
+
+kagent stores what its agents are told. [`forget-mail`](../../k8s/providers/hetzner/infrastructure/agents/mail-reader/cron-job-forget-mail.yaml)
+deletes that every hour, from kagent, its snapshots and its database, once the agent has been done with a mail
+for ten minutes. It fails, and so raises an alert, when a mail is still there after three hours. kagent removes a
+session itself after a week, and then the job can no longer find its text: fix a failing run before that. The
+database has no copy outside the cluster.
+
+The model provider sees each mail under the terms of the subscription. The maintainer decided on 31 December 2026
+that customers' mail may go through it: he asks customers not to send sensitive content.
+
 ## Before it runs
 
-1. Pin the new harness image, then add the Agent `mail-reader` without a role, name it in
-   `LANE_AGENTS_WITHOUT_TOOLS`, and let only this program call it.
-2. Make an app password of the maintainer's account that can read and mark mail, and send it, and store it in
-   OpenBao.
-3. Set how long kagent keeps the sessions, because they hold the mail. The maintainer decided on 31 December 2026
-   that customers' mail may go through the model provider: he asks customers not to send sensitive content.
-4. Add the daily CronJob without `--send`. It then judges real mail, changes nothing and logs the counts.
-5. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
+The agent, its network rules, the daily CronJob [`mail-replies`](../../k8s/bases/infrastructure/stalwart/replies/)
+and its access to one record in OpenBao are deployed. The CronJob is suspended and has no `--send`.
+
+1. The maintainer makes an app password for his mailbox on the mail server's
+   [account page](https://stalwart.platform.devantler.tech/account), named `mail-replies`. When the page offers
+   limited permissions, it needs only: sign in; read, change and create mail; read and create mailboxes; read
+   threads and identities; create submissions; send mail.
+2. He stores it in OpenBao at `secret/infrastructure/email/replies`, with the properties `username` (the mailbox's
+   address) and `password`. Never paste it anywhere else.
+3. Then one change adds the External Secret `mail-replies`, pins the image with this program and resumes the
+   CronJob. An External Secret without a value holds up deploys. The job now judges real mail, changes nothing and logs the counts.
+4. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
 
 To stop it, suspend the CronJob, delete its running Job if there is one, and check that the pod is gone.

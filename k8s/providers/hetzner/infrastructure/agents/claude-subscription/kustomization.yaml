@@ -131,8 +131,15 @@ patches:
               {"agent":"agentic-engineer/kturbine-claude-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
               {"agent":"agentic-engineer/kturbine-claude-closed-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
-              {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
+              {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
+              {"agent":"agentic-engineer/mail-reader","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
             ]
+      # Reads what strangers wrote, so Claude Code gets no built-in tool there (#9178).
+      - op: add
+        path: /spec/env/-
+        value:
+          name: LANE_AGENTS_WITHOUT_TOOLS
+          value: agentic-engineer/mail-reader
       # The reasoning level of single Agents. The others keep the harness's own.
       - op: add
         path: /spec/env/-

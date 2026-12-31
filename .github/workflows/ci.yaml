@@ -752,6 +752,7 @@ jobs:
               - 'scripts/verify-flux-handoff-phase.sh'
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
+              - 'scripts/tests/test-kagent-forget-mail.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
@@ -3112,6 +3113,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-kagent-gateway-paths.sh
           bash scripts/tests/test-kagent-gateway-paths.sh
+
+      - name: ✉️ Validate the job that deletes kagent's copy of mail
+        if: needs.changes.outputs.k8s == 'true'
+        background: true
+        # Runs the manifest's real script on a disposable PostgreSQL (preinstalled on the
+        # runner) with the tables of the pinned kagent release and fictional conversations:
+        # only the mail reader's are deleted, and what stays too long fails the run (#9178).
+        run: |
+          shellcheck scripts/tests/test-kagent-forget-mail.sh
+          bash scripts/tests/test-kagent-forget-mail.sh
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'

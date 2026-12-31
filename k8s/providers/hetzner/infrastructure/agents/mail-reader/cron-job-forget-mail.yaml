@@ -1,0 +1,183 @@
+# Deletes what kagent keeps of the mail the agent `mail-reader` read (#9178).
+#
+# kagent stores each conversation, and here that is a person's mail. Deleting the session
+# through its API removes the agent's sandbox and its snapshots, but kagent keeps the text in
+# its database for good (its docs/architecture/runtime-and-lifecycle.md, "Idle expiration"). So this job deletes the session
+# first and then its rows, in the way kagent itself removes an expired session, plus the
+# text. It touches no other agent's session.
+#
+# It runs in kagent's namespace, whose network policy already lets it reach the API and the
+# database, with the login the controller uses. No other place holds that login, and the mail
+# program gets neither: a session of any agent could be deleted with them.
+#
+# The query reads kagent's own tables. scripts/tests/test-kagent-forget-mail.sh runs it
+# against the tables of the pinned release, so an update that changes them fails there.
+# Logs hold counts only. cronjob-failure-alert reports a failed run.
+#
+# Flux must not substitute the shell variables in the script below.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: forget-mail
+  namespace: kagent
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  schedule: "50 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # The next hour is the next try.
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: forget-mail
+        spec:
+          restartPolicy: Never
+          serviceAccountName: forget-mail
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: grpcurl
+              image: docker.io/fullstorydev/grpcurl:v1.9.3-alpine@sha256:4614424ed58e9b9837c48b6b8eadb9ef40491d5af3499bcc8b378e9c64a9e4a9
+              imagePullPolicy: IfNotPresent
+              command: ["cp", "/bin/grpcurl", "/tools/grpcurl"]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+          containers:
+            - name: forget
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:0da7b865df2a9fdc1f62db9c919c9ba3598aa817e76f45d4eff7b5f457e6bb61
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: PGHOST
+                  value: kagent-db-rw
+                - name: PGDATABASE
+                  value: kagent
+                - name: PGUSER
+                  value: kagent_readwrite_user
+                - name: PGSSLMODE
+                  value: require
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                # The login has no rights of its own: like kagent, it takes the role on connecting.
+                - name: PGOPTIONS
+                  value: -c role=kagent_readwrite -c search_path=kagent -c lock_timeout=10s -c statement_timeout=60s
+                - name: KAGENT_API
+                  value: kagent-controller.kagent.svc.cluster.local:8083
+                # A conversation this recent may still be read by the mail program.
+                - name: QUIET_MINUTES
+                  value: "10"
+                # Mail still there after this long fails the run, and so raises the alert.
+                - name: LIMIT_MINUTES
+                  value: "180"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  PATH="/tools:$PATH"
+                  PGPASSWORD=$(cat /credentials/password)
+                  export PGPASSWORD
+                  # A session names its Agent for as long as it has a row, also after kagent let go of
+                  # the revision. These bytes are that name in kagent's stored form: field 1 with the
+                  # namespace, 16 letters long, then field 2 with the name, 11 letters long.
+                  # Without a task a session holds no mail: last_event is NULL, and kagent expires it.
+                  view="CREATE TEMP VIEW mail AS
+                    SELECT s.id, s.history_id, r.state,
+                      GREATEST((SELECT max(e.created_at) FROM session_task_event e WHERE e.history_id = s.history_id),
+                        (SELECT max(t.created_at) FROM session_task t WHERE t.history_id = s.history_id)) AS last_event
+                    FROM session s JOIN runtime_instance r USING (id)
+                    WHERE r.kind = 'agent' AND position(
+                      '\\x0a10'::bytea || 'agentic-engineer'::bytea || '\\x120b'::bytea || 'mail-reader'::bytea IN s.data) > 0;"
+                  # sql <statements>: run them with the view `mail`, and print what they return.
+                  sql() {
+                    printf '%s\n%s\n' "$view" "$1" |
+                      psql -X --no-password -v ON_ERROR_STOP=1 -v "quiet=$QUIET_MINUTES" -v "limit=$LIMIT_MINUTES" -Atq
+                  }
+                  sessions=$(sql "SELECT id FROM mail WHERE state NOT IN ('RUNTIME_STATE_DELETED', 'RUNTIME_STATE_DELETING')
+                    AND last_event < now() - make_interval(mins => :quiet);")
+                  asked=0
+                  refused=0
+                  for id in $sessions; do
+                    # Without force kagent refuses while the agent still works on the mail.
+                    if printf '{"sessionId":"%s"}' "$id" | grpcurl -plaintext -max-time 120 -d @ \
+                      "$KAGENT_API" kagent.api.v1.SessionService/DeleteSession >/dev/null 2>&1; then
+                      asked=$((asked + 1))
+                    else
+                      refused=$((refused + 1))
+                    fi
+                  done
+                  # kagent takes the sandbox down after it accepted the deletion.
+                  for _ in 1 2 3 4 5 6 7 8 9 10; do
+                    deleting=$(sql "SELECT count(*) FROM mail WHERE state = 'RUNTIME_STATE_DELETING';")
+                    [ "$deleting" != 0 ] || break
+                    sleep 30
+                  done
+                  # Only sessions kagent has finished with. The text goes with its a2a_context row.
+                  forgotten=$(sql "BEGIN;
+                    CREATE TEMP TABLE gone ON COMMIT DROP AS
+                      SELECT id, history_id FROM mail WHERE state = 'RUNTIME_STATE_DELETED';
+                    DELETE FROM runtime_instance WHERE id IN (SELECT id FROM gone);
+                    DELETE FROM a2a_context WHERE id IN (SELECT history_id FROM gone);
+                    SELECT count(*) FROM gone;
+                    COMMIT;")
+                  late=$(sql "SELECT count(*) FROM mail WHERE last_event < now() - make_interval(mins => :limit);")
+                  echo "sessions deleted=$asked refused=$refused; mails forgotten=$forgotten, still there too long=$late"
+                  [ "$late" = 0 ]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: credentials
+                  mountPath: /credentials
+                  readOnly: true
+          volumes:
+            - name: tools
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: credentials
+              secret:
+                secretName: kagent-db-readwrite
+                defaultMode: 0440
+                items:
+                  - key: password
+                    path: password
