@@ -1,0 +1,67 @@
+---
+name: Restore Gateway Health Checks
+
+"on":
+  # checkov:skip=CKV_GHA_7:This manual operation builds no artifact and requires an exact confirmation before restoring TCP.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect the checks or restore TCP on both listeners
+        required: true
+        type: choice
+        default: inspect
+        options:
+          - inspect
+          - restore
+      confirm:
+        description: For restore, type restore-gateway-health-checks
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 && github.actor == github.triggering_actor &&
+      (github.actor == 'devantler' || (inputs.mode == 'inspect' &&
+      (github.actor == 'botantler-1[bot]' || github.actor == 'botantler-2[bot]')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: prod
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+    steps:
+      - name: Require the selected operation and confirmation
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          case "${MODE}:${CONFIRM}" in
+            inspect: | restore:restore-gateway-health-checks) ;;
+            *) echo '::error::Select inspect without a confirmation or confirm the restore exactly.'; exit 1 ;;
+          esac
+
+      - name: Checkout the reviewed dispatch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require current main before credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+
+      - name: Check both gateway listeners
+        env:
+          MODE: ${{ inputs.mode }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: bash scripts/restore-gateway-health-checks.sh "${MODE}"
