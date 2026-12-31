@@ -105,7 +105,7 @@ FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
-# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
+# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 26, and Alpine 3.22
 # packages 22.
 FROM docker.io/library/node:26-alpine3.22@sha256:c7932b9e5e337b0e733d6e16abc1b0e104759e8b05e59ed56586cce967d26dfe AS node
 # The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
