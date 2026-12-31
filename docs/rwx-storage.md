@@ -2,7 +2,7 @@
 
 Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). Its volumes run on Longhorn's V2 engine, which keeps the copies on a disk partition of its own on each storage worker. The `longhorn-v2` StorageClass is the cluster default.
 
-> **Local Docker clusters do not support Longhorn** — the iSCSI kernel modules required by Longhorn are not available in Docker-based Talos containers.
+> **Local Docker clusters do not support Longhorn.** It needs kernel modules and a disk partition of its own, and a Talos container has neither.
 
 ## Architecture
 
