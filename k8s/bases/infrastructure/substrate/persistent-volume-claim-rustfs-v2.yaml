@@ -15,6 +15,7 @@ spec:
   storageClassName: longhorn-v2
   resources:
     requests:
-      # Holds a starting copy for every agent version and the state of every run. At 20Gi it
-      # filled up, and no new agent version could start.
-      storage: 30Gi
+      # Holds a starting copy for every agent version and the state of every run. kagent
+      # keeps a finished run for seven days, so it needs room for a week of runs. When it is full,
+      # no new agent version can start (#9030).
+      storage: 60Gi

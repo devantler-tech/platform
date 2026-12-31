@@ -167,7 +167,7 @@ func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 		{"infra-oidc-readonly", "secret/data/infrastructure/oidc/*"},
 		// Crossplane, in HCL and in JSON.
 		{"app-wedding-app", "secret/metadata/apps/wedding-app/*"},
-		{"app-business-site-preview-readonly", "secret/data/apps/business-site-dev/portal-web"},
+		{"app-business-site-preview-readonly", "secret/data/apps/business-site-dev/numina-sandbox"},
 		{"app-bookkeeper-prod-readonly", "secret/data/apps/bookkeeper/prod"},
 	} {
 		if !grants[known] {
@@ -180,6 +180,9 @@ func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 			"infrastructure/apple/icloud",
 			"infrastructure/email/history-import",
 			"apps/business-site-dev/oidc",
+			"apps/business-site-dev/portal-web",
+			"apps/business-site-dev/portal-migrator",
+			"apps/business-site-dev/portal-db-ca",
 		} {
 			if covers(found.path, "secret/data/"+key) || covers(found.path, "secret/metadata/"+key) {
 				t.Errorf("policy %s reaches the retired sign-in %s through %s", found.policy, key, found.path)
