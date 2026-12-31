@@ -204,6 +204,11 @@ The routing is declarative through storage attributes, not per-pod annotations:
   and unknown storage classes retain the fail-safe FSB fallback.
   `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
   R2 (so they are not tied to Longhorn at restore time).
+- **prod only — data mover pod recovery.** Longhorn keeps pods owned by Velero
+  `DataUpload` and `DataDownload` controllers during an unexpected detach.
+  Deleting a mover pod can cancel the transfer. Check the phase of each
+  expected transfer as well as the overall backup or restore status.
+  [Longhorn chart settings](https://github.com/longhorn/longhorn/blob/v1.13.1/chart/values.yaml)
 - **prod only: Coroot's ClickHouse telemetry is not backed up.** The nightly
   policy skips the Coroot ClickHouse data and Keeper claims by the labels the
   Coroot operator sets. Kopia stops a volume backup at the first file that
@@ -249,11 +254,9 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
 > mover provisions a short-lived PVC from the snapshot, then a node-agent pod
 > copies it to R2 and deletes the staging resources. The production
 > [backupPVC mapping](https://velero.io/docs/v1.18/data-movement-backup-pvc-configuration/)
-> sends `longhorn` copies to `longhorn-backup` and both Longhorn V2 source
-> classes to `longhorn-backup-v2`. The `longhorn-wffc` source class retains its
-> own staging class. The disposable classes use one replica, immediate binding,
-> and a `Delete` reclaim policy. Source volumes and restore destinations keep
-> their own durable classes. Each intermediate copy still needs one
+> sends copies of the Longhorn classes to `longhorn-backup-v2`. That class uses
+> one replica, immediate binding, and a `Delete` reclaim policy. Source volumes
+> and restore destinations keep their own durable classes. Each intermediate copy still needs one
 > source-volume-sized replica of schedulable space. Verify upload completion,
 > intermediate volume removal, and a representative restore before counting
 > the backup toward recovery.

@@ -37,6 +37,9 @@ skipped, so Talos's default SELinux labeling of its own services does not apply.
 
 This document focuses on the two middle-to-bottom rows — the eBPF sensors.
 
+The [external tenant gVisor proposal](adr/external-tenant-gvisor.md) defines the
+trial required to measure workload visibility with a sandbox runtime.
+
 ---
 
 ## The two sensors

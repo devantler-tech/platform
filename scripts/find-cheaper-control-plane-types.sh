@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Lists the Hetzner server types that could replace the control planes' type at a lower price today.
+# Lists the Hetzner server types that could replace the control planes' or the workers' type at a
+# lower price today.
 #
-# Usage: find-cheaper-control-plane-types.sh <server-types.json> <ksail-config>
+# Usage: find-cheaper-control-plane-types.sh <server-types.json> <ksail-config> [workers]
 #
 # The JSON is the answer of GET /v1/server_types. A type qualifies when it is x86, has at least the
-# cores, memory and disk the control planes need, can be ordered now in a configured location, and
-# costs less there than the current type costs in the location the control planes run in. The current
+# cores, memory and disk these servers need, can be ordered now in a configured location, and
+# costs less there than the current type costs in the location they run in. The current
 # type itself and types Hetzner is phasing out are left out.
 #
 # Prints one line per type and location, cheapest first: "<type> <location> <price> <current price>".
@@ -15,16 +16,22 @@ set -euo pipefail
 readonly types_file="${1:?server types JSON is required}"
 readonly config="${2:?KSail configuration is required}"
 
-# What the control planes need (platform#7896), and the smallest disk among the 16 GB types in use.
-readonly min_cores=8 min_memory=16 min_disk=160
+case "${3:-control-planes}" in
+  # What the control planes need (platform#7896), and the smallest disk among the 16 GB types in use.
+  control-planes) key=controlPlaneServerType min_cores=8 min_memory=16 min_disk=160 ;;
+  # What the workers need to carry the platform and a full copy of its volumes (platform#5582).
+  workers) key=workerServerType min_cores=16 min_memory=32 min_disk=320 ;;
+  *) echo "Unknown servers: $3" >&2 && exit 2 ;;
+esac
+readonly key min_cores min_memory min_disk
 
 unreadable() {
   printf 'CHEAPER-TYPES=UNKNOWN %s\n' "$1" >&2
   exit 2
 }
 
-current=$(yq -er '.spec.provider.hetzner.controlPlaneServerType' "$config") ||
-  unreadable 'no control-plane server type in the KSail configuration'
+current=$(FIELD="$key" yq -er '.spec.provider.hetzner[strenv(FIELD)]' "$config") ||
+  unreadable 'no type for these servers in the KSail configuration'
 home=$(yq -er '.spec.provider.hetzner.location' "$config") ||
   unreadable 'no location in the KSail configuration'
 locations=$(yq -er -o=json -I=0 \
@@ -50,7 +57,7 @@ jq -er --arg current "$current" --arg home "$home" --argjson wanted "$locations"
   | (price($now; $home)
      // error("the current server type has no price")) as $paid
   | if any($now.locations[]; .name == $home) then .
-    else error("the current server type is not listed where the control planes run") end
+    else error("the current server type is not listed where the servers run") end
   | [ $all[]
       | select(.name != $current)
       | select(.architecture == "x86" and .cores >= $cores and .memory >= $memory and .disk >= $disk)

@@ -1,19 +1,16 @@
 ---
 # Exempt the security-context controls that Kyverno's "add-security-context"
-# ClusterPolicy injects at admission: allowPrivilegeEscalation: false, drop ALL
+# policy injects at admission: allowPrivilegeEscalation: false, drop ALL
 # capabilities and seccompProfile on each container, and runAsNonRoot, runAsUser
 # and runAsGroup on the pod.
 # Kubescape scans the stored Deployment/StatefulSet spec — where these
 # Kyverno-injected fields are absent — so they are exempted wherever that
 # mutation actually runs, and only there.
 #
-# SCOPE. add-pod-security-context and add-container-security-context exclude the
-# namespaces listed below, so this exception excludes them too, expressed
-# as `NotIn` and rendered by namespaceNotInPattern. cert-manager and keda are
-# deliberately NOT in that set: add-imageuid-pod-security-context matches those
-# two by name and supplies the pod-level fields, so the mutation —
-# and therefore this exception — still applies there. Read the mutation's match
-# blocks, not only its exclusions.
+# SCOPE. The policy leaves out the namespaces listed below, so this exception does
+# too, expressed as `NotIn` and rendered by namespaceNotInPattern. cert-manager and keda
+# are deliberately NOT in that set: their pods get every field but runAsUser and
+# runAsGroup, so the mutation, and therefore this exception, still applies there.
 #
 # Narrowing these three controls surfaces nothing, re-measured 2026-09-09 rather
 # Four excluded namespaces carry scanned workloads. C-0013, C-0016 and C-0055 are

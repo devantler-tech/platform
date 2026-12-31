@@ -17,7 +17,7 @@ It happens in three stages, and each one is guarded:
 
 | Stage | When | What it does | What stops a mistake |
 | --- | --- | --- | --- |
-| End (step 1) | the day after the last day | takes the project offline, keeps all data | CI checks the record and that nothing else goes |
+| End (step 1) | the day after the last day | takes the project offline and withdraws its hosted domain | CI checks the record, removal of domain approval and retention of project data |
 | Remove from Git (step 3) | from `E + 31 days` | removes the declaration; for some projects this deletes the data | CI refuses it before that, or without the record |
 | Delete (step 4) | after stage 2 | deletes exactly the list that was shown | the tool refuses without the record, the days and the code of that list |
 
@@ -53,7 +53,7 @@ Record in the ticket (no secrets):
 - Every CloudNativePG database: its Cluster name and the `destinationPath` of its ObjectStore. The
   path is the exact backup location, for example `s3://<project>-db-backups/<database>`
   ([TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database)).
-- Every public hostname the tenant served.
+- Whether the project uses `spec.hostedDomain` or `hosted-domain.yaml`. Keep a private list of its public hostnames for the DNS checks.
 - Whether the tenant declared its own `external-dns` and its own OpenBao policy and role.
 
 Go through [everything that belongs to a project](#everything-that-belongs-to-a-project) as well, and
@@ -62,7 +62,7 @@ write down which parts this project has.
 ## 1. End the hosting
 
 On the day after `E`, run `scripts/end-hosted-project.sh <tenant> <E>`. It writes two things, and you merge
-them as one pull request that removes nothing:
+them as one pull request that keeps all project data:
 
 - A policy that closes the project to visitors and stops it from reaching the internet and the other
   services in the cluster, so it also sends no more emails or reminders. The database keeps running and keeps its backups.
@@ -74,11 +74,45 @@ does not see that.
 
 A preview (`<tenant>-dev`) with its own data needs an entry of its own. Write it by hand.
 
+### Remove a hosted domain
+
+If the project uses a hosted domain, remove it **in that same change** from
+`k8s/bases/apps/tenants/<tenant>/`. Remove the `hosted-domain` base and the
+`hosted-domain/project` transformer from `kustomization.yaml`.
+
+- For a KRO Tenant, remove only the `spec.hostedDomain` block from `tenant.yaml`. Review
+  the change and update that Tenant's digests in `scripts/rgd-template-static-scan-baseline.tsv`
+  and `scripts/validate-eks-ci-role-policy/approved-surface.txt`.
+- For a hand-written namespace, delete `hosted-domain.yaml` and its resource entry in
+  `kustomization.yaml`.
+
+This withdraws approval for both names and stops renewal and monitoring.
+CI refuses to leave an approval or a generated object for an ended
+or absent project. Ask the customer to remove or replace just the two website records,
+including any website IPv6 record. Leave mail and the registration alone.
+
+After Flux applies the change, check that the namespace's `platform.devantler.tech/hosted-domain`
+label is absent or empty. Check both names for any remaining routes,
+including temporary solver routes. Set `project` to the namespace being retired.
+The following list must be empty.
+
+```sh
+kubectl get listenersets,httproutes,referencegrants,certificates,issuers,cronjobs,ciliumnetworkpolicies,pods \
+  -A -l "platform.devantler.tech/hosted-project=${project:?}" -o name
+```
+
+**The certificate goes in step 4.** cert-manager keeps the Secret `kube-system/hosted-<tenant>` when its
+Certificate goes. The workflow in step 4 lists it and deletes it with the rest. It refuses a Secret
+that belongs to another certificate, and it refuses to start while any other part of the domain is
+left. The shared ACME account key stays. Check that the other projects still work before continuing.
+
 ## 2. Export for the customer (optional, on request)
 
-Only on the customer's request, and only within 30 days of `E`.
+Only on the customer's request. The request must come within 30 days of `E`; the export may take longer. **Nothing is
+deleted while a requested export is unfinished,** also when `E + 31 days` has passed. CI knows only the date, not
+the request, so write an open request in the ticket and close it there before step 3.
 
-**Finish the export first.** It must be complete, and handed over or stored privately, **before the
+**Finish the export first.** It must be complete, checked and handed over **before the
 removal pull request in step 3 is opened or queued.** For a kro `Tenant`, a merge-queue candidate
 that removes `tenant.yaml` makes kro delete the generated namespace, with its claims and database,
 as soon as the candidate deploys, before the pull request merges, and an evicted candidate does not
@@ -99,13 +133,16 @@ bring the data back.
    Check that the dump restores into a scratch database before you rely on it.
 3. Copy uploaded files and other content from the tenant's volumes the same way, or from the
    product's own storage.
-4. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
-   the customer confirms receipt, or at `E + 31 days`, whichever comes first. Record both dates.
+4. If the customer asks for the code before the end of the period, give them a copy of the source repository now. It
+   is handed over for good [at the end of the period](#everything-that-belongs-to-a-project).
+5. Hand the files to the customer over a route the customer picked. Delete the operator's copy once
+   the customer confirms receipt. Without an answer, delete it at `E + 31 days`, or 14 days after you handed it over
+   if that is later. Record both dates.
 
 ## 3. Remove the tenant from Git
 
-CI refuses this pull request before `E + 31 days`, and without the record from step 1 on `main`. For a kro
-`Tenant`, the removal itself deletes the namespace and the database.
+CI refuses this pull request before `E + 31 days`, and without the record from step 1 on `main`. It does not
+know about an open export, so check the ticket first (step 2). For a kro `Tenant`, the removal itself deletes the namespace and the database.
 
 Removal follows the GitOps way: one pull request that deletes the tenant's declaration, then a
 deliberate deletion of what production protects from pruning.
@@ -118,12 +155,13 @@ deliberate deletion of what production protects from pruning.
      and an evicted candidate has still deleted the data. Treat the queue as the point of no
      return and make sure step 2 is done.
 - **A hand-copied tenant** (no `tenant.yaml`). Production does not prune its namespace, claims,
-     releases or databases (item 5), so they keep running after the merge until you delete them.
+     releases or databases (item 6), so they keep running after the merge until you delete them.
 
 1. Delete `k8s/bases/apps/tenants/<tenant>/` and its line in
    `k8s/bases/apps/tenants/kustomization.yaml`. Delete the tenant's directory under
    `k8s/providers/hetzner/apps/tenants/<tenant>/` and any `docker` overlay, and their lines in the
-   parent `kustomization.yaml`. For a kro `Tenant`, kro also removes the service account, role
+   parent `kustomization.yaml`. Delete `k8s/providers/hetzner/apps/mail-senders/<tenant>/` and its line as
+   well, if the project sends email: Crossplane then removes its sender at Amazon. For a kro `Tenant`, kro also removes the service account, role
    binding, network policy, `OCIRepository` and Flux `Kustomization` it generated.
 2. In the same pull request, delete **every** OpenBao policy and role file for the tenant under
    `k8s/providers/hetzner/apps/openbao/`, and its grants in the `openbao-crossplane` policy in the
@@ -136,23 +174,27 @@ deliberate deletion of what production protects from pruning.
    ([TENANTS.md, section 3](../TENANTS.md#3-secrets)).
    Remove the project's own names from the job as well: the policy it writes, and the policy in the
    list of the `external-secrets` role.
-3. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
-   bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other reference
-   and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
+3. Remove the project from the restore lists: `scripts/restored-databases.yaml`,
+   `scripts/restored-volumes.yaml`, `scripts/restored-volumes-left-out.yaml` and
+   `scripts/check-restored-projects/projects-without-files.yaml`. CI refuses most entries of a project
+   that is gone, but not one left in `charts` in `scripts/tests/test-restored-volumes-list.sh`. Remove
+   that one too.
+4. **Keep the bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other
+   reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
-4. Open the pull request as a draft, run the repository checks, and merge it through the normal
+5. Open the pull request as a draft, run the repository checks, and merge it through the normal
    lane. A merge-queue candidate is deployed before it merges, so an evicted candidate that
    removes a tenant has already acted on production
    ([production lane](../production-lane.md)); keep the pull request to this removal only.
-5. **Hand-copied tenants only: production does not prune the protected objects.** Production
+6. **Hand-copied tenants only: production does not prune the protected objects.** Production
    disables pruning on every
    PersistentVolumeClaim, HelmRelease and Namespace, and a few hand-written annotations add
    CloudNativePG Clusters ([storage retention](../adr/storage-retention.md);
    [production lane](../production-lane.md), "Persistence retirement is always two-stage").
    After the pull request has merged and deployed, the tenant's workloads, namespace, database
    Cluster and claims can still be running. Step 4 deletes them.
-6. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
+7. Optionally run `kubectl -n observability create job --from=cronjob/prune-protected-orphan-alert
    "prune-protected-orphan-check-$(date +%s)"`. This is a **partial check only**: the job skips
    objects with an owner reference or marked adopted, and objects whose Kustomization is not Ready,
    so it will not see a leftover kro-generated namespace. Rely on the list in
@@ -256,8 +298,9 @@ an assumption.
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
 | Everything else is settled | [the list](#everything-that-belongs-to-a-project) | each line is deleted, handed over or kept with a reason |
 | No DNS | each hostname, on public DNS | no record to the platform |
+| No hosted domain | step 1 and **check** in step 4 | no approval, listeners, routes, grant, certificate, issuer, solver policies, monitor or TLS Secret copies remain |
 | Database backups expire | step 5 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
-| Orphan alert (partial) | the optional Job in step 3.6 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
+| Orphan alert (partial) | the optional Job in step 3.7 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
 | Velero | step 6 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |
 
 `D` is the date that **delete** printed. Write it in the ticket with the time of the last readback. It is the
@@ -301,7 +344,7 @@ Devantler Tech is not part of the project. The privacy notice covers it.
 | Backups of databases and volumes | expire by `D + 30 days` | steps 5 and 6 |
 | The project's GitHub repository, its packages and its issues | handed over at the end of the period | Transfer it to the customer, as the proposal promises the code. It holds the site's text and pictures, which can show people. If the customer does not want it, tell the maintainer, then delete it. GitHub can restore it for 90 days. Archiving keeps the data |
 | Accounts of the project's own users | deleted at `D` | They are in the project's database. If the project uses the shared sign-in service, delete its application and the users that belong to it alone |
-| Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity |
+| Mailboxes and sending addresses | deleted at `D` | Offer the customer a copy of a mailbox with the export. Then delete the mailbox, its aliases and the sending identity. The project's own sender goes with step 3 |
 | Domain and DNS | handed over or deleted | A customer's own domain stays with the customer: tell them which records to remove. Delete the records of a name under our domain |
 | Visitor statistics | deleted at `D` | Remove its website, team and login from the Umami configuration, and check that Umami no longer shows the website. Offer the numbers with the export |
 | Uptime and scheduled-job checks | deleted at `D` | Remove them from devantler-tech/healthchecks. Alert rules go with step 3 |

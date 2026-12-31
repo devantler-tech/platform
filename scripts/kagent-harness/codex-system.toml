@@ -1,1 +1,10 @@
 model_reasoning_effort = "xhigh"
+# Codex puts its editing tool, apply_patch, on the PATH it gives a command. A login
+# shell reads /etc/profile, which sets PATH anew and loses the tool.
+allow_login_shell = false
+
+# No subagents, except where a lane allows helpers for its run (LANE_HELPERS,
+# cmd/lane-state/helpers.go). The model's own entry in Codex turns them on, and only
+# this setting overrules it.
+[agents]
+enabled = false

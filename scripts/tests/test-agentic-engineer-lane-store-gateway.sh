@@ -157,7 +157,7 @@ owner='lane-0123456789abcdef0123456789abcdef'
 [[ "$(reply created MKCOL memory/)" == 201 ]] || fail "MKCOL did not create memory/: $(head -c 300 "${work}/created")"
 [[ "$(reply listed PROPFIND memory/ -H 'Depth: 1')" == 207 ]] || fail "PROPFIND did not list memory/: $(head -c 300 "${work}/listed")"
 grep -q 'multistatus' "${work}/listed" || fail 'the listing has no multistatus body'
-[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-14400' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
+[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-1800' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
   fail "LOCK did not take the lease: $(head -c 300 "${work}/locked")"
 token="$(header locked Lock-Token)"
 [[ "${token}" =~ ^\<[0-9]+\>$ ]] || fail "the lease reply carried no Lock-Token: ${token}"
@@ -172,7 +172,7 @@ put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token
 # Exercise the role harness's own client through the same pinned gateway and
 # store. A later process starts with an empty workspace and must recover the
 # cursor before it can return a successful native result.
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 result='{"type":"result","subtype":"success"}'
 cat >"${work}/save-cursor.sh" <<'TURN'
 test ! -e "$LANE_MEMORY_DIR/cursor"

@@ -8,11 +8,12 @@ import (
 	"strings"
 )
 
-// One harness can serve two providers, each with an Agent per role.
+// One harness can serve two providers, each with an Agent per role, or one
+// provider with further Engineers.
 const maxRoleStoreBindings = 4
 
-// Agents without a role are bound beside them, up to as many again.
-const maxBindingsWithoutRole = 4
+// Agents without a role are bound beside them: KTurbine's four and the mail reader.
+const maxBindingsWithoutRole = 5
 
 type roleStoreBinding struct {
 	Agent string `json:"agent"`
@@ -68,7 +69,8 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 		return roleStoreBinding{}, errors.New("invalid role store bindings")
 	}
 	// Every provider's Agent of a role shares the role's store, and no two
-	// roles share one. A sign-in store is never a role's store.
+	// roles share one. A numbered Agent works beside the first one of its role, so
+	// it has a store of its own. A sign-in store is never a role's store.
 	agents := make(map[string]bool, len(bindings))
 	roleStores := make(map[string]string, 2)
 	storeRoles := make(map[string]string, 2)
@@ -114,13 +116,14 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 		if err != nil {
 			return roleStoreBinding{}, errors.New("role store binding requires a valid origin with an explicit port")
 		}
-		if role, known := storeRoles[store]; known && role != binding.Role {
-			return roleStoreBinding{}, errors.New("role store bindings must give each role its own store")
+		holder := binding.Role + agentNumber(name)
+		if other, known := storeRoles[store]; known && other != holder {
+			return roleStoreBinding{}, errors.New("role store bindings must give each role and each numbered Agent its own store")
 		}
-		if known, bound := roleStores[binding.Role]; bound && known != store {
+		if known, bound := roleStores[holder]; bound && known != store {
 			return roleStoreBinding{}, errors.New("role store bindings must give a role one store")
 		}
-		roleStores[binding.Role], storeRoles[store] = store, binding.Role
+		roleStores[holder], storeRoles[store] = store, holder
 	}
 	if withRole > maxRoleStoreBindings || withoutRole > maxBindingsWithoutRole {
 		return roleStoreBinding{}, errors.New("too many role store bindings")
@@ -134,6 +137,15 @@ func resolveRoleStore(attributes, configuration string) (roleStoreBinding, error
 		return roleStoreBinding{}, errors.New("compiled agent has no role store binding")
 	}
 	return selected, nil
+}
+
+// agentNumber is the number of a further Agent on the same provider, such as "-2"
+// in agentic-engineer-claude-subscription-2, or nothing for the first one.
+func agentNumber(name string) string {
+	if n := len(name) - 2; n > 0 && name[n] == '-' && name[n+1] >= '2' && name[n+1] <= '9' {
+		return name[n:]
+	}
+	return ""
 }
 
 // storeKey treats a trailing slash and the host's case as the same origin.

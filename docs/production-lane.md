@@ -6,7 +6,7 @@ How to choose the next change, diagnose merge-queue evictions, cancel a deploy s
 
 Nobody keeps this queue. Any run that is about to queue a change follows these steps.
 
-1. **Check that production is free and healthy.** The merge queue is empty or holds only changes that may go together (step 3), no deploy or heal is running, and the monorepo's `.claude/scripts/platform-live-health.sh` exits `0`.
+1. **Check that production is free and healthy.** [The switch #9008](https://github.com/devantler-tech/platform/issues/9008) is closed: while it is open, production is reserved and nothing is queued without its owner. The merge queue is empty or holds only changes that may go together (step 3), no deploy or heal is running, and the monorepo's `.claude/scripts/platform-live-health.sh` exits `0`.
 2. **Leave the website its gap.** A release of `business-site` rolls out to the same cluster. If one is running or announced, wait until it is verified. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
 3. **Queue one change at a time if it restarts a program, changes a database or touches the servers.** Changes that do none of these and don't affect each other may be queued together. For changes to the same workflow or Go package, first run that package's tests on the combined tree: a clean merge does not prove that they work together.
 4. **Give a change that cannot be undone its own deploy, and follow it until it is live.** Examples are growing a disk, a storage or database upgrade and removing a provider.
@@ -15,10 +15,17 @@ Nobody keeps this queue. Any run that is about to queue a change follows these s
 
 Three more rules hold for every change that deploys:
 
-- **Keep the queue empty during the nightly backup.** Its start is `schedules.daily-full.schedule` in
-  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). Queue a change only if it can be live and
-  checked before that. Queue the next one when the newest `velero-daily-full-*` backup is `Completed`. Only the
-  repair of something that is broken right now does not wait.
+- **Work goes on during the nightly backup.** Its start is `schedules.daily-full.schedule` in
+  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). It copies each volume by itself,
+  most of them in less than half a minute and the largest in about seven minutes. A pod that restarts in just that
+  moment costs only its own volume's copy for that night. So queue changes as at any other hour. Two kinds wait until
+  the newest `velero-daily-full-*` backup is `Completed`: a change to stored data that cannot be undone (step 4),
+  because that backup is its way back, and a change that restarts Velero, because that ends the whole backup.
+  If you cannot read Backup objects directly, dispatch
+  [Verify Nightly Backup Read Only](../.github/workflows/verify-nightly-backup.yaml) from `main` with confirmation
+  `observe-runtime-health`. Its success verifies that the latest scheduled backup is complete.
+  After a deploy during the backup, read its result too. If a volume's copy failed, find out why the same day, as for
+  [the alert](dr/alerting.md).
 - **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
   Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
   `storageScheduled` plus the new size must stay below
@@ -34,6 +41,24 @@ When changes are stacked, queue only the last one if it contains the others, and
 A change that must wait keeps the `blocked` label and one note that names the open issue it waits for, as the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) describes. Only a date that somebody else sets, such as a customer, a provider or the law, is a real date; use a `Wait for:` issue for it.
 
 A finished change without a hold may be queued by any agent at any hour.
+
+## Measuring queue timing
+
+Read completed merge-group CI jobs over a UTC window that covers the backlog you want to examine.
+
+```bash
+./scripts/production-queue-timing.sh 2026-12-21T06:00:00Z 2026-12-21T08:00:00Z
+```
+
+The report shows the median and 90th percentile for successful deployment and final-check runner waits,
+successful deployment duration, and the gap from one successful deployment ending to the next starting.
+Runner wait uses the job timestamps from GitHub Actions. A gap can also contain time spent on a failed
+deployment, recovery, or an empty queue. The report counts unsuccessful deployment jobs separately.
+
+The command exits `0` when the observed 90th percentile deployment gap is under five minutes, `1` when
+it meets or exceeds five minutes, and `2` when evidence is unavailable or there are too few timings.
+The window selects runs by creation time, includes retries and excludes the ending timestamp. If GitHub
+cannot return the full window, use a smaller one. The command only reads Actions metadata.
 
 ## When a change leaves the queue or a deploy fails
 

@@ -66,8 +66,13 @@ These steps are only for one failed permanent worker, which carries the label
   `cluster update` does not create it again, and a storage server holds many
   volume replicas.
 - **One control plane:** the other two keep the cluster running. Do not rebuild it
-  and do not delete the server. Restart it from the provider console, and ask a
-  maintainer if it does not return.
+  and do not delete the server: once it is gone, every deploy stops. Do not remove
+  its etcd member either: if the server then returns, all nodes look `Ready` while
+  etcd has only two members. Restart the server from the provider console. If it does
+  not return, the maintainer decides. The only way is a reviewed pull request that
+  changes the rule in `scripts/guard-ksail-plan.sh` for exactly this step, from two
+  control planes to three. Afterwards check that etcd has three voting members that
+  all answer. Three `Ready` nodes and an update without changes do not prove that.
 - **Two or more control planes:** see
   [Scenario 3](#scenario-3--etcd-corruption--control-plane-loss).
 - **The whole cluster:** see
@@ -97,6 +102,12 @@ These steps are only for one failed permanent worker, which carries the label
    ```bash
    ./scripts/run-ksail-prod.sh cluster update
    ```
+
+   The update first shows its plan and stops if it would replace, remove or
+   re-image a server, if more than one worker is missing, or if a server runs
+   another Talos version than `main` pins. Do not work around a
+   stop; ask a maintainer. Run the manual command from an up-to-date checkout of
+   `main`, with the KSail version pinned there.
 
    If nobody can run it, use a reviewed pull request that adds a line to
    [the list of allowed deployments](../deploys-during-server-maintenance.md).
@@ -136,6 +147,10 @@ These steps are only for one failed permanent worker, which carries the label
    - If the waiting pod is on a server that is down, bring that server back or
      finish replacing it first. Otherwise the pod stays `Terminating` and the
      operator keeps waiting.
+   - If the portal database is not stuck, the same workflow looks at kagent's
+     database: a former primary that asks for a log which the new primary has removed
+     never catches up. Observing names it. Releasing marks it for the operator, which
+     copies a new member from the primary. The old volume is kept.
 9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
@@ -145,11 +160,30 @@ rebuild workflow for a single worker.
 
 ## Scenario 2 — Planned rolling Talos / Kubernetes upgrade
 
+> **A deploy never changes the Talos version or the boot image.** The deploy and the
+> command below stop at such a change, because it restarts every server. That takes
+> hours, and between two servers KSail checks only the volumes in use.
+>
+> - **To change one of them,** keep the change out of the merge queue first. It needs a
+>   reviewed pull request that adds a workflow which restarts the servers one at a time,
+>   and the matching exception in `scripts/guard-ksail-plan.sh`. #9185 added both for
+>   the last such change (#5781), and is a good start for the next one.
+> - **If the servers already run a newer version than `main` pins,** every deploy
+>   stops, step 5 of scenario 1 included. If all servers run the same version, merge
+>   a pull request that pins it. If they differ, ask the maintainer.
+>
+> The rest of this scenario applies to Kubernetes upgrades.
+
 Talos OS and Kubernetes upgrades are driven by the **version pins**, not by the
 ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
 `ksail.prod.yaml`; KSail derives the matching `machine.install.image` installer
 from it plus `spec.cluster.talos.extensions`) and/or
-`spec.cluster.kubernetesVersion`, then re-run `ksail cluster update`.
+`spec.cluster.kubernetesVersion`. Name a Kubernetes upgrade in
+`scripts/planned-server-changes.txt` in the same pull request; the deploy stops
+without that line. Merge the pull request; the deployment does the upgrade. Use the
+command below only from an up-to-date checkout of `main`, to continue an interrupted
+upgrade. Run from unmerged changes, it leaves the servers newer than `main`, and every
+deploy stops.
 KSail performs an **in-place rolling upgrade of static nodes** — one node at a
 time, workers first, rebooting each node into the new installer image
 (Kubernetes upgrades roll the static control-plane pods and kubelets). Existing
@@ -175,7 +209,7 @@ kubectl get pdb -A
 # Pre-flight: confirm RollingUpdate strategy uses maxUnavailable: 0
 kubectl get deploy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}\t{.spec.strategy.rollingUpdate.maxUnavailable}{"\n"}{end}'
 
-# Apply the upgrade (rolling static nodes; recycle autoscaler nodes on a version change)
+# Only to continue an interrupted upgrade, from an up-to-date main
 ./scripts/run-ksail-prod.sh cluster update
 ```
 
@@ -183,9 +217,18 @@ If anything reports `maxUnavailable` other than `0`, that workload was
 either added without an HA configuration or has a chart limitation — fix
 before upgrading.
 
-> **If a rolling upgrade is interrupted**, re-run the production `cluster update`
-> command above. The pinned KSail release resumes upgrades of lagging static
-> nodes; a mixed version alone does not indicate that the rollout completed.
+> **If servers run different Talos versions**, every
+> later `cluster update` stops, the heal's included. Leave the servers as they are and
+> ask the maintainer: the way back is a reviewed pull request that changes the rule in
+> `scripts/guard-ksail-plan.sh` for exactly that step.
+>
+> **If a Kubernetes upgrade is interrupted**, look at whether its pull request merged.
+> If it did not, queue it again, corrected if needed: `main` still has the old version,
+> so the command above and every other deploy stop until it merges. If it did, re-run
+> the command above from an up-to-date `main`, with the upgrade still named.
+> The pinned KSail release resumes
+> upgrades of lagging static nodes; a mixed version alone does not indicate that the
+> rollout completed.
 > Check both static-node convergence and autoscaler replacement before declaring
 > recovery. If a static node is genuinely stuck and cannot recover through the
 > normal update, upgrade it directly, one at a time, preserving etcd quorum:
@@ -343,7 +386,9 @@ Flux reconciliation.
 >     - flux-system
 > EOF
 >
-> # 8. Restore any remaining CNPG databases from R2
+> # 8. Restore the CNPG databases from R2. The workflow does this for the ones in
+> #    scripts/restored-databases.yaml: each starts from its archive and then
+> #    writes to a new one. Write the new names in that file afterwards.
 > kubectl cnpg restore <new-cluster-name> \
 >   --backup <backup-name> \
 >   --target-time '<RFC3339-timestamp-or-omit-for-latest>'
@@ -420,6 +465,10 @@ kubectl cnpg restore <new-cluster-name> \
 >      longhorn: <target-default-storageclass>
 >      hcloud: <target-default-storageclass>
 >    ```
+>
+>    The same mapping is needed on production for a backup from before 30 December 2026.
+>    It names classes that ran on Longhorn's V1 engine, which is off: map `longhorn` and
+>    `longhorn-wffc` to `longhorn-v2`, and `email-encrypted` to `email-encrypted-v2`.
 >
 > 2. **Restore-side capabilities.** The destination Velero needs the **node-agent**
 >    (DaemonSet) to rehydrate Kopia data from FSB and Longhorn CSI data-mover
@@ -771,14 +820,21 @@ kubectl -n kube-system get cm cluster-autoscaler-status -o yaml
 ```
 
 Common causes:
-- Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, then run
-  `./scripts/run-ksail-prod.sh cluster update`
+- Pool `maxSize` reached — increase `max` under the relevant pool in `ksail.prod.yaml`, name
+  `setting cluster.autoscaler.node.pools[<pool>].max` and `setting cluster.autoscaler.node.chartValues` in
+  `scripts/planned-server-changes.txt` in the same pull request (the file shows the format; each line starts
+  with its last day), and merge it. The deployment makes the change. Do not run `cluster update` from unmerged
+  changes: the next deployment would try to lower the limit again, and stop. First check that the pool's
+  servers are protected: [Adding more pools](../node-autoscaling.md#adding-more-pools)
 - `HCLOUD_TOKEN` expired — see [Replace the Hetzner Cloud token](#replace-the-hetzner-cloud-token)
 
 ### Orphaned autoscaler nodes after cluster delete
 
 `ksail cluster delete` may not remove servers created by the Cluster
-Autoscaler. Clean up manually:
+Autoscaler. Clean up manually.
+
+⚠️ Only after the whole cluster was deleted on purpose. On a live cluster these
+servers run programs.
 
 ```bash
 hcloud server list --selector hcloud/node-group
@@ -849,6 +905,9 @@ that another alert could watch. Longhorn places no replica below 25% free, and a
 stops every volume with a replica on it, so free space, move replicas to another disk or add capacity
 before it gets there. Read the disks with
 `kubectl -n longhorn-system get nodes.longhorn.io -o yaml` (`status.diskStatus`).
+
+Below 20% it also raises `LonghornDiskSpaceCritical`, which opens a GitHub issue of its own while the
+first one is still open. The same steps help. Take them at once.
 
 #### Pre-flight — check these before draining anything
 

@@ -28,7 +28,7 @@ resources:
   - external-secret-egress-mitm-ca-pool.yaml
   - external-secret-pod-identity-ca-pool.yaml
   - external-secret-postgres-ca-pool.yaml
-  - external-secret-rustfs.yaml
+  - external-secret-rustfs-2.yaml
   - external-secret-service-dns-ca-pool.yaml
   - password-db-coroot-monitor.yaml
   - password-db-owner.yaml
@@ -37,6 +37,7 @@ resources:
   - config-map.yaml
   - cluster.yaml
   - persistent-volume-claim-rustfs-v2.yaml
+  - cron-job-snapshot-storage-space.yaml
   - oci-repository-atelet.yaml
   - oci-repository-control-plane.yaml
   - oci-repository-podcert.yaml

@@ -6,14 +6,9 @@ repositories can use the same tenant boundary for Crossplane managed resources.
 Flux verifies the artifact and applies it with the tenant's namespace-scoped
 identity.
 
-> **KRO `Tenant` CR fast path.** The platform-registration half below (step 2)
-> is the original hand-copied skeleton. A local-first pilot now generates that
-> same skeleton from a small typed `Tenant` custom resource via
-> [kro](https://kro.run) — see [`tenant-abstraction.md`](./tenant-abstraction.md)
-> (the ADR, including the opt-in `resourceQuota`/`limitRange` guardrails) and
-> the live examples under
-> [`k8s/providers/docker/apps/tenants/`](../k8s/providers/docker/apps/tenants/). This file still
-> documents the pre-KRO flow in full; reconciling the two is an open follow-up.
+New application tenants use a [KRO `Tenant` registration](#5-register-the-tenant-on-the-platform).
+The [tenant abstraction decision](./tenant-abstraction.md) explains the resources
+the graph creates and the optional resource limits.
 
 ## Where tenants live
 
@@ -53,28 +48,31 @@ There are two halves to onboarding, in two repos:
    grants the tenant `edit` aggregates (`cilium-tenant-edit`,
    `external-secrets-tenant-edit`) so its ServiceAccount may manage them.
 
-Use an existing tenant —
-[`k8s/bases/apps/tenants/ascoachingogvaner/`](../k8s/bases/apps/tenants/ascoachingogvaner) — as
-the reference while following the steps below.
+Use the [example website's registration](../k8s/bases/apps/tenants/eksempelby-cykler/)
+as the reference for a new application tenant.
 
 ## 1. Create the tenant repository
 
-Creating a repository from the template is not enabled yet: `application-template`
-becomes a GitHub template with
-[application-template#211](https://github.com/devantler-tech/application-template/issues/211),
-and both ways below work from then on.
+Open a pull request in [`devantler-tech/.github`](https://github.com/devantler-tech/.github).
+Add the tenant to [`deploy/repositories/`](https://github.com/devantler-tech/.github/tree/main/deploy/repositories)
+using the [example website's repository declaration](https://github.com/devantler-tech/.github/blob/main/deploy/repositories/eksempelby-cykler.yaml).
+Set the repository name and visibility there, keep `application-template` as
+the creation template, and add the manifest to `deploy/repositories/kustomization.yaml`.
+Follow the [organization configuration guide](https://github.com/devantler-tech/.github/blob/main/deploy/README.md#authoring-changes)
+for the accompanying repository declarations and local checks.
 
-Create the repo from the template with **"Use this template"** (GitHub UI) and clone
-it, or create and clone it in one step:
+After the reviewed configuration is published and Crossplane creates the repository,
+clone it and scaffold the application. This example starts a static website:
 
 ```sh
-gh repo create devantler-tech/<tenant> \
-  --template devantler-tech/application-template --private --clone
-cd <tenant>
+gh repo clone devantler-tech/example-tenant
+cd example-tenant
+scripts/scaffold.sh svelte-site --tenancy example-tenant
 ```
 
-Then, in that checkout, lay down its stack and the tenancy with
-`scripts/scaffold.sh <go|dotnet|svelte|none> --tenancy <tenant>`.
+Use the same tenant name in the repository declaration and the platform registration.
+Choose a different stack from the [template guide](https://github.com/devantler-tech/application-template#readme)
+when appropriate.
 
 The template gives you the shared plumbing it keeps in sync (`cd.yaml`,
 `release.yaml`, `template-sync.yaml`, `CLAUDE.md`, `zizmor.yml`) plus scaffolding
@@ -276,7 +274,7 @@ needs authority outside those bounds requires a reviewed platform change.
 
 **A product's own release workflow ([#6265](https://github.com/devantler-tech/platform/issues/6265)).**
 The keyless signer names the product's own repository at its release tag, for example
-`https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3`.
+`https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3`.
 Every verifier above accepts exactly that form, as one anchored subject:
 
 - the workflow file sits directly in `.github/workflows/` and the ref is a release tag in the
@@ -309,21 +307,42 @@ a product must not expose a signing workflow other repositories can call.
 
 ## 5. Register the tenant on the platform
 
-> **Piloting: the `Tenant` archetype (#1932).** The manual multi-file copy below
-> is being replaced by one typed declaration — a KRO `Tenant` CR expanded by the
-> [tenant ResourceGraphDefinition](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml)
-> into this whole skeleton (namespace, SA + RoleBinding, default-deny
-> NetworkPolicy, cosign-verified OCIRepository,
-> impersonating Kustomization, optional external-dns RBAC / SOPS decryption).
-> It is piloting **local-first** as an opt-in on the Docker provider
-> (`k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml`); prod tenants keep
-> the manual skeleton until the pilot proves out. Until then, follow the steps
-> below for a new tenant.
+Create `k8s/bases/apps/tenants/example-tenant/tenant.yaml` with the same name as
+the repository.
 
-Add `k8s/bases/apps/tenants/<tenant>/` — copy `wedding-app/` (a tenant with app secrets)
-or `ascoachingogvaner/` (a static tenant that also runs a **tenant-owned
-external-dns** for its custom domain, with the extra external-dns RBAC
-grants below) and rename — with:
+```yaml
+apiVersion: kro.run/v1alpha1
+kind: Tenant
+metadata:
+  name: example-tenant
+  namespace: flux-system
+spec:
+  name: example-tenant
+```
+
+Copy the [directory's `kustomization.yaml`](../k8s/bases/apps/tenants/eksempelby-cykler/kustomization.yaml)
+and add the new directory to the [app tenant base](../k8s/bases/apps/tenants/kustomization.yaml).
+Record a storage decision for every tenant. For this static website, add `example-tenant`
+and the reason it stores no files to the [no-files list](../scripts/check-restored-projects/projects-without-files.yaml).
+Follow the [storage and backup checklist](#10-backups-of-a-hosted-projects-database)
+for file claims and databases.
+
+Render the app tenant layer with `kubectl kustomize k8s/bases/apps/tenants/` and
+check that it contains the new `Tenant`. Follow the [Tenant approval checks](#tenant-approval-checks)
+to review the RGD template scan and authorization-surface results, add the matching
+records to both ledgers, and rerun both checks. Then open the platform registration
+as a draft pull request.
+
+The [tenant graph](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml)
+creates the Flux source for `oci://ghcr.io/devantler-tech/example-tenant/manifests`.
+It accepts the `cd.yaml` signer from `devantler-tech/example-tenant` at a stable
+release tag. The graph supplies the signature verification, so the declaration
+only needs the tenant name.
+
+### Existing hand-written registrations
+
+The [coaching site](../k8s/bases/apps/tenants/ascoachingogvaner/) illustrates
+the files used by an existing hand-written registration:
 
 | File | Purpose |
 | --- | --- |
@@ -361,11 +380,10 @@ Service selectors likewise need `namespace: my-tenant` beside `selector`, plus a
 specific label or an `In` expression. Platform-generated DNS and other policies
 applied by the platform controllers retain their existing identity exemptions.
 
-In `oci-repository.yaml` / `flux-kustomization.yaml`, update the `name`/`namespace`/`url`
-(`oci://ghcr.io/devantler-tech/<tenant>/manifests`) and keep the `verify` block
-pointing at `publish-app.yaml`. No Flux `spec.decryption` is needed — tenant
-secrets are delivered by External Secrets from OpenBao (§3), not SOPS-encrypted
-inside the artifact.
+For a hand-written registration, use the same tenant name in the source URL,
+resource names and namespaces. The [coaching site's source](../k8s/bases/apps/tenants/ascoachingogvaner/oci-repository.yaml)
+matches its own repository's `cd.yaml` signer on a release tag. Tenant secrets
+come from OpenBao through External Secrets (§3).
 
 Tenant network rules must omit `fromNodes`, `toNodes`, `fromGroups`, and `toGroups`,
 including empty or null fields. Node selectors reach the host network, while
@@ -375,16 +393,6 @@ use case for node or provider selection needs a deliberate platform boundary
 change with validation before enabling it; turning on a Cilium integration alone
 does not grant that capability. The platform controllers retain their existing
 identity exemptions.
-
-Finally, add the directory to
-[`k8s/bases/apps/tenants/kustomization.yaml`](../k8s/bases/apps/tenants/kustomization.yaml):
-
-```yaml
-resources:
-  - <tenant>/
-```
-
-Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
 
@@ -419,7 +427,9 @@ here** — **hostnames**, **`gethomepage.dev/*` dashboard annotations**, routes,
   [`restrict-tenant-route-hostnames.yaml`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml).
   The shared platform Gateway intentionally accepts routes from all namespaces, so the
   admission policy is the boundary that prevents a tenant artifact from claiming another
-  platform hostname.
+  platform hostname. A customer's own domain declared as in
+  [section 12](#12-a-hosted-sites-own-domain) needs neither: that declaration supplies both the
+  approval and a route of its own.
 - **A tenant uses only its own first-party images.** In a tenant namespace, every image under
   `ghcr.io/devantler-tech/` and every Flux OCI source URL there must sit under
   `ghcr.io/devantler-tech/<namespace>/…`, so name the tenant namespace after its repository.
@@ -433,7 +443,8 @@ here** — **hostnames**, **`gethomepage.dev/*` dashboard annotations**, routes,
   an allow-list naming its approved hostnames, its HTTPRoutes are refused at admission with a
   message saying exactly that. The alternative — enumerating only some tenants — is
   fail-open, and a tenant once ran that way, able to claim any hostname because no policy
-  matched its namespace.
+  matched its namespace. The pair of names from section 12 is approved on its own, and one
+  route may not mix it with names from the allow-list.
 - **`HTTPRoute` is the only route kind a tenant can use.** The hostname allow-list above
   matches `HTTPRoute`, so every other Gateway API route kind is closed off rather than left
   to reach the shared listener unchecked: the tenant role grants only `httproutes` and
@@ -517,22 +528,61 @@ reach another's backups. Before the database goes live:
    `barman-cloud.cloudnative-pg.io` plugin, `isWALArchiver: true` and `barmanObjectName: <project>-db`.
    The test project of [#8246](https://github.com/devantler-tech/platform/pull/8246) shows this, and the
    priority class, monitoring and network policy CI asks for. Only its backup used the common key.
-6. **Register the database** in `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. Without
-   it, the storage maintenance tool refuses to restart a server. A new entry also needs a higher
-   `hostRebootRecordVersion`, as in #8246.
-7. **Restore once** into a scratch database with only this key, and check that the key is refused for
+6. **Restore once** into a scratch database with only this key, and check that the key is refused for
    another bucket ([restore drill](dr/restore-drill.md)).
 
-CI checks this in two tests:
+7. **Add it to the restore lists.** A restore then starts the database from its archive. The archive's
+   name is the plugin's `serverName`, not the name of the `ObjectStore`. For a new database it is
+   `<project>-db`. For one that already writes to an archive, keep today's name: with another name, a
+   running database starts a new, empty archive.
+
+   Add the database to `scripts/restored-databases.yaml`:
+
+   ```yaml
+   <project>/<project>-db:
+     archive: <project>-db
+     variable: <project>_db_archive # underscores, no hyphens
+   ```
+
+   Add this patch to the project's Flux `Kustomization`, as
+   [`wedding-app`](../k8s/providers/hetzner/apps/tenants/wedding-app/patches/flux-kustomization-protect-wedding-db.yaml)
+   does. The name after `:=` must equal `archive` above:
+
+   ```yaml
+   - target:
+       group: postgresql.cnpg.io
+       kind: Cluster
+       name: <project>-db
+     patch: |
+       - op: add
+         path: /spec/plugins/0/parameters/serverName
+         value: ${<project>_db_archive:=<project>-db}
+   ```
+
+   If the database is declared in the project's directory here, write the same value in its manifest
+   instead. Last, add `<project>/<project>-db-*` to the claims of the databases that start from their
+   own archives in `scripts/restored-volumes-left-out.yaml`.
+
+**Files.** Every project directory needs a decision about files, with or without a database:
+
+- **It stores files:** before it stores the first one, add each claim as `<project>/<claim>` under
+  `after-mail` in `scripts/restored-volumes.yaml`. If only the project's own repository declares the claim,
+  also add `"<project>/<claim>": "apps"` to `charts` in `scripts/tests/test-restored-volumes-list.sh`.
+- **It stores none:** add the project to `scripts/check-restored-projects/projects-without-files.yaml`
+  with the reason.
+
+CI refuses a project without a decision, and a backup store whose database is not on the restore list.
+
+CI checks the backups in two tests:
 
 - `scripts/tests/test-hosted-backup-isolation.sh` refuses the common backup key, another project's key,
   a bucket with another name and a longer window. It also reads what production would apply, and names
-  what is missing from steps 1 and 4 to 6. Every database of a hosted project needs its own backups and
+  what is missing from steps 1, 4 and 5. Every database of a hosted project needs its own backups and
   lives in the namespace of the project.
   A project's database in its own repository is checked less: its schedule and archiving are not seen.
 - `scripts/tests/test-hosted-backup-restore.sh` backs up and restores two made-up projects with the
   manifests from step 1. Neither key can list, read, change or delete the other's backups. It runs
-  against a local object store, so step 7 is still needed for the real key.
+  against a local object store, so step 6 is still needed for the real key.
 
 ### What it costs
 
@@ -545,3 +595,213 @@ At most 29 daily copies are kept. For each GB that one compressed copy takes, th
 top and grows with how much the database writes, and so do requests beyond the free million a month.
 Cloudflare rounds the account's use up to a whole GB-month. All buckets share the account's free
 10 GB-month, so do not count on it.
+
+## 11. Sending email
+
+A project can write to its customer's own mailbox, for example from a contact form, without a password and
+without changes to the customer's DNS. It sends as `<project>@send.devantler.tech`, and it can write to that
+one mailbox only. So a project that somebody takes over can't send spam in our name or in another project's.
+
+Mail to anybody else, such as receipts and invitations, must come from the customer's own domain. That isn't
+built yet ([platform#8949](https://github.com/devantler-tech/platform/issues/8949)).
+
+### On the platform
+
+Create `k8s/providers/hetzner/apps/mail-senders/<project>/` with two files, and list the folder under
+`resources` in `k8s/providers/hetzner/apps/kustomization.yaml`:
+
+```yaml
+# mail-sender.yaml
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: <project>
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: <the customer's mailbox>
+```
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mail-sender.yaml
+  - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project
+```
+
+`<project>` is the project's namespace. The first file is only read while the manifests are built and never
+reaches the cluster. The [shared folder](../k8s/bases/components/mail-sender/kustomization.yaml) turns it into an
+AWS role, a mail tenant of its own at Amazon SES, and a network rule.
+
+A made-up project, [`mail-check`](../k8s/providers/hetzner/apps/mail-senders/mail-check/kustomization.yaml), has a
+sender too. It proves every evening that Amazon takes a project's own mail and refuses everything else.
+
+This repository is public. If the mailbox is somebody's private address, agree with the customer on an address
+that may be seen, such as the one on their website.
+
+### In the project
+
+The pod shows Amazon who it is with a short-lived token. In `deploy/`, add a `ServiceAccount` named
+`mail-sender` with `automountServiceAccountToken: false`, set it as the pod's `serviceAccountName`, and mount
+the token in the container that sends:
+
+```yaml
+volumes:
+  - name: mail-identity
+    projected:
+      sources:
+        - serviceAccountToken:
+            audience: sts.amazonaws.com
+            expirationSeconds: 3600
+            path: token
+```
+
+Any AWS SDK then signs in by itself from `AWS_WEB_IDENTITY_TOKEN_FILE` (the mounted file), `AWS_ROLE_ARN`
+(`arn:aws:iam::939001610192:role/mail-sender-<project>`) and `AWS_REGION` (`eu-central-1`). Call `SendEmail` in
+the SES v2 API. Amazon refuses the mail unless all of these are set:
+
+| Field | Value |
+| --- | --- |
+| `TenantName` | `<project>` |
+| `ConfigurationSetName` | `mail-sender-<project>` |
+| `FromEmailAddress` | `<project>@send.devantler.tech` |
+| `FeedbackForwardingEmailAddress` | `postmaster@devantler.tech`, so that we see mail that bounces |
+| `Destination` | the mailbox in the declaration, and nobody else |
+
+Put the visitor's address in `ReplyToAddresses`, so that the customer can answer directly. An app that can
+only speak SMTP can't use this: SMTP needs a password that never expires.
+
+### Limits
+
+Amazon counts bounces and complaints for each project alone, and stops that project alone when there are too
+many. Limit how often the app sends as well, because Amazon has no limit on the number of messages for one project.
+
+## 12. A hosted site's own domain
+
+Register the project first. Its Service must already serve the site in the project's namespace.
+Allow the Cilium `ingress` identity to reach the application's serving port. Confirm the customer
+controls the domain and wants both names on this site. Check that the names can appear in public Git.
+
+### One declaration
+
+In `k8s/bases/apps/tenants/<project>/`, add this block to the existing `spec` in
+[tenant.yaml](../scripts/tests/hosted-domain/harbour-gym/tenant.yaml).
+Use one production Tenant per build, with previews in a separate directory.
+
+```yaml
+hostedDomain:
+  domain: bakery.example
+  service: web
+  port: 8080
+```
+
+Use the lowercase domain without `www.` or a trailing dot (up to 63 characters to fit a
+namespace label). Give the local Service name and its numeric **Service port**. The project
+name must fit 45 characters to leave room for the monitor's name.
+
+For a [hand-managed Namespace](../scripts/tests/hosted-domain/corner-bakery/) without a
+KRO Tenant, put that same block under `spec` in a local `hosted-domain.yaml` alongside
+`namespace.yaml`. Use the namespace as the name. Keep the local-config annotation so
+Kustomize consumes this file without deploying it.
+
+```yaml
+apiVersion: platform.devantler.tech/v1
+kind: Tenant
+metadata:
+  name: corner-bakery
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  hostedDomain:
+    domain: bakery.example
+    service: web
+    port: 8080
+```
+
+For either registration, keep the existing resources in `kustomization.yaml`. Add the
+shared base and [transformer](../k8s/bases/components/hosted-domain/project/replacement-transformer-hosted-domain.yaml).
+
+```yaml
+resources:
+  # ...the existing registration...
+  - hosted-domain.yaml  # only for a hand-managed Namespace
+  - ../../../components/hosted-domain
+transformers:
+  - ../../../components/hosted-domain/project
+```
+
+Run `bash scripts/tests/test-hosted-domain.sh`. The transformer only reads the KRO Tenant.
+
+### Tenant approval checks
+
+When adding or changing `tenant.yaml`, review the checksums printed by
+`bash scripts/scan-rgd-templates.sh` and `go run ./scripts/validate-eks-ci-role-policy .`.
+Add or update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
+and `scripts/validate-eks-ci-role-policy/approved-surface.txt` and rerun both checks.
+
+### Who can use the names
+
+The declaration approves both names. The platform sets the namespace label
+`platform.devantler.tech/hosted-domain` directly or through `Tenant.spec.hostedDomain.domain`.
+KRO updates the label when the spec changes and leaves it out without a domain: Cilium counts
+namespace labels in each pod's identity. The Gateway requires a nonempty label and
+a `ksail` or `kro` owner label. CI checks all registrations for duplicate names, reserved
+zones and conflicts with existing Gateway listeners.
+
+[`restrict-hosted-domains`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-hosted-domains.yaml)
+limits ListenerSets to those two names and HTTPS on port 443. Each listener accepts only
+HTTPRoutes from its own namespace. During dry-run, platform Flux can present the approval
+before KRO sets the label. Projects cannot do that, change approvals or write ListenerSets.
+[`restrict-tenant-route-hostnames`](../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml)
+keeps the approvals in section 6 and also allows routes using only the new pair.
+
+Keep the approved platform route while the customer changes DNS. Both addresses work
+side by side, but a route that mixes the two lists of hostnames is refused.
+Remove the old route later if the customer no longer needs it.
+
+Leave sites with hand-managed listeners and DNS issuers as they are.
+
+### Connecting and monitoring the site
+
+Check the public IPv4 address on both the `kube-system/cilium-gateway-platform` Service
+and the load balancer. Send it through the agreed channel with the
+[Danish](connect-domain-da.md) or [English](connect-domain-en.md) instructions.
+Offer IPv6 only after testing it. Never send a private address, a node address or one
+found by looking up a proxied site. If CAA records restrict Let's Encrypt for either name,
+ask the customer to resolve this with their provider before the switch.
+
+Use an A record at the root and a `www` CNAME pointing to the root. Both names serve the
+site directly. Each page's canonical link points to the address the site was built for.
+Ordinary HTTP requests redirect to HTTPS on the same name, never between names.
+
+A root CNAME usually conflicts with other required records. Separate address records need
+two updates on a move. A dedicated DNS-only platform alias could move `www` automatically,
+but the customer would still need to update the root. Our proxied names may reject customer
+hostnames. Forwarding still needs DNS and a valid certificate at the starting address,
+and providers vary in their support for HTTPS forwarding.
+
+A rebuild that keeps the load balancer's addresses needs no DNS edits. If a new load balancer
+or provider changes them, update only the root. A stale IPv6 address can break validation.
+Before a planned move, arrange a short DNS lifetime, give the customer the new addresses
+and keep the old entrance serving until caches expire. After an unexpected replacement,
+contact each affected customer immediately.
+
+The [Gateway](operations/hosted-domain-gateway.md), certificate and
+[HTTP-01 solver](operations/hosted-domain-solver.md) share a namespace. A grant names only
+this project's Secret. Renewal is automatic while both records and public port 80 work.
+Flux counts the generated Issuer, Certificate and ListenerSet as current on creation so
+pending customer DNS cannot hold up a deploy. It still waits for unrelated resources.
+
+Every half hour `hosted-<project>` in `kube-system` fails if the stored certificate is
+missing, unreadable, lacks either name or expires within 14 days. The
+[scheduled job alert](dr/alerting.md) reports persistent failures after an hour plus
+detection and delivery intervals. Check the job log, Certificate, Order and Challenge
+events, public DNS and the ListenerSet and HTTPRoute conditions.
+
+Confirm the job runs. The alert misses suspended or missing jobs. Check both HTTPS
+addresses in a browser too. A valid stored certificate alone cannot prove the site is
+reachable. [Remove the declaration when hosting ends](operations/offboard-hosted-project.md#remove-a-hosted-domain).

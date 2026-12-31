@@ -31,6 +31,7 @@ readonly root_dir
 readonly coroot_dir="${root_dir}/k8s/bases/infrastructure/controllers/coroot"
 readonly manifest="${coroot_dir}/cron-job-cnpg-degraded-alert.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
+readonly replica_runbook='docs/dr/cnpg-replica-recovery.md'
 
 # shellcheck source=scripts/tests/lib/alert-contract.shlib
 . "${root_dir}/scripts/tests/lib/alert-contract.shlib"
@@ -86,6 +87,14 @@ pass "the detector reports through its Job result, with no webhook Secret or del
 work_root="$(mktemp -d /tmp/tmp.XXXXXXXXXX)"
 trap 'rm -rf "${work_root}"' EXIT
 
+# A Prometheus answer giving every database in these scenarios the same disk use.
+disk_answer() {
+  jq -n --arg used "$1" '{status: "success", data: {resultType: "vector", result: [
+    ("/k8s/umami/umami-db-1/postgres", "/k8s/umami/umami-db-2/postgres", "/k8s/umami/umami-db-3/postgres",
+     "/k8s/wedding-app/wedding-db-1/postgres", "/k8s/wedding-app/wedding-db-2/postgres", "/k8s/wedding-app/wedding-db-3/plugin-barman-cloud")
+    | {metric: {container_id: .}, value: [0, $used]}]}}'
+}
+
 # Build one scenario sandbox: a fake serviceaccount dir and a stubbed curl that
 # serves a canned kube API response and records any other request.
 #
@@ -101,6 +110,8 @@ setup_scenario() {
   printf 'fake-token' >"${dir}/sa/token"
   printf '%s' "${api_body}" >"${dir}/api-body.json"
   printf '%s' "${api_code}" >"${dir}/api-code"
+  disk_answer 0.2 >"${dir}/disk-body.json"
+  printf 200 >"${dir}/disk-code"
 
   cat >"${dir}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -115,6 +126,12 @@ for arg in "$@"; do
   [ "${prev}" = "-o" ] && out_file="${arg}"
   prev="${arg}"
 done
+
+if [ -n "${out_file}" ] && [[ "$*" == *"/api/v1/query"* ]]; then
+  cat "${dir}/disk-body.json" >"${out_file}"
+  cat "${dir}/disk-code"
+  exit 0
+fi
 
 if [ -n "${out_file}" ]; then
   cat "${dir}/api-body.json" >"${out_file}"
@@ -144,6 +161,7 @@ run_scenario() {
   {
     printf '%s\n' 'set -eu'
     printf 'GRACE_SECONDS=%s\n' "${grace}"
+    printf 'DISK_USED_PERCENT=60\n'
     printf 'export SCENARIO_DIR=%q\n' "${dir}"
     # Redirect the two in-cluster absolute paths at the top, so the body below
     # is byte-identical to what the container runs.
@@ -193,11 +211,19 @@ expect_firing() {
   [ "$(deliveries "${dir}")" = "0" ] || fail "${what} attempted a webhook delivery"
 }
 
+expect_no_replica_runbook() {
+  local dir="$1" what="$2"
+  if grep -Fq "${replica_runbook}" "${dir}/stdout.log" "${dir}/stderr.log"; then
+    fail "${what} logged the replica runbook without a replica finding"
+  fi
+}
+
 expect_quiet() {
   local dir="$1" what="$2"
   run_scenario "${dir}" || fail "${what}: script exited non-zero: $(cat "${dir}/stderr.log")"
   if grep -Fq 'ALERT_STATE=' "${dir}/stdout.log"; then fail "${what} reported a finding"; fi
   [ "$(deliveries "${dir}")" = "0" ] || fail "${what} attempted a webhook delivery"
+  expect_no_replica_runbook "${dir}" "${what}"
 }
 
 # A cluster degraded well past any grace period.
@@ -261,14 +287,19 @@ archive_disabled_body="$(
 readonly archive_disabled_body
 
 # Scenario 1 — a degraded cluster fails the Job with the firing line, names the
-# cluster and its ready/desired counts in the Job log, and posts nothing.
+# cluster, its ready/desired counts and the replica runbook in the Job log.
 dir="$(setup_scenario degraded 200 "${degraded_body}")"
 expect_firing "${dir}" "scenario 'degraded'"
 grep -Fq 'umami/umami-db' "${dir}/stdout.log" ||
   fail "scenario 'degraded': the Job log does not name the degraded cluster"
 grep -Fq '2/3 instances ready' "${dir}/stdout.log" ||
   fail "scenario 'degraded': the Job log does not carry the ready/desired counts"
-pass "a degraded cluster fails the Job and names the cluster in its log"
+replica_finding="$(grep -F '2/3 instances ready' "${dir}/stdout.log")"
+[[ "${replica_finding}" == *"since ${old_stamp}"*"${replica_runbook}"* ]] ||
+  fail "scenario 'degraded': the Job log does not append the runbook to the replica finding"
+[ "$(grep -hFo "${replica_runbook}" "${dir}/stdout.log" "${dir}/stderr.log" | wc -l)" -eq 1 ] ||
+  fail "scenario 'degraded': the Job log must include the replica runbook exactly once"
+pass "a degraded cluster fails the Job and logs the cluster and replica runbook"
 
 # Scenario 1b — INCIDENT REGRESSION. A database can be fully Ready while every
 # WAL upload is rejected. That happened to wedding-db after its 2026-09-09
@@ -282,6 +313,7 @@ grep -Fq 'WAL archiving' "${dir}/stdout.log" ||
   fail "scenario 'archive_failed': the Job log does not identify the failed archival condition"
 grep -Fq 'ContinuousArchiving=False' "${dir}/stdout.log" ||
   fail "scenario 'archive_failed': the Job log does not identify the failed archival condition"
+expect_no_replica_runbook "${dir}" "scenario 'archive_failed'"
 pass "a Ready cluster with sustained WAL archival failure fails the Job"
 
 # Scenario 1c — a configured archiver that never publishes its condition must
@@ -291,6 +323,7 @@ dir="$(setup_scenario archive_missing 200 "${archive_missing_body}")"
 expect_firing "${dir}" "scenario 'archive_missing'"
 grep -Fq 'ContinuousArchiving=Unknown' "${dir}/stdout.log" ||
   fail "scenario 'archive_missing': the Job log does not identify the missing archival condition"
+expect_no_replica_runbook "${dir}" "scenario 'archive_missing'"
 pass "a configured archiver with no condition alerts after the grace period"
 
 # Scenario 1d — an explicitly disabled plugin is retained configuration, not an
@@ -391,6 +424,49 @@ dir="$(setup_scenario archive_within_grace 200 "$(
 )")"
 expect_quiet "${dir}" "scenario 'archive_within_grace'"
 pass "a WAL archiver still inside the grace period does not page"
+
+# Scenario 9 — disk space. A full disk stops a database that is otherwise healthy.
+dir="$(setup_scenario disk_full 200 "${healthy_body}")"
+disk_answer 0.61 >"${dir}/disk-body.json"
+expect_firing "${dir}" "scenario 'disk_full'"
+grep -Fq 'umami-db-2 has used 61% of its disk' "${dir}/stdout.log" ||
+  fail "scenario 'disk_full': the Job log does not name the instance and its disk use"
+dir="$(setup_scenario disk_below 200 "${healthy_body}")"
+disk_answer 0.59 >"${dir}/disk-body.json"
+expect_quiet "${dir}" "scenario 'disk_below'"
+pass "a database disk alerts at the limit and stays quiet below it"
+
+backed_up_body="$(jq '(.items[0].status.conditions[] | select(.type == "ContinuousArchiving")).status = "True"' <<<"${archive_failed_body}")"
+dir="$(setup_scenario disk_backup_container 200 "${backed_up_body}")"
+disk_answer 0.2 | jq '.data.result[5].value[1] = "0.61"' >"${dir}/disk-body.json"
+expect_firing "${dir}" "scenario 'disk_backup_container'"
+dir="$(setup_scenario disk_not_backed_up 200 "${healthy_body}")"
+printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json"
+expect_quiet "${dir}" "scenario 'disk_not_backed_up'"
+grep -Fq 'umami-db (0 of 3 instances)' "${dir}/stdout.log" ||
+  fail "scenario 'disk_not_backed_up': the Job log does not name the gap"
+pass "any container of an instance counts, and only backed-up databases need figures"
+
+# Missing or broken disk figures are a fault, never "enough space". They must
+# not hide a degraded cluster either.
+for broken in error no_figures one_missing bad_answer; do
+  dir="$(setup_scenario "disk_${broken}" 200 "${backed_up_body}")"
+  case "${broken}" in
+    error) printf 503 >"${dir}/disk-code" ;;
+    no_figures) printf '{"status":"success","data":{"result":[]}}' >"${dir}/disk-body.json" ;;
+    one_missing) disk_answer 0.2 | jq 'del(.data.result[5])' >"${dir}/disk-body.json" ;;
+    bad_answer) printf '{"status":"error"}' >"${dir}/disk-body.json" ;;
+  esac
+  if run_scenario "${dir}"; then
+    fail "scenario 'disk_${broken}': a failed disk read was reported as success"
+  fi
+  grep -q 'disk space' "${dir}/stderr.log" ||
+    fail "scenario 'disk_${broken}': the failed disk read was not reported"
+done
+dir="$(setup_scenario disk_error_degraded 200 "${degraded_body}")"
+printf 503 >"${dir}/disk-code"
+expect_firing "${dir}" "scenario 'disk_error_degraded'"
+pass "a failed disk read fails the Job and hides no other finding"
 
 # ---------------------------------------------------------------------------
 # Wiring. A contract nothing runs protects nothing.

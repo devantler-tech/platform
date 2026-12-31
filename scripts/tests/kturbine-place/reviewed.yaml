@@ -1,0 +1,207 @@
+# What KTurbine's two namespaces may hold, and what each object may say (place_test.go). Only a label or an
+# annotation can change without a change here.
+---
+Namespace/kturbine: {}
+Namespace/kturbine-checks: {}
+ServiceAccount/kturbine/kturbine:
+  automountServiceAccountToken: false
+NetworkPolicy/kturbine/default-deny: &closed
+  spec:
+    podSelector: {}
+    policyTypes:
+      - Ingress
+      - Egress
+NetworkPolicy/kturbine-checks/default-deny: *closed
+Role/kturbine-checks/kturbine-checks:
+  rules:
+    - apiGroups:
+        - ""
+      resources:
+        - pods
+      verbs:
+        - create
+        - get
+        - list
+        - delete
+        - deletecollection
+    - apiGroups:
+        - ""
+      resources:
+        - pods/log
+      verbs:
+        - get
+RoleBinding/kturbine-checks/kturbine-checks:
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: kturbine-checks
+  subjects:
+    - kind: ServiceAccount
+      name: kturbine
+      namespace: kturbine
+ResourceQuota/kturbine-checks/kturbine-checks:
+  spec:
+    hard:
+      pods: "2"
+      limits.cpu: "4"
+      limits.memory: 12Gi
+      persistentvolumeclaims: "0"
+      services: "0"
+Service/kturbine/kturbine-code:
+  spec:
+    selector:
+      app.kubernetes.io/name: kturbine
+    ports:
+      - name: code
+        port: 8093
+        targetPort: 8093
+        protocol: TCP
+CiliumNetworkPolicy/kturbine/allow-kturbine:
+  spec:
+    endpointSelector:
+      matchLabels:
+        app.kubernetes.io/name: kturbine
+    enableDefaultDeny:
+      ingress: true
+      egress: true
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kturbine-checks
+            matchExpressions:
+              - key: kturbine/step
+                operator: In
+                values:
+                  - fetch
+                  - check
+        toPorts:
+          - ports:
+              - port: "8090"
+                protocol: TCP
+      - fromEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: ate-system
+              app: atenet-egress
+        toPorts:
+          - ports:
+              - port: "8093"
+                protocol: TCP
+    egress:
+      - toEntities:
+          - kube-apiserver
+        toPorts:
+          - ports:
+              - port: "443"
+                protocol: TCP
+              - port: "6443"
+                protocol: TCP
+      - toFQDNs:
+          - matchName: github.com
+          - matchName: api.github.com
+        toPorts:
+          - ports:
+              - port: "443"
+                protocol: TCP
+      - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kagent
+        toPorts:
+          - ports:
+              - port: "8083"
+                protocol: TCP
+      - &names
+        toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kube-system
+              k8s-app: kube-dns
+        toPorts:
+          - ports:
+              - port: "53"
+                protocol: ANY
+            rules:
+              dns:
+                - matchPattern: "*"
+CiliumNetworkPolicy/kturbine-checks/allow-fetch:
+  spec:
+    endpointSelector:
+      matchLabels:
+        kturbine/step: fetch
+    enableDefaultDeny:
+      ingress: true
+      egress: true
+    egress:
+      - &files
+        toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kturbine
+              app.kubernetes.io/name: kturbine
+        toPorts:
+          - ports:
+              - port: "8090"
+                protocol: TCP
+      - toFQDNs:
+          - matchName: proxy.golang.org
+          - matchName: sum.golang.org
+          - matchName: storage.googleapis.com
+        toPorts:
+          - ports:
+              - port: "443"
+                protocol: TCP
+      - *names
+CiliumNetworkPolicy/kturbine-checks/allow-check:
+  spec:
+    endpointSelector:
+      matchLabels:
+        kturbine/step: check
+    enableDefaultDeny:
+      ingress: true
+      egress: true
+    egress:
+      - *files
+    egressDeny:
+      - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kube-system
+      - toEntities:
+          - world
+          - host
+          - remote-node
+          - kube-apiserver
+# The agents may read what the engine writes to its log, and nothing else here.
+RoleBinding/kturbine/agentic-engineer-log-reader:
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: agentic-engineer-log-reader
+  subjects:
+    - kind: ServiceAccount
+      name: cluster-reader
+      namespace: agentic-engineer
+# Only that they are there: what they say is in the manifests, and the second test compares the settings with the Agents.
+ConfigMap/kturbine/kturbine-settings: null
+Job/kturbine/kturbine-first-start: null
+ConfigMap/kturbine/kturbine-compare: null
+Job/kturbine/kturbine-compare: null
+PersistentVolumeClaim/kturbine/kturbine-state: null
+# The daily look at the public list of models. It reads one address, and nothing may call it.
+ServiceAccount/kturbine/kturbine-market:
+  automountServiceAccountToken: false
+CiliumNetworkPolicy/kturbine/kturbine-market:
+  spec:
+    endpointSelector:
+      matchLabels:
+        app.kubernetes.io/name: kturbine-market
+    enableDefaultDeny:
+      ingress: true
+      egress: true
+    egress:
+      - toFQDNs:
+          - matchName: models.dev
+        toPorts:
+          - ports:
+              - port: "443"
+                protocol: TCP
+      - *names
+ConfigMap/kturbine/kturbine-market: null
+PersistentVolumeClaim/kturbine/kturbine-market: null
+CronJob/kturbine/kturbine-market: null

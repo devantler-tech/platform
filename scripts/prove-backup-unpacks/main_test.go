@@ -27,6 +27,7 @@ const (
 type settled map[string]string // object name to phase
 
 func TestProve(t *testing.T) {
+	defer func(production time.Duration) { pollInterval = production }(pollInterval)
 	pollInterval = time.Millisecond
 	day := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 	completed := map[string]any{"phase": "Completed"}

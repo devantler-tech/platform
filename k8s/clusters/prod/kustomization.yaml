@@ -85,6 +85,62 @@ patches:
           kind: ConfigMap
           name: umami-rebuild-archive
           optional: true
+      # The archives a restore gave the databases. Absent otherwise. First, so that
+      # every other source wins over it.
+      - op: add
+        path: /spec/postBuild/substituteFrom/0
+        value:
+          kind: ConfigMap
+          name: restored-database-archives
+          optional: true
+  - target:
+      group: kustomize.toolkit.fluxcd.io
+      version: v1
+      kind: Kustomization
+      name: apps
+      namespace: flux-system
+    patch: |
+      # Customer DNS can be pending throughout a deployment. Only the matching
+      # hosted resources count as current on creation. A separate CronJob checks
+      # both names and expiry. Keep waiting for every other certificate.
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          current: >-
+            (metadata.namespace == 'kube-system' && has(metadata.labels) &&
+            'platform.devantler.tech/hosted-project' in metadata.labels &&
+            metadata.name == 'hosted-' + metadata.labels['platform.devantler.tech/hosted-project']) ||
+            (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: cert-manager.io/v1
+          kind: Issuer
+          current: >-
+            (metadata.namespace == 'kube-system' && has(metadata.labels) &&
+            'platform.devantler.tech/hosted-project' in metadata.labels &&
+            metadata.name == 'hosted-' + metadata.labels['platform.devantler.tech/hosted-project']) ||
+            (has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True'))
+      - op: add
+        path: /spec/healthCheckExprs/-
+        value:
+          apiVersion: gateway.networking.k8s.io/v1
+          kind: ListenerSet
+          current: >-
+            (metadata.name == 'hosted-domain' && has(metadata.labels) &&
+            'platform.devantler.tech/hosted-project' in metadata.labels &&
+            metadata.namespace == metadata.labels['platform.devantler.tech/hosted-project']) ||
+            (has(status.conditions) && status.conditions.exists(c, c.type == 'Programmed' && c.status == 'True'))
+      # The archives a restore gave the databases. Absent otherwise. First, so that
+      # every other source wins over it.
+      - op: add
+        path: /spec/postBuild/substituteFrom/0
+        value:
+          kind: ConfigMap
+          name: restored-database-archives
+          optional: true
   - target:
       group: kustomize.toolkit.fluxcd.io
       version: v1

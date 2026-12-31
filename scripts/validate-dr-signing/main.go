@@ -564,7 +564,7 @@ func validatePublicationAction(action string) error {
 		return errors.New("publication action would promote the artifact without signing it")
 	}
 	if !steps[signIdx].runsExactly(
-		`cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
+		`.github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"`,
 	) {
 		return errors.New(
 			"publication action must sign the resolved staging digest rather than a mutable tag",

@@ -36,17 +36,10 @@ schemas/
 .github/actions/
 .github/scripts/
 
-# Kubescape replay verifies the reviewed publisher patch against its signed source.
-.github/kubescape/storage-replay.patch
-
 # The Go toolchain pin, the module graph and the shared package the programs
 # below import.
 go.mod
 go.sum
-internal/hubblepolicy/
-internal/longhornmigration/
-internal/longhorninventory/
-internal/namespaceinventory/
 internal/productioninputs/
 internal/recipient/production.go
 internal/strictflag/
@@ -58,7 +51,6 @@ scripts/gateway-receiver-binding/
 scripts/guard-arc-recovery/
 scripts/judge-openbao-health/
 scripts/judge-openbao-quorum/
-scripts/migrate-longhorn-v2/
 scripts/production-inputs/
 scripts/recover-private-mail-probes/
 scripts/restore-umami-rebuild/
@@ -79,21 +71,30 @@ scripts/cosign-failure-lib.shlib
 scripts/detach-flux-root-pull-secret.sh
 scripts/dr-rebuild-context.shlib
 scripts/dr-rebuild-flux.sh
+scripts/dr-restore-databases.sh
 scripts/dr-restore-stalwart.sh
 scripts/dr-restore-umami.sh
+scripts/dr-restore-volumes.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
+scripts/guard-ksail-plan.sh
 scripts/guard-longhorn-ui-baseline-context.sh
 scripts/judge-openbao-replacement.shlib
 scripts/lock-openbao-unseal-key.sh
 scripts/open-openbao-unseal-copy.sh
+scripts/planned-server-changes.txt
 scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh
 scripts/rehearsal-session-handoff.shlib
 scripts/report-cilium-rollout-gate-suppression.sh
 scripts/restart-uncapped-talos-coredns.sh
+scripts/restore-databases.shlib
+scripts/restore-volumes.shlib
+scripts/restored-databases.yaml
+scripts/restored-volumes-left-out.yaml
+scripts/restored-volumes.yaml
 scripts/resync-velero-external-secrets.sh
 scripts/retire-arc-pool.sh
 scripts/run-ksail-prod.sh
@@ -106,6 +107,7 @@ scripts/tests/kyverno-api-responses.yaml
 scripts/tests/production-authorization-rules.yaml
 scripts/tests/test-flux-force-safety.sh
 scripts/tests/test-pvc-prune-safety.sh
+scripts/unrestored-volumes.jq
 scripts/use-prod-stable-api-endpoint.sh
 scripts/verify-flux-handoff-phase.sh
 scripts/verify-flux-handoff.sh
@@ -115,6 +117,7 @@ scripts/verify-longhorn-csi-registration.sh
 scripts/verify-matcher-accepts-digest.sh
 scripts/verify-prod-recovery-source.sh
 scripts/verify-published-evidence.sh
+scripts/verify-restored-volumes.sh
 scripts/verify-talos-schematic-readback.sh
 scripts/verify-wedding-backup-staging.mjs
 scripts/wait-for-dr-flux-ready.sh

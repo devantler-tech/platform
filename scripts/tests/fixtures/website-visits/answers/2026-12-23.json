@@ -1,0 +1,68 @@
+{
+  "data": {
+    "viewer": {
+      "zones": [
+        {
+          "httpRequestsAdaptiveGroups": [
+            {
+              "count": 26,
+              "sum": {
+                "visits": 11
+              },
+              "dimensions": {
+                "date": "2026-12-23",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 15,
+              "sum": {
+                "visits": 7
+              },
+              "dimensions": {
+                "date": "2026-12-23",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "search.example"
+              }
+            },
+            {
+              "count": 15,
+              "sum": {
+                "visits": 7
+              },
+              "dimensions": {
+                "date": "2026-12-23",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "search.example"
+              }
+            },
+            {
+              "count": 12,
+              "sum": {
+                "visits": 5
+              },
+              "dimensions": {
+                "date": "2026-12-23",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 6,
+              "sum": {
+                "visits": 3
+              },
+              "dimensions": {
+                "date": "2026-12-23",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "devantler.tech"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

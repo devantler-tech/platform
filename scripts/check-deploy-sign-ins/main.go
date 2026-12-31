@@ -1,7 +1,6 @@
-// Command check-deploy-sign-ins fails while there is still time to act when a
-// certificate in KUBE_CONFIG or TALOS_CONFIG is about to expire. Deploys stop
-// when one does. The log is public, so it prints a verdict and never a date, a
-// value or a parser error.
+// Command check-deploy-sign-ins warns before the deploy certificates or the
+// Claude lane's sign-in expire. Its public output contains verdicts and the
+// number of days left for the Claude sign-in.
 package main
 
 import (
@@ -13,12 +12,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"sigs.k8s.io/yaml"
 )
 
 const margin = 60 * 24 * time.Hour
+const claudeSignInDirectory = "k8s/providers/hetzner/infrastructure/agents/claude-subscription"
 
 var errUnreadable = errors.New("unreadable")
 
@@ -158,6 +159,37 @@ func check(now time.Time, kube, talos string, out io.Writer) int {
 	return status
 }
 
+// checkClaudeSignIn uses the recorded issuance date and a UTC calendar year.
+func checkClaudeSignIn(now time.Time, path string, out io.Writer) int {
+	issueDate, readErr := os.ReadFile(path)
+	issued, parseErr := time.Parse(time.DateOnly, strings.TrimSpace(string(issueDate)))
+	today := now.UTC().Truncate(24 * time.Hour)
+	if readErr != nil || parseErr != nil || issued.After(today) {
+		_, _ = fmt.Fprintln(out, "Claude sign-in: UNKNOWN, its issue date is missing or invalid; see "+claudeSignInDirectory+"/README.md")
+
+		return 1
+	}
+
+	left := issued.AddDate(1, 0, 0).Sub(today)
+	days := int(left / (24 * time.Hour))
+	switch {
+	case left <= 0:
+		_, _ = fmt.Fprintln(out, "Claude sign-in: RENEW NOW, sign-in expired; the maintainer must replace it; see "+claudeSignInDirectory+"/README.md")
+	case left <= margin:
+		_, _ = fmt.Fprintf(out, "Claude sign-in: RENEW NOW, %d days left; the maintainer must replace it; see %s/README.md\n",
+			days, claudeSignInDirectory)
+	default:
+		_, _ = fmt.Fprintf(out, "Claude sign-in: OK, %d days left\n", days)
+
+		return 0
+	}
+
+	return 1
+}
+
 func main() {
-	os.Exit(check(time.Now(), os.Getenv("KUBE_CONFIG"), os.Getenv("TALOS_CONFIG"), os.Stdout))
+	now := time.Now()
+	deployStatus := check(now, os.Getenv("KUBE_CONFIG"), os.Getenv("TALOS_CONFIG"), os.Stdout)
+	claudeStatus := checkClaudeSignIn(now, claudeSignInDirectory+"/sign-in-issued-on.txt", os.Stdout)
+	os.Exit(max(deployStatus, claudeStatus))
 }

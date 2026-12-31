@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Lets a new CloudNativePG database start from its own archive, not empty.
+#
+# While use_archives is in force, a listed database that is created gets
+# bootstrap.recovery in the place of bootstrap.initdb. CloudNativePG then fills
+# it from the archive, or it never starts. Its manifest must name another
+# archive (serverName) to write to than the one it is read from.
+#
+# The caller defines rv_kube (kubectl for the right cluster) and rv_fail.
+
+rd_plugin=barman-cloud.cloudnative-pg.io
+
+# rd_policy <run> <JSON object: namespace/name to the archive to read>: prints
+# the policies. The second one refuses a listed database that would start empty,
+# names no archive, or names the one it is read from. Kept apart, so that a test can
+# read them without a cluster.
+rd_policy() {
+  jq -n --arg run "$1" --argjson archives "$2" --arg plugin "$rd_plugin" '
+    ("restore-databases-" + $run) as $name |
+    {apiVersion: "v1", kind: "List", items: [
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicy",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {failurePolicy: "Fail", reinvocationPolicy: "Never",
+          matchConstraints: {resourceRules: [{operations: ["CREATE", "UPDATE"], apiGroups: ["postgresql.cnpg.io"],
+            apiVersions: ["v1"], resources: ["clusters"], scope: "Namespaced"}]},
+          matchConditions: [
+            {name: "restored-database", expression: "(request.namespace + \"/\" + object.metadata.name) in \($archives | tojson)"},
+            {name: "would-start-empty", expression: "has(object.spec.bootstrap) && has(object.spec.bootstrap.initdb)"}],
+          variables: [
+            {name: "archive", expression: "\($archives | tojson)[request.namespace + \"/\" + object.metadata.name]"},
+            {name: "store", expression: "object.spec.plugins.filter(p, p.name == \"\($plugin)\")[0].parameters[\"barmanObjectName\"]"},
+            {name: "initdb", expression: "object.spec.bootstrap.initdb"}],
+          mutations: [{patchType: "JSONPatch", jsonPatch: {expression: ("[" + ([
+            "JSONPatch{op: \"remove\", path: \"/spec/bootstrap/initdb\"}",
+            "JSONPatch{op: \"add\", path: \"/spec/bootstrap/recovery\", value: {\"source\": dyn(\"archive\"), " +
+              "\"database\": dyn(variables.initdb.database), \"owner\": dyn(variables.initdb.owner)}}",
+            "JSONPatch{op: \"add\", path: \"/spec/externalClusters\", value: [{\"name\": dyn(\"archive\"), " +
+              "\"plugin\": dyn({\"name\": dyn(\"\($plugin)\"), \"parameters\": dyn({\"barmanObjectName\": " +
+              "dyn(variables.store), \"serverName\": dyn(variables.archive)})})}]}"] | join(", ")) + "] + " +
+            # Without a secret of its own, CloudNativePG makes the login of the owner.
+            "(has(variables.initdb.secret) ? [JSONPatch{op: \"add\", path: \"/spec/bootstrap/recovery/secret\", " +
+            "value: dyn({\"name\": variables.initdb.secret.name})}] : [])")}}]}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "MutatingAdmissionPolicyBinding",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}}, spec: {policyName: $name}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {failurePolicy: "Fail",
+          matchConstraints: {resourceRules: [{operations: ["CREATE", "UPDATE"], apiGroups: ["postgresql.cnpg.io"],
+            apiVersions: ["v1"], resources: ["clusters"], scope: "Namespaced"}]},
+          matchConditions: [
+            {name: "restored-database", expression: "(request.namespace + \"/\" + object.metadata.name) in \($archives | tojson)"}],
+          validations: [
+            {message: "A restored database must start from its archive.",
+              expression: "has(object.spec.bootstrap) && has(object.spec.bootstrap.recovery)"},
+            {message: "A restored database must write to a new archive.",
+              expression: ("object.spec.plugins.exists(p, p.name == \"\($plugin)\" && has(p.isWALArchiver) && p.isWALArchiver && " +
+              "has(p.parameters) && \"serverName\" in p.parameters && p.parameters[\"serverName\"] != \"\" && " +
+              "p.parameters[\"serverName\"] != \($archives | tojson)[request.namespace + \"/\" + object.metadata.name])")}]}},
+      {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding",
+        metadata: {name: $name, labels: {"velero.io/exclude-from-backup": "true"}},
+        spec: {policyName: $name, validationActions: ["Deny"]}}]}'
+}
+
+# use_archives <run> <JSON object>
+use_archives() {
+  rd_policy "$1" "$2" | rv_kube create -f - >/dev/null
+}
+
+# require_recovered <namespace/name> <archive it was read from>: the database runs,
+# came from that archive and writes to another one.
+require_recovered() {
+  rv_kube -n "${1%%/*}" get "clusters.postgresql.cnpg.io/${1#*/}" -o json |
+    jq -e --arg archive "$2" --arg plugin "$rd_plugin" '
+      any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+      .spec.bootstrap.recovery.source == "archive" and (.spec.bootstrap | has("initdb") | not) and
+      ([.spec.externalClusters[] | select(.name == "archive") | .plugin.parameters.serverName] == [$archive]) and
+      ([.spec.plugins[] | select(.name == $plugin and .isWALArchiver) | .parameters.serverName // ""] |
+        length == 1 and .[0] != "" and .[0] != $archive)' >/dev/null
+}
+
+# recover_database <run> <namespace/name> <archive>: waits until the database came
+# from its archive, then proves that its new archive holds a backup.
+recover_database() {
+  local namespace="${2%%/*}" name="${2#*/}" backup="restore-$1" cluster="clusters.postgresql.cnpg.io/${2#*/}"
+  rv_kube wait --for=create "namespace/$namespace" --timeout=45m >/dev/null
+  rv_kube -n "$namespace" wait --for=create "$cluster" --timeout=30m >/dev/null
+  rv_kube -n "$namespace" wait --for=condition=Ready "$cluster" --timeout=30m >/dev/null ||
+    rv_fail "$2 did not start from its archive."
+  require_recovered "$2" "$3" || rv_fail "$2 did not come from its archive, or still writes to it."
+  jq -n --arg name "$name-$backup" --arg namespace "$namespace" --arg cluster "$name" --arg plugin "$rd_plugin" '
+    {apiVersion: "postgresql.cnpg.io/v1", kind: "Backup", metadata: {name: $name, namespace: $namespace},
+      spec: {cluster: {name: $cluster}, method: "plugin", pluginConfiguration: {name: $plugin}}}' |
+    rv_kube create -f - >/dev/null
+  rv_kube -n "$namespace" wait "backups.postgresql.cnpg.io/$name-$backup" \
+    --for=jsonpath='{.status.phase}'=completed --timeout=30m >/dev/null ||
+    rv_fail "The new archive of $2 holds no backup."
+  printf 'Restored from its archive: %s.\n' "$2"
+}
+
+# release_databases <run> <JSON object>: new databases start as their manifest says
+# again, and the restored ones match their manifest. CloudNativePG reads this part
+# of the spec only while it creates a database.
+release_databases() {
+  local run=$1 database deadline patch
+  rv_kube delete "mutatingadmissionpolicybinding/restore-databases-$run" "mutatingadmissionpolicy/restore-databases-$run" \
+    "validatingadmissionpolicybinding/restore-databases-$run" "validatingadmissionpolicy/restore-databases-$run" \
+    --ignore-not-found --wait=true >/dev/null
+  while IFS= read -r database; do
+    deadline=$((SECONDS + 180))
+    # The API server may apply the deleted policies for a moment longer.
+    until rv_kube -n "${database%%/*}" get "clusters.postgresql.cnpg.io/${database#*/}" -o json |
+      jq -e '.spec.bootstrap | has("initdb") and (has("recovery") | not)' >/dev/null; do
+      ((SECONDS < deadline)) || rv_fail "$database does not match its manifest."
+      patch="$(rv_kube -n "${database%%/*}" get "clusters.postgresql.cnpg.io/${database#*/}" -o json |
+        jq -ce '.spec.bootstrap.recovery | [
+          {op: "test", path: "/spec/bootstrap/recovery/source", value: "archive"},
+          {op: "remove", path: "/spec/bootstrap/recovery"},
+          {op: "remove", path: "/spec/externalClusters"},
+          {op: "add", path: "/spec/bootstrap/initdb", value: ({database, owner, secret} | with_entries(select(.value != null)))}]')" || patch=''
+      [[ -z "$patch" ]] || rv_kube -n "${database%%/*}" patch "clusters.postgresql.cnpg.io/${database#*/}" \
+        --type=json --patch "$patch" >/dev/null || true
+      sleep 2
+    done
+  done < <(jq -r 'keys[]' <<<"$2")
+}

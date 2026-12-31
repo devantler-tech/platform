@@ -1,0 +1,101 @@
+{
+  "data": {
+    "viewer": {
+      "zones": [
+        {
+          "httpRequestsAdaptiveGroups": [
+            {
+              "count": 25,
+              "sum": {
+                "visits": 10
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 12,
+              "sum": {
+                "visits": 6
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "search.example"
+              }
+            },
+            {
+              "count": 8,
+              "sum": {
+                "visits": 3
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "news.example"
+              }
+            },
+            {
+              "count": 3,
+              "sum": {
+                "visits": 1
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "devantler.tech",
+                "clientRefererHost": "forum.example"
+              }
+            },
+            {
+              "count": 13,
+              "sum": {
+                "visits": 5
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": ""
+              }
+            },
+            {
+              "count": 9,
+              "sum": {
+                "visits": 2
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "devantler.tech"
+              }
+            },
+            {
+              "count": 5,
+              "sum": {
+                "visits": 2
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "search.example"
+              }
+            },
+            {
+              "count": 2,
+              "sum": {
+                "visits": 1
+              },
+              "dimensions": {
+                "date": "2026-12-22",
+                "clientRequestHTTPHost": "ksail.devantler.tech",
+                "clientRefererHost": "wiki.example"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

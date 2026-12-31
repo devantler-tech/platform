@@ -315,9 +315,9 @@ check_output() {
     fail 'the reader left work files in the observation directory'
 }
 
-all_routes=(cnpg-backup cnpg-degraded cronjob-failure crossplane-provider-unhealthy posture-staleness
+all_routes=(cnpg-backup cnpg-degraded cronjob-failure posture-staleness
   prune-protected-orphan stranded-volume-attach velero-backup-result velero-maintenance-oom
-  crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space platform-alert stranded-autoscaler-node
+  crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space longhorn-disk-space-critical platform-alert stranded-autoscaler-node
   coroot-incident)
 
 dir="$(setup healthy)"
@@ -364,6 +364,21 @@ expect_state "$dir" coroot-incident firing
 pass 'a failed, stale or missing detector, pushed alerts and an open incident fire their own routes'
 pass 'an unlisted alert name falls back to platform-alert, and no source text is copied'
 
+# Storage that keeps filling up while its first issue is open must reach a second one.
+dir="$(setup storage-low)"
+printf '%s\n' '[{"labels":{"alertname":"LonghornDiskSpaceLow"},"status":{"state":"active"}}]' >"${dir}/fixtures/peer-0.json"
+run_reader "$dir" || fail "storage-low read failed: $(cat "${dir}/stderr")"
+expect_state "$dir" longhorn-disk-space firing
+expect_state "$dir" longhorn-disk-space-critical healthy
+dir="$(setup storage-critical)"
+printf '%s\n' '[{"labels":{"alertname":"LonghornDiskSpaceLow"},"status":{"state":"active"}},{"labels":{"alertname":"LonghornDiskSpaceCritical"},"status":{"state":"active"}}]' >"${dir}/fixtures/peer-0.json"
+run_reader "$dir" || fail "storage-critical read failed: $(cat "${dir}/stderr")"
+check_output "$dir"
+expect_state "$dir" longhorn-disk-space firing
+expect_state "$dir" longhorn-disk-space-critical firing
+expect_state "$dir" platform-alert healthy
+pass 'nearly full storage fires a route of its own beside the first'
+
 # A firing alert on either peer counts; health needs both peers.
 dir="$(setup peer-down)"
 touch "${dir}/fixtures/peer-1.down"
@@ -371,7 +386,7 @@ printf '%s\n' '[{"labels":{"alertname":"StrandedAutoscalerNode"},"status":{"stat
 run_reader "$dir" || fail "peer-down read failed: $(cat "${dir}/stderr")"
 check_output "$dir"
 expect_state "$dir" stranded-autoscaler-node firing
-for route in crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space platform-alert; do
+for route in crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space longhorn-disk-space-critical platform-alert; do
   expect_state "$dir" "$route" unknown
 done
 expect_state "$dir" cnpg-degraded healthy
@@ -477,7 +492,7 @@ run_reader "$dir" "" "" "$peers http://alertmanager-2.alertmanager-headless.kube
 expect_unread "$dir" 'three peers'
 expect_state "$dir" cnpg-degraded firing
 expect_state "$dir" cronjob-failure healthy
-for route in crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space platform-alert stranded-autoscaler-node coroot-incident; do
+for route in crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space longhorn-disk-space-critical platform-alert stranded-autoscaler-node coroot-incident; do
   expect_state "$dir" "$route" unknown
 done
 pass 'a broken reader exits 0 with every unread route unknown, keeps what it read, and leaves the marker the publisher refuses'

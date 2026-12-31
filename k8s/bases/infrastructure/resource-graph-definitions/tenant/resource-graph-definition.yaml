@@ -82,6 +82,10 @@ spec:
         publisherRevision: 'string | default="" maxLength=40 pattern="^$|^[0-9a-f]{40}$"'
         # An active application cannot be switched off through this control.
         reconcileApplication: 'boolean | default=true validation="self || !oldSelf"'
+      HostedDomain:
+        domain: 'string | default="" maxLength=63'
+        service: string | required=true
+        port: integer | required=true minimum=1 maximum=65535
       TenantResourceQuota:
         enabled: boolean | default=false
         # Total across all pods in the namespace (both request AND limit —
@@ -112,6 +116,8 @@ spec:
       # simply.com zone) and needs the privileged cross-namespace reads granted
       # by the tenant-external-dns ClusterRoles.
       externalDns: boolean | default=false
+      # Keep approval in spec so a change advances the Tenant generation.
+      hostedDomain: HostedDomain
       # KRO requires the installed field for API compatibility. The graph
       # ignores it and reconciles ordinary manifests for every tenant.
       sops: boolean | default=false
@@ -145,13 +151,18 @@ spec:
         metadata:
           name: "${schema.metadata.name == schema.spec.name + '-dev' ? schema.metadata.name : schema.spec.name}"
           annotations:
-            # The operator practice database lives here. Preserve the Namespace
-            # when its separate workload preview Tenant is removed.
+            # Keep the Bookkeeper sandbox when its Tenant is removed.
             kro.run/deletion-policy: "${schema.metadata.name == 'business-site-dev' && schema.spec.name == 'business-site' ? 'Orphaned' : 'Delete'}"
-          labels:
-            app.kubernetes.io/managed-by: kro
-            pod-security.kubernetes.io/enforce: restricted
-            pod-security.kubernetes.io/enforce-version: latest
+          # The label exists only with a domain. Cilium counts namespace labels in
+          # each pod's identity, so an empty one would change every project.
+          labels: |-
+            ${{
+              'app.kubernetes.io/managed-by': 'kro',
+              'pod-security.kubernetes.io/enforce': 'restricted',
+              'pod-security.kubernetes.io/enforce-version': 'latest'
+            }.merge(schema.spec.?hostedDomain.?domain.orValue('') == ''
+              ? {}
+              : {'platform.devantler.tech/hosted-domain': schema.spec.hostedDomain.domain})}
     - id: serviceAccount
       includeWhen:
         - ${schema.metadata.name != schema.spec.name + '-dev'}

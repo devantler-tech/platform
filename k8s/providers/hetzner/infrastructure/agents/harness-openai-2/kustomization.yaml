@@ -1,0 +1,27 @@
+# The harness of the further Engineers on the OpenAI subscription: the first one's
+# (../harness-openai/) with a store table and a place for snapshots of its own. The
+# program that reads a table takes at most four Agents with a role.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+nameSuffix: "-2"
+resources:
+  - ../harness-openai/
+patches:
+  - target:
+      kind: Harness
+      name: openai
+    patch: |-
+      - op: replace
+        path: /spec/substrate/snapshotPolicy/location
+        value: gs://ate-snapshots/openai-2/
+      - op: test
+        path: /spec/env/9/name
+        value: LANE_MEMORY_STORE_BINDINGS
+      - op: replace
+        path: /spec/env/9/value
+        value: >-
+          [
+            {"agent":"agentic-engineer/agentic-engineer-openai-subscription-2","role":"agentic-engineer","origin":"http://agentic-engineer-openai-2-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"},
+            {"agent":"agentic-engineer/agentic-engineer-openai-subscription-3","role":"agentic-engineer","origin":"http://agentic-engineer-openai-3-lane-store.agentic-engineer.svc.cluster.local:8080","signIn":"http://openai-sign-in.kagent-credentials.svc.cluster.local:8080"}
+          ]

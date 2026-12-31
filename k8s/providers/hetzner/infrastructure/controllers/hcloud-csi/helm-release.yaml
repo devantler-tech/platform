@@ -79,15 +79,14 @@ spec:
         minAvailable: 1
       affinity:
         podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app.kubernetes.io/component: controller
-                    app.kubernetes.io/name: hcloud-csi
-                    app.kubernetes.io/instance: hcloud-csi
+          # Never both copies on one server: without this controller no volume moves.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: controller
+                  app.kubernetes.io/name: hcloud-csi
+                  app.kubernetes.io/instance: hcloud-csi
     node:
       # Per-node volume mount/unmount plumbing — node-critical. The chart
       # leaves priorityClassName unset by default (priority 0); system-node-critical

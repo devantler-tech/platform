@@ -18,20 +18,21 @@ func TestResolveAnAgentWithoutARole(t *testing.T) {
 		role   = `{"agent":"agents/engineer","role":"agentic-engineer","origin":"` + store + `","signIn":"` + signIn + `"}`
 		plain  = `{"agent":"agents/plain","signIn":"` + signIn + `"}`
 	)
-	four := func(format string) string {
+	bound := func(count int, format string) string {
 		var all []string
-		for i := range 4 {
+		for i := range count {
 			all = append(all, fmt.Sprintf(format, i))
 		}
 		return strings.Join(all, ",")
 	}
-	fourRoles := four(`{"agent":"agents/engineer-%d","role":"agentic-engineer","origin":"` + store + `"}`)
-	fourPlain := four(`{"agent":"agents/plain-%d","signIn":"` + signIn + `"}`)
+	fourRoles := bound(maxRoleStoreBindings, `{"agent":"agents/engineer%d","role":"agentic-engineer","origin":"`+store+`"}`)
+	fivePlain := bound(maxBindingsWithoutRole, `{"agent":"agents/plain-%d","signIn":"`+signIn+`"}`)
 	for name, test := range map[string]struct{ agent, bindings, want string }{
 		"without a role":                {"plain", role + "," + plain, "- - " + signIn},
 		"the role beside it is as ever": {"engineer", role + "," + plain, "agentic-engineer " + store + " " + signIn},
 		"alone":                         {"plain", plain, "- - " + signIn},
 		"beside every role":             {"plain", fourRoles + "," + plain, "- - " + signIn},
+		"as many as fit":                {"plain-4", fourRoles + "," + fivePlain, "- - " + signIn},
 		"not bound":                     {"other", role + "," + plain, ""},
 		"a forgotten role":              {"plain", `{"agent":"agents/plain","origin":"` + store + `","signIn":"` + signIn + `"}`, ""},
 		"an empty role":                 {"plain", `{"agent":"agents/plain","role":"","signIn":"` + signIn + `"}`, ""},
@@ -43,7 +44,7 @@ func TestResolveAnAgentWithoutARole(t *testing.T) {
 		"twice":                         {"plain", plain + "," + plain, ""},
 		"a sign-in with a path":         {"plain", strings.Replace(plain, ":8080", ":8080/x", 1), ""},
 		"a role's store as the sign-in": {"plain", role + "," + strings.Replace(plain, signIn, store, 1), ""},
-		"too many":                      {"plain", fourPlain + "," + plain, ""},
+		"too many":                      {"plain", fivePlain + "," + plain, ""},
 		"too many with a role":          {"plain", fourRoles + "," + role + "," + plain, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

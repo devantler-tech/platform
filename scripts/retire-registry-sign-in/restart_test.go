@@ -327,7 +327,7 @@ func TestRestartAsksOnceForANormalRestart(t *testing.T) {
 
 func TestEachRestartHasOneServer(t *testing.T) {
 	for name, worker := range restartable {
-		if removable[removePrefix+strings.TrimPrefix(name, restartPrefix)] != worker {
+		if "prod-"+strings.TrimPrefix(name, restartPrefix) != worker {
 			t.Errorf("%s restarts %s", name, worker)
 		}
 	}
@@ -336,7 +336,7 @@ func TestEachRestartHasOneServer(t *testing.T) {
 			t.Errorf("%s opens %s", name, worker)
 		}
 	}
-	if len(restartable) != 3 || len(openable) != 3 {
+	if len(restartable) != 6 || len(openable) != 6 {
 		t.Errorf("got %v and %v", restartable, openable)
 	}
 }

@@ -1,59 +1,36 @@
 # Platform costs
 
-Low infrastructure cost is a design goal, alongside redundancy, backups, and
-repeatable deployments. This is self-managed infrastructure used for real
-business services, not a managed Kubernetes service or an uptime guarantee.
+This platform is self-managed. It comes without an uptime guarantee.
 
 ## Baseline budget
 
-Public prices checked **25 December 2026**, in EUR excluding VAT, for
-Falkenstein, where every server runs. Server prices leave out the IPv4 address,
-which the table lists separately. Hetzner's website includes it and so shows
-each server €0.50 higher.
+Start with [the production configuration](../ksail.prod.yaml). Look up each
+server type in the region you plan to use. Check capacity there before choosing
+an alternative. A smaller worker can have less local disk. Check that the
+volumes fit before moving them.
 
-This is a new-instance estimate, not the maintained platform's invoice.
-Compute sizing follows [`ksail.prod.yaml`](../ksail.prod.yaml); networking
-assumes one Primary IPv4 per node, one Floating IPv4 for the API endpoint, and
-the configured LB11 load balancer.
-
-| Resource                 | Count | Unit/month |    Subtotal |
-| ------------------------ | ----: | ---------: | ----------: |
-| CPX42 control plane      |     3 |     €69.49 |     €208.47 |
-| CX43 worker              |     3 |     €15.99 |      €47.97 |
-| LB11                     |     1 |      €7.49 |       €7.49 |
-| Primary IPv4             |     6 |      €0.50 |       €3.00 |
-| Floating IPv4            |     1 |      €3.00 |       €3.00 |
-| **Compute + networking** |       |            | **€269.93** |
-
-The control planes run CPX42 because CX43 had no capacity in any configured
-location on 18 December 2026. Moving them back to CX43 would cost €47.97
-instead of €208.47 (#7976). A CPX42 costs €58.99 in Helsinki.
-
-Count the running servers when you state what an instance costs. Hetzner's
-invoice arrives about a month after the month it covers, so it misses every
-server added since.
+Multiply the count of each server type by its monthly rate. Include the
+configured load balancer, one Primary IPv4 per node and a Floating IPv4 for the
+API endpoint. Check whether each rate already includes an address. Count all
+running servers, including temporary ones, even if they are missing from the
+last invoice.
 
 Rates come from Hetzner's [server price list][servers],
 [load-balancer pricing][load-balancers], and [IPv4 pricing][ipv4]. Servers and
 load balancers are billed hourly up to their monthly caps. Budget from current
 public rates rather than assuming a legacy price will survive a replacement.
 
-The production configuration also keeps one warm spare worker running, so new
+The production configuration can also keep one warm spare worker running, so new
 workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
-tiebreak picks the smaller CX43; the maintained instance ran a CX43 spare when
-checked on 11 October 2026. That is **€16.49/month** with its Primary IPv4, or
-**€286.42/month** for compute and networking. A CX53 spare would cost €29.99
-instead.
-Remove the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml)
-to run at the six-node figure, at the cost of slower scale-up.
-During the Longhorn V2 migration (#5582) the ordinary overprovisioning buffer is
-set to zero and the fixed
-migration workers supply the spare room; restore it when they are retired.
+tiebreak picks the smaller CX43. Include its server and IPv4 charges if you
+enable the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml).
+Without the buffer, scale-up takes longer. Production has it set to zero, because its
+permanent workers have room to spare.
 
 ## Add storage and usage
 
-The subtotal above deliberately excludes these variable costs:
+Include these variable costs too:
 
 - **Persistent storage:** Longhorn keeps its replicas on each worker's
   included local disk, so replicated volumes add no separate charge. Their
@@ -61,24 +38,19 @@ The subtotal above deliberately excludes these variable costs:
   headroom reduce it further; three workers do not give three disks of
   application data. Hetzner [block storage][volumes] is charged only for
   volumes created through the Hetzner CSI driver, at €0.0572 per provisioned
-  GB-month. As an illustration, three 50 GB volumes would add **€8.58/month**,
-  taking the six-node subtotal and that storage to **€278.51/month** before
-  VAT and the other items below. This is an example, not a claim about live volume
-  sizes.
+  GB-month. As an illustration, three 50 GB volumes would add **€8.58/month**
+  before VAT.
 - **Backups:** Cloudflare [R2 Standard storage][r2] costs $0.015 per GB-month
   beyond its free allowance, and $0.0185 for new subscriptions from 2027 and
   for all others from 15 March 2027; requests are charged separately.
   Retention, database write volume, and restore activity affect the bill.
   Check existing R2 usage before budgeting from a free allowance. Each hosted
   project adds [its own backups](TENANTS.md#what-it-costs).
-- **Burst capacity:** autoscaled CX43 and CX53 workers beyond the warm spare
-  are extra, billed for
-  their lifetime. Their monthly server caps are €15.99 and €29.49 respectively,
-  plus allocated IPv4. Pools can scale to zero; a retained resource still costs
-  money even if its workloads are idle.
+- **Burst capacity:** include autoscaled workers and their allocated IPv4
+  addresses for their lifetime. Pools can scale to zero. Retained resources
+  still cost money even when idle.
 - **Other charges:** domains, provider snapshots, extra traffic, any paid
-  service plans, temporary rollout resources, and taxes. R2 prices are in USD;
-  currency conversion is not included in the EUR estimate.
+  service plans, temporary rollout resources, currency conversion and taxes.
 
 Choose storage and backup retention for your recovery needs, not merely to
 reach a headline price. See [storage setup](rwx-storage.md) and

@@ -84,7 +84,7 @@ operation before network access. Runner-local temporary storage is unsuitable
 for cross-run state.
 
 Each route holds at most three pending operations, so new work never takes the
-journal past 51. The journal still reads up to 64, the bound before routes had
+journal past 54. The journal still reads up to 64, the bound before routes had
 their own share, so an older journal stays readable; no observation adds work
 while the journal holds 64. The journal is also bounded at 128 KiB, write
 attempts at 32 per UTC day across all routes, eight per route and six per
@@ -139,8 +139,10 @@ issue.
 Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication, and a route waiting only because it
 used its own daily share. Exit 2 means invalid input, deployment
-facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
-operator reconciliation. A refused observation still fails the run after the
+facts or storage. Exit 3 retains deferred or unconfirmed work. Deferred outcomes
+use fixed reasons for a local quota, a scheduled retry, the publication time
+budget, or the GitHub response category. Exit 4 requires operator reconciliation.
+A refused observation still fails the run after the
 other routes are recorded and published. Only journaled object receipts prove
 GitHub delivery.
 

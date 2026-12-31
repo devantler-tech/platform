@@ -7,3 +7,22 @@ resources:
   - external-secret.yaml
 patches:
   - path: patches/use-generated-cookie-key.yaml
+  # Keep the two copies on different workers where possible.
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: oauth2-proxy
+    patch: |-
+      - op: add
+        path: /spec/values/affinity
+        value:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: oauth2-proxy
+                      app.kubernetes.io/instance: oauth2-proxy
