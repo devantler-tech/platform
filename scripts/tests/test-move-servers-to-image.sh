@@ -11,6 +11,7 @@ cp "${repo_root}/scripts/move-servers-to-image.sh" "${repo_root}/scripts/move-se
 policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
 mkdir -p "${tmp_dir}/${policy%/*}"
 cp "${repo_root}/${policy}" "${tmp_dir}/${policy}"
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
 export STATE="${tmp_dir}/state" PATH="${tmp_dir}/bin:${PATH}"
 
 old=93f5f26de33d6534dcd3444c2b244d125f8e72eac7d6b9eddd17e11046cf50d1
@@ -46,7 +47,8 @@ jq -n --arg old "${old}" '
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
     replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, engineName: "\($v)-e", active: true, nodeID: ., diskID: "disk-\(.)", healthyAt: "x", failedAt: ""}}],
     claims: [range(1; 4) | {metadata: {name: "db-\(.)", uid: "claim-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
-    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes, diskStatus: {main: {diskUUID: "disk-\(.)", conditions: yes}}}}],
+    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}, status: {purgeStatus: null}}],
+    snapshots: [{metadata: {name: "s"}, spec: {volume: "pvc-used"}, status: {markRemoved: false}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes, diskStatus: {main: {diskUUID: "disk-\(.)", conditions: yes}}}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
     databases: [{metadata: {name: "db", namespace: "app"}, spec: {instances: 3},
@@ -102,6 +104,10 @@ says sick 'fewer than three' 'a detached volume lacks a copy' '.replicas[5].spec
 says sick 'fewer than three' 'a copy was never complete' '.replicas[5].spec.healthyAt = ""'
 says sick 'fewer than three' 'the disk of a copy does not work' '.storageNodes[0].status.diskStatus.main.conditions[0].status = "False"'
 says sick 'fewer than three' 'a copy is on a disk that was replaced' '.storageNodes[0].status.diskStatus.main.diskUUID = "disk-new"'
+says sick 'snapshot removed' 'a snapshot is marked for removal' '.snapshots[0].status.markRemoved = true'
+says sick 'snapshot removed' 'a snapshot is being deleted' '.snapshots[0].metadata.deletionTimestamp = "2026-12-31T00:00:00Z"'
+says sick 'snapshot removed' 'an engine still removes a snapshot' '.engines[0].status.purgeStatus = {"tcp://a": {isPurging: true}}'
+clear 'the removal of a snapshot has ended' '.engines[0].status.purgeStatus = {"tcp://a": {isPurging: false}}'
 says sick 'fewer than three' 'a copy is not in use any more' '.replicas[3].spec.active = false'
 says sick 'fewer than three' 'a copy of an earlier engine' '.replicas[3].spec.engineName = "pvc-idle-e-old"'
 says sick 'fewer than three' 'no engine is current' '.engines[1].spec.active = false'
@@ -194,21 +200,28 @@ if grep -Eq 'pvc|"db' <<<"$(jq -c '[.wrong, .sick, .busy]' "${tmp_dir}/output")"
 # The run. Each fake reads and changes the state above.
 cat >"${tmp_dir}/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
-[[ "$1 $2 $3 $4" == "--context admin@prod --request-timeout=30s get" ]] || exit 91
 [[ ! -e "${STATE}/away" ]] || { echo 'Unable to connect to 192.0.2.1' >&2; exit 1; }
-if [[ "$5" == --raw ]]; then
-  [[ "$6" == *'/proxy/api/v1/query?query=pg_wal_receiver_status' ]] || exit 92
-  jq '{status: "success", data: {result: .streaming}}' "${STATE}/all.json"
-  exit
+if [[ "$*" == '--context admin@prod -n observability port-forward --address=127.0.0.1 service/coroot-prometheus :9090' ]]; then
+  [[ ! -e "${STATE}/no-forward" ]] || exit 1
+  echo 'Forwarding from 127.0.0.1:45678 -> 9090'
+  echo "$$" >>"${STATE}/forwards"
+  exec sleep 600
 fi
+[[ "$1 $2 $3 $4" == "--context admin@prod --request-timeout=30s get" ]] || exit 91
 case " $* " in
   *" nodes.longhorn.io "*) list=storageNodes ;; *" nodes "*) list=nodes ;; *" pods -A "*) list=pods ;; *" -A persistentvolumeclaims "*) list=claims ;; *" volumes.longhorn.io "*) list=volumes ;;
-  *" replicas.longhorn.io "*) list=replicas ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
+  *" replicas.longhorn.io "*) list=replicas ;; *" snapshots.longhorn.io "*) list=snapshots ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
   *" clusters.postgresql.cnpg.io "*) list=databases ;; *" backups.postgresql.cnpg.io "*) list=databaseBackups ;; *" backups.velero.io "*) list=backups ;;
   *" restores.velero.io "*) list=restores ;; *" podvolumebackups.velero.io "*) list=fileCopies ;; *" podvolumerestores.velero.io "*) list=fileRestores ;;
   *" datauploads.velero.io "*) list=dataUploads ;; *" datadownloads.velero.io "*) list=dataDownloads ;; *) exit 93 ;;
 esac
 jq --arg list "${list}" '{items: .[$list]}' "${STATE}/all.json"
+FAKE
+cat >"${tmp_dir}/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+[[ "${*: -1}" == 'http://127.0.0.1:45678/api/v1/query?query=pg_wal_receiver_status' ]] || exit 92
+[[ ! -e "${STATE}/no-prometheus" ]] || exit 22
+jq '{status: "success", data: {result: .streaming}}' "${STATE}/all.json"
 FAKE
 # The layout that talosctl 1.13 prints.
 cat >"${tmp_dir}/bin/talosctl" <<'FAKE'
@@ -221,6 +234,8 @@ printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >"${tmp_dir}/bin/timeout"
 cat >"${tmp_dir}/bin/ksail" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == '--config ksail.prod.yaml cluster update --yes' ]] || exit 95
+if grep -Eq '^ *storageHealthTimeout:' ksail.prod.yaml; then exit 96; fi
+[[ "$(yq '.spec.cluster.talos.drainTimeout' ksail.prod.yaml)" == 65m ]] || exit 97
 change() { jq "$@" "${STATE}/all.json" >"${STATE}/next.json" && mv "${STATE}/next.json" "${STATE}/all.json"; }
 echo start >>"${STATE}/calls"
 echo '⏳ Load config...'
@@ -284,7 +299,7 @@ run() {
   jq "${1:-.}" "${tmp_dir}/healthy.json" >"${STATE}/all.json"
   : >"${STATE}/calls"
   code=0
-  (cd "${tmp_dir}" && KSAIL_PLANNED_IMAGE="${new}" MOVE_INTERVAL_SECONDS=0 MOVE_SICK_SECONDS="${SICK:-2}" MOVE_BUSY_SECONDS=3 \
+  (cd "${tmp_dir}" && KSAIL_PLANNED_IMAGE="${new}" MOVE_INTERVAL_SECONDS=0 MOVE_SICK_SECONDS="${SICK:-2}" MOVE_UNREAD_SECONDS=1 MOVE_BUSY_SECONDS=3 \
     MOVE_LAST_START_SECONDS="${LAST_START:-15000}" ./scripts/move-servers-to-image.sh) >"${tmp_dir}/output" 2>&1 || code=$?
 }
 calls() { [[ "$(paste -sd ' ' "${STATE}/calls")" == "$1" ]] || fail "$2: $(paste -sd ' ' "${STATE}/calls")"; }
@@ -348,9 +363,24 @@ run
 rm "${STATE}/away"
 [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail 'started without reading the cluster'
 if grep -Fq 192.0.2 "${tmp_dir}/output"; then fail 'the log shows an address'; fi
+grep -Eq 'cannot be read: .*databases' "${tmp_dir}/output" || fail 'it does not say what cannot be read'
+for broken in no-forward no-prometheus; do
+  touch "${STATE}/${broken}"
+  SICK=600 run
+  rm "${STATE}/${broken}"
+  [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail "started without an answer about the standbys: ${broken}"
+  grep -Fq 'cannot be read: the standbys in Prometheus' "${tmp_dir}/output" || fail "it does not name Prometheus: ${broken}"
+done
+while read -r forward; do
+  if kill -0 "${forward}" 2>/dev/null; then fail 'a forwarded port stays open'; fi
+done <"${STATE}/forwards"
 PLAN_EXIT=1 run
 [[ "${code}" != 0 ]] || fail 'went on after the plan check stopped'
 calls plan 'KSail started although its plan was refused'
+yq -i '.spec.cluster.talos.requireStorageHealth = true' "${tmp_dir}/ksail.prod.yaml"
+run
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
+[[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail "started although KSail's own wait for storage was still on"
 LAST_START=0 run
 [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail 'started a server without enough time left'
 FAIL_AT=prod-worker-4 run

@@ -542,12 +542,23 @@ runs:
         HCLOUD_TOKEN: ${{ inputs.hcloud-token }}
       run: ./scripts/guard-cilium-homogeneous-device-rollout.sh --after-revision-ready
 
+    - name: 🧭 Leave the servers alone while they change their image
+      id: servers_change_image
+      # Only while remove-iscsi-from-servers.yaml (#5781) is half done. KSail would move
+      # the finished servers back, so without this no deploy could end green.
+      if: >-
+        steps.cilium_rollout_gate.outputs.active != 'true' &&
+        steps.wait_flux_revision.outcome == 'success'
+      shell: bash
+      run: ./scripts/servers-change-image.sh
+
     - name: 🚧 Keep the cluster update away from an unavailable server
       id: servers_ready_for_update
       # Publishing manifests changes no server, but the next step does. A server can fail
       # while Flux applies the manifests, and a heal comes this far with a server missing.
       if: >-
         steps.cilium_rollout_gate.outputs.active != 'true' &&
+        steps.servers_change_image.outputs.running != 'true' &&
         steps.wait_flux_revision.outcome == 'success'
       shell: bash
       env:
@@ -569,6 +580,7 @@ runs:
       # cluster update runs again.
       if: >-
         steps.cilium_rollout_gate.outputs.active != 'true' &&
+        steps.servers_change_image.outputs.running != 'true' &&
         steps.wait_flux_revision.outcome == 'success'
       shell: bash
       env:

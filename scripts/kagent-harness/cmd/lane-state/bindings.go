@@ -12,8 +12,8 @@ import (
 // provider with further Engineers.
 const maxRoleStoreBindings = 4
 
-// Agents without a role are bound beside them, up to as many again.
-const maxBindingsWithoutRole = 4
+// Agents without a role are bound beside them: KTurbine's four and the mail reader.
+const maxBindingsWithoutRole = 5
 
 type roleStoreBinding struct {
 	Agent string `json:"agent"`

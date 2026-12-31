@@ -3,12 +3,13 @@
 # Only remove-iscsi-from-servers.yaml runs this.
 #
 # KSail does the work on each server: it moves the programs away, installs the image,
-# restarts the server and opens it again. But between two servers it looks only at volumes in
-# use. So this script starts KSail once for each server, ends it as soon as that server is back
-# and open, and starts it again only when all of this holds:
+# restarts the server and opens it again. This script turns off KSail's own wait for storage
+# between two servers, because it never ends. It starts KSail once for each server,
+# ends it as soon as that server is back and open, and starts it again only when all of this
+# holds:
 #   - every server is ready, and no one else closed one;
 #   - etcd has three healthy members with one leader;
-#   - every volume has three healthy copies, detached ones too;
+#   - every volume has three healthy copies, detached ones too, and no snapshot is being removed;
 #   - every database is complete, and its standbys follow;
 #   - no restore runs, and no backup still copies files from the next server;
 #   - the programs of each worker that still has to restart fit on the others;
@@ -28,11 +29,12 @@ readonly interval="${MOVE_INTERVAL_SECONDS:-20}"
 # How long nothing may get better before the run ends, and how long a backup may take. Longhorn
 # waits 10 minutes before it replaces a missing copy, so the first limit is well above that.
 readonly sick_limit="${MOVE_SICK_SECONDS:-1200}" busy_limit="${MOVE_BUSY_SECONDS:-3600}"
-# The job ends after 350 minutes. A worker may need about 70 minutes until it is open again.
-readonly last_start="${MOVE_LAST_START_SECONDS:-15000}"
+# The job ends after 350 minutes. A worker may need about 95 minutes until it is open again.
+readonly last_start="${MOVE_LAST_START_SECONDS:-14000}"
 # What the nightly backup leaves out on purpose.
 readonly backup_policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
-readonly prometheus='/api/v1/namespaces/observability/services/coroot-prometheus:9090/proxy/api/v1/query?query=pg_wal_receiver_status'
+# How long to try when the cluster could not be read even once: then something is set up wrong.
+readonly unread_limit="${MOVE_UNREAD_SECONDS:-180}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
@@ -55,7 +57,34 @@ read_list() {
   local name="$1"
   shift
   kubectl --context admin@prod --request-timeout=30s get "$@" -o json 2>/dev/null |
-    jq -ec '.items' >"${work}/${name}.json" 2>/dev/null
+    jq -ec '.items' >"${work}/${name}.json" 2>/dev/null || {
+    echo "${name}" >>"${work}/unread"
+    return 1
+  }
+}
+
+# read_streaming: which standbys receive from their main database. The network rules let only
+# programs in the cluster reach Prometheus, so this goes through a forwarded port.
+read_streaming() {
+  local forward port="" tries=0 code=0
+  : >"${work}/forward"
+  kubectl --context admin@prod -n observability port-forward --address=127.0.0.1 service/coroot-prometheus :9090 \
+    >"${work}/forward" 2>/dev/null &
+  forward=$!
+  while [[ -z "${port}" ]] && ((tries++ < 60)) && kill -0 "${forward}" 2>/dev/null; do
+    port="$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) .*/\1/p' "${work}/forward" | head -n 1)"
+    [[ -n "${port}" ]] || sleep 0.25
+  done
+  if [[ -n "${port}" ]]; then
+    curl --disable --noproxy '*' --fail --silent --max-time 20 "http://127.0.0.1:${port}/api/v1/query?query=pg_wal_receiver_status" |
+      jq -ec 'select(.status == "success") | .data.result' >"${work}/streaming.json" 2>/dev/null || code=1
+  else
+    code=1
+  fi
+  kill "${forward}" 2>/dev/null || true
+  wait "${forward}" 2>/dev/null || true
+  if ((code != 0)); then echo "the standbys in Prometheus" >>"${work}/unread"; fi
+  return "${code}"
 }
 
 # Three members, each healthy, each naming the same leader, none still learning.
@@ -80,6 +109,9 @@ etcd_healthy() {
 # look: writes the verdict to verdict.json. Fails when something cannot be read.
 look() {
   local pid failed=0 pids=()
+  : >"${work}/unread"
+  read_streaming &
+  pids+=($!)
   read_list nodes nodes &
   pids+=($!)
   read_list pods pods -A &
@@ -91,6 +123,8 @@ look() {
   read_list replicas -n longhorn-system replicas.longhorn.io &
   pids+=($!)
   read_list engines -n longhorn-system engines.longhorn.io &
+  pids+=($!)
+  read_list snapshots -n longhorn-system snapshots.longhorn.io &
   pids+=($!)
   read_list storageNodes -n longhorn-system nodes.longhorn.io &
   pids+=($!)
@@ -114,23 +148,35 @@ look() {
   pids+=($!)
   for pid in "${pids[@]}"; do wait "${pid}" || failed=1; done
   ((failed == 0)) || return 1
-  kubectl --context admin@prod --request-timeout=30s get --raw "${prometheus}" 2>/dev/null |
-    jq -ec 'select(.status == "success") | .data.result' >"${work}/streaming.json" 2>/dev/null || return 1
   local name
-  for name in nodes pods claims volumes replicas engines storageNodes managers databases databaseBackups \
+  for name in nodes pods claims volumes replicas engines snapshots storageNodes managers databases databaseBackups \
     backups restores fileCopies fileRestores dataUploads dataDownloads streaming; do
     jq -c --arg name "${name}" '{($name): .}' "${work}/${name}.json" || return 1
   done | jq -cs add | jq -c --argjson servers "${servers}" --arg old "${old_image}" --arg new "${new_image}" --argjson left_out "${left_out}" \
     -f "${here}/move-servers-to-image.jq" >"${work}/verdict.json" 2>/dev/null
 }
 
+# KSail's wait cannot read the state of a volume that is not in use, and then waits out its hour,
+# also at a server that is finished already. Everything it looks at is checked below. Only this
+# run's checkout changes, so a deploy keeps the wait.
+yq -i 'del(.spec.cluster.talos.storageHealthTimeout)' ksail.prod.yaml
+yq -o=json '.spec.cluster.talos' ksail.prod.yaml |
+  jq -e 'has("extensions") and (has("storageHealthTimeout") or has("requireStorageHealth") | not)' >/dev/null ||
+  stop "KSail's own wait for storage could not be turned off, so no server restarts."
+
+# An agent worker gets an hour to finish its agent's run before it ends. When emptying a server
+# takes longer than KSail's limit, KSail opens the server again and stops.
+yq -i '.spec.cluster.talos.drainTimeout = "65m"' ksail.prod.yaml
+
+was_read=false
 # settle: returns when the next server may restart, and ends the run when it may not.
 settle() {
-  local reasons busy progress last="" since=${SECONDS} good=0 limit said=""
+  local reasons busy progress last="" since=${SECONDS} good=0 limit said="" unread
   echo "Checking the servers, etcd, volumes, databases, backups and room."
   while :; do
     limit="${sick_limit}"
     if look; then
+      was_read=true
       if jq -e '.wrong | length > 0' "${work}/verdict.json" >/dev/null; then
         jq -r '"  \(.wrong[])"' "${work}/verdict.json" >&2
         stop "No server was restarted in this step. Waiting does not change this, see docs/dr/runbook.md, scenario 2."
@@ -141,7 +187,9 @@ settle() {
       if [[ -z "${reasons}" && -n "${busy}" ]]; then reasons="${busy}" limit="${busy_limit}"; fi
       progress="$(jq -c '[.progress, .busy]' "${work}/verdict.json")${reasons}"
     else
-      reasons="the cluster cannot be read" progress="${reasons}"
+      unread="$(sort "${work}/unread" | paste -sd ',' - | sed 's/,/, /g')"
+      reasons="the cluster cannot be read: ${unread:-the answers do not fit together}" progress=unread
+      if [[ "${was_read}" == false ]]; then limit="${unread_limit}"; fi
     fi
     if [[ -z "${reasons}" ]]; then
       # Twice in a row: right after a restart a problem can take a moment to show.

@@ -35,7 +35,7 @@ def some($n; $text): if $n > 0 then "\($n) \($text)" else empty end;
 def must_be_list: if type == "array" then . else error("a list is missing") end;
 
 (.nodes | must_be_list) as $nodes | (.pods | must_be_list) as $pods | (.claims | must_be_list) as $claims
-| (.engines | must_be_list) as $engines | (.volumes | must_be_list) as $volumes | (.replicas | must_be_list) as $replicas
+| (.engines | must_be_list) as $engines | (.snapshots | must_be_list) as $snapshots | (.volumes | must_be_list) as $volumes | (.replicas | must_be_list) as $replicas
 | (.storageNodes | must_be_list) as $storage_nodes | (.managers | must_be_list) as $managers
 | (.databases | must_be_list) as $databases | (.streaming | must_be_list) as $streaming
 | (.databaseBackups | must_be_list) as $database_backups | (.backups | must_be_list) as $backups
@@ -186,6 +186,10 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
         then empty else "Longhorn is still starting on a server" end),
       some($ill | length; "volume(s) in use are not healthy"),
       some($thin | length; "volume(s) have fewer than three healthy copies"),
+      # A restart must not interrupt the removal of a snapshot.
+      some(([$snapshots[] | select(.status.markRemoved == true or .metadata.deletionTimestamp != null) | .spec.volume] +
+          [$engines[] | select(any(.status.purgeStatus // {} | .[]; .isPurging == true)) | .spec.volumeName]) | unique | length;
+        "volume(s) still have a snapshot removed"),
       some($incomplete | length; "database(s) are not complete, or a standby does not follow"),
       some($away | length; "program(s) of OpenBao, mail or sign-in are not ready"),
       some($crowded | add // 0; "program(s) would find no room on the other workers")

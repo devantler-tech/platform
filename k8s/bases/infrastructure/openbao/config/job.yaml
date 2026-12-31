@@ -1366,6 +1366,12 @@ spec:
               path "sys/policies/acl/infra-email-drift-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-email-replies-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-replies-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-email-storage-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1472,6 +1478,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-drift-check" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-replies" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-storage" {

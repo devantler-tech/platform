@@ -192,6 +192,8 @@ grep -Fxq 'npm config set --location=global ignore-scripts=true' "${installer}" 
 if grep -Eq '^apk add .*[[:space:]]go([[:space:]]|$)' "${installer}"; then
   fail "Alpine's go package is back"
 fi
+grep -Eq '^apk add .*[[:space:]]grep([[:space:]]|$)' "${installer}" ||
+  fail 'the shared installer does not install Alpine GNU grep'
 grep -Eq '^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$' "${dockerfile}" ||
   fail 'the plugin is not pinned by a full commit'
 # shellcheck disable=SC2016 # a literal line of the Dockerfile, not an expansion

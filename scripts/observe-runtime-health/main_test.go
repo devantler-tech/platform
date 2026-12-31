@@ -168,8 +168,14 @@ func TestDispatchBoundary(t *testing.T) {
 		"GITHUB_SHA":     strings.Repeat("a", 40),
 	}
 	get := func(key string) string { return env[key] }
-	if !allowedEnvironment(get) {
-		t.Fatal("confirmed first main dispatch refused")
+	for _, workflow := range []string{
+		"devantler-tech/platform/.github/workflows/observe-runtime-health.yaml@refs/heads/main",
+		"devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main",
+	} {
+		env["GITHUB_WORKFLOW_REF"] = workflow
+		if !allowedEnvironment(get) {
+			t.Fatalf("confirmed first main dispatch refused for %s", workflow)
+		}
 	}
 	for key, bad := range map[string]string{
 		"GITHUB_REPOSITORY": "outside/platform", "GITHUB_EVENT_NAME": "pull_request",
@@ -182,6 +188,17 @@ func TestDispatchBoundary(t *testing.T) {
 			t.Fatalf("unsafe %s accepted", key)
 		}
 		env[key] = old
+	}
+	for _, workflow := range []string{
+		"",
+		"devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/proposed",
+		"devantler-tech/platform/.github/workflows/other-verify-nightly-backup.yaml@refs/heads/main",
+		"outside/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main",
+	} {
+		env["GITHUB_WORKFLOW_REF"] = workflow
+		if allowedEnvironment(get) {
+			t.Fatalf("unexpected workflow %q accepted", workflow)
+		}
 	}
 }
 

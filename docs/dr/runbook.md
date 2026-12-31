@@ -147,6 +147,10 @@ These steps are only for one failed permanent worker, which carries the label
    - If the waiting pod is on a server that is down, bring that server back or
      finish replacing it first. Otherwise the pod stays `Terminating` and the
      operator keeps waiting.
+   - If the portal database is not stuck, the same workflow looks at kagent's
+     database: a former primary that asks for a log which the new primary has removed
+     never catches up. Observing names it. Releasing marks it for the operator, which
+     copies a new member from the primary. The old volume is kept.
 9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
@@ -259,18 +263,15 @@ marked it, so the next run finishes it. Do not open or empty it by hand. If the 
 itself does not come back, follow [scenario 1](#scenario-1--single-node-loss).
 
 **Until the pull request that takes iSCSI out of `ksail.prod.yaml` has merged,** some or
-all servers run another image than `main` describes. Keep the merge queue empty:
+all servers run another image than `main` describes:
 
-- **A normal deploy** waits while the workflow runs. If the run left a server closed, the
-  deploy stops before it changes anything. Otherwise it publishes its manifests and then
-  stops at the plan check, because KSail would move the servers back to the image with
-  iSCSI. No server restarts.
-- **The heal** after that failed deploy puts the manifests of `main` back, and then stops
-  at the same check. No server restarts. Its red result does not mean that the
-  manifests are wrong.
-- **So nothing goes live** until the round is green and that pull request has merged. In
-  an emergency, finish the round first. If that is impossible, publish the manifests with
-  a deploy, and accept that it ends red.
+- **While the servers run both images,** a deploy publishes its manifests and skips the
+  cluster update, so it ends green and no server changes. A changed Talos or cluster setting
+  goes live with the first deploy after the round. A deploy waits while the workflow runs,
+  and stops before it changes anything when the run left a server closed.
+- **Once all six run the new image,** a deploy stops at the plan check until that pull
+  request has merged, because KSail would move the servers back. No server restarts. Merge
+  it first and alone.
 
 **Way back:** a server without iSCSI runs everything that Longhorn's V2 engine needs, so a
 half-finished round can stay as it is for a while. Putting iSCSI back on every server is

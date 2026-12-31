@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ const (
 	nightlySchedulePath = veleroAPI + "/schedules/" + nightlySchedule
 	nightlyBackupsPath  = veleroAPI + "/backups?labelSelector=" + nightlyLabel + "%3D" + nightlySchedule
 	backupNameTime      = "20060102150405"
+	backupCompleted     = "COMPLETED"
 )
 
 type scheduledBackup struct {
@@ -29,6 +32,12 @@ type scheduledBackup struct {
 		Completed  *time.Time `json:"completionTimestamp"`
 		Expiration *time.Time `json:"expiration"`
 	} `json:"status"`
+}
+
+func checkNightlyBackup(ctx context.Context, read readFunc, now time.Time, out io.Writer) bool {
+	status := nightlyBackupStatus(ctx, read, now)
+	_, err := fmt.Fprintf(out, "nightly_backup_status=%s\n", status)
+	return err == nil && status == backupCompleted
 }
 
 func nightlyBackupSlot(ctx context.Context, read readFunc, now time.Time) time.Time {
@@ -117,5 +126,5 @@ func nightlyBackupStatus(ctx context.Context, read readFunc, now time.Time) stri
 	if newest.Status.Expiration != nil && !newest.Status.Expiration.After(now) {
 		return "INCOMPLETE"
 	}
-	return "COMPLETED"
+	return backupCompleted
 }
