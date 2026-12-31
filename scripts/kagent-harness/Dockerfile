@@ -120,7 +120,7 @@ FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74a
 # the checks use (.github/scripts/kyverno-version.sh). The website needs Node 26.15.1 or
 # later, which install-tools.sh checks. Keep the Alpine release of the harness images: Node stops updating
 # the images of an older one, and Renovate then goes on proposing the last one published.
-FROM docker.io/library/node:26-alpine3.24 AS node
+FROM docker.io/library/node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS node
 # The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
 ARG NPM_VERSION=12.2.3
 RUN npm install --global "npm@${NPM_VERSION}"

@@ -3,7 +3,7 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl flock github-cli grep jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
+apk add --no-cache bubblewrap coreutils curl flock github-cli grep jq libatomic libstdc++ openssl perl perl-utils procps-ng socat yq-go
 # npm runs no package's install scripts unless a command asks for them, for example with
 # npm rebuild --ignore-scripts=false <package>.
 ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
