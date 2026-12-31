@@ -87,13 +87,13 @@ Each route holds at most three pending operations, so new work never takes the
 journal past 54. The journal still reads up to 64, the bound before routes had
 their own share, so an older journal stays readable; no observation adds work
 while the journal holds 64. The journal is also bounded at 128 KiB, write
-attempts at 32 per UTC day across all routes, eight per route and six per
-operation, and uncertainty at seven days. One of the 32 is held each day for
-every route that has not attempted a write yet, and repeats share the rest. So
-several flapping routes cannot stop a route that first fires later that day.
-What does not fit the shared budget waits for the next UTC day in order, and the
-run keeps failing with exit 3 until then, so the heartbeat still shows the
-backlog.
+attempts at 33 per UTC day across all routes, eight per route and six per
+operation, and uncertainty at seven days. Of the 32 ordinary attempts, one is
+held for every route that has not attempted a write that day. Repeats share
+the rest. At saturation, a route that fires after a confirmed recovery can
+use one extra attempt. Recoveries wait when the ordinary allowance is full.
+Deferred work reports the local publication quota and its route, and the
+heartbeat still shows the backlog until it can drain.
 
 A route that used its own eight writes waits differently. A recovery never takes
 the eighth, not even when GitHub refused it and it is tried again, so the last
@@ -106,11 +106,12 @@ fails: GitHub refused the last write, someone closed the issue while the
 condition is still firing, or the journal has no confirmed state yet. An image
 built before the journal recorded that state refuses the newer journal.
 
-Confirmed operation receipts are
-retained for a rolling eight days, which touch nine UTC days of the write
-budget, so the journal keeps up to 305 receipts: nine days of 32 writes, plus
-one earlier write per route. A full share or outbox refuses that route's
-observation rather than acknowledging work it did not save.
+Confirmed operation receipts are retained for a rolling eight days, which
+touch nine UTC days of the write budget. The journal keeps up to 315 receipts
+across that window, including one earlier write per route. Recovery must use
+an image that can read these bounds after the extra attempt has been used.
+A full share or outbox refuses that route's observation rather than
+acknowledging work it did not save.
 
 Each route keeps its own order. When a route's next operation cannot proceed,
 because it is deferred, unconfirmed, quarantined, out of its daily share or its
