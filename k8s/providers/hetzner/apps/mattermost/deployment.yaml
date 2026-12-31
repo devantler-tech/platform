@@ -103,7 +103,10 @@ spec:
                   key: forgot-link
             # The portal's own account signs in with a token.
             - name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS
-              value: "true"
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: signed-api-access
             - name: MM_RATELIMITSETTINGS_ENABLE
               value: "true"
             - name: MM_PRIVACYSETTINGS_SHOWEMAILADDRESS

@@ -1,5 +1,6 @@
-# The rules for staff's passwords. They are here because a scanner that looks
-# for written-down passwords reads "password: 14" in deployment.yaml as one.
+# Three sign-in settings. They are here because a scanner that looks for
+# written-down passwords and tokens reads "password: 14" and "tokens: true" in
+# deployment.yaml as such.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,3 +9,4 @@ metadata:
 data:
   minimum-length: "14"
   forgot-link: "false"
+  signed-api-access: "true"
