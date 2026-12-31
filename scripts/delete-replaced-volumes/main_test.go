@@ -74,6 +74,7 @@ func cluster(objects ...runtime.Object) *fake.FakeDynamicClient {
 	kinds := map[schema.GroupVersionResource]string{
 		policies: "ValidatingAdmissionPolicyList", bindings: "ValidatingAdmissionPolicyBindingList",
 		claims: "PersistentVolumeClaimList", volumes: "PersistentVolumeList", attachments: "VolumeAttachmentList", longhorn: "VolumeList",
+		databases: "ClusterList", layers: "KustomizationList",
 	}
 	for i, kind := range []string{"PodList", "DeploymentList", "StatefulSetList", "DaemonSetList", "JobList", "CronJobList"} {
 		kinds[workloads[i]] = kind
@@ -223,7 +224,87 @@ func TestRefusesBeforeAnyChange(t *testing.T) {
 	}
 }
 
-func TestTheApprovedListIsNineDistinctHashes(t *testing.T) {
+// declared is a Flux layer that has applied these inventory entries.
+func declared(ids ...string) runtime.Object {
+	entries := []any{}
+	for _, id := range ids {
+		entries = append(entries, map[string]any{"id": id, "v": "v1"})
+	}
+	return object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", "k", map[string]any{
+		"status": map[string]any{"inventory": map[string]any{"entries": entries}},
+	})
+}
+
+// withDatabase adds a database that owns the claim "old-data", and lets its deletion take
+// the claim along, as the garbage collector does.
+func withDatabase(uid string, layer runtime.Object) *fake.FakeDynamicClient {
+	objects := append(fixture(), layer, object("postgresql.cnpg.io/v1", "Cluster", databaseNamespace, databaseName, uid, nil))
+	for _, o := range objects {
+		if u := o.(*unstructured.Unstructured); u.GetKind() == "PersistentVolumeClaim" && u.GetName() == "old-data" {
+			_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{
+				"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": databaseName, "uid": uid,
+			}}, "metadata", "ownerReferences")
+		}
+	}
+	kube := cluster(objects...)
+	kube.PrependReactor("delete", "clusters", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if want := action.(clienttesting.DeleteActionImpl).DeleteOptions.Preconditions; want == nil || want.UID == nil || *want.UID != databaseUID {
+			panic("the database was deleted without its UID")
+		}
+		pv, err := kube.Tracker().Get(volumes, "", "pvc-"+bound)
+		if err != nil {
+			return true, nil, err
+		}
+		_ = unstructured.SetNestedField(pv.(*unstructured.Unstructured).Object, "Released", "status", "phase")
+		if err := kube.Tracker().Update(volumes, pv, ""); err != nil {
+			return true, nil, err
+		}
+		return false, nil, kube.Tracker().Delete(claims, "shop", "old-data")
+	})
+	return kube
+}
+
+func retire(kube *fake.FakeDynamicClient) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return removeDatabase(ctx, kube, approvedInTest, time.Millisecond)
+}
+
+func TestDeletesTheRetiredDatabaseBeforeItsVolume(t *testing.T) {
+	kube := withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment"))
+	if deleted, err := try(kube); err == nil || deleted != 0 || changes(kube) != 0 {
+		t.Fatalf("the volume of a running database must be refused: deleted %d: %v", deleted, err)
+	}
+	if err := retire(kube); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := try(kube); err != nil || deleted != 2 {
+		t.Fatalf("deleted %d: %v", deleted, err)
+	}
+	before := changes(kube)
+	if err := retire(kube); err != nil || changes(kube) != before {
+		t.Fatalf("a repeated run must change nothing: %v", err)
+	}
+}
+
+func TestKeepsADatabaseThatIsNotRetired(t *testing.T) {
+	for name, test := range map[string]struct {
+		kube   *fake.FakeDynamicClient
+		reason string
+	}{
+		"still declared":   {withDatabase(string(databaseUID), declared("shop_shop_apps_Deployment", databaseEntry)), "still declares"},
+		"another database": {withDatabase("other", declared("shop_shop_apps_Deployment")), "not the reviewed one"},
+		"empty inventory":  {withDatabase(string(databaseUID), declared()), "is empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := retire(test.kube); err == nil || !strings.Contains(err.Error(), test.reason) || changes(test.kube) != 0 {
+				t.Fatalf("want a refusal for %q before any change: %v", test.reason, err)
+			}
+		})
+	}
+}
+
+func TestTheApprovedListHoldsOneVolume(t *testing.T) {
 	seen := map[string]bool{}
 	for _, hash := range approved {
 		if raw, err := hex.DecodeString(hash); err != nil || len(raw) != 32 || seen[hash] {
