@@ -1,12 +1,12 @@
-// Command delete-replaced-volumes deletes the old volumes that the move to Longhorn's
-// V2 engine left behind (#5582), and the copies its restore tests made. The maintainer
-// approved the exact list on 29 December 2026. Deleting them cannot be undone.
+// Command delete-replaced-volumes deletes volumes that nothing uses any more, from an exact
+// list that the maintainer approved. Deleting them cannot be undone.
 //
 // It follows "To discard the data" in docs/adr/storage-retention.md. Every volume is
 // checked before the first one is changed: a volume that anything mounts or names, or
 // that an operator owns, stops the whole run.
 //
-// The first 21 are gone. This list is the second and last round.
+// The 30 volumes that the move to Longhorn's V2 engine left behind (#5582) are gone. This
+// list holds the volume of the practice portal's database (#9174), approved on 31 December 2026.
 package main
 
 import (
@@ -74,15 +74,7 @@ var guard = []struct {
 // claim it was made for, so it is never used again. The hash keeps the names out of
 // this public repository.
 var approved = []string{
-	"01a2038b8c7fc044926283929de89f8d4e54e94f10940fa10196041dbdc2c6dc",
-	"01c08124804a785659d936fe61fe950716616dd9043aa0292d3dbbb8ab08be74",
-	"3e284dd9476d5a82b2fa5a7ca8774696dd9d7f51ea1cd51fcae90ee3f74ceaa8",
-	"870f3717d08e69ffb418fd3f55b5c80343babb0cd7d8e9bc7a92493bf307b865",
-	"8afa7da026454ab143403d5d8ac550ce8933126b7a67f837dfb516aca5f7d4fd",
-	"c02ee1d8663522ff935e93cd2d962d44ce250859308250fe88d9a99e1ee3ece6",
-	"c2d544647ddba97e63247c07fe0cbb7b03f8abbbb01df0f74d9e24775265a921",
-	"c9e60ca349fb51aa7bd30f99036c64edcf52864db5c638135f393ad79ba79170",
-	"e354dccc9fc47e81ad9c4b4a48e859ebb9d4f049d85441573b105465fd6886fa",
+	"b256b75c679cf64fcae96eb81d34f8b940ecea5acc4b56db6c2c5327907027f9",
 }
 
 func main() {

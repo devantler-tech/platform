@@ -205,6 +205,9 @@ func TestNoWorkloadPolicyReachesRetiredSignIns(t *testing.T) {
 		"bao delete auth/kubernetes/role/business-site-preview-dex",
 		"bao policy delete app-business-site-preview-dex-readonly",
 		"bao kv delete -mount=secret apps/business-site-dev/oidc",
+		"bao kv metadata delete -mount=secret apps/business-site-dev/portal-migrator",
+		"bao kv metadata delete -mount=secret apps/business-site-dev/portal-web",
+		"bao kv metadata delete -mount=secret apps/business-site-dev/portal-db-ca",
 	} {
 		if got := len(regexp.MustCompile(`(?m)^ +`+regexp.QuoteMeta(retired)+`$`).FindAll(data, -1)); got != 1 {
 			t.Errorf("the configuration must run %q exactly once, found %d", retired, got)
