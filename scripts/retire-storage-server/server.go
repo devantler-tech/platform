@@ -22,6 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+const veleroNamespace = "velero"
+
 // ours marks a server that this program closed, so that it opens no other one.
 const ours = "storage.platform.devantler.tech/retiring"
 
@@ -44,14 +46,19 @@ var (
 	backups     = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"}
 	restores    = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "restores"}
 
+	fileCopies = schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "podvolumebackups"}
+
 	// finished are the phases in which a backup or restore no longer runs.
 	finished = []string{"Completed", "Deleting", "PartiallyFailed", "Failed", "FailedValidation"}
+	// settled are the phases in which the backup of one volume no longer runs.
+	settled = []string{"Completed", "Failed", "Canceled"}
 )
 
 // drain moves the programs off an emptied server. It asks for each one through the eviction
 // API, so a program keeps the number of copies its owner requires. The pool has to be out of
 // Git before: a deploy fails while a server is closed for new programs, so that change could
-// not go live any more.
+// not go live any more. A running backup does not stop it: a program that the backup still has
+// to copy moves later.
 func (o operation) drain(ctx context.Context) error {
 	if err := o.emptied(ctx); err != nil {
 		return err
@@ -59,8 +66,10 @@ func (o operation) drain(ctx context.Context) error {
 	if err := o.undeclared(ctx); err != nil {
 		return err
 	}
-	if err := o.idleBackups(ctx); err != nil {
+	if restoring, err := o.running(ctx, restores); err != nil {
 		return err
+	} else if len(restoring) > 0 {
+		return errors.New("a restore is running")
 	}
 	if remaining, err := o.programs(ctx); err != nil {
 		return err
@@ -68,6 +77,9 @@ func (o operation) drain(ctx context.Context) error {
 		return len(pod.GetOwnerReferences()) == 0
 	}); bare {
 		return errors.New("a program on the server would not start again by itself")
+	}
+	if err := o.databases(ctx); err != nil {
+		return err
 	}
 	if err := o.shut(ctx); err != nil {
 		return fmt.Errorf("close the server for new programs: %w", err)
@@ -77,7 +89,14 @@ func (o operation) drain(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		needed, err := o.needed(ctx)
+		if err != nil {
+			return err
+		}
 		for _, pod := range remaining {
+			if needed(pod) {
+				continue
+			}
 			if err := o.evict(ctx, pod); err != nil {
 				return err
 			}
@@ -205,26 +224,101 @@ func (o operation) inUse(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (o operation) idleBackups(ctx context.Context) error {
-	// The nightly backup starts at 02:17 UTC, and a run may take 40 minutes.
-	if now := o.now().UTC(); now.Hour()*60+now.Minute() >= 90 && now.Hour()*60+now.Minute() < 345 {
-		return errors.New("refused between 01:30 and 05:45 UTC, while the nightly backup may run")
+// running lists the backups or restores that have not ended. An unknown phase counts as running.
+func (o operation) running(ctx context.Context, resource schema.GroupVersionResource) ([]unstructured.Unstructured, error) {
+	list, err := o.kube.Resource(resource).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list the %s: %w", resource.Resource, err)
 	}
-	for _, resource := range []schema.GroupVersionResource{backups, restores} {
-		list, err := o.kube.Resource(resource).Namespace("velero").List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return fmt.Errorf("list the %s: %w", resource.Resource, err)
+	if resource == backups && len(list.Items) == 0 {
+		return nil, errors.New("the list of backups is empty")
+	}
+	return slices.DeleteFunc(list.Items, func(item unstructured.Unstructured) bool {
+		return slices.Contains(finished, text(item, "status", "phase"))
+	}), nil
+}
+
+// needed tells which programs a running backup still needs where they are. Velero copies the
+// files of a volume from the server on which the program runs, so the program may only move
+// once the backup has a complete copy of each of its claims. A claim that the backup saves in
+// another way, or not at all, never gets such a copy: its program moves when the backup ends.
+func (o operation) needed(ctx context.Context) (func(unstructured.Unstructured) bool, error) {
+	active, err := o.running(ctx, backups)
+	if err != nil {
+		return nil, err
+	}
+	if len(active) == 0 {
+		return func(unstructured.Unstructured) bool { return false }, nil
+	}
+	list, err := o.kube.Resource(fileCopies).Namespace(veleroNamespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list the backups of volumes: %w", err)
+	}
+	type volume struct{ backup, pod, name string }
+	saved, busy := map[volume]bool{}, map[string]bool{}
+	for _, one := range list.Items {
+		pod, phase := text(one, "spec", "pod", "uid"), text(one, "status", "phase")
+		if !slices.Contains(settled, phase) {
+			busy[pod] = true
 		}
-		if resource == backups && len(list.Items) == 0 {
-			return errors.New("the list of backups is empty")
+		if phase == "Completed" {
+			saved[volume{one.GetLabels()["velero.io/backup-uid"], pod, text(one, "spec", "volume")}] = true
 		}
-		for _, item := range list.Items {
-			if !slices.Contains(finished, text(item, "status", "phase")) {
-				return errors.New("a backup or restore is running")
+	}
+	return func(pod unstructured.Unstructured) bool {
+		// Velero itself and its helpers do the copying.
+		if pod.GetNamespace() == veleroNamespace || busy[string(pod.GetUID())] {
+			return true
+		}
+		mounts, _, _ := unstructured.NestedSlice(pod.Object, "spec", "volumes")
+		for _, raw := range mounts {
+			mount, _ := raw.(map[string]any)
+			if mount["persistentVolumeClaim"] == nil && mount["ephemeral"] == nil {
+				continue
+			}
+			name, _ := mount["name"].(string)
+			for _, backup := range active {
+				if !saved[volume{string(backup.GetUID()), string(pod.GetUID()), name}] {
+					return true
+				}
 			}
 		}
+		return false
+	}, nil
+}
+
+// databases waits until a running backup has copied every database whose main copy is on the
+// server. The database operator moves that role away as soon as the server is closed. This
+// restarts the old main copy and promotes another one. Both remove files, and Velero gives up
+// the backup of a volume when a file disappears while it reads.
+func (o operation) databases(ctx context.Context) error {
+	for {
+		needed, err := o.needed(ctx)
+		if err != nil {
+			return err
+		}
+		list, err := o.kube.Resource(pods).List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/podRole=instance"})
+		if err != nil {
+			return fmt.Errorf("list the databases: %w", err)
+		}
+		database := func(pod unstructured.Unstructured) string {
+			return pod.GetNamespace() + "/" + pod.GetLabels()["cnpg.io/cluster"]
+		}
+		switching := map[string]bool{}
+		for _, pod := range list.Items {
+			if text(pod, "spec", "nodeName") == o.node && pod.GetLabels()["cnpg.io/instanceRole"] == "primary" {
+				switching[database(pod)] = true
+			}
+		}
+		if !slices.ContainsFunc(list.Items, func(pod unstructured.Unstructured) bool {
+			return switching[database(pod)] && needed(pod)
+		}) {
+			return nil
+		}
+		if err := o.wait(ctx); err != nil {
+			return fmt.Errorf("the running backup has not copied a database on the server yet: %w", err)
+		}
 	}
-	return nil
 }
 
 // undeclared requires that the autoscaler no longer has the pool of the server. Otherwise it

@@ -970,8 +970,10 @@ changes nothing if not.
 2. When all servers of both pools are empty, take the pools out of `ksail.prod.yaml`. The autoscaler would
    buy new servers otherwise. This has to come before the next step: a deploy fails while a server is
    closed for new programs.
-3. **Remove a Storage Server** moves the remaining programs away and deletes the server. It
-   refuses between 01:30 and 05:45 UTC because of the nightly backup.
+3. **Remove a Storage Server** moves the remaining programs away and deletes the server. It also
+   works during a backup, but takes longer then: a program with a volume moves once the backup has
+   copied it. The server stays open until the backup has copied the databases that have their main
+   copy on it. It refuses while a restore runs.
 
 If a removal stops before the deletion, it opens the server for programs again. If a server is closed and no
 run is active, run **Empty a Storage Server** with `keep-storage-server`: it opens a server that a removal
