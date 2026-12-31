@@ -48,9 +48,8 @@ into leaving a fraud unflagged. It cannot reach anything else.
    `LANE_AGENTS_WITHOUT_TOOLS`, and let only this program call it.
 2. Make an app password of the maintainer's account that can read and mark mail, and send it, and store it in
    OpenBao.
-3. Decide on the processing of customers' mail by the model provider
-   ([business-site#153](https://github.com/devantler-tech/business-site/issues/153)). The mail also stays in kagent's
-   session history, so set how long.
+3. Set how long kagent keeps the sessions, because they hold the mail. The maintainer decided on 31 December 2026
+   that customers' mail may go through the model provider: he asks customers not to send sensitive content.
 4. Add the daily CronJob without `--send`. It then judges real mail, changes nothing and logs the counts.
 5. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
 
