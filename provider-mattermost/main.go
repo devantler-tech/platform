@@ -271,7 +271,7 @@ func managedStaff(initial secret, d desired) (map[string]string, error) {
 	seen := map[string]bool{}
 	for name, accountID := range managed {
 		staffName := name != d.Owner && name != d.Bridge && username.MatchString(name)
-		if !(staffName || name == ownerCustody || name == bridgeCustody) || !id.MatchString(accountID) || seen[accountID] {
+		if (!staffName && name != ownerCustody && name != bridgeCustody) || !id.MatchString(accountID) || seen[accountID] {
 			return nil, errInvalidState
 		}
 		seen[accountID] = true
