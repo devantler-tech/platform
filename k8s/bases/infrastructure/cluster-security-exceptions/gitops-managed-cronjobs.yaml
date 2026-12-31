@@ -15,6 +15,8 @@
 #   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
 #   * healthchecks/customer-services-heartbeat    — pings Healthchecks while the website, portal and
 #                                                   sign-in services answer (platform)
+#   * kagent/forget-mail                          — deletes the mail that kagent keeps of the closed agent
+#                                                   that reads it (platform)
 #   * kube-system/gateway-controller-recovery     — restarts a Cilium operator that runs without its
 #                                                   Gateway API controller (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
@@ -55,6 +57,8 @@
 #   * openbao/umami-db-rotation                   — weekly blue/green rotation of Umami's DB login (platform)
 #   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
 #                                                   the declared one (platform)
+#   * private-mail/mail-replies                   — answers mail the maintainer has not answered for a
+#                                                   week, suspended for now (platform)
 #   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
 #                                                   value (platform)
 #   * umami/umami-retention                       — deletes Umami visitor statistics older than 12 months
@@ -100,6 +104,7 @@ spec:
           operator: In
           values:
             - healthchecks
+            - kagent
             - kube-system
             - kubescape
             - longhorn-system

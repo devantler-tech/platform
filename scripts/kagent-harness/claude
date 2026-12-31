@@ -127,6 +127,12 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
         exit 1
       fi
       lane_plain=1
+      # kagent stamps the Agent on the run as namespace%2Fname. A list that is set needs that name.
+      lane_agent="$(printf '%s' "${OTEL_RESOURCE_ATTRIBUTES:-}" | tr ',' '\n' | sed -n 's/^gen_ai\.main_agent\.id=//p' | sed 's,%2F,/,')"
+      if [ -n "${LANE_AGENTS_WITHOUT_TOOLS:-}" ] && [ -z "${lane_agent}" ]; then
+        echo "claude: the Agent of this run is unknown; nothing was run" >&2
+        exit 1
+      fi
       LANE_SWITCH_URL="${LANE_SWITCH_URL_WITHOUT_ROLE:-}"
       # Such a run is asked for one model by name, so it fails rather than move to another.
       unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_FALLBACK_MODEL LANE_HELPERS LANE_HELPERS_AGENT LANE_MEMORY_DIR LANE_MEMORY_SAVE_MODE \
@@ -626,11 +632,9 @@ if [ -n "${lane_fallback}" ] && [ -n "${lane_model}" ] && [ "${lane_model}" != "
   fi
 fi
 # Helpers that write code, for a scheduled run of the Engineer only (lane-helper-guard).
-# Every helper runs on the model the run itself uses, or on the fallback when that is
-# a Fable model, whatever a call or a definition asks for. With neither, there are none.
-lane_helper_model="${lane_run_model}"
-case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) lane_helper_model="${lane_fallback}" ;; esac
-case "${lane_helper_model}" in '' | *[Ff][Aa][Bb][Ll][Ee]*) LANE_HELPERS=0 ;; esac
+# Every helper runs on the model the run itself uses, whatever a call or a definition
+# asks for. Without one, there are none.
+if [ -z "${lane_run_model}" ]; then LANE_HELPERS=0; fi
 if [ "${lane_role}" != agentic-engineer ] || [ -z "${KAGENT_SCHEDULED_INVOCATION:-}" ]; then LANE_HELPERS=0; fi
 # All Agents of the harness share its variables, and only the one named here may have helpers.
 lane_helper_agent="$(printf '%s' "${LANE_HELPERS_AGENT:-}" | sed 's,/,%2F,')"
@@ -645,7 +649,7 @@ case "${LANE_HELPERS:-0}" in
     LANE_HELPER_ROOT="${LANE_HELPER_ROOT:-/data/workspace/helpers}"
     mkdir -p "${LANE_HELPER_ROOT}"
     LANE_RUN_STARTED="$(date +%s)"
-    export LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED CLAUDE_CODE_SUBAGENT_MODEL="${lane_helper_model}" \
+    export LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED CLAUDE_CODE_SUBAGENT_MODEL="${lane_run_model}" \
       CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${LANE_HELPERS}" CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
     ;;
   *) unset LANE_HELPERS LANE_HELPER_ROOT LANE_RUN_STARTED ;;
@@ -675,6 +679,11 @@ if [ "${lane_plain}" = 0 ]; then
 else
   # The provider runs a web search, so the network rules do not stop it.
   set -- "$@" --disallowedTools WebSearch,WebFetch
+  # An Agent that reads what strangers wrote gets no built-in tool at all: no shell means no way to
+  # the sign-in, which is a variable of the run.
+  case ",${LANE_AGENTS_WITHOUT_TOOLS:-}," in
+    *",${lane_agent:-none},"*) set -- "$@" --tools "" ;;
+  esac
 fi
 set -- /usr/local/libexec/claude-code/claude "$@" \
   --strict-mcp-config --setting-sources "${lane_sources}" ${lane_settings:+--settings "${lane_settings}"}

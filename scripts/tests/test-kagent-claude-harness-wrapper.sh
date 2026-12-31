@@ -192,6 +192,8 @@ grep -Fxq 'npm config set --location=global ignore-scripts=true' "${installer}" 
 if grep -Eq '^apk add .*[[:space:]]go([[:space:]]|$)' "${installer}"; then
   fail "Alpine's go package is back"
 fi
+grep -Eq '^apk add .*[[:space:]]grep([[:space:]]|$)' "${installer}" ||
+  fail 'the shared installer does not install Alpine GNU grep'
 grep -Eq '^ARG AGENT_PLUGINS_COMMIT=[0-9a-f]{40}$' "${dockerfile}" ||
   fail 'the plugin is not pinned by a full commit'
 # shellcheck disable=SC2016 # a literal line of the Dockerfile, not an expansion
@@ -1035,14 +1037,12 @@ for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: per
 done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled run of the one named Engineer has any, always on the run's own model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
   'spent|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-5' \
-  'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-opus-5-5' \
-  'onlyfable|agentic-engineer|proof|1|claude-FABLE-5-2||' \
-  'bothfable|agentic-engineer|proof|1|claude-fable-5-2|claude-fable-5|' \
+  'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-fable-5-2' \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
@@ -1058,7 +1058,7 @@ for case in \
   [[ "${name}" != second ]] || agent=agentic-engineer-one-2
   [[ "${name}" != unnamed ]] || allowed=""
   OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
-    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-5-6 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
@@ -1288,6 +1288,17 @@ clean_env plain
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/plain/env" || fail 'the sign-in did not reach a run without a role'
 STUB_SWITCH='{"state":"closed"}' STUB_BINDING="- - ${address%/token}" plain plain-off -p
 [[ "${status}" != 0 && ! -e "${work}/plain-off/env" ]] || fail 'a run without a role started in a lane that is switched off'
+# One that is named has no built-in tool. The others keep theirs, and without a name nothing starts.
+for lane_named in "agentic-engineer/mail-reader yes" "agentic-engineer/mail-reader-2 no"; do
+  OTEL_RESOURCE_ATTRIBUTES="a=b,gen_ai.main_agent.id=${lane_named%% *},c=d" LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/other,agentic-engineer/mail-reader \
+    STUB_BINDING="- - ${address%/token}" plain "tools-${lane_named##* }" -p
+  [[ "${status}" == 0 ]] || fail "a run of ${lane_named%% *} failed: $(cat "${work}/tools-${lane_named##* }/err")"
+done
+[[ "$(args tools-yes)" == "-p|--disallowedTools|WebSearch,WebFetch|--tools||--strict-mcp-config|--setting-sources||" ]] ||
+  fail "an Agent without tools got other arguments: $(args tools-yes)"
+[[ "$(args tools-no)" != *--tools* ]] || fail "an Agent that is not named lost its tools"
+OTEL_RESOURCE_ATTRIBUTES=a=b LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/mail-reader STUB_BINDING="- - ${address%/token}" plain tools-unknown -p
+[[ "${status}" != 0 && ! -e "${work}/tools-unknown/env" ]] || fail 'a run of an unknown Agent started although some Agents may have no tools'
 STUB_BINDING='- - http://other.test' plain plain-other -p
 [[ "${status}" != 0 && ! -e "${work}/plain-other/curl" && ! -e "${work}/plain-other/env" ]] ||
   fail "a run without a role took a sign-in its entry does not name"

@@ -752,6 +752,7 @@ jobs:
               - 'scripts/verify-flux-handoff-phase.sh'
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
+              - 'scripts/tests/test-kagent-forget-mail.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
@@ -942,9 +943,6 @@ jobs:
               - 'scripts/guard-ksail-plan.sh'
               - 'scripts/planned-server-changes.txt'
               - 'scripts/tests/test-guard-ksail-plan.sh'
-              - 'scripts/move-servers-to-image.sh'
-              - 'scripts/move-servers-to-image.jq'
-              - 'scripts/tests/test-move-servers-to-image.sh'
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
@@ -3115,6 +3113,16 @@ jobs:
           shellcheck scripts/tests/test-kagent-gateway-paths.sh
           bash scripts/tests/test-kagent-gateway-paths.sh
 
+      - name: ✉️ Validate the job that deletes kagent's copy of mail
+        if: needs.changes.outputs.k8s == 'true'
+        background: true
+        # Runs the manifest's real script on a disposable PostgreSQL (preinstalled on the
+        # runner) with the tables of the pinned kagent release and fictional conversations:
+        # only the mail reader's are deleted, and what stays too long fails the run (#9178).
+        run: |
+          shellcheck scripts/tests/test-kagent-forget-mail.sh
+          bash scripts/tests/test-kagent-forget-mail.sh
+
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
         background: true
@@ -4247,8 +4255,6 @@ jobs:
           bash -n \
             scripts/run-ksail-prod.sh \
             scripts/guard-ksail-plan.sh \
-            scripts/move-servers-to-image.sh \
-            scripts/tests/test-move-servers-to-image.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
@@ -4258,8 +4264,6 @@ jobs:
           shellcheck \
             scripts/run-ksail-prod.sh \
             scripts/guard-ksail-plan.sh \
-            scripts/move-servers-to-image.sh \
-            scripts/tests/test-move-servers-to-image.sh \
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
@@ -4269,7 +4273,6 @@ jobs:
             scripts/tests/test-wait-for-prod-api-stability.sh
           bash scripts/tests/test-run-ksail-prod-traces.sh
           bash scripts/tests/test-guard-ksail-plan.sh
-          bash scripts/tests/test-move-servers-to-image.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.

@@ -160,11 +160,10 @@ rebuild workflow for a single worker.
 > command below stop at such a change, because it restarts every server. That takes
 > hours, and between two servers KSail checks only the volumes in use.
 >
-> - **To take iSCSI out of the image** (#5781), use the workflow
->   [described below](#restart-the-servers-on-the-image-without-iscsi).
-> - **For any other such change,** keep it out of the merge queue. It needs a reviewed
->   pull request that adds a workflow like that one, and the matching exception in
->   `scripts/guard-ksail-plan.sh`.
+> - **To change one of them,** keep the change out of the merge queue first. It needs a
+>   reviewed pull request that adds a workflow which restarts the servers one at a time,
+>   and the matching exception in `scripts/guard-ksail-plan.sh`. #9185 added both for
+>   the last such change (#5781), and is a good start for the next one.
 > - **If the servers already run a newer version than `main` pins,** every deploy
 >   stops, step 5 of scenario 1 included. If all servers run the same version, merge
 >   a pull request that pins it. If they differ, ask the maintainer.
@@ -236,45 +235,6 @@ before upgrading.
 > IMAGE=$(talosctl --nodes <healthy-ip> get machineconfig -o jsonpath='{.spec.machine.install.image}')
 > talosctl --nodes <node-ip> upgrade --image "$IMAGE"
 > ```
-
-### Restart the servers on the image without iSCSI
-
-[`remove-iscsi-from-servers.yaml`](../../.github/workflows/remove-iscsi-from-servers.yaml)
-restarts the six permanent servers one at a time. No server is replaced or deleted, and
-no disk is erased: the copies of the volumes stay on their server's disk and catch up
-after the restart. Expect about three hours. The steps to run it are in its header.
-
-Before each server it checks the servers, etcd, every volume (detached ones too), every
-database with its standbys, running backups and restores, the room on the other workers
-and KSail's plan. It waits when something is not ready. If nothing gets better for 10
-minutes, it stops before the next server. It waits up to an hour for a backup that still
-copies files from the next server. A backup of another server does not hold it up. A
-backup that starts while a server is being emptied can lose the copy of a volume there,
-so look at the next backup's result.
-
-**If the run stops, or you cancel it,** start it again. It continues with the servers that
-still run the old image. Between two servers a stop leaves nothing behind. If it stopped
-while a server was being changed, that server can stay closed for new programs. KSail
-marked it, so the next run finishes it. Do not open or empty it by hand. If the server
-itself does not come back, follow [scenario 1](#scenario-1--single-node-loss).
-
-**Until the pull request that takes iSCSI out of `ksail.prod.yaml` has merged,** some or
-all servers run another image than `main` describes. Keep the merge queue empty:
-
-- **A normal deploy** waits while the workflow runs. If the run left a server closed, the
-  deploy stops before it changes anything. Otherwise it publishes its manifests and then
-  stops at the plan check, because KSail would move the servers back to the image with
-  iSCSI. No server restarts.
-- **The heal** after that failed deploy puts the manifests of `main` back, and then stops
-  at the same check. No server restarts. Its red result does not mean that the
-  manifests are wrong.
-- **So nothing goes live** until the round is green and that pull request has merged. In
-  an emergency, finish the round first. If that is impossible, publish the manifests with
-  a deploy, and accept that it ends red.
-
-**Way back:** a server without iSCSI runs everything that Longhorn's V2 engine needs, so a
-half-finished round can stay as it is for a while. Putting iSCSI back on every server is
-another round and needs its own reviewed pull request.
 
 ---
 

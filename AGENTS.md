@@ -381,6 +381,7 @@ add a row here.
 | [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing kubelet-serving-cert-approver |
 | [docs/local-development.md](docs/local-development.md) | running or changing the local test-bed |
 | [docs/manifest-naming.md](docs/manifest-naming.md) | adding, moving or renaming a manifest, or running the naming check locally |
+| [docs/operations/mail-replies.md](docs/operations/mail-replies.md) | changing who may read, answer or flag mail |
 
 ## Maintenance
 

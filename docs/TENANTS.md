@@ -6,14 +6,9 @@ repositories can use the same tenant boundary for Crossplane managed resources.
 Flux verifies the artifact and applies it with the tenant's namespace-scoped
 identity.
 
-> **KRO `Tenant` CR fast path.** The platform-registration half below (step 2)
-> is the original hand-copied skeleton. A local-first pilot now generates that
-> same skeleton from a small typed `Tenant` custom resource via
-> [kro](https://kro.run) — see [`tenant-abstraction.md`](./tenant-abstraction.md)
-> (the ADR, including the opt-in `resourceQuota`/`limitRange` guardrails) and
-> the live examples under
-> [`k8s/providers/docker/apps/tenants/`](../k8s/providers/docker/apps/tenants/). This file still
-> documents the pre-KRO flow in full; reconciling the two is an open follow-up.
+New application tenants use a [KRO `Tenant` registration](#5-register-the-tenant-on-the-platform).
+The [tenant abstraction decision](./tenant-abstraction.md) explains the resources
+the graph creates and the optional resource limits.
 
 ## Where tenants live
 
@@ -53,28 +48,31 @@ There are two halves to onboarding, in two repos:
    grants the tenant `edit` aggregates (`cilium-tenant-edit`,
    `external-secrets-tenant-edit`) so its ServiceAccount may manage them.
 
-Use an existing tenant —
-[`k8s/bases/apps/tenants/ascoachingogvaner/`](../k8s/bases/apps/tenants/ascoachingogvaner) — as
-the reference while following the steps below.
+Use the [example website's registration](../k8s/bases/apps/tenants/eksempelby-cykler/)
+as the reference for a new application tenant.
 
 ## 1. Create the tenant repository
 
-Creating a repository from the template is not enabled yet: `application-template`
-becomes a GitHub template with
-[application-template#211](https://github.com/devantler-tech/application-template/issues/211),
-and both ways below work from then on.
+Open a pull request in [`devantler-tech/.github`](https://github.com/devantler-tech/.github).
+Add the tenant to [`deploy/repositories/`](https://github.com/devantler-tech/.github/tree/main/deploy/repositories)
+using the [example website's repository declaration](https://github.com/devantler-tech/.github/blob/main/deploy/repositories/eksempelby-cykler.yaml).
+Set the repository name and visibility there, keep `application-template` as
+the creation template, and add the manifest to `deploy/repositories/kustomization.yaml`.
+Follow the [organization configuration guide](https://github.com/devantler-tech/.github/blob/main/deploy/README.md#authoring-changes)
+for the accompanying repository declarations and local checks.
 
-Create the repo from the template with **"Use this template"** (GitHub UI) and clone
-it, or create and clone it in one step:
+After the reviewed configuration is published and Crossplane creates the repository,
+clone it and scaffold the application. This example starts a static website:
 
 ```sh
-gh repo create devantler-tech/<tenant> \
-  --template devantler-tech/application-template --private --clone
-cd <tenant>
+gh repo clone devantler-tech/example-tenant
+cd example-tenant
+scripts/scaffold.sh svelte-site --tenancy example-tenant
 ```
 
-Then, in that checkout, lay down its stack and the tenancy with
-`scripts/scaffold.sh <go|dotnet|svelte|none> --tenancy <tenant>`.
+Use the same tenant name in the repository declaration and the platform registration.
+Choose a different stack from the [template guide](https://github.com/devantler-tech/application-template#readme)
+when appropriate.
 
 The template gives you the shared plumbing it keeps in sync (`cd.yaml`,
 `release.yaml`, `template-sync.yaml`, `CLAUDE.md`, `zizmor.yml`) plus scaffolding
@@ -276,7 +274,7 @@ needs authority outside those bounds requires a reviewed platform change.
 
 **A product's own release workflow ([#6265](https://github.com/devantler-tech/platform/issues/6265)).**
 The keyless signer names the product's own repository at its release tag, for example
-`https://github.com/devantler-tech/wedding-app/.github/workflows/release.yaml@refs/tags/v1.2.3`.
+`https://github.com/devantler-tech/wedding-app/.github/workflows/cd.yaml@refs/tags/v1.2.3`.
 Every verifier above accepts exactly that form, as one anchored subject:
 
 - the workflow file sits directly in `.github/workflows/` and the ref is a release tag in the
@@ -309,21 +307,42 @@ a product must not expose a signing workflow other repositories can call.
 
 ## 5. Register the tenant on the platform
 
-> **Piloting: the `Tenant` archetype (#1932).** The manual multi-file copy below
-> is being replaced by one typed declaration — a KRO `Tenant` CR expanded by the
-> [tenant ResourceGraphDefinition](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml)
-> into this whole skeleton (namespace, SA + RoleBinding, default-deny
-> NetworkPolicy, cosign-verified OCIRepository,
-> impersonating Kustomization, optional external-dns RBAC / SOPS decryption).
-> It is piloting **local-first** as an opt-in on the Docker provider
-> (`k8s/providers/docker/apps/tenants/ascoachingogvaner/tenant.yaml`); prod tenants keep
-> the manual skeleton until the pilot proves out. Until then, follow the steps
-> below for a new tenant.
+Create `k8s/bases/apps/tenants/example-tenant/tenant.yaml` with the same name as
+the repository.
 
-Add `k8s/bases/apps/tenants/<tenant>/` — copy `wedding-app/` (a tenant with app secrets)
-or `ascoachingogvaner/` (a static tenant that also runs a **tenant-owned
-external-dns** for its custom domain, with the extra external-dns RBAC
-grants below) and rename — with:
+```yaml
+apiVersion: kro.run/v1alpha1
+kind: Tenant
+metadata:
+  name: example-tenant
+  namespace: flux-system
+spec:
+  name: example-tenant
+```
+
+Copy the [directory's `kustomization.yaml`](../k8s/bases/apps/tenants/eksempelby-cykler/kustomization.yaml)
+and add the new directory to the [app tenant base](../k8s/bases/apps/tenants/kustomization.yaml).
+Record a storage decision for every tenant. For this static website, add `example-tenant`
+and the reason it stores no files to the [no-files list](../scripts/check-restored-projects/projects-without-files.yaml).
+Follow the [storage and backup checklist](#10-backups-of-a-hosted-projects-database)
+for file claims and databases.
+
+Render the app tenant layer with `kubectl kustomize k8s/bases/apps/tenants/` and
+check that it contains the new `Tenant`. Follow the [Tenant approval checks](#tenant-approval-checks)
+to review the RGD template scan and authorization-surface results, add the matching
+records to both ledgers, and rerun both checks. Then open the platform registration
+as a draft pull request.
+
+The [tenant graph](../k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml)
+creates the Flux source for `oci://ghcr.io/devantler-tech/example-tenant/manifests`.
+It accepts the `cd.yaml` signer from `devantler-tech/example-tenant` at a stable
+release tag. The graph supplies the signature verification, so the declaration
+only needs the tenant name.
+
+### Existing hand-written registrations
+
+The [coaching site](../k8s/bases/apps/tenants/ascoachingogvaner/) illustrates
+the files used by an existing hand-written registration:
 
 | File | Purpose |
 | --- | --- |
@@ -361,11 +380,10 @@ Service selectors likewise need `namespace: my-tenant` beside `selector`, plus a
 specific label or an `In` expression. Platform-generated DNS and other policies
 applied by the platform controllers retain their existing identity exemptions.
 
-In `oci-repository.yaml` / `flux-kustomization.yaml`, update the `name`/`namespace`/`url`
-(`oci://ghcr.io/devantler-tech/<tenant>/manifests`) and keep the `verify` block
-pointing at `publish-app.yaml`. No Flux `spec.decryption` is needed — tenant
-secrets are delivered by External Secrets from OpenBao (§3), not SOPS-encrypted
-inside the artifact.
+For a hand-written registration, use the same tenant name in the source URL,
+resource names and namespaces. The [coaching site's source](../k8s/bases/apps/tenants/ascoachingogvaner/oci-repository.yaml)
+matches its own repository's `cd.yaml` signer on a release tag. Tenant secrets
+come from OpenBao through External Secrets (§3).
 
 Tenant network rules must omit `fromNodes`, `toNodes`, `fromGroups`, and `toGroups`,
 including empty or null fields. Node selectors reach the host network, while
@@ -375,20 +393,6 @@ use case for node or provider selection needs a deliberate platform boundary
 change with validation before enabling it; turning on a Cilium integration alone
 does not grant that capability. The platform controllers retain their existing
 identity exemptions.
-
-Finally, add the directory to
-[`k8s/bases/apps/tenants/kustomization.yaml`](../k8s/bases/apps/tenants/kustomization.yaml):
-
-```yaml
-resources:
-  - <tenant>/
-```
-
-Decide whether the tenant stores files, and write that down as
-[section 10](#10-backups-of-a-hosted-projects-database) describes. CI refuses a new directory without
-that decision.
-
-Open the change as a PR; once merged, Flux reconciles the new tenant.
 
 ## 6. Provider overlays — what may be patched platform-side
 
@@ -731,9 +735,12 @@ transformers:
 ```
 
 Run `bash scripts/tests/test-hosted-domain.sh`. The transformer only reads the KRO Tenant.
-When changing `tenant.yaml`, review the checksums printed by
+
+### Tenant approval checks
+
+When adding or changing `tenant.yaml`, review the checksums printed by
 `bash scripts/scan-rgd-templates.sh` and `go run ./scripts/validate-eks-ci-role-policy .`.
-Update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
+Add or update only the matching Tenant records in `scripts/rgd-template-static-scan-baseline.tsv`
 and `scripts/validate-eks-ci-role-policy/approved-surface.txt` and rerun both checks.
 
 ### Who can use the names

@@ -67,6 +67,13 @@ cat >"${work}/expected.json" <<'EXPECTED'
       }]
     },
     {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "private-mail", "app": "mail-replies"}}],
+      "toPorts": [{
+        "ports": [{"port": "8083", "protocol": "TCP"}],
+        "rules": {"http": [{"method": "^POST$", "path": "^/agents/agentic-engineer/mail-reader$"}]}
+      }]
+    },
+    {
       "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "cnpg-system"}}],
       "toPorts": [{"ports": [{"port": "8000", "protocol": "TCP"}, {"port": "5432", "protocol": "TCP"}]}]
     }
