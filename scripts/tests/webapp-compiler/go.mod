@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/go-logr/logr v1.4.4
-	github.com/kubernetes-sigs/kro v0.10.0
+	github.com/kubernetes-sigs/kro v0.11.0
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
 	k8s.io/apimachinery v0.37.4

@@ -168,7 +168,7 @@ func TestCommittedWebApp(t *testing.T) {
 			t.Fatal(err)
 		}
 		report, err := crdcompat.CompareVersions(installed.CRD.Spec.Versions, desired.CRD.Spec.Versions)
-		if err != nil || !report.IsCompatible() {
+		if err != nil || len(refusedAPIChanges(report)) > 0 {
 			t.Fatalf("the controller would refuse the WebApp API update: %v\n%+v", err, report)
 		}
 	})

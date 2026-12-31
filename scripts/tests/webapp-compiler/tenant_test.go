@@ -645,7 +645,7 @@ func TestCommittedTenant(t *testing.T) {
 		kroCtx := logr.NewContext(ctx, testr.New(t))
 		ensureSourceRules := func(target extv1.CustomResourceDefinition) {
 			t.Helper()
-			if err := kroCRDs.Ensure(kroCtx, target, false); err != nil {
+			if err := kroCRDs.Ensure(kroCtx, target, kroclient.EnsureOptions{}); err != nil {
 				t.Fatalf("KRO rejected the Tenant CRD transition: %v", err)
 			}
 			installed, err := kroCRDs.Get(ctx, target.Name)
