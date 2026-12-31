@@ -20,8 +20,9 @@ func publisherFixture(verify, publish string) string {
 }
 
 const (
-	publisherV1Row  = `{server: "` + recoveryV1Server + `", image: "` + recoveryV1Repository + `"}`
-	publisherOldRow = `{server: "v0.16.27@sha256:c4", image: "` + recoveryRuntimeRepository + `"}`
+	publisherV1Row        = `{server: "` + recoveryV1Server + `", image: "` + recoveryV1Repository + `"}`
+	publisherRehearsalRow = `{server: "` + rehearsalV1Server + `", image: "` + recoveryV1Repository + `"}`
+	publisherOldRow       = `{server: "v0.16.27@sha256:c4", image: "` + recoveryRuntimeRepository + `"}`
 )
 
 func TestImageFactUsesTheDeclaredDigestAndCompatibleBinaryBase(t *testing.T) {
@@ -68,19 +69,22 @@ func TestImageFactAcceptsTheV1ImageOfTheProvenServer(t *testing.T) {
 	if err != nil || image != fixtureV1Image || !storeV1(image) || storeV1(fixtureImage) {
 		t.Fatal("the reviewed 1.x image was refused or taken for the other generation")
 	}
-	next := both + ", " + strings.Replace(publisherV1Row, "v1.2.1@", "v1.3.2@", 1)
-	if _, err := read(declaration(recoveryV1Repository), publisherFixture(next, next)); err != nil {
-		t.Fatal("the proven image was refused because the next one is built beside it")
+	withRehearsal := both + ", " + publisherRehearsalRow
+	if _, err := read(declaration(recoveryV1Repository), publisherFixture(withRehearsal, withRehearsal)); err != nil {
+		t.Fatal("the current recovery image must coexist with the historical rehearsal image")
 	}
 	for _, newName := range []string{recoveryV1Repository + "-other", "other.example/foreign", recoveryRuntimeRepository + "/candidate"} {
 		if _, err := read(declaration(newName), publisherFixture(both, both)); err == nil {
 			t.Fatalf("the image %s was accepted", newName)
 		}
 	}
-	other := strings.Replace(both, "v1.2.1@", "v1.2.2@", 1)
+	other := strings.Replace(both, "v1.3.2@", "v1.3.3@", 1)
+	wrongDigest := strings.Replace(both, recoveryV1Server, "v1.3.2@sha256:"+strings.Repeat("1", 64), 1)
 	for name, publisher := range map[string]string{
 		"another server":             publisherFixture(other, both),
 		"another published server":   publisherFixture(both, other),
+		"another digest":             publisherFixture(both, wrongDigest),
+		"historical candidate only":  publisherFixture(publisherRehearsalRow, publisherRehearsalRow),
 		"unpublished":                publisherFixture(both, publisherOldRow),
 		"unverified":                 publisherFixture(publisherOldRow, both),
 		"duplicate":                  publisherFixture(both, both+", "+publisherV1Row),
@@ -98,8 +102,30 @@ func TestImageFactAcceptsTheV1ImageOfTheProvenServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = publisher.Close() }()
-	if publishedV1Server(publisher) != nil {
+	if publishedV1Server(publisher, recoveryV1Server) != nil {
 		t.Fatal("the publisher builds the 1.x image from a server that is not proved here")
+	}
+}
+
+func TestHistoricalCandidatePinIsIndependentOfTheServingRuntime(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const publisher = ".github/workflows/publish-private-mail-bootstrap.yaml"
+	if err := os.MkdirAll(filepath.Dir(publisher), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writePublisher := func(row string) {
+		t.Helper()
+		if err := os.WriteFile(publisher, []byte(publisherFixture(row, row)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePublisher(publisherRehearsalRow)
+	if publishedCandidate() != nil {
+		t.Fatal("the reviewed legacy-to-1.x rehearsal image must remain valid")
+	}
+	writePublisher(publisherV1Row)
+	if publishedCandidate() == nil {
+		t.Fatal("the current recovery image cannot stand in for the historical rehearsal pin")
 	}
 }
 

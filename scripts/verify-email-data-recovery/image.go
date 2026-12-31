@@ -19,7 +19,8 @@ const recoveryRuntimeRepository = "ghcr.io/devantler-tech/platform-private-mail-
 // new name. Its base is the one its publisher builds from.
 const (
 	recoveryV1Repository = recoveryRuntimeRepository + "-candidate"
-	recoveryV1Server     = "v1.2.1@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea"
+	recoveryV1Runtime    = "1.3.2"
+	recoveryV1Server     = "v" + recoveryV1Runtime + "@sha256:387e8b7a1ff8b51356c67b7f9df2e4832d6f9015ed17237324a5d0207619028a"
 )
 
 // storeV1 says that an accepted image reads a store of 1.x.
@@ -68,7 +69,7 @@ func declaredRecoveryImage(declaration, dockerfile, publisher io.Reader) (string
 		return "", errors.New("image-missing")
 	}
 	if storeV1(image) {
-		return image, publishedV1Server(publisher)
+		return image, publishedV1Server(publisher, recoveryV1Server)
 	}
 	data, err = io.ReadAll(io.LimitReader(dockerfile, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
@@ -93,7 +94,7 @@ func declaredRecoveryImage(declaration, dockerfile, publisher io.Reader) (string
 
 // publishedV1Server requires that the publisher builds a 1.x image, in both of its jobs,
 // once from the server whose store format is proved here. It can also build the next one.
-func publishedV1Server(publisher io.Reader) error {
+func publishedV1Server(publisher io.Reader, server string) error {
 	data, err := io.ReadAll(io.LimitReader(publisher, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
 		return errors.New("binary-base")
@@ -113,7 +114,7 @@ func publishedV1Server(publisher io.Reader) error {
 	for _, job := range []string{"verify", "publish"} {
 		found := 0
 		for _, profile := range workflow.Jobs[job].Strategy.Matrix.Include {
-			if profile.Image == recoveryV1Repository && profile.Server == recoveryV1Server {
+			if profile.Image == recoveryV1Repository && profile.Server == server {
 				found++
 			}
 		}
