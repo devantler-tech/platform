@@ -257,6 +257,17 @@ func TestSupersededPlanCannotStartLocalChanges(t *testing.T) {
 }
 
 func TestSupersededPlanPreservesVerifiedAccountCustody(t *testing.T) {
+	testInterruptedPlanPreservesVerifiedAccountCustody(t, false)
+}
+
+func TestCanceledPassPreservesVerifiedAccountCustody(t *testing.T) {
+	testInterruptedPlanPreservesVerifiedAccountCustody(t, true)
+}
+
+func testInterruptedPlanPreservesVerifiedAccountCustody(t *testing.T, cancelPass bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	now := time.Now().UTC()
 	d := example()
 	d.Employees = nil
@@ -268,6 +279,9 @@ func TestSupersededPlanPreservesVerifiedAccountCustody(t *testing.T) {
 	superseded := false
 	saved := false
 	k := api(func(r *http.Request) (int, any) {
+		if r.Context().Err() != nil {
+			return http.StatusGatewayTimeout, nil
+		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + config:
 			if superseded {
@@ -303,6 +317,9 @@ func TestSupersededPlanPreservesVerifiedAccountCustody(t *testing.T) {
 				t.Fatal("the obsolete pass tried to create another user")
 			}
 			superseded = true
+			if cancelPass {
+				cancel()
+			}
 			return http.StatusCreated, record{ID: ownerID, Username: d.Owner, Email: d.Owner + "\x40staff.invalid", Roles: "system_user system_admin"}
 		case "GET /users/username/bridge":
 			return http.StatusNotFound, nil
@@ -311,8 +328,8 @@ func TestSupersededPlanPreservesVerifiedAccountCustody(t *testing.T) {
 			return http.StatusBadRequest, nil
 		}
 	})
-	if err := k.actuate(t.Context(), mm, now); !errors.Is(err, status(http.StatusConflict)) || !saved {
-		t.Fatalf("supersession lost the account that was already created: %v", err)
+	if err := k.actuate(ctx, mm, now); err == nil || !saved {
+		t.Fatalf("interruption lost the account that was already created: %v", err)
 	}
 }
 

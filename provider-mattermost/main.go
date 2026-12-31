@@ -176,6 +176,9 @@ func (k endpoint) actuate(ctx context.Context, mm endpoint, now time.Time) error
 		return errInvalidState
 	}
 	current := func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		var latest configMap
 		if err := k.call(ctx, "GET", config, nil, &latest); err != nil {
 			return err
@@ -228,12 +231,15 @@ func (k endpoint) install(ctx context.Context, mm endpoint, p plan, current func
 	mutationCtx, cancel := context.WithDeadline(ctx, p.ValidUntil)
 	defer cancel()
 	c, verified, reconcileErr := mm.reconcile(mutationCtx, d, passwords, old, previous)
-	// Retain verified additions even if the plan changed or expired during
-	// reconciliation. The original pass and Secret version still bound the write.
+	// Retain verified additions even when the pass was interrupted. Only this
+	// private checkpoint can outlast the pass, and it still uses the original Secret version.
 	managed := maps.Clone(previous)
 	maps.Copy(managed, verified)
 	if !maps.Equal(managed, previous) {
-		if err := k.saveManagedStaff(ctx, version, managed); err != nil {
+		checkpoint, stopCheckpoint := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := k.saveManagedStaff(checkpoint, version, managed)
+		stopCheckpoint()
+		if err != nil {
 			return errors.Join(reconcileErr, err)
 		}
 	}
