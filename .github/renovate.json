@@ -72,11 +72,24 @@
     },
     {
       "customType": "regex",
-      "description": "Bump pinned CLI versions in the shared installers under .github/scripts. Same pair as the workflow manager below, in shell assignment syntax: '# renovate: ...\\n<NAME>_VERSION=\"<ver>\"'. Those installers also pin the asset's SHA-256 on the next line, which no datasource can supply — a bump here therefore fails the install with the digest to write rather than installing unverified bytes.",
+      "description": "Bump pinned CLI versions marked with extractVersion in shared shell installers.",
       "managerFilePatterns": ["/^\\.github/scripts/.+\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) extractVersion=(?<extractVersion>\\S+)\\s+[A-Z][A-Z0-9_]*_VERSION=\"(?<currentValue>[^\"]+)\""
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Cosign and Syft release tags and their Linux x86_64 attachment digests together.",
+      "managerFilePatterns": [
+        "/^\\.github/scripts/setup-supply-chain-tools\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=github-release-attachments depName=(?<depName>sigstore/cosign)\\r?\\nCOSIGN_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nCOSIGN_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
+        "# renovate: datasource=github-release-attachments depName=(?<depName>anchore/syft)\\r?\\nSYFT_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nSYFT_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
@@ -331,6 +344,9 @@
         "ksail-operator"
       ],
       "groupName": "ksail",
+      "prBodyNotes": [
+        "**Before merging:**\n\n- [ ] While `check_image_hold` is in `scripts/tests/test-talos-version-pins.sh`, compare the server image ID and the machine configurations that the old and the new KSail version compute for production. A new KSail version can compute another image from the same files, and that check cannot see it. How to: https://github.com/devantler-tech/ksail/issues/9151#issuecomment-8059522534\n- [ ] Set every other KSail version to the same release: `go run ./scripts/validate-ksail-pins` reports a difference, and `git grep 'KSAIL_VERSION: ' .github` lists them all."
+      ],
       "schedule": ["before 6am on monday"]
     },
     {
@@ -379,6 +395,13 @@
       "description": "Major versions — automerged. CI (full system-test, kubescape NSA scan, manifest validation) is the trust gate.",
       "matchUpdateTypes": ["major"],
       "automerge": true
+    },
+    {
+      "description": "Review the release and its published checksum before changing the binaries used for production signing and SBOMs.",
+      "matchDatasources": ["github-release-attachments"],
+      "matchFileNames": [".github/scripts/setup-supply-chain-tools.sh"],
+      "matchPackageNames": ["anchore/syft", "sigstore/cosign"],
+      "automerge": false
     },
     {
       "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
@@ -481,7 +504,7 @@
       "automerge": false,
       "addLabels": ["talos"],
       "prBodyNotes": [
-        "**Before merging, complete the pins Renovate cannot derive:**\n\n- [ ] `TALOSCTL_SHA256` and `TALOSCTL_ARM64_SHA256` in `.github/scripts/setup-talosctl.sh`: the `🧪 Validate Talos Machine Config` setup step reports stale pins after matching the download against the release's `sha256sum.txt`.\n- [ ] The Hetzner `iso` snapshot id in `ksail.prod.yaml`.\n- [ ] `kubernetesVersion` in `ksail.prod.yaml`, if this Talos release moves the supported Kubernetes range.\n- [ ] `expected_talos_version` in `scripts/tests/test-talos-apparmor-lsm.sh`, after confirming this release's kernel still enables the LSM order that test expects.\n- [ ] The Talos version named in the comment of `talos/cluster/enable-apparmor.yaml`, together with the AppArmor test above.\n- [ ] The Talos version in the `kube-system/coredns` row of `scripts/pdb-selector-exceptions.tsv`, after confirming this release still labels the CoreDNS pods `k8s-app=kube-dns`.\n- [ ] The `current production` row in `scripts/validate-talos-kubernetes-compatibility/main_test.go`, with the Kubernetes version production will run.\n- [ ] The version-specific resource-output fixture in `scripts/tests/test-validate-image-verifier-liveness.sh`, after confirming the selected client's YAML output preserves the original zero-prefixed IDs and complete ordered decisions.\n- [ ] The Email storage canary version checks in `scripts/verify-email-storage-canary/main.go`, its fixtures in `scripts/verify-email-storage-canary/version_test.go`, and `docs/operations/email-storage-encryption.md`, after proving encryption, remount and key-recovery behavior on the new Talos release.\n\nA file that names the Talos version without being on this list fails the repository guards."
+        "**Before merging, complete the pins Renovate cannot derive:**\n\n- [ ] Wait for the fix of https://github.com/devantler-tech/ksail/issues/9151. Until production runs a KSail version with that fix AND every start condition on #8273 is met, KSail would delete storage servers without waiting for their copies, and `scripts/tests/test-talos-version-pins.sh` refuses it. Then remove that image hold and this line in the pull request that updates Talos.\n- [ ] `TALOSCTL_SHA256` and `TALOSCTL_ARM64_SHA256` in `.github/scripts/setup-talosctl.sh`: the `🧪 Validate Talos Machine Config` setup step reports stale pins after matching the download against the release's `sha256sum.txt`.\n- [ ] The Hetzner `iso` snapshot id in `ksail.prod.yaml`.\n- [ ] `kubernetesVersion` in `ksail.prod.yaml`, if this Talos release moves the supported Kubernetes range.\n- [ ] `expected_talos_version` in `scripts/tests/test-talos-apparmor-lsm.sh`, after confirming this release's kernel still enables the LSM order that test expects.\n- [ ] The Talos version named in the comment of `talos/cluster/enable-apparmor.yaml`, together with the AppArmor test above.\n- [ ] The Talos version in the `kube-system/coredns` row of `scripts/pdb-selector-exceptions.tsv`, after confirming this release still labels the CoreDNS pods `k8s-app=kube-dns`.\n- [ ] The `current production` row in `scripts/validate-talos-kubernetes-compatibility/main_test.go`, with the Kubernetes version production will run.\n- [ ] The version-specific resource-output fixture in `scripts/tests/test-validate-image-verifier-liveness.sh`, after confirming the selected client's YAML output preserves the original zero-prefixed IDs and complete ordered decisions.\n- [ ] The Email storage canary version checks in `scripts/verify-email-storage-canary/main.go`, its fixtures in `scripts/verify-email-storage-canary/version_test.go`, and `docs/operations/email-storage-encryption.md`, after proving encryption, remount and key-recovery behavior on the new Talos release.\n\nA file that names the Talos version without being on this list fails the repository guards."
       ]
     },
     {

@@ -65,16 +65,6 @@ spec:
     spec:
       serviceAccountName: bulwark
       automountServiceAccountToken: false
-      # Leave the memory of these two workers to the storage programs, as in
-      # infrastructure/controllers/kustomization.yaml.
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: NotIn
-                    values: [prod-worker-2, prod-worker-3]
       # The image's own user is 1001, but it runs as any user: the app files
       # are root's and read-only, and everything it writes is on the volumes
       # below. A UID above 10000 keeps clear of host accounts.

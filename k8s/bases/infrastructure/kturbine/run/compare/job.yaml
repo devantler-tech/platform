@@ -29,8 +29,8 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - key: storage.platform.devantler.tech/migration-pool
-                    operator: In
-                    values: [v1]
+                    operator: NotIn
+                    values: [v2]
       restartPolicy: Never
       # Ending a session can take the engine two minutes.
       terminationGracePeriodSeconds: 240

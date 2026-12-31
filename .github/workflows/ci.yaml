@@ -437,6 +437,7 @@ jobs:
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/test-organization-domain-policy.sh'
+              - 'scripts/tests/test-sign-in-choices.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
               - 'scripts/tests/test-umami-tracking-probe.sh'
@@ -717,6 +718,7 @@ jobs:
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
+              - 'scripts/tests/test-metrics-report.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -1308,10 +1310,14 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
-      - name: 💶 Validate the control-plane price watch
+      - name: 💶 Validate the server price checks
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+          shellcheck scripts/require-orderable-server-type.sh scripts/tests/test-require-orderable-server-type.sh
+          bash scripts/tests/test-require-orderable-server-type.sh
+          shellcheck scripts/require-free-engines.sh scripts/tests/test-require-free-engines.sh
+          bash scripts/tests/test-require-free-engines.sh
 
       - name: 🔎 Validate the website discovery report
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
@@ -2066,7 +2072,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -2247,6 +2253,8 @@ jobs:
           bash scripts/tests/test-customer-login-navigation.sh
           shellcheck scripts/tests/test-organization-domain-policy.sh
           bash scripts/tests/test-organization-domain-policy.sh
+          shellcheck scripts/tests/test-sign-in-choices.sh
+          bash scripts/tests/test-sign-in-choices.sh
           shellcheck scripts/tests/test-umami-tracking-probe.sh
           bash scripts/tests/test-umami-tracking-probe.sh
           shellcheck scripts/verify-umami-tracking.sh
@@ -2996,6 +3004,14 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         run: bash scripts/tests/test-crossplane-sync-alerter.sh
 
+      - name: 📈 Validate the daily metrics report
+        if: needs.changes.outputs.k8s == 'true'
+        # The agents may see figures of our own programs only. A question that reaches further,
+        # or a missing answer that reads as healthy, passes schema validation (monorepo#4750).
+        run: |
+          shellcheck scripts/tests/test-metrics-report.sh
+          bash scripts/tests/test-metrics-report.sh
+
       - name: 🖥️ Validate the stranded autoscaler node alert
         if: needs.changes.outputs.k8s == 'true'
         # Its declared pools must equal ksail.prod.yaml's, so removing a pool
@@ -3526,7 +3542,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4087,7 +4103,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4497,7 +4513,7 @@ jobs:
           # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
           # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -5328,7 +5344,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 

@@ -31,6 +31,12 @@
 #   that is still the administrator's username, he takes "ned" instead. Its
 #   shared GitHub provider is prepared separately from switching the live
 #   portal login to use it;
+# - the ways to sign in: an authenticator app and a device or security key both
+#   stay on offer as the second step after a password, on the shared sign-in and
+#   for customers, so neither is ever the only choice. With
+#   PORTAL_OPERATOR_GITHUB_ONLY on, GitHub is the portal operator's whole
+#   sign-in, as it is for the administrator, and every run confirms that the
+#   account is linked to the declared GitHub account and to nothing else;
 # - the maintainer's administration roles: IAM_OWNER of the instance and owner
 #   of the Customers organization. The retired portalWorkspace Action is
 #   removed wherever a run finds it;
@@ -207,6 +213,12 @@ spec:
                   value: "on"
                 - name: SHARED_PORTAL_LOGIN_SETUP
                   # Apply the shared identity policy before changing portal routing.
+                  value: "on"
+                # Makes GitHub the portal operator's whole sign-in (see "Ways to
+                # sign in" in the script). Off keeps the second step after
+                # GitHub, and each run logs whether the account is ready for on.
+                # Only the maintainer changes it.
+                - name: PORTAL_OPERATOR_GITHUB_ONLY
                   value: "on"
                 - name: ADMIN_EMAIL
                   value: ned@devantler.tech
@@ -842,6 +854,7 @@ spec:
                     case $1 in
                       "") echo "the instance" ;;
                       "$org_id") echo "the administrator's organization" ;;
+                      "${portal_operators_org_id:-}") echo "the $portal_operators_org organization" ;;
                       *) echo "the $customers_org organization" ;;
                     esac
                   }
@@ -1508,6 +1521,110 @@ spec:
                     reconcile_portal_github
                     if [[ $shared_portal_setup == off ]]; then
                       report_shared_login_activation_readiness "$shared_customer_idp"
+                    fi
+                  fi
+
+                  # --- Ways to sign in ----------------------------------------------------------------
+                  # After the password, a person confirms a sign-in with an authenticator app or with
+                  # a device or security key, whichever they picked. Both stay on offer on the shared
+                  # sign-in and for customers, so neither is ever the only choice. A run adds a
+                  # missing one and never takes one away. The next run checks the result.
+                  keep_second_factors() {
+                    local org=$1 prefix=/management/v1 policy offered factor
+                    [[ -n $org ]] || prefix=/admin/v1
+                    policy=$(api_org=$org api GET "$prefix/policies/login" | jq -ce '.policy | select(type == "object")') ||
+                      fail "cannot read the sign-in choices of $(org_label "$org")"
+                    # An organization without a policy of its own offers what the instance offers.
+                    [[ -z $org || $(jq -r '.isDefault // false' <<<"$policy") != true ]] || return 0
+                    offered=$(jq -ce '.secondFactors // [] | select(type == "array")' <<<"$policy") ||
+                      fail "cannot read the sign-in choices of $(org_label "$org")"
+                    for factor in SECOND_FACTOR_TYPE_OTP SECOND_FACTOR_TYPE_U2F; do
+                      if jq -e --arg f "$factor" 'index($f) == null' <<<"$offered" >/dev/null; then
+                        api_org=$org api POST "$prefix/policies/login/second_factors" "$(jq -nc --arg f "$factor" '{type: $f}')" >/dev/null
+                        changes+=("offered ${factor#SECOND_FACTOR_TYPE_} again in $(org_label "$org")")
+                      fi
+                    done
+                  }
+                  keep_second_factors ""
+                  keep_second_factors "$customers_org_id"
+
+                  # The portal operator signs in with GitHub and then confirms with a second step,
+                  # as the instance's policy asks of every organization without its own.
+                  # PORTAL_OPERATOR_GITHUB_ONLY off leaves that as it is. On makes
+                  # GitHub the operator's whole sign-in, as it is for the administrator: the
+                  # operators' organization gets a policy with the shared GitHub provider and no
+                  # password, password reset or passkey sign-in, and the operator's second steps are
+                  # removed, because ZITADEL asks for one for as long as the account has one. Off
+                  # again resets that policy, and the next sign-in asks the operator to add a
+                  # second step. Only the maintainer changes the switch.
+                  operator_github_only=${PORTAL_OPERATOR_GITHUB_ONLY:-off}
+                  case $operator_github_only in on | off) ;; *) fail "PORTAL_OPERATOR_GITHUB_ONLY must be on or off" ;; esac
+                  operators=$(connect zitadel.user.v2.UserService/ListUsers "$(jq -nc --arg u "$portal_operator_id" \
+                    '{queries: [{inUserIdsQuery: {userIds: [$u]}}]}')")
+                  operator_policy=$(policy_from_instance '{"allowUsernamePassword": false,
+                    "passwordlessType": "PASSWORDLESS_TYPE_NOT_ALLOWED", "hidePasswordReset": true,
+                    "defaultRedirectUri": "https://portal.devantler.tech/"}')
+                  if jq -e '(.result // []) == []' <<<"$operators" >/dev/null; then
+                    [[ $operator_github_only == off ]] || fail "PORTAL_OPERATOR_GITHUB_ONLY is on, but there is no portal operator account"
+                  else
+                    portal_operators_org_id=$(jq -er --arg u "$portal_operator_id" '.result |
+                      select(length == 1 and .[0].userId == $u and .[0].state == "USER_STATE_ACTIVE") |
+                      .[0].details.resourceOwner | strings | select(length > 0)' <<<"$operators") ||
+                      fail "could not verify the portal operator account"
+                    [[ $portal_operators_org_id != "$customers_org_id" && $portal_operators_org_id != "$org_id" ]] ||
+                      fail "the portal operators organization must be isolated"
+                    # With the switch on, GitHub is the whole sign-in, so each run first confirms
+                    # whose GitHub account it is: one link, to the shared provider, for the declared
+                    # GitHub user ID. Anything else stops the run before a second step is removed.
+                    # It is not repaired here; the maintainer looks at it. With the switch off, the
+                    # run only logs the answer, so it is known before anyone turns the switch on.
+                    operator_links=$(connect zitadel.user.v2.UserService/ListIDPLinks \
+                      "$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')")
+                    operator_link=differs
+                    if jq -e --arg i "${shared_customer_idp:-}" --arg g "${admin_github_id:-}" '
+                      ($i | length > 0) and ($g | length > 0) and (.result | type == "array" and length == 1) and
+                      (.result[0] | .idpId == $i and .userId == $g)' <<<"$operator_links" >/dev/null; then
+                      operator_link=confirmed
+                    fi
+                    echo "setup: portal operator GitHub link $operator_link, GitHub-only sign-in $operator_github_only"
+                    if [[ $operator_github_only == on ]]; then
+                      [[ -n ${shared_customer_idp:-} ]] || fail "PORTAL_OPERATOR_GITHUB_ONLY needs the shared GitHub provider"
+                      [[ $operator_link == confirmed ]] ||
+                        fail "the portal operator must have exactly one sign-in link, to the declared GitHub account; nothing was changed"
+                      # The policy first: without it the next sign-in would ask for a new second step.
+                      ensure_login_policy "$portal_operators_org_id" "$operator_policy" "$shared_customer_idp" IDP_OWNER_TYPE_SYSTEM
+                      operator_request=$(jq -nc --arg u "$portal_operator_id" '{userId: $u}')
+                      operator_factors() {
+                        connect zitadel.user.v2.UserService/ListAuthenticationFactors "$(jq -nc --arg u "$portal_operator_id" \
+                          '{userId: $u, states: ["AUTH_FACTOR_STATE_READY", "AUTH_FACTOR_STATE_NOT_READY"]}')" |
+                          jq -ce '.result // [] | select(type == "array")' || fail "cannot read the portal operator's second steps"
+                      }
+                      factors=$(operator_factors)
+                      while IFS= read -r factor; do
+                        case $(jq -r 'del(.state) | keys | join(",")' <<<"$factor") in
+                          u2f)
+                            connect zitadel.user.v2.UserService/RemoveU2F "$(jq -nc --arg u "$portal_operator_id" --argjson f "$factor" \
+                              '{userId: $u, u2fId: $f.u2f.id}')" >/dev/null
+                            ;;
+                          otp) connect zitadel.user.v2.UserService/RemoveTOTP "$operator_request" >/dev/null ;;
+                          otpSms) connect zitadel.user.v2.UserService/RemoveOTPSMS "$operator_request" >/dev/null ;;
+                          otpEmail) connect zitadel.user.v2.UserService/RemoveOTPEmail "$operator_request" >/dev/null ;;
+                          *) fail "the portal operator has a second step of an unknown type; remove it on purpose" ;;
+                        esac
+                      done < <(jq -c '.[]' <<<"$factors")
+                      if [[ $factors != '[]' ]]; then
+                        [[ $(operator_factors) == '[]' ]] || fail "the portal operator still has a second step"
+                        changes+=("made GitHub the portal operator's whole sign-in")
+                      fi
+                    else
+                      # Only the policy this step declares is reset; any other one is left alone.
+                      current=$(api_org=$portal_operators_org_id api GET /management/v1/policies/login |
+                        jq -ce '.policy | select(type == "object")') || fail "cannot read the login policy of $(org_label "$portal_operators_org_id")"
+                      if [[ $(jq -r '.isDefault // false' <<<"$current") != true &&
+                            $(jq -cS "$normalise_policy" <<<"$current") == "$(jq -cS . <<<"$operator_policy")" ]]; then
+                        api_org=$portal_operators_org_id api DELETE /management/v1/policies/login >/dev/null
+                        changes+=("reset the login policy of $(org_label "$portal_operators_org_id")")
+                      fi
                     fi
                   fi
 

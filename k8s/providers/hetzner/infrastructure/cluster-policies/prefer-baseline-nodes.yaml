@@ -1,7 +1,7 @@
 # Prod / FinOps-only: bias workload scheduling toward the static baseline
 # workers so the cost-optimized autoscaler nodes (the `autoscale-cx*` pools in
 # ksail.prod.yaml) stay idle and scale back to zero whenever the baseline has
-# room. The baseline (3 cx43 workers) is paid for 24/7; every autoscaler node
+# room. The baseline (3 cpx62 workers) is paid for 24/7; every autoscaler node
 # is incremental spend, so keeping them empty until the baseline is full is the
 # cheapest steady state.
 #
