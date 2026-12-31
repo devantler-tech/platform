@@ -7,7 +7,7 @@ metadata:
 spec:
   claude: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:0fe5ae7b80906ede1a35922053cb33f363a3f3cf72d5514fe3480f4c57011355
+    image: ghcr.io/devantler-tech/platform-kagent-claude-harness@sha256:5ed19d68bff2185d2211a61d0b50bf807a2db17437af53afdadbbf02296b24e9
   substrate:
     workerPoolRef:
       name: agent-workers
