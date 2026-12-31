@@ -118,28 +118,28 @@ allowed 'a claim kept out of backups' '.claims.items += [{metadata:{namespace:"h
 
 # An old backup can include the retired singleton even though a rebuild has no claim for it.
 retired='(.volumes.items[2].spec.pod.namespace, ."record-source"[2].pvcNamespace) = "business-site-dev" |
-  (.volumes.items[2].metadata.annotations["velero.io/pvc-name"], ."record-source"[2].pvcName) = "portal-preview-db-1"'
-allowed 'retired volume only in the backup' "$retired" 'Left out: business-site-dev/portal-preview-db-1. Retired'
+  (.volumes.items[2].metadata.annotations["velero.io/pvc-name"], ."record-source"[2].pvcName) = "portal-preview-db-2"'
+allowed 'retired volume only in the backup' "$retired" 'Left out: business-site-dev/portal-preview-db-2. Retired'
 refused 'the retired name in use' "$retired"' |
-  .claims.items += [{metadata:{namespace:"business-site-dev",name:"portal-preview-db-1"},spec:{volumeName:"pv-2"}}]' \
-  'portal-preview-db-1: its newest copy is not'
-refused 'a different sandbox volume' "$retired"' |
-  (.volumes.items[2].metadata.annotations["velero.io/pvc-name"], ."record-source"[2].pvcName) = "portal-preview-db-2"' \
+  .claims.items += [{metadata:{namespace:"business-site-dev",name:"portal-preview-db-2"},spec:{volumeName:"pv-2"}}]' \
   'portal-preview-db-2: its newest copy is not'
+refused 'a different sandbox volume' "$retired"' |
+  (.volumes.items[2].metadata.annotations["velero.io/pvc-name"], ."record-source"[2].pvcName) = "portal-preview-db-3"' \
+  'portal-preview-db-3: its newest copy is not'
 refused 'the retired name elsewhere' "$retired"' |
   (.volumes.items[2].spec.pod.namespace, ."record-source"[2].pvcNamespace) = "business-site"' \
-  'business-site/portal-preview-db-1: its newest copy is not'
+  'business-site/portal-preview-db-2: its newest copy is not'
 refused 'the retired volume with a failed copy' "$retired"' |
-  .downloads.items[2].spec.targetVolume = {namespace:"business-site-dev",pvc:"portal-preview-db-1"} |
-  .downloads.items[2].status.phase = "Failed"' 'portal-preview-db-1: its newest copy is not'
+  .downloads.items[2].spec.targetVolume = {namespace:"business-site-dev",pvc:"portal-preview-db-2"} |
+  .downloads.items[2].status.phase = "Failed"' 'portal-preview-db-2: its newest copy is not'
 refused 'the retired volume with an incomplete backup' "$retired"' | .volumes.items[2].status.phase = "Failed"' \
-  'portal-preview-db-1: the backup of this volume is not complete'
+  'portal-preview-db-2: the backup of this volume is not complete'
 refused 'the retired volume without backup evidence' "$retired"' | del(."record-source"[2])' \
-  'portal-preview-db-1: its newest copy is not'
+  'portal-preview-db-2: its newest copy is not'
 refused 'the retired volume marked as skipped' "$retired"' | ."record-source"[2].skipped = true' \
-  'portal-preview-db-1: its newest copy is not'
+  'portal-preview-db-2: its newest copy is not'
 refused 'the retired volume with another backup method' "$retired"' | ."record-source"[2].backupMethod = "CSISnapshot"' \
-  'portal-preview-db-1: its newest copy is not'
+  'portal-preview-db-2: its newest copy is not'
 
 refused 'a claim that the backup does not list' '.claims.items += [{metadata:{namespace:"harbour",name:"photos"},spec:{volumeName:"pv-2"}}]' 'harbour/photos: the backup holds no files'
 refused 'a skipped volume that is in use' '."record-source" += [{pvcNamespace:"harbour",pvcName:"photos",skipped:true}] | .claims.items += [{metadata:{namespace:"harbour",name:"photos"},spec:{volumeName:"pv-2"}}]' 'harbour/photos: the backup holds no files'

@@ -924,6 +924,11 @@ spec:
               bao delete auth/kubernetes/role/business-site-preview-dex
               bao policy delete app-business-site-preview-dex-readonly
               bao kv delete -mount=secret apps/business-site-dev/oidc
+              # The practice database is deleted for good (#9174), and so are its
+              # logins and its certificate. A later run finds nothing and passes.
+              bao kv metadata delete -mount=secret apps/business-site-dev/portal-migrator
+              bao kv metadata delete -mount=secret apps/business-site-dev/portal-web
+              bao kv metadata delete -mount=secret apps/business-site-dev/portal-db-ca
 
               bao policy write vault-snapshot-readonly - <<'POLICY'
               path "sys/health" {

@@ -1,12 +1,15 @@
-// Command delete-replaced-volumes deletes the old volumes that the move to Longhorn's
-// V2 engine left behind (#5582), and the copies its restore tests made. The maintainer
-// approved the exact list on 29 December 2026. Deleting them cannot be undone.
+// Command delete-replaced-volumes deletes volumes that nothing uses any more, from an exact
+// list that the maintainer approved. Deleting them cannot be undone.
 //
 // It follows "To discard the data" in docs/adr/storage-retention.md. Every volume is
 // checked before the first one is changed: a volume that anything mounts or names, or
 // that an operator owns, stops the whole run.
 //
-// The first 21 are gone. This list is the second and last round.
+// A database that the list's volume belongs to is deleted first, and only when Flux no
+// longer declares it.
+//
+// The 30 volumes that the move to Longhorn's V2 engine left behind (#5582) are gone. This
+// list holds the volume of the practice portal's database (#9174), approved on 31 December 2026.
 package main
 
 import (
@@ -38,6 +41,15 @@ const (
 	operationWindow = 17 * time.Minute
 )
 
+// database is the retired practice database (#9174). It keeps its prune opt-out, so Flux
+// left it running when its declaration was removed.
+const (
+	databaseNamespace = "business-site-dev"
+	databaseName      = "portal-preview-db"
+	databaseUID       = types.UID("722c4410-4645-48bd-a3b8-f28f870456e7")
+	databaseEntry     = databaseNamespace + "_" + databaseName + "_postgresql.cnpg.io_Cluster"
+)
+
 var (
 	claims      = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
 	volumes     = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
@@ -45,6 +57,8 @@ var (
 	longhorn    = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
 	policies    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}
 	bindings    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}
+	databases   = schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
+	layers      = schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
 	// Everything that can mount a claim, now or on its next start.
 	workloads = []schema.GroupVersionResource{
 		{Version: "v1", Resource: "pods"},
@@ -74,15 +88,7 @@ var guard = []struct {
 // claim it was made for, so it is never used again. The hash keeps the names out of
 // this public repository.
 var approved = []string{
-	"01a2038b8c7fc044926283929de89f8d4e54e94f10940fa10196041dbdc2c6dc",
-	"01c08124804a785659d936fe61fe950716616dd9043aa0292d3dbbb8ab08be74",
-	"3e284dd9476d5a82b2fa5a7ca8774696dd9d7f51ea1cd51fcae90ee3f74ceaa8",
-	"870f3717d08e69ffb418fd3f55b5c80343babb0cd7d8e9bc7a92493bf307b865",
-	"8afa7da026454ab143403d5d8ac550ce8933126b7a67f837dfb516aca5f7d4fd",
-	"c02ee1d8663522ff935e93cd2d962d44ce250859308250fe88d9a99e1ee3ece6",
-	"c2d544647ddba97e63247c07fe0cbb7b03f8abbbb01df0f74d9e24775265a921",
-	"c9e60ca349fb51aa7bd30f99036c64edcf52864db5c638135f393ad79ba79170",
-	"e354dccc9fc47e81ad9c4b4a48e859ebb9d4f049d85441573b105465fd6886fa",
+	"b256b75c679cf64fcae96eb81d34f8b940ecea5acc4b56db6c2c5327907027f9",
 }
 
 func main() {
@@ -108,6 +114,9 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationWindow)
 	defer cancel()
+	if err := removeDatabase(ctx, kube, approved, 2*time.Second); err != nil {
+		return err
+	}
 	deleted, err := discard(ctx, kube, approved, 2*time.Second)
 	fmt.Printf("REPLACED_VOLUMES deleted=%d approved=%d\n", deleted, len(approved))
 	return err
@@ -148,6 +157,64 @@ func discard(ctx context.Context, kube dynamic.Interface, list []string, poll ti
 		fmt.Printf("deleted %.12s\n", label(t.name))
 	}
 	return len(targets), nil
+}
+
+// removeDatabase deletes the retired database and waits until its volume is free. It refuses
+// a database that is not the reviewed one, or that Flux still declares.
+func removeDatabase(ctx context.Context, kube dynamic.Interface, list []string, poll time.Duration) error {
+	current, err := kube.Resource(databases).Namespace(databaseNamespace).Get(ctx, databaseName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil || current.GetUID() != databaseUID {
+		return errors.New("the database is unreadable or not the reviewed one")
+	}
+	all, err := kube.Resource(layers).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return errors.New("what Flux declares is unreadable")
+	}
+	known := 0
+	for i := range all.Items {
+		entries, _, err := unstructured.NestedSlice(all.Items[i].Object, "status", "inventory", "entries")
+		if err != nil {
+			return errors.New("what Flux declares is unreadable")
+		}
+		for _, entry := range entries {
+			known++
+			if fields, ok := entry.(map[string]any); !ok || fields["id"] == databaseEntry {
+				return errors.New("the database is still declared in Git")
+			}
+		}
+	}
+	if known == 0 {
+		return errors.New("what Flux declares is empty")
+	}
+	uid := databaseUID
+	if err := kube.Resource(databases).Namespace(databaseNamespace).Delete(ctx, databaseName, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid},
+	}); ignoreNotFound(err) != nil {
+		return fmt.Errorf("delete the database: %w", err)
+	}
+	var reason error
+	err = wait.PollUntilContextTimeout(ctx, poll, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		if _, err := kube.Resource(databases).Namespace(databaseNamespace).Get(ctx, databaseName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			reason = errors.New("the database is still there")
+			return false, nil
+		}
+		targets, err := find(ctx, kube, list)
+		for _, t := range targets {
+			if err == nil {
+				_, err = check(ctx, kube, t.name)
+			}
+		}
+		reason = err
+		return err == nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("the database's volume did not become free: %w", errors.Join(reason, err))
+	}
+	fmt.Println("deleted the database")
+	return nil
 }
 
 // removeGuard removes the leftover rule. A rule of that name with another UID is not the
