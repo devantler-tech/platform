@@ -392,7 +392,7 @@ runs:
       # infrastructure-controllers infrastructure apps. Current failures precede
       # capped recent Job output, with per-command and collection deadlines.
       # This remains failure-path-only and preserves the original deploy verdict.
-      uses: devantler-tech/.github/actions/diagnose-flux@4aad542135e234b01cdc62d30ae3dbb1a3b764bf # v28.19.0
+      uses: devantler-tech/.github/actions/diagnose-flux@4cfb1f69f8e67a6cf34d4b9e852800066ec421fe # v28.22.5
 
     - name: ⏳ Wait for the newly published Flux revision
       id: wait_flux_revision
