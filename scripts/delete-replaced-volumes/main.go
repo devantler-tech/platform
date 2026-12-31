@@ -5,11 +5,8 @@
 // checked before the first one is changed: a volume that anything mounts or names, or
 // that an operator owns, stops the whole run.
 //
-// A database that the list's volume belongs to is deleted first, and only when Flux no
-// longer declares it.
-//
-// The 30 volumes that the move to Longhorn's V2 engine left behind (#5582) are gone. This
-// list holds the volume of the practice portal's database (#9174), approved on 31 December 2026.
+// The volumes of earlier lists are gone (#5582, #9174). This list holds the 22 Hetzner disks
+// from before the move to Longhorn (#9274), approved on 31 December 2026.
 package main
 
 import (
@@ -21,6 +18,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,17 +35,10 @@ import (
 
 const (
 	longhornSystem  = "longhorn-system"
+	longhornDriver  = "driver.longhorn.io"
+	hetznerDriver   = "csi.hetzner.cloud"
 	reclaimPolicy   = "persistentVolumeReclaimPolicy"
 	operationWindow = 17 * time.Minute
-)
-
-// database is the retired practice database (#9174). It keeps its prune opt-out, so Flux
-// left it running when its declaration was removed.
-const (
-	databaseNamespace = "business-site-dev"
-	databaseName      = "portal-preview-db"
-	databaseUID       = types.UID("722c4410-4645-48bd-a3b8-f28f870456e7")
-	databaseEntry     = databaseNamespace + "_" + databaseName + "_postgresql.cnpg.io_Cluster"
 )
 
 var (
@@ -55,10 +46,6 @@ var (
 	volumes     = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
 	attachments = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
 	longhorn    = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
-	policies    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}
-	bindings    = schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}
-	databases   = schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
-	layers      = schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
 	// Everything that can mount a claim, now or on its next start.
 	workloads = []schema.GroupVersionResource{
 		{Version: "v1", Resource: "pods"},
@@ -70,25 +57,35 @@ var (
 	}
 )
 
-// guardName is the admission rule that the finished RustFS copy left behind. It refuses
-// every reclaim policy but Retain on the replaced RustFS volume. The live RustFS volume
-// keeps its own Retain policy without it.
-const guardName = "lh-rustfs-volume-handles-49005297948"
-
-// guard lists the rule's binding and the rule, in the order of their removal.
-var guard = []struct {
-	resource schema.GroupVersionResource
-	uid      types.UID
-}{
-	{bindings, "c3f411dd-adfa-4cec-9bfb-f8f1dfa67329"},
-	{policies, "af671483-057f-43bc-b2b9-dfd18e5d6ca9"},
-}
+// hetznerID is how Hetzner names a disk: a number.
+var hetznerID = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // approved holds the SHA-256 of each volume's name. A name is "pvc-" and the UID of the
 // claim it was made for, so it is never used again. The hash keeps the names out of
 // this public repository.
 var approved = []string{
-	"b256b75c679cf64fcae96eb81d34f8b940ecea5acc4b56db6c2c5327907027f9",
+	"0236d313e0e1ed10e716b9e2f65b1230e5ef6790dd6d41759e8ec0eb7cb23c7d",
+	"147dfcec36d5491c4de30e7a81666e1c572cb8e71751990e415e6da448b02cc4",
+	"2f966ea4e5f70e02999df2acbe0d9538c5d0b6213013dd35e9cf047b9752bd90",
+	"30ba6ad6c9ce340b83e8a9b9ce20a82bf6b9a60f7e4fec0191e5210cd33675f9",
+	"32465d9099595c66674d8087f7e6a1e25bf7ec7cee9b31dbb87bc82bd6a49e71",
+	"3a45e84287d30a0fbdce55bc67dfebef5ea4e85f2fdf619520576c794c1d8145",
+	"3cd7f02b8c13b9ff9cba18baebb666e688badbc6d28086cdebc241eb4eaa8b48",
+	"543f6e116166e1498f7db8a1df83f7ab612ef313464bb6d22e8ba1103ce15da1",
+	"56eb2e156decf0f1c1fc6fd0264fd4a4feb1c41324254d522da7f40fe7a8f828",
+	"689a474b27942c257c2d3b118db5125324a0af56ba084252aff31dac470f22ce",
+	"83ab9a17421a7a04d2e63a8b9e972e7b9a98e6a4d5f03a085f69ff1a7dba6d21",
+	"85c38cbc6d260b78d6bf0351d180d4fcf935d981c7881427efff922ec8305c39",
+	"86955f2b1c4d136631533e2e16c945f578fbb7809fdfd43312f4334961500d37",
+	"a7546b1bf38b0a6c3f73eec9853b5272932436e3e488c4b7e86db936d74cff7d",
+	"b78f105970494b59a26489f4dbaad72f78f0c5dd22b8dd9038b0a8f506bf01b7",
+	"bbe28405aea240bbe43817c0997c13420eed34ff4af26a530743512ec39e609f",
+	"bca25b7bcc2106b11e10f96552497ec51e5a5c8229d8f84dd13964f3d2fd540d",
+	"bf70cfbae7ac4f3e64130639d18c391890db364f836b9e996e03c6e12105e002",
+	"c05c93b7240c92dee6bb3d65b12e97837b73671e4c4a0d1b247d0eb741609bbc",
+	"cdc9939d052e4c4e7e00752798e24ff798ffdaa25916509004f53403bda5a426",
+	"cf7c6b54fee1fed8e2d92e3555a2b74503e4412d93f5d1ae432ea6d9a28bb3cc",
+	"fc3acbf45d362e6615cbd84ef9638c18433f6ef67eb87647ec0a6f3eb32d3f0c",
 }
 
 func main() {
@@ -114,9 +111,6 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationWindow)
 	defer cancel()
-	if err := removeDatabase(ctx, kube, approved, 2*time.Second); err != nil {
-		return err
-	}
 	deleted, err := discard(ctx, kube, approved, 2*time.Second)
 	fmt.Printf("REPLACED_VOLUMES deleted=%d approved=%d\n", deleted, len(approved))
 	return err
@@ -145,11 +139,6 @@ func discard(ctx context.Context, kube dynamic.Interface, list []string, poll ti
 			return 0, fmt.Errorf("%.12s: %w", label(t.name), err)
 		}
 	}
-	if len(targets) != 0 {
-		if err := removeGuard(ctx, kube); err != nil {
-			return 0, err
-		}
-	}
 	for i, t := range targets {
 		if err := remove(ctx, kube, t.name, poll); err != nil {
 			return i, fmt.Errorf("%.12s: %w", label(t.name), err)
@@ -157,84 +146,6 @@ func discard(ctx context.Context, kube dynamic.Interface, list []string, poll ti
 		fmt.Printf("deleted %.12s\n", label(t.name))
 	}
 	return len(targets), nil
-}
-
-// removeDatabase deletes the retired database and waits until its volume is free. It refuses
-// a database that is not the reviewed one, or that Flux still declares.
-func removeDatabase(ctx context.Context, kube dynamic.Interface, list []string, poll time.Duration) error {
-	current, err := kube.Resource(databases).Namespace(databaseNamespace).Get(ctx, databaseName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if err != nil || current.GetUID() != databaseUID {
-		return errors.New("the database is unreadable or not the reviewed one")
-	}
-	all, err := kube.Resource(layers).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return errors.New("what Flux declares is unreadable")
-	}
-	known := 0
-	for i := range all.Items {
-		entries, _, err := unstructured.NestedSlice(all.Items[i].Object, "status", "inventory", "entries")
-		if err != nil {
-			return errors.New("what Flux declares is unreadable")
-		}
-		for _, entry := range entries {
-			known++
-			if fields, ok := entry.(map[string]any); !ok || fields["id"] == databaseEntry {
-				return errors.New("the database is still declared in Git")
-			}
-		}
-	}
-	if known == 0 {
-		return errors.New("what Flux declares is empty")
-	}
-	uid := databaseUID
-	if err := kube.Resource(databases).Namespace(databaseNamespace).Delete(ctx, databaseName, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{UID: &uid},
-	}); ignoreNotFound(err) != nil {
-		return fmt.Errorf("delete the database: %w", err)
-	}
-	var reason error
-	err = wait.PollUntilContextTimeout(ctx, poll, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		if _, err := kube.Resource(databases).Namespace(databaseNamespace).Get(ctx, databaseName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-			reason = errors.New("the database is still there")
-			return false, nil
-		}
-		targets, err := find(ctx, kube, list)
-		for _, t := range targets {
-			if err == nil {
-				_, err = check(ctx, kube, t.name)
-			}
-		}
-		reason = err
-		return err == nil, nil
-	})
-	if err != nil {
-		return fmt.Errorf("the database's volume did not become free: %w", errors.Join(reason, err))
-	}
-	fmt.Println("deleted the database")
-	return nil
-}
-
-// removeGuard removes the leftover rule. A rule of that name with another UID is not the
-// one that was reviewed, and is refused before anything changes.
-func removeGuard(ctx context.Context, kube dynamic.Interface) error {
-	for _, g := range guard {
-		current, err := kube.Resource(g.resource).Get(ctx, guardName, metav1.GetOptions{})
-		if err == nil && current.GetUID() != g.uid || err != nil && !apierrors.IsNotFound(err) {
-			return errors.New("the leftover RustFS rule is unreadable or not the reviewed one")
-		}
-	}
-	for _, g := range guard {
-		err := kube.Resource(g.resource).Delete(ctx, guardName, metav1.DeleteOptions{
-			Preconditions: &metav1.Preconditions{UID: &g.uid},
-		})
-		if ignoreNotFound(err) != nil {
-			return fmt.Errorf("remove the leftover RustFS rule: %w", err)
-		}
-	}
-	return nil
 }
 
 // find returns the approved volumes that still exist. An earlier run may have deleted
@@ -274,18 +185,25 @@ func check(ctx context.Context, kube dynamic.Interface, name string) (target, er
 		return target{}, errors.New("the PersistentVolume is unreadable")
 	}
 	t := target{name: name, namespace: text(pv, "spec", "claimRef", "namespace"), claim: text(pv, "spec", "claimRef", "name")}
+	driver, handle := text(pv, "spec", "csi", "driver"), text(pv, "spec", "csi", "volumeHandle")
 	policy, phase := text(pv, "spec", reclaimPolicy), text(pv, "status", "phase")
 	switch {
-	case text(pv, "spec", "csi", "driver") != "driver.longhorn.io" || text(pv, "spec", "csi", "volumeHandle") != name:
+	case driver == longhornDriver && handle != name:
 		return t, errors.New("not the Longhorn volume of that name")
+	case driver == hetznerDriver && !hetznerID.MatchString(handle):
+		return t, errors.New("not a Hetzner disk")
+	case driver != longhornDriver && driver != hetznerDriver:
+		return t, errors.New("unknown storage driver")
 	case t.namespace == "" || t.claim == "" || "pvc-"+text(pv, "spec", "claimRef", "uid") != name:
 		return t, errors.New("the claim it was made for is unknown")
 	case policy != "Retain" && policy != "Delete", phase != "Bound" && phase != "Released":
 		return t, errors.New("unexpected reclaim policy or phase")
 	}
-	storage, err := kube.Resource(longhorn).Namespace(longhornSystem).Get(ctx, name, metav1.GetOptions{})
-	if err != nil || text(storage, "status", "state") != "detached" {
-		return t, errors.New("the Longhorn volume is not detached")
+	if driver == longhornDriver {
+		storage, err := kube.Resource(longhorn).Namespace(longhornSystem).Get(ctx, name, metav1.GetOptions{})
+		if err != nil || text(storage, "status", "state") != "detached" {
+			return t, errors.New("the Longhorn volume is not detached")
+		}
 	}
 	attached, err := kube.Resource(attachments).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -320,12 +238,25 @@ func check(ctx context.Context, kube dynamic.Interface, name string) (target, er
 			return t, fmt.Errorf("the %s are unreadable", resource.Resource)
 		}
 		for i := range users.Items {
-			if names(users.Items[i].Object, t.claim) {
+			if names(users.Items[i].Object, t.claim) && !finishedJob(&users.Items[i]) {
 				return t, fmt.Errorf("one of the %s names the claim", resource.Resource)
 			}
 		}
 	}
 	return t, nil
+}
+
+// finishedJob reports whether the object is a Job that has ended. It never starts a pod
+// again, and a pod it left behind is checked by itself.
+func finishedJob(object *unstructured.Unstructured) bool {
+	if object.GetKind() != "Job" {
+		return false
+	}
+	conditions, _, err := unstructured.NestedSlice(object.Object, "status", "conditions")
+	return err == nil && slices.ContainsFunc(conditions, func(value any) bool {
+		condition, ok := value.(map[string]any)
+		return ok && condition["status"] == "True" && (condition["type"] == "Complete" || condition["type"] == "Failed")
+	})
 }
 
 // names reports whether a claimName anywhere in the object is the claim.
@@ -380,9 +311,6 @@ func remove(ctx context.Context, kube dynamic.Interface, name string, poll time.
 			return false, err
 		}
 		_, err = kube.Resource(volumes).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
-		if apierrors.IsForbidden(err) {
-			return false, nil // The API servers forget a removed rule after a few seconds.
-		}
 		return false, err
 	})
 }
