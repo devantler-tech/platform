@@ -129,7 +129,7 @@ func TestMattermostInstallation(t *testing.T) {
 		}
 		return c
 	}
-	stop := startFixture(t, ctx, public)
+	stop := startFixture(ctx, t, public)
 	first := apply()
 	if first != apply() {
 		t.Fatal("repeat changed the projection")
@@ -193,7 +193,7 @@ func TestMattermostInstallation(t *testing.T) {
 			t.Fatal("the controller kept its readiness through a Mattermost outage")
 		}
 	}
-	stop = startFixture(t, ctx, public)
+	stop = startFixture(ctx, t, public)
 	if first != apply() {
 		t.Fatal("restart changed the projection")
 	}
@@ -221,7 +221,7 @@ func TestMattermostInstallation(t *testing.T) {
 	t.Log("outage, restart, employee removal and reactivation, and token revision passed")
 }
 
-func startFixture(t *testing.T, ctx context.Context, public endpoint) func() {
+func startFixture(ctx context.Context, t *testing.T, public endpoint) func() {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, "/mattermost/bin/mattermost")
 	if err := cmd.Start(); err != nil {

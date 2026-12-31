@@ -103,11 +103,13 @@ EOF
 install -m 0555 -- "$3" "$scratch/mattermost.test"
 chmod 0444 -- "$scratch/spec.json" "$scratch/db/ca.crt"
 
-dsn="postgres://mattermost:$password@127.0.0.1:5432/mattermost?sslmode=verify-full&sslrootcert=/run/db/ca.crt"
+# Supply the fixture password through the PostgreSQL client environment.
+dsn="postgres://mattermost@127.0.0.1:5432/mattermost?sslmode=verify-full&sslrootcert=/run/db/ca.crt"
 cat >"$scratch/mattermost.env" <<EOF
 MM_CONFIG=$dsn
 MM_SQLSETTINGS_DRIVERNAME=postgres
 MM_SQLSETTINGS_DATASOURCE=$dsn
+PGPASSWORD=$password
 MM_SERVICESETTINGS_SITEURL=http://127.0.0.1:8065
 MM_SERVICESETTINGS_LISTENADDRESS=127.0.0.1:8065
 MM_SERVICESETTINGS_ENABLELOCALMODE=true
