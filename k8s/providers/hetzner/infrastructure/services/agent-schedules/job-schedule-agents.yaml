@@ -82,8 +82,7 @@ spec:
             # OpenAI's start all day. Take Claude's gaps out once #8738 and #8860 are live and checked.
             # The Engineer has one memory for its Claude providers, one for its
             # OpenAI providers and one for each further Engineer on a subscription,
-            # so all five can work at the same time. OpenAI's third Engineer is paused until the
-            # workers are spread over their servers (#8969, #9011). Their starts are at least five
+            # so all five can work at the same time. Their starts are at least five
             # minutes apart. A run
             # waits up to ten minutes while another holds its memory, then ends
             # without running (platform#6903), so an offer during a run costs
@@ -114,7 +113,7 @@ spec:
                 agent-improver-openai-api|agent-improver-openai-api|0 1,13 * * *|false
                 agentic-engineer-openai-subscription|agentic-engineer-openai-subscription|10,40 * * * *|false
                 agentic-engineer-openai-subscription-2|agentic-engineer-openai-subscription-2|25,55 * * * *|false
-                agentic-engineer-openai-subscription-3|agentic-engineer-openai-subscription-3|15,45 * * * *|true
+                agentic-engineer-openai-subscription-3|agentic-engineer-openai-subscription-3|15,45 * * * *|false
                 agent-improver-openai-subscription|agent-improver-openai-subscription|5 3,15 * * *|false
             # Agent|session, one per line, of a scheduled run that holds a worker
             # and that kagent cannot end. The Job deletes each session with
