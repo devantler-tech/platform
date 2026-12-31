@@ -117,8 +117,8 @@ func production(t *testing.T) (stages, all []object) {
 	return stages, all
 }
 
-// problems returns the number of databases it found, and one line per problem.
-func problems(stages, objects []object, list []leftOut) (int, []string) {
+// problems returns the databases it found, and one line per problem.
+func problems(stages, objects []object, list []leftOut) (map[string]bool, []string) {
 	found := endpointProblems(objects)
 	for _, stage := range stages {
 		found = append(found, stageProblems(stage)...)
@@ -211,7 +211,7 @@ func problems(stages, objects []object, list []leftOut) (int, []string) {
 		}
 	}
 	slices.Sort(found)
-	return len(databases), found
+	return databases, found
 }
 
 // patch is one entry of spec.patches of a Flux Kustomization.
@@ -404,9 +404,20 @@ func readList(t *testing.T) []leftOut {
 func TestEveryDatabaseHasAnArchiveOrAReason(t *testing.T) {
 	t.Parallel()
 	stages, objects := production(t)
-	count, found := problems(stages, objects, readList(t))
-	if count < 8 {
-		t.Errorf("found %d databases, fewer than production has; is the test still reading the manifests?", count)
+	databases, found := problems(stages, objects, readList(t))
+	// An unrelated database cannot stand in for one the render missed.
+	for _, id := range []string{
+		"ate-system/substrate-db",
+		"business-site/business-site-portal-db",
+		"customer-identity/customer-identity-db",
+		"kagent/kagent-db",
+		"observability/coroot-db",
+		"testkube/testkube-db",
+		"umami/umami-db",
+	} {
+		if !databases[id] {
+			t.Errorf("missing production database %s", id)
+		}
 	}
 	for _, problem := range found {
 		t.Error(problem)
