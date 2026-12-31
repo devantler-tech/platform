@@ -253,7 +253,8 @@ matrix_expression="$(printf '$%s' '{{ fromJSON(needs.plan-publication.outputs.ma
   $(yq '.jobs.publish.strategy.matrix' "${publisher}") == "${matrix_expression}" &&
   $(yq '.jobs.publish.env.IMAGE' "${publisher}") == "${image_pattern}" &&
   "${publish_targets}" == $'native:native-harness\nclaude:claude-harness\ncodex:codex-harness\nagent-plugin:agentic-engineering-plugin\nportfolio-memory:portfolio-memory' &&
-  "$(yq '.jobs.publish.steps[] | select(.id == "build").with.target' "${publisher}")" == "${target_expression}" ]] ||
+  "$(yq '.jobs.publish.steps[] | select(.id == "build").env.BUILD_TARGET' "${publisher}")" == "${target_expression}" &&
+  "$(yq '.jobs.publish.steps[] | select(.id == "build").run' "${publisher}")" == "bash .github/scripts/build-and-push-image.sh \"./\${CONTEXT}\" --target \"\${BUILD_TARGET}\"" ]] ||
   fail 'the signed publisher does not match the harness, plugin and shared memory images to their build targets'
 
 matrix_fixture="${work}/publication-git"
