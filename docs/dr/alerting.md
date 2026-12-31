@@ -230,7 +230,7 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   deployment that changes an Agent can't finish. That happened on 29 December 2026 without any warning (#9030).
   `bases/infrastructure/substrate/cron-job-snapshot-storage-space.yaml` reads its fill level every hour and fails at
   70%, or when it can't read it. The first failed run opens the `cronjob-failure` issue. When it fires:
-  1. Read in the Job's log what fills it: starting copies of versions or states of runs, their memory and their age.
+  1. Read in the Job's log what fills it: starting copies of versions or states of runs per agent, their memory and their age.
      An agent that leaves large files or programs in its sandbox stores them with every run. States of runs older than
      `idleTtl` should not exist.
   2. Look at how long finished runs are kept: `idleTtl` in the kagent release.

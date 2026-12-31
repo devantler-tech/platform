@@ -5,7 +5,7 @@
 # deployment that changes an Agent, and finished runs lose their state (#9030).
 #
 # It also says what fills the store: the starting copies of Agent versions and the states of
-# runs, each with its share of memory and its age. That shows where less can be stored.
+# runs per agent, each with its share of memory and its age. That shows where less can be stored.
 #
 # It asks the file system itself. Coroot does not list this mount, and Longhorn's size
 # of the volume also counts snapshots and deleted files.
@@ -85,10 +85,12 @@ spec:
                     find /data -type f -exec stat -c '%s %Y %n' {} + 2>/dev/null | awk -v now="$(date +%s)" '
                       {
                         kind = "other files"
+                        agent = "unknown agent"
                         parts = split($3, path, "/")
                         for (i = 1; i < parts; i++) {
+                          if (path[i] == "ate-snapshots") { agent = path[i + 1]; continue }
                           if (path[i] == "tags") kind = "starting copies"
-                          else if (path[i] == "actors") kind = "states of runs"
+                          else if (path[i] == "actors") kind = "states of runs (" agent ")"
                           else continue
                           if (!((kind, path[i + 1]) in seen)) { seen[kind, path[i + 1]] = 1; copies[kind]++ }
                           break
