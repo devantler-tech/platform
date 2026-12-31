@@ -1,6 +1,6 @@
 # Page reader
 
-The scheduled agents can't open the internet. The page reader is there to let them read public web pages:
+The scheduled agents can't open the internet. The page reader lets them read public web pages:
 vendor documentation, release notes and price lists. It can't do anything else
 ([the request](https://github.com/devantler-tech/platform/issues/8776)).
 
@@ -68,5 +68,6 @@ website, and asks for everything in the table that can be asked for without the 
 
 An Agent can use the reader only when it names the egress policy `page-reader`. The list at the end of the
 [agents' kustomization](../../k8s/providers/hetzner/infrastructure/agents/kustomization.yaml) gives it to
-every role. It isn't in that list yet: the reader runs first without anybody using it, and the monorepo's
-rules change together with the list. To turn it off, remove it from the list again.
+every role of the engineering agents. No other agent has it. To take it away again, remove those four lines
+from the list and `page-reader` from the two tests that name it. The agents' next version then can't reach
+the reader.
