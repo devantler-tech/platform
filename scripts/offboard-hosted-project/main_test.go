@@ -59,7 +59,7 @@ func (p *platform) put(path string, fields map[string]any) {
 	}
 	object := map[string]any{"metadata": metadata}
 	for key, value := range fields {
-		if key == "labels" || key == "creationTimestamp" {
+		if key == "labels" || key == "annotations" || key == "creationTimestamp" {
 			metadata[key] = value
 			continue
 		}

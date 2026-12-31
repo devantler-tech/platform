@@ -26,9 +26,15 @@ name: Retire Registry Sign-In
           - remove-registry-sign-in-worker-3
           - remove-registry-sign-in-worker-2
           - remove-registry-sign-in-worker-1
+          - restart-worker-6
+          - restart-worker-5
+          - restart-worker-4
           - restart-worker-3
           - restart-worker-2
           - restart-worker-1
+          - open-worker-6
+          - open-worker-5
+          - open-worker-4
           - open-worker-3
           - open-worker-2
           - open-worker-1

@@ -33,7 +33,7 @@ fail() {
   printf 'FAIL: kagent Claude harness wrapper: %s\n' "$1" >&2
   exit 1
 }
-for tool in git jq realpath sh sha256sum yq; do
+for tool in git go jq realpath sh sha256sum yq; do
   command -v "${tool}" >/dev/null || fail "${tool} is required"
 done
 
@@ -68,10 +68,20 @@ for build in native-claude native-codex native-lane; do
   grep -Fxq "FROM kagent-source AS ${build}" "${dockerfile}" ||
     fail "${build} is not built from the shared kagent source"
 done
-# lane-state builds from a list of files, so a new one must join it.
-lane_state_files="$(cd "${context}/cmd/lane-state" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./|./lane-state/|' | LC_ALL=C sort)"
-lane_state_build="$(sed -n '/^RUN CGO_ENABLED=0 go build -trimpath -o \/lane-state /,/[^\\]$/p' "${dockerfile}" |
-  grep -o '\./lane-state/[a-z_]*\.go' | LC_ALL=C sort)"
+# The image builds the package from its whole module, with the pinned compiler
+# and read-only module mode. Check which source files Go selects for that build.
+lane_state_stage="$(awk '/^FROM / { active = ($NF == "go") } active' "${dockerfile}")"
+for instruction in 'WORKDIR /src' 'COPY cmd/lane-state/ ./lane-state/' \
+  'RUN CGO_ENABLED=0 GOTOOLCHAIN=local go -C ./lane-state build -mod=readonly -trimpath -o /lane-state .'; do
+  grep -Fxq "${instruction}" <<<"${lane_state_stage}" ||
+    fail "the lane-state build stage lacks: ${instruction}"
+done
+lane_state="${context}/cmd/lane-state"
+[[ -f "${lane_state}/go.mod" ]] || fail 'lane-state has no module manifest'
+lane_state_files="$(cd "${lane_state}" && find . -maxdepth 1 -name '*.go' ! -name '*_test.go' | sed 's|^\./||' | LC_ALL=C sort)"
+lane_state_build="$(GOENV=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  go -C "${lane_state}" list -mod=readonly -f '{{join .GoFiles "\n"}}' . | LC_ALL=C sort)" ||
+  fail 'could not list the lane-state package inputs'
 [[ -n "${lane_state_files}" && "${lane_state_build}" == "${lane_state_files}" ]] ||
   fail 'the lane-state build does not compile exactly its non-test files'
 # The native harness is rebuilt with the role lane: the patch changes only kagent's entrypoint, which
@@ -277,6 +287,8 @@ check_publish_paths() {
 
 check_publish_paths native,claude,codex scripts/kagent-harness/kubeconfig
 check_publish_paths native,claude,codex scripts/kagent-harness/install-tools.sh scripts/kagent-harness/cmd/lane-state/main.go
+check_publish_paths native,claude,codex scripts/kagent-harness/cmd/lane-state/go.mod
+check_publish_paths native,claude,codex scripts/kagent-harness/cmd/lane-state/go.sum
 check_publish_paths claude,agent-plugin scripts/kagent-harness/agent-plugin.json
 check_publish_paths claude,codex scripts/kagent-harness/lane-bootstrap
 check_publish_paths claude scripts/kagent-harness/scheduled-invocation.patch
@@ -1023,14 +1035,12 @@ for case in engineer:agentic-engineer:proof:2 improver:agent-improver:proof: per
 done
 [[ "$(args pace-engineer)" == *'|--fallback-model|claude-opus-5-5|'* ]] || fail 'the answer beside the limits was not read as an answer'
 
-# Helpers: only a scheduled run of the one named Engineer has any, never on a Fable model, whatever its settings were.
+# Helpers: only a scheduled run of the one named Engineer has any, always on the run's own model, whatever its settings were.
 for case in \
   'on|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-6' \
   'three|agentic-engineer|proof|3|claude-opus-5-6||3:claude-opus-5-6' \
   'spent|agentic-engineer|proof|1|claude-opus-5-6|claude-opus-5-5|1:claude-opus-5-5' \
-  'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-opus-5-5' \
-  'onlyfable|agentic-engineer|proof|1|claude-FABLE-5-2||' \
-  'bothfable|agentic-engineer|proof|1|claude-fable-5-2|claude-fable-5|' \
+  'fable|agentic-engineer|proof|1|claude-fable-5-2|claude-opus-5-5|1:claude-fable-5-2' \
   'many|agentic-engineer|proof|4|claude-opus-5-6||' \
   'unset|agentic-engineer|proof||claude-opus-5-6||' \
   'improver|agent-improver|proof|1|claude-opus-5-6||' \
@@ -1046,7 +1056,7 @@ for case in \
   [[ "${name}" != second ]] || agent=agentic-engineer-one-2
   [[ "${name}" != unnamed ]] || allowed=""
   OTEL_RESOURCE_ATTRIBUTES="service.name=x,gen_ai.main_agent.id=lanes%2F${agent}" LANE_HELPERS_AGENT="${allowed}" \
-    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-fable-5-2 LANE_AGENT_ROLE="${role}" \
+    LANE_HELPERS="${helpers}" LANE_HELPER_ROOT="${work}/helper-root" CLAUDE_CODE_SUBAGENT_MODEL=claude-sonnet-5-6 LANE_AGENT_ROLE="${role}" \
     KAGENT_SCHEDULED_INVOCATION="${proof}" LANE_FALLBACK_MODEL="${fallback}" call "helpers-${name}" "${sign_in}" -p --model "${model}"
   [[ "${status}" == 0 ]] || fail "the run helpers-${name} failed: $(cat "${work}/helpers-${name}/err")"
   env_file="${work}/helpers-${name}/env"
@@ -1276,6 +1286,17 @@ clean_env plain
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/plain/env" || fail 'the sign-in did not reach a run without a role'
 STUB_SWITCH='{"state":"closed"}' STUB_BINDING="- - ${address%/token}" plain plain-off -p
 [[ "${status}" != 0 && ! -e "${work}/plain-off/env" ]] || fail 'a run without a role started in a lane that is switched off'
+# One that is named has no built-in tool. The others keep theirs, and without a name nothing starts.
+for lane_named in "agentic-engineer/mail-reader yes" "agentic-engineer/mail-reader-2 no"; do
+  OTEL_RESOURCE_ATTRIBUTES="a=b,gen_ai.main_agent.id=${lane_named%% *},c=d" LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/other,agentic-engineer/mail-reader \
+    STUB_BINDING="- - ${address%/token}" plain "tools-${lane_named##* }" -p
+  [[ "${status}" == 0 ]] || fail "a run of ${lane_named%% *} failed: $(cat "${work}/tools-${lane_named##* }/err")"
+done
+[[ "$(args tools-yes)" == "-p|--disallowedTools|WebSearch,WebFetch|--tools||--strict-mcp-config|--setting-sources||" ]] ||
+  fail "an Agent without tools got other arguments: $(args tools-yes)"
+[[ "$(args tools-no)" != *--tools* ]] || fail "an Agent that is not named lost its tools"
+OTEL_RESOURCE_ATTRIBUTES=a=b LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/mail-reader STUB_BINDING="- - ${address%/token}" plain tools-unknown -p
+[[ "${status}" != 0 && ! -e "${work}/tools-unknown/env" ]] || fail 'a run of an unknown Agent started although some Agents may have no tools'
 STUB_BINDING='- - http://other.test' plain plain-other -p
 [[ "${status}" != 0 && ! -e "${work}/plain-other/curl" && ! -e "${work}/plain-other/env" ]] ||
   fail "a run without a role took a sign-in its entry does not name"
@@ -1472,7 +1493,7 @@ if [ "$1" = --resolve-binding ]; then
 fi
 printf '%s\n' "${LANE_CODEX_CHECKOUT:-}" >"${STUB_WORKSPACE}"
 [ -z "${STUB_ENV:-}" ] || env >"${STUB_ENV}"
-printf '%s' "${LANE_PACE_LEAD-unset}${LANE_SEND_BACK+ back}" >"${STUB_ARGS}.pace"
+printf '%s' "${LANE_PACE_LEAD-unset}${LANE_SEND_BACK+ back}${LANE_HELPERS+ helpers}" >"${STUB_ARGS}.pace"
 printf '%s|' lane-state "$@" >"${STUB_ARGS}"
 SH
 cat >"${work}/codex-real" <<'SH'
@@ -1529,11 +1550,11 @@ for kept in GH_TOKEN=kagent-credential-injected KUBECONFIG=/opt/kagent-lane/kube
 done
 without_role_leaks "${work}/codex-role-env" >/dev/null || fail 'test control: the check for a role'\''s things finds none in its run'
 unset GH_TOKEN KUBECONFIG
-# Only a turn the driver names as scheduled is paced, and only the Engineer's.
+# Only a turn the driver names as scheduled is paced or has helpers, and only the Engineer's.
 # The API's lane has no sign-in and no weekly limit.
-for case in 'agentic-engineer:1:plan:6h back' agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
+for case in 'agentic-engineer:1:plan:6h back helpers' agentic-engineer:1::unset agentic-engineer::plan:unset agent-improver:1:plan:unset; do
   IFS=: read -r role scheduled plan want <<<"${case}"
-  LANE_PACE_LEAD=6h LANE_SEND_BACK=3 LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
+  LANE_PACE_LEAD=6h LANE_SEND_BACK=3 LANE_HELPERS=2 LANE_TURN_SCHEDULED="${scheduled}" LANE_MEMORY_STORE_BINDINGS='[]' STUB_BINDING="${role} ${role_store}${plan:+ ${sign_in_store}}" \
     codex_call app-server --stdio >/dev/null
   [[ "$(cat "${work}/codex-args.pace")" == "${want}" ]] || fail "the pace of a Codex run (${case}) is $(cat "${work}/codex-args.pace")"
 done

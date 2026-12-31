@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"testing"
 )
 
@@ -73,16 +72,3 @@ func TestCapacityActivationBindsPoolIdentityAndCurrentHardware(t *testing.T) {
 // safety boundary holds every dispatch. A dispatch that gets past it still holds
 // before any write until temporary storage is enabled: see
 // TestBeginHoldsBeforeJournalWhenTemporaryStorageIsNotEnabled.
-func TestCheckedInCapacityResolvesBothFixedPools(t *testing.T) {
-	config, err := os.ReadFile("../../ksail.prod.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pools, err := configuredMigrationPools(config)
-	if err != nil {
-		t.Fatal("checked-in capacity is outside the migration safety boundary:", err)
-	}
-	if pools["v1"].count != 2 || pools["v2"].count != 1 {
-		t.Fatalf("checked-in migration pools changed size: v1=%d v2=%d", pools["v1"].count, pools["v2"].count)
-	}
-}

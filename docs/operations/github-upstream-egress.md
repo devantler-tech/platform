@@ -143,6 +143,7 @@ route per repository in
 
 - `kagent-dev/kagent`
 - `kagent-dev/substrate`
+- `coroot/coroot`
 
 The maintainer decided on 14 December 2026 that forks live in devantler-tech
 and that only reviewed repositories are reachable. Add a repository with a

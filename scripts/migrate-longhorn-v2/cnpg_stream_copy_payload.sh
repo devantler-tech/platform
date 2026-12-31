@@ -31,10 +31,14 @@ install -m 0600 /stream-tls/tls.key "$client/client.key"
 export PGSSLCERT=/stream-tls/tls.crt PGSSLKEY="$client/client.key" PGSSLROOTCERT=/stream-ca/ca.crt
 export PGHOST="$host" PGHOSTADDR="$address" PGPORT=5432 PGUSER=streaming_replica PGSSLMODE=verify-full
 export PGCONNECT_TIMEOUT=5 PGAPPNAME=platform-v2-basebackup PGPASSFILE=/dev/null PGGSSENCMODE=disable PGSSLCERTMODE=require
-unset PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE
+unset PGPASSWORD PGSERVICE PGSERVICEFILE PGDATABASE
+# The clusters end a stream whose client is silent for 5 seconds. A client that waits
+# for its disk is, so CloudNativePG lifts that limit for its own copies, too. This
+# applies to these connections alone and ends with the copy's own limit below.
+export PGOPTIONS='-c wal_sender_timeout=10min'
 
 if ! timeout 10m pg_basebackup --no-password --pgdata="$data" --format=plain --wal-method=stream \
-  --checkpoint=spread --max-rate=20M --manifest-checksums=SHA256 >/dev/null 2>&1; then
+  --checkpoint=fast --max-rate=20M --manifest-checksums=SHA256 >/dev/null 2>&1; then
   printf '%s\n' 'CNPG_STREAM_COPY=UNVERIFIED stage=base-backup' >&2
   exit 1
 fi

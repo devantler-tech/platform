@@ -12,6 +12,7 @@ type cnpgObservation struct {
 
 	retainedStandby     string
 	umamiRecoveryPeers  map[string]benchmarkResource
+	umamiReusedMember   bool
 	readOnlyStreamStage bool
 	streamingCutover    bool
 }

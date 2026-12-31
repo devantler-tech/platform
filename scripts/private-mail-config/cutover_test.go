@@ -422,7 +422,7 @@ func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
 // Another version of the webmail can send another callback.
 func TestTheRegisteredLanguagesAreTheDeployedWebmails(t *testing.T) {
 	manifest, err := os.ReadFile("../../k8s/providers/hetzner/apps/bulwark/deployment.yaml")
-	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.26.2@sha256:de0f392e522dcf52383f95a8743a031580e2225a8c7454764a5ed26026a1ba4c") {
+	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.26.3@sha256:2c6407a40c4a0413a7d1007978382c4076c4dba6f43d32a9a3f8b37b5eaeaf59") {
 		t.Fatal("compare webmailLanguages with i18n/routing.ts of the deployed version")
 	}
 	for _, build := range []string{"NEXT_PUBLIC_BASE_PATH", "POST_LOGOUT"} {

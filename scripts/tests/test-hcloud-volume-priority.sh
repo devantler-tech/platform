@@ -18,10 +18,11 @@ class_value="$(yq -e 'select(.kind == "PriorityClass") | .value' "${class_file}"
 # policy must use the same class and value: a lower tier remains a victim.
 patches="$(yq ea -o=json -I=0 '[.. | select(has("patchStrategicMerge")) | .patchStrategicMerge.spec]' \
   "${policy_dir}/prioritise-hcloud-volume-pods.yaml" \
-  "${policy_dir}/prioritise-database-pods.yaml")"
+  "${policy_dir}/prioritise-database-pods.yaml" \
+  "${policy_dir}/prioritise-coroot-pods.yaml")"
 count="$(jq 'length' <<<"${patches}")"
-if [[ "${count}" -ne 3 ]]; then
-  echo "FAIL: expected three storage priority patches, found ${count}" >&2
+if [[ "${count}" -ne 4 ]]; then
+  echo "FAIL: expected four storage priority patches, found ${count}" >&2
   exit 1
 fi
 

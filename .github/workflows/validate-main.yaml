@@ -185,7 +185,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
           lookup-only: true
 
       - name: ⚙️ Setup Go
@@ -201,6 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -run '^$' ./...
+          go -C scripts/kagent-harness/cmd/lane-state test -mod=readonly -run '^$' .
           for program in benchmark-deletion retirement; do
             go -C "scripts/testdata/longhorn-admission/$program" test -c -mod=readonly -o /dev/null .
           done
@@ -210,7 +211,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
@@ -253,7 +254,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -462,7 +463,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh

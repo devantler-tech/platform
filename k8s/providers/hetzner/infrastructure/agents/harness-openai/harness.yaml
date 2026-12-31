@@ -23,7 +23,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:ec399a8e33a7b7a096b374bd27e4c63c05fa1400b8a3ab948cc75f2ac7585323
+    image: ghcr.io/devantler-tech/platform-kagent-codex-harness@sha256:b11293a750c75da3d520bbb8d841c5518c5e1afc596cce17740d63ba5a61ed12
   substrate:
     workerPoolRef:
       name: agent-workers
@@ -38,10 +38,10 @@ spec:
     # than an even line (cmd/lane-state/pace.go). The line reaches the whole limit, less
     # the share in percent that code reviews on the same plan need, this long before the
     # reset. The start script drops the pace for an Agent that pays per token.
-    # The plan's weeks often end early, so the line ends after four days, not seven
-    # (openai-subscription/README.md).
+    # The plan's weeks end early, during these holidays about every day, so the line ends
+    # after one day, not seven (openai-subscription/README.md says when to go back).
     - name: LANE_PACE_LEAD
-      value: 72h
+      value: 144h
     - name: LANE_PACE_RESERVE
       value: "5"
     # How many percent of the week a run may be ahead of the line when the week starts. It
@@ -51,7 +51,7 @@ spec:
     # A run this many percent of the week behind the line asks for the model's fast tier.
     # Every other run gets the ordinary one.
     - name: LANE_PACE_FAST
-      value: "5"
+      value: "1"
     # A run whose sign-in lasts longer than this works with a copy of it, so the plan's
     # Agents can work at the same time (cmd/lane-state/signin.go). It is longer than a
     # run's four hours and its waiting.
@@ -63,6 +63,12 @@ spec:
     # because these runs stop sooner. A run older than two hours never goes on.
     - name: LANE_SEND_BACK
       value: "6"
+    # How many helpers (Codex's subagents) a scheduled run of the Engineer may have at work
+    # at the same time, never more than three (cmd/lane-state/helpers.go). The start script
+    # drops this for an Agent that pays per token. They share the run's memory limit, so the
+    # number rises only after the runs' reports show room (devantler-tech/platform#8900).
+    - name: LANE_HELPERS
+      value: "1"
     - name: LANE_MEMORY_STORE_BINDINGS
       value: >-
         [

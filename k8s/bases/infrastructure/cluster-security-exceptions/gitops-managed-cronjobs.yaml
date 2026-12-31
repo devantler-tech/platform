@@ -37,8 +37,6 @@
 #                                                   allowlist (platform)
 #   * observability/cronjob-failure-alert         — alerts on a CronJob that keeps failing or no longer
 #                                                   finishes (platform)
-#   * observability/crossplane-provider-unhealthy-alert — alerts on a Crossplane Provider not Healthy
-#                                                   past its grace period (platform)
 #   * observability/crossplane-sync-alerter       — alerts on a Crossplane managed resource that reports
 #                                                   Ready but has stopped syncing (platform)
 #   * observability/posture-staleness-alert       — alerts when Kubescape's configuration-scan data

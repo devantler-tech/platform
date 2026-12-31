@@ -37,9 +37,9 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
-      # Coexist during migration; retire V1 only after all active and retained
-      # application data has been recovered and verified on V2.
-      v1DataEngine: true
+      # Nothing is left on V1. Production also tells Longhorn to run V2 only, and
+      # Longhorn then refuses a volume of V1.
+      v1DataEngine: false
       v2DataEngine: true
       # Each migration worker has eight CPUs. Reserve two polling reactors;
       # preserve the V1 reservation while the original replicas remain live.
@@ -143,6 +143,10 @@ spec:
       # against it). Longhorn briefly attaches the volume in maintenance mode,
       # rebuilds, and detaches again.
       offlineReplicaRebuilding: true
+      # Build up to five missing copies at once on each server, which is Longhorn's default, so
+      # that all volumes are complete again soon after a server restarted or was lost. Named
+      # here because Longhorn keeps the last value of a setting that is no longer declared.
+      concurrentReplicaRebuildPerNodeLimit: 5
       # Engine->replica gRPC timeout. Raised from the 8s chart default to the
       # 30s maximum after live prod saw otherwise-healthy replicas declared
       # `in error` during transient node/CNI churn, causing Faulted -> rebuild
@@ -165,12 +169,9 @@ spec:
       concurrentAutomaticEngineUpgradePerNodeLimit: "1"
 
     persistence:
-      # The chart-managed `longhorn` StorageClass uses volumeBindingMode: Immediate,
-      # binding a PVC (and provisioning its Longhorn volume) BEFORE the consuming pod
-      # is scheduled — which strands stateful pods on whatever node the volume landed
-      # on (incl. autoscaler overflow nodes) and defeats scale-down. The cluster
-      # defaults to `longhorn-v2` with WaitForFirstConsumer. Keep this explicit class
-      # available until each workload using it completes its storage migration.
+      # The classes are manifests next to this file. The chart's own `longhorn` class ran on
+      # the V1 engine and bound a claim before its Pod was scheduled.
+      createStorageClass: false
       defaultClass: false
       defaultClassReplicaCount: ${longhorn_replica_count:=3}
       # RWX support via Longhorn's built-in NFS server.

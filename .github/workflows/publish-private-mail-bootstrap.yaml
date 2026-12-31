@@ -8,6 +8,7 @@ name: Publish Email Bootstrap
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
       - internal/maildrift/**
+      - internal/mailreplies/**
       - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - scripts/tests/lib/pinned-download.shlib
@@ -19,6 +20,7 @@ name: Publish Email Bootstrap
       - .github/workflows/publish-private-mail-bootstrap.yaml
       - scripts/private-mail-config/**
       - internal/maildrift/**
+      - internal/mailreplies/**
       - scripts/verify-email-data-recovery/**
       - scripts/tests/test-private-mail-candidate.sh
       - scripts/tests/lib/pinned-download.shlib
@@ -81,7 +83,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Run Email configuration tests
-        run: go test -race ./scripts/private-mail-config
+        run: go test -race ./scripts/private-mail-config ./internal/mailreplies
       - name: Build static initializer
         run: &stage_bootstrap |
           set -euo pipefail
