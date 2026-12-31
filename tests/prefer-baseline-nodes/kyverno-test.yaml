@@ -23,7 +23,12 @@ results:
     result: pass
     patchedResources: patched-resources.yaml
   - policy: prefer-baseline-nodes
-    resources: [flux-system/excluded-namespace, default/existing-affinity, default/existing-empty-affinity]
+    resources:
+      [
+        flux-system/excluded-namespace,
+        default/existing-affinity,
+        default/existing-empty-affinity,
+      ]
     kind: Deployment
     result: skip
   - policy: prefer-baseline-nodes
