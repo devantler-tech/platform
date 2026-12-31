@@ -139,8 +139,10 @@ issue.
 Exit 0 means processing completed, including an initial healthy or duplicate
 observation that required no publication, and a route waiting only because it
 used its own daily share. Exit 2 means invalid input, deployment
-facts or storage; exit 3 retains deferred or unconfirmed work; exit 4 requires
-operator reconciliation. A refused observation still fails the run after the
+facts or storage. Exit 3 retains deferred or unconfirmed work. Deferred outcomes
+use fixed reasons for a local quota, a scheduled retry, the publication time
+budget, or the GitHub response category. Exit 4 requires operator reconciliation.
+A refused observation still fails the run after the
 other routes are recorded and published. Only journaled object receipts prove
 GitHub delivery.
 

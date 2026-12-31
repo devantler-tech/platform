@@ -76,10 +76,30 @@ var (
 	errQuarantined = errors.New("alert publication requires operator reconciliation")
 )
 
-type retryError struct{ after time.Time }
+// Retry reasons are fixed diagnostic labels. Requests and journal values do not
+// supply their text.
+type retryReason string
+
+const (
+	retryAuthentication retryReason = "GitHub authentication was refused"
+	retryRefused        retryReason = "GitHub refused publication"
+	retryRateLimit      retryReason = "GitHub rate limit"
+	retryAllowance      retryReason = "local publication quota"
+	retryTimeBudget     retryReason = "publication time budget"
+	retryScheduled      retryReason = "retry scheduled"
+	retryRead           retryReason = "publication read could not be confirmed"
+)
+
+type retryError struct {
+	after  time.Time
+	reason retryReason
+}
 
 func (e *retryError) Error() string {
-	return "alert publication deferred by authentication or rate limit"
+	if e.reason == "" {
+		return "alert publication deferred"
+	}
+	return "alert publication deferred: " + string(e.reason)
 }
 
 // refusal names the routes whose observations an invocation did not record.
@@ -523,7 +543,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 		}
 		now := p.now().UTC()
 		if ctx.Err() != nil {
-			return worse(outcome, &retryError{after: now})
+			return worse(outcome, &retryError{after: now, reason: retryTimeBudget})
 		}
 		op := s.Pending[i]
 		skip := func(err error) {
@@ -535,7 +555,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			continue
 		}
 		if now.Before(op.RetryAt) {
-			skip(&retryError{after: op.RetryAt})
+			skip(&retryError{after: op.RetryAt, reason: retryScheduled})
 			continue
 		}
 		if op.Sent {
@@ -572,7 +592,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			}
 			if ctx.Err() != nil {
 				// The next run reads the confirmed write again.
-				return worse(outcome, &retryError{after: now})
+				return worse(outcome, &retryError{after: now, reason: retryTimeBudget})
 			}
 			s.Receipts = append(s.Receipts, deliveryReceipt{Operation: op.ID, Issue: r.Issue, Comment: r.Comment, VerifiedAt: now})
 			state := s.Routes[op.Route]
@@ -592,7 +612,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 		// Leave new writes to the next run; sent writes of other routes are
 		// still confirmed.
 		if !p.canStartWrite(ctx) {
-			skip(&retryError{after: now})
+			skip(&retryError{after: now, reason: retryTimeBudget})
 			continue
 		}
 		// Issue binding comes only from a prior verified receipt in this journal.
@@ -641,11 +661,11 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			continue
 		}
 		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op.Route) {
-			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
+			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour), reason: retryAllowance})
 			continue
 		}
 		if !p.canStartWrite(ctx) {
-			skip(&retryError{after: now})
+			skip(&retryError{after: now, reason: retryTimeBudget})
 			continue
 		}
 		op.Sent = true
@@ -677,7 +697,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			if session.Save(ctx, *s) != nil {
 				return errStore
 			}
-			return worse(outcome, &retryError{after: op.RetryAt})
+			return worse(outcome, &retryError{after: op.RetryAt, reason: retryScheduled})
 		}
 		if err := p.api.write(ctx, op); err != nil {
 			var retry *retryError
@@ -701,7 +721,7 @@ func (p *publisher) deferRead(ctx context.Context, session journalSession, err e
 	}
 	var retry *retryError
 	if !errors.As(err, &retry) {
-		retry = &retryError{after: p.now().UTC().Add(5 * time.Minute)}
+		retry = &retryError{after: p.now().UTC().Add(5 * time.Minute), reason: retryRead}
 	}
 	if ctx.Err() != nil {
 		// The run ended mid-read. Nothing changed, so the next run retries.

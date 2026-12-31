@@ -284,8 +284,9 @@ func TestRunNearItsDeadlineLeavesWorkForTheNextRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), operationReserve-time.Second)
 	defer cancel()
 	err := p.run(ctx, ptr(eventAt("firing", 0)))
-	if !errors.As(err, new(*retryError)) || errors.Is(err, errStore) || api.writes != 0 {
-		t.Fatal("a run without time for a whole operation started one", err)
+	if !errors.As(err, new(*retryError)) || err.Error() != "alert publication deferred: publication time budget" ||
+		errors.Is(err, errStore) || api.writes != 0 {
+		t.Fatal("a run without time for a whole operation must report its deferral before any write", err)
 	}
 	s, err := readJournal(p.dir)
 	if err != nil {
@@ -540,8 +541,9 @@ func TestAUsedShareWithoutAShownConditionFailsTheRun(t *testing.T) {
 			api := &fakeGitHub{}
 			p := &publisher{api: api, store: store, now: func() time.Time { return fixtureTime }}
 			err := p.runAll(context.Background(), []observation{{Route: "cnpg-degraded", State: "firing", ObservedAt: fixtureTime, Complete: true}})
-			if errors.As(err, new(*heldError)) || !errors.As(err, new(*retryError)) || api.writes != 0 {
-				t.Fatal("an unseen condition was reported as shown", err)
+			if errors.As(err, new(*heldError)) || !errors.As(err, new(*retryError)) ||
+				err.Error() != "alert publication deferred: local publication quota" || api.writes != 0 {
+				t.Fatal("an unseen condition must wait and report the local quota", err)
 			}
 		})
 	}
