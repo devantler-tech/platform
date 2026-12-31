@@ -486,7 +486,10 @@ wget -q -O - --post-data=x http://127.0.0.1:8080/token >/dev/null 2>&1 && { echo
 test "$(cat /sign-in/..data/token)" = the-sign-in || { echo "the sign-in was changed"; exit 1; }
 echo done
 DRIVER
-container="$(docker create --network none --entrypoint sh "${image}" /box/driver.sh)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
+container="$(docker create --pull=never --network none --entrypoint sh "${image}" /box/driver.sh)"
 docker cp -q "${work}/box" "${container}:/box"
 docker start -a "${container}" >"${work}/out" 2>&1 || {
   cat "${work}/out" >&2
@@ -528,8 +531,9 @@ for table in "${bindings}" "${api_bindings}"; do
   done < <(jq -r '.[] | [.agent, ([.role // "-", .origin // "-", (.signIn // empty)] | join(" "))] | @tsv' <<<"${table}")
 done
 mkdir -p "${work}/memory"
+docker_download pull --quiet "${store_image}" >/dev/null || fail "${store_image} was not downloaded"
 store="claude-api-memory-$$-${RANDOM}"
-docker run -d --name "${store}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
+docker run --pull=never -d --name "${store}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --mount "type=bind,src=${work}/memory,dst=/data" -p 127.0.0.1::8080 \
   "${store_image}" serve webdav /data --addr=:8080 >/dev/null
 memory_url=''

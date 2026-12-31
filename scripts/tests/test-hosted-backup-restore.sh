@@ -62,8 +62,12 @@ done
 jq -n --argjson identities "$identities" '{identities:$identities}' >"$work/s3.json"
 chmod 644 "$work/s3.json"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${postgres}" >/dev/null || fail "${postgres} was not downloaded"
+docker_download pull --quiet "${store}" >/dev/null || fail "${store} was not downloaded"
 docker network create "$run" >/dev/null
-docker create --label "run=$run" --network "$run" --network-alias s3 --publish 127.0.0.1::9000 \
+docker create --pull=never --label "run=$run" --network "$run" --network-alias s3 --publish 127.0.0.1::9000 \
   --entrypoint /usr/bin/weed "$store" \
   -logtostderr=true server -dir=/data -filer -s3 -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3.ip.bind=0.0.0.0 \
   -s3.port=9000 -s3.config=/s3.json -s3.iam=false -s3.port.iceberg=0 -s3.port.lance=0 \
@@ -122,7 +126,7 @@ FIELDS
 
 # database <name> <project whose key it holds>: an empty container with one key.
 database() {
-  docker run -d --label "run=$run" --network "$run" --name "$run-$1" --env-file "$work/$2.env" \
+  docker run --pull=never -d --label "run=$run" --network "$run" --name "$run-$1" --env-file "$work/$2.env" \
     --entrypoint sleep "$postgres" 900 >/dev/null
 }
 in_database() { docker exec -i "$run-$1" bash -euc "$2"; }

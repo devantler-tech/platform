@@ -52,7 +52,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' 
 
 isolated=(--read-only --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true)
 run() {
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
     --mount "type=bind,source=$scratch/${store:-data},target=/var/lib/stalwart" \
@@ -108,7 +108,7 @@ cp "$scratch/inputs/maintainer-password" "$scratch/proof/inputs/"
 native() {
   local proof=$1 network=$2
   shift 2
-  if ! docker run --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
+  if ! docker run --pull=never --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
     --mount "type=bind,source=$scratch/proof,target=/proof" --entrypoint /proof/native.test "$image" \
     -test.run "^$proof\$" -test.timeout 120s -test.v >"$scratch/native.log" 2>&1 ||
     ! grep -Fq -- "--- PASS: $proof" "$scratch/native.log"; then
@@ -117,7 +117,7 @@ native() {
 }
 # The reader of the proof's Pod, on a copy of the store.
 reader() {
-  docker run --detach --name "$name" --network none "${isolated[@]}" \
+  docker run --pull=never --detach --name "$name" --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$scratch/copy,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -128,7 +128,7 @@ reader() {
 expect_check() {
   local expected=$1 message=$2 status=0
   shift 2
-  docker run --rm --network "container:$name" "${isolated[@]}" \
+  docker run --pull=never --rm --network "container:$name" "${isolated[@]}" \
     --mount "type=bind,source=$scratch/${check_inputs:-inputs},target=/etc/private-mail,readonly" \
     --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test "$@" >"$scratch/check.log" 2>&1 || status=$?
   if [ "$status" != "$expected" ] || ! grep -Fq "$message" "$scratch/check.log"; then
@@ -139,7 +139,7 @@ expect_refusal() {
   if setup; then fail "the setup accepted what its $1 check refuses"; fi
   grep -Fq "$1:" "$scratch/setup.log" || fail "the setup did not refuse at its $1 check"
 }
-version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/local/bin/$1" "$image" --version; }
+version() { docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint "/usr/local/bin/$1" "$image" --version; }
 
 [ "$(version stalwart)" = "$runtime" ] || fail 'the image carries another server'
 [ "$(version stalwart-cli)" = "stalwart-cli $cli_version" ] || fail 'the image carries another CLI'
@@ -667,7 +667,7 @@ echo 'PASS: the candidate refuses an unmarked store and another server version'
 # The rehearsal's own script, which measures the migration.
 measured='^rehearsal seconds=[0-9]+ source_mib=[1-9][0-9]* target_mib=[1-9][0-9]* peak_mib=[1-9][0-9]* tmp_mib=[0-9]+ memory_mib=[0-9]+ held_mib=[0-9]+$'
 migrate() {
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/$1,target=/var/lib/stalwart-v2,readonly" \
     --mount "type=bind,source=$scratch/$2,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -682,7 +682,7 @@ expect_migration_refusal() {
 }
 # The tool itself, on a store and a state directory below the scratch directory.
 tool() {
-  docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch,target=/scratch" \
+  docker run --pull=never --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch,target=/scratch" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" --entrypoint /usr/local/bin/stalwart-migrate "$image" "$@"
 }
 mkdir "$scratch/new"
@@ -707,10 +707,10 @@ old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter
 old_rules_sha="$(sed -nE 's/^ADD --checksum=sha256:([0-9a-f]{64}) https:.*spam-filter-rules\.json\.gz .*/\1/p' "$dockerfile")"
 old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
 mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
-docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
+docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
 wait "$cli_download" || fail "the deployed version's CLI image did not download"
 wait "$server_download" || fail "the deployed version's server image did not download"
-extract="$(docker create "$old_cli")"
+extract="$(docker create --pull=never "$old_cli")"
 docker cp "$extract:/usr/local/bin/stalwart-cli" "$scratch/old/stalwart-cli" >/dev/null
 docker rm "$extract" >/dev/null
 chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
@@ -718,7 +718,7 @@ bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.1
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
 pinned_download "$old_rules" "$old_rules_sha" "$scratch/old/rules.json.gz"
-docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
+docker run --pull=never --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {
   store=old/data run --cap-add NET_BIND_SERVICE \
@@ -789,7 +789,7 @@ echo 'PASS: the migration copies a store of 0.16.27, and the candidate sets it u
 # makes it again before that. The retired source starts no server.
 adopt() {
   local status=0
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/old/data,target=/source$3" \
     --mount "type=bind,source=$scratch/old/migrated,target=/target" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -825,7 +825,8 @@ echo 'PASS: one start adopts the copy, retires its source, and no other server s
 # and the relay's sign-in, which 1.3 keeps under other names, must survive that.
 administration="$root/k8s/bases/infrastructure/stalwart/administration/kustomization.yaml"
 deployed="$(sed -nE 's/^    newName: (.*)$/\1/p' "$administration")@$(sed -nE 's/^    digest: (sha256:[0-9a-f]{64})$/\1/p' "$administration")"
-deployed_version="$(docker run --rm --network none "${isolated[@]}" --entrypoint /usr/local/bin/stalwart "$deployed" --version)"
+docker_download pull --quiet "$deployed" >/dev/null || fail "$deployed was not downloaded"
+deployed_version="$(docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /usr/local/bin/stalwart "$deployed" --version)"
 if [ "$deployed_version" != "$runtime" ]; then
   candidate=$image store=taken-over
   mkdir "$scratch/$store"

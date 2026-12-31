@@ -213,8 +213,11 @@ mkdir -p "${work}/kube"
 printf 'apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: "http://127.0.0.1:9"}}]\nusers: [{name: u, user: {}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n' \
   >"${work}/kube/config"
 chmod -R a+rX "${work}/kube"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
 container="cluster-reader-$$-${RANDOM}"
-docker run -d --name "${container}" --user 65532:65532 --read-only --tmpfs /tmp --cap-drop ALL \
+docker run --pull=never -d --name "${container}" --user 65532:65532 --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --mount "type=bind,src=${work}/kube,dst=/kube,readonly" -e HOME=/tmp \
   -p "127.0.0.1::${port}" --entrypoint kubectl "${image}" "${args[@]}" --kubeconfig=/kube/config >/dev/null
 url=''

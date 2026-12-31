@@ -84,9 +84,14 @@ grep -Fq 'name: %s-authorization\n  generic_secret:' "${config_map}" ||
   fail 'the token refresher no longer writes the secret shape this test stands in for'
 chmod -R a+rX "${work}"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${envoy_image}" >/dev/null || fail "${envoy_image} was not downloaded"
+docker_download pull --quiet "${curl_image}" >/dev/null || fail "${curl_image} was not downloaded"
+
 # validate <bootstrap dir>: runs Envoy's own config validation, prints its output.
 validate() {
-  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$1,dst=/etc/model-proxy,readonly" \
     --mount "type=bind,src=${bootstrap}/sds,dst=/sds,readonly" \
     "${envoy_image}" --mode validate --config-path "${config_path}" 2>&1
@@ -173,7 +178,7 @@ refresh() {
   # signal on; a shell that is itself the container's first process would ignore it. It runs as
   # this test's own user: the refresher writes with umask 077, and on a Linux host a file another
   # user owns could not be read back here.
-  docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  docker run --pull=never --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e MODE="$2" -e PATH=/stub:/usr/local/bin:/usr/bin:/bin "${identifiers[@]}" \
     --mount "type=bind,src=${work}/stub,dst=/stub,readonly" \
     --mount "type=bind,src=${work}/refresh-config,dst=/etc/model-proxy,readonly" \
@@ -302,13 +307,13 @@ yq '.data["envoy.yaml"]' "${config_map}" |
 [[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
   "${routes}/envoy.yaml")" == 14 ]] || fail 'the proxied routes are not the fourteen this check expects'
 chmod -R a+rX "${routes}"
-proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+proxy="$(docker run --pull=never -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
   --mount "type=bind,src=${bootstrap}/sds,dst=/sds,readonly" \
   "${envoy_image}" --config-path /etc/model-proxy/envoy.yaml --log-level warn)"
 # answer <port> <method> <path>: the status the proxy gives for the path exactly as written.
 answer() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$2" "http://127.0.0.1:$1$3" 2>/dev/null || true
 }
 for _ in {1..30}; do
@@ -334,7 +339,7 @@ done
 # upstream <method> <path>: the status the upstream route gives under its own host name. The route
 # answers only that name, so the same request under another one must be refused.
 upstream() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" \
     -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' "http://127.0.0.1:8082$2" 2>/dev/null || true
 }
@@ -349,7 +354,7 @@ status="$(answer 8082 GET /user)"
   fail 'the switch'"'"'s Service does not carry its port to the listener that answers it'
 # lane_switch <method> <path>: the status under the switch's own host name.
 lane_switch() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" \
     -H 'Host: lane-switch.kagent-credentials.svc.cluster.local:8082' "http://127.0.0.1:8082$2" 2>/dev/null || true
 }
@@ -362,7 +367,7 @@ for request in 'POST /claude' 'GET /claude/comments' 'GET /claudeX' 'GET /claude
 done
 # upstream_post <path> <json>: the status for a POST of that body under the route's own host name.
 upstream_post() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X POST -H 'Content-Type: application/json' \
     -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' --data-binary "$2" \
     "http://127.0.0.1:8082$1" 2>/dev/null || true

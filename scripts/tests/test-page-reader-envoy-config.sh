@@ -115,13 +115,17 @@ static_resources:
 YAML
 chmod -R a+rX "${work}"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${envoy_image}" >/dev/null || fail "${envoy_image} was not downloaded"
+docker_download pull --quiet "${curl_image}" >/dev/null || fail "${curl_image} was not downloaded"
 docker network create --internal --subnet 203.0.113.0/24 "${network}" >/dev/null
-website="$(docker run -d --network "${network}" --ip 203.0.113.10 --read-only --cap-drop ALL \
+website="$(docker run --pull=never -d --network "${network}" --ip 203.0.113.10 --read-only --cap-drop ALL \
   --sysctl net.ipv4.ip_unprivileged_port_start=0 --security-opt no-new-privileges \
   --mount "type=bind,src=${work}/site,dst=/site,readonly" "${envoy_image}" --config-path /site/envoy.yaml --log-level warn)"
 # inside.example is a public name that leads to an internal address. other.example leads to the
 # website, but the website's certificate is not for that name.
-reader="$(docker run -d --network "${network}" --ip 203.0.113.20 --read-only --cap-drop ALL --security-opt no-new-privileges \
+reader="$(docker run --pull=never -d --network "${network}" --ip 203.0.113.20 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host site.example:203.0.113.10 --add-host other.example:203.0.113.10 --add-host inside.example:10.96.0.1 \
   --add-host metadata.example:169.254.169.254 --add-host own.example:127.0.0.1 \
   --mount "type=bind,src=${work}/reader,dst=/etc/page-reader,readonly" \
@@ -132,7 +136,7 @@ run=agentic-engineer/test-1
 ask() {
   local path="$1"
   shift
-  docker run --rm --network "${network}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "${network}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -s -m 20 --path-as-is -w '\n%{http_code} %{redirect_url}' -H "X-Run: ${run}" "$@" \
     "http://203.0.113.20:8080${path}" 2>/dev/null || true
 }
@@ -186,7 +190,7 @@ docker rm -f "${reader}" >/dev/null
 sed 's/metadata:set(note, "host", host)/error("broken")/' "${work}/reader/envoy.yaml" >"${work}/reader/broken.yaml"
 grep -Fq 'error("broken")' "${work}/reader/broken.yaml" || fail 'the broken script was not made'
 chmod a+r "${work}/reader/broken.yaml"
-reader="$(docker run -d --network "${network}" --ip 203.0.113.20 --read-only --cap-drop ALL --security-opt no-new-privileges \
+reader="$(docker run --pull=never -d --network "${network}" --ip 203.0.113.20 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host site.example:203.0.113.10 --mount "type=bind,src=${work}/reader,dst=/etc/page-reader,readonly" \
   "${envoy_image}" --config-path /etc/page-reader/broken.yaml --log-level critical)"
 for _ in {1..20}; do
@@ -196,7 +200,7 @@ for _ in {1..20}; do
 done
 [[ "${answer}" == '403 '* ]] || fail "a broken script let a request through: ${answer}"
 # Sixty questions a minute are allowed, and the next ones are not.
-docker run --rm --network "${network}" --read-only --cap-drop ALL --entrypoint sh "${curl_image}" -c '
+docker run --pull=never --rm --network "${network}" --read-only --cap-drop ALL --entrypoint sh "${curl_image}" -c '
   i=0; while [ "$i" -lt 70 ]; do
     curl -s -o /dev/null -w "%{http_code}\n" -H "X-Run: agentic-engineer/test-1" http://203.0.113.20:8080/site.example/page
     i=$((i + 1))

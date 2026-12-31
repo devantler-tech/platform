@@ -102,7 +102,7 @@ for group in initContainers containers; do
     echo 'FAIL: the projected datastore key is unavailable' >&2
     exit 1
   }
-  docker run --name "${mount_name}-${group}" --network none --read-only \
+  docker run --pull=never --name "${mount_name}-${group}" --network none --read-only \
     --user 2000:2000 --cpus 1 --memory 512m \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges:true \
@@ -117,7 +117,7 @@ printf '%s\n' 'PASS: native administration configuration and TLS file mounts'
 run_server() {
   local target=$1
   shift
-  docker run --detach --name "$target" --network none --read-only \
+  docker run --pull=never --detach --name "$target" --network none --read-only \
     --user 2000:2000 --cpus 1 --memory 512m \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges:true \

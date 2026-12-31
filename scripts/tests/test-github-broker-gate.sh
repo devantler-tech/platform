@@ -347,7 +347,10 @@ JWKS="${jwks}" PLATFORM_JWKS="${platform_jwks}" yq "
   fail 'the test config did not swap in both local keys'
 chmod -R a+rX "${work}/config"
 
-container="$(docker run -d --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1::8081 \
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
+container="$(docker run --pull=never -d --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1::8081 \
   --mount "type=bind,src=${work}/config,dst=/etc/github-broker/gate,readonly" \
   "${image}" --config-path /etc/github-broker/gate/envoy.yaml --log-level warn)"
 address="$(docker port "${container}" 8081/tcp | head -n 1)"

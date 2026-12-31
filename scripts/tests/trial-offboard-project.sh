@@ -97,7 +97,8 @@ start_storage() {
         actions: (["Read", "List", "Tagging", "Write"] | map("\(.):\($project)-db-backups"))}])}' --args "$shop" "$other" >"$work/s3.json"
   # Pods must reach the container itself, as an address outside the cluster.
   docker network create -o com.docker.network.bridge.gateway_mode_ipv4=nat-unprotected made-up-storage >/dev/null
-  docker run -d --name made-up-storage --network made-up-storage -v "$work/s3.json:/etc/s3.json:ro" --entrypoint /usr/bin/weed "$image" \
+  docker_download pull --quiet "$image" >/dev/null
+  docker run --pull=never -d --name made-up-storage --network made-up-storage -v "$work/s3.json:/etc/s3.json:ro" --entrypoint /usr/bin/weed "$image" \
     server -dir=/data -filer -s3 -s3.port=9000 -s3.config=/etc/s3.json -master.telemetry=false \
     -master.volumeSizeLimitMB=64 -volume.max=100 >/dev/null
   storage_host="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' made-up-storage)"

@@ -226,7 +226,7 @@ docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not dow
 start_server() {
   local try
   docker rm -f "${server}" >/dev/null 2>&1 || true
-  docker run --detach --name "${server}" --volume "${server}:/data" \
+  docker run --pull=never --detach --name "${server}" --volume "${server}:/data" \
     --publish 127.0.0.1::5006 "$@" "${image}" >/dev/null
   address="http://$(docker port "${server}" 5006/tcp | head -n 1)"
   for ((try = 0; try < 120; try++)); do
