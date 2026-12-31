@@ -139,6 +139,7 @@ jobs:
   validate-go-regressions:
     name: 🧪 Validate Complete Go Regressions
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     env:
@@ -218,6 +219,7 @@ jobs:
   changes:
     name: 🔍 Detect Changes
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
     permissions:
       contents: read # checkout repository
       pull-requests: read # detect changed files
@@ -1091,6 +1093,7 @@ jobs:
   validate-repository-guards:
     name: 🛡️ Validate Repository Guards
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read # checkout repository
     # With | instead of a comma, Go also turns to the module's own repository when the proxy does not
@@ -1644,6 +1647,7 @@ jobs:
   validate-independent-guards:
     name: 🔐 Validate Independent Guards
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read # checkout repository
     env:
@@ -1774,6 +1778,7 @@ jobs:
     # the job to nothing but its own validator is what the contract's
     # gateJobRunsOnlyItsValidator rule asserts, and it can only hold here.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read # checkout repository
     steps:
@@ -1815,6 +1820,7 @@ jobs:
     # that decides what production actually gets.
     if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read # checkout repository
       packages: read # read the manifests artifact's signature from GHCR
@@ -1975,6 +1981,7 @@ jobs:
     # Its own job because it paces its registry requests and takes about four minutes.
     # A production deployment waits for this, so it runs beside the other checks.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read # checkout repository
     env:
@@ -2010,6 +2017,7 @@ jobs:
       needs.changes.outputs.k8s == 'true' &&
       (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
     permissions:
       contents: read # checkout repository
     env:
@@ -2137,6 +2145,7 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
     # The services suite exercises the published x64 contract-probe image.
     runs-on: ${{ matrix.suite == 'services' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -2347,6 +2356,7 @@ jobs:
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -2392,6 +2402,7 @@ jobs:
       (needs.changes.outputs.k8s == 'true' ||
       needs.changes.outputs.bridge_validation == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       contents: read # checkout repository
       security-events: write # upload the Kubescape SARIF to Code Scanning
@@ -3915,6 +3926,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       needs.changes.outputs.portal_agent == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read # Read the pinned Dex distribution from this repository's registry.
@@ -3965,6 +3977,7 @@ jobs:
     # These container-backed tests need Go and the pinned YAML parser. They
     # can run alongside manifest validation without its render or scan outputs.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -4052,6 +4065,7 @@ jobs:
       matrix:
         suite: [contracts, native-storage, native-mail]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -4230,6 +4244,7 @@ jobs:
       (needs.changes.outputs.k8s == 'true' ||
       needs.changes.outputs.bridge_validation == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read # checkout repository
     steps:
@@ -4296,6 +4311,7 @@ jobs:
     # 'File and Directory Naming Conventions'.
     if: github.event_name == 'pull_request' && needs.changes.outputs.k8s == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read # checkout repository
     steps:
@@ -4329,6 +4345,7 @@ jobs:
     # (issue #2477).
     if: (github.event_name == 'pull_request' && needs.changes.outputs.talos == 'true') || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
     permissions:
       contents: read # checkout repository
     env:
@@ -4409,6 +4426,7 @@ jobs:
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
     permissions:
       contents: read # checkout repository
     steps:
@@ -4433,6 +4451,7 @@ jobs:
       github.event_name == 'merge_group' &&
       needs.changes.outputs.k8s == 'true'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     permissions:
       contents: read # checkout repository
     env:
@@ -4897,6 +4916,7 @@ jobs:
   # production can receive a revision that validator then rejects (#4148).
   # scripts/guard-deploy-waits-for-merge-group-validators.sh enforces this.
   deploy-prod:
+    # Keep the default job timeout. A shorter deadline could interrupt a production change.
     # A change that publishes nothing gets another name: the post-merge wait reads a
     # successful "🚀 Deploy to Prod" as proof that this change reached production.
     name: ${{ needs.changes.outputs.production == 'false' && '🚀 Nothing to deploy to Prod' || '🚀 Deploy to Prod' }}
@@ -5104,6 +5124,7 @@ jobs:
           fi
 
   heal-prod-on-failure:
+    # Keep the default job timeout. A shorter deadline could interrupt a production change.
     name: 🩹 Heal Prod (restore main after an unsuccessful or evicted merge-group deploy)
     needs:
       [
@@ -5437,6 +5458,7 @@ jobs:
     name: CI - Required Checks
     # This job only evaluates results and Actions metadata, so it can use the hosted Arm runner.
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
     needs:
       [
         changes,
