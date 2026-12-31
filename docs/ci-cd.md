@@ -52,6 +52,10 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   highest price you give.
   Dispatch it with the merge queue empty, then enqueue the pull request that writes the same type to
   `ksail.prod.yaml`. The steps are in the workflow's header.
+- **`remove-iscsi-from-servers.yaml`** — runs once, on `workflow_dispatch`, for #5781. It restarts the six permanent
+  servers one at a time on an image without iSCSI and replaces none. Before each server it checks etcd, the volumes,
+  the databases, running backups, the room on the other workers and KSail's plan. A stopped run can be started again.
+  See [runbook scenario 2](dr/runbook.md#restart-the-servers-on-the-image-without-iscsi).
 - **`check-deploy-sign-ins.yaml`** — runs every Monday and on `workflow_dispatch`. It warns before a deploy
   certificate expires. Follow [Renew the deploy sign-ins](renew-deploy-sign-ins.md) when it warns. It also
   fails when the recorded Claude sign-in has 60 days or fewer left. The maintainer renews it using
@@ -122,15 +126,16 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
     up to date. That restarts or replaces no server. In the settings diff it judges each changed line by itself, so a new URL
-    under `cni:` or another key slot under `encryption:` passes. It compares the servers' Talos version, not the
-    extensions in their image, and it reads that version from Kubernetes: a server that has not joined is not seen.
+    under `cni:` or another key slot under `encryption:` passes. It reads the servers' Talos version from Kubernetes: a
+    server that has not joined is not seen.
 
   **To continue after a stop:** read the log. It names what was refused, and the lines to add if the change is planned
   and may be named. If it is not planned, find out why KSail plans it; do not run KSail directly to get past the check.
 
-  **Talos versions and boot images wait** until production runs a KSail release with the fix of
-  devantler-tech/ksail#9151, so keep such an update, also from Renovate, out of the merge queue. What to do when one
-  cannot wait is in [runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade).
+  **A deploy never changes the Talos version or the boot image,** because that restarts every server. Keep such an
+  update, also from Renovate, out of the merge queue. The one image that `remove-iscsi-from-servers.yaml` brings passes
+  the check only in that workflow. For any other change see
+  [runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade).
 
   **If a deploy fails after it already changed a named setting,** its line never reaches `main`. The heal and every
   later deploy then stop at the way back, so the merge queue is blocked until one pull request is merged: the corrected
