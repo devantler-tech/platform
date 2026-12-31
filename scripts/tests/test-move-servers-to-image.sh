@@ -128,6 +128,9 @@ clear 'the same server goes on' "${cut}"
 clear 'the others count on the closed server' "${cut} | .pods[2].spec.containers[0].resources.requests.memory = \"4Gi\" | .pods[0].spec.containers[0].resources.requests.memory = \"4Gi\""
 clear 'a closed server that has the new image already' "${cut} | ${moved}"
 [[ "$(jq .finish "${tmp_dir}/output")" == true ]] || fail 'the closed server is not finished first'
+says sick "${database}" 'a member is missing elsewhere, and the closed server still has one' ".pods[2].status.conditions = [] | .nodes[4] |= (${held})"
+says sick "${database}" 'a standby elsewhere does not follow, and the closed server still has one' ".streaming[1].value[1] = \"0\" | .nodes[4] |= (${held})"
+says sick "${database}" 'the main one is on the closed server, and a standby is missing' ".pods[2].status.conditions = [] | .nodes[3] |= (${held})"
 says sick "${database}" 'two members are missing' "${cut} | .pods[2].status.conditions = []"
 
 # Backups: only what the next server holds has to be copied first. The next one is worker 5.

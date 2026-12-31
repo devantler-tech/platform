@@ -63,8 +63,9 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
 | [$kept[] | select(($copies[.metadata.name] // 0) < 3)] as $thin
 
 # A database is complete when all its servers are ready and every standby receives from the
-# main one. While KSail holds a server closed, one member per database may wait for it.
-| (if ($held | length) > 0 then 1 else 0 end) as $spare
+# main one. While KSail holds a server closed, one member may wait for it, but only when no
+# working member of that database is left there: that one would go away as well.
+| ($held | map(.metadata.name)) as $held_names
 | [$streaming[] | select(.value[1] == "1") | .metric.address] as $receiving
 | [$databases[]
     | .metadata.namespace as $ns | .metadata.name as $name
@@ -73,6 +74,9 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
     | [$up[] | select(.metadata.labels["cnpg.io/instanceRole"] == "primary")] as $main
     | [$up[] | select(.metadata.labels["cnpg.io/instanceRole"] == "replica")
         | select((.status.podIP + ":5432") as $a | $receiving | index($a))] as $following
+    | (if ($held_names | length) > 0 and
+        ([$main[], $following[] | select(.spec.nodeName as $n | $held_names | index($n))] | length) == 0
+        then 1 else 0 end) as $spare
     | select(($main | length) != 1 or .status.currentPrimary != .status.targetPrimary or
         ($main | length) + ($following | length) < .spec.instances - ([$spare, .spec.instances - 1] | min) or
         ($spare == 0 and .status.phase != "Cluster in healthy state"))] as $incomplete
