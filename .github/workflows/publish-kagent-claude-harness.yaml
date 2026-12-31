@@ -407,8 +407,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${DIGEST}"
-          cosign sign --yes "${IMAGE}@${DIGEST}"
-          cosign verify \
+          .github/scripts/retry-signing.sh cosign sign --yes "${IMAGE}@${DIGEST}"
+          .github/scripts/retry-signing.sh cosign verify \
             --certificate-identity "https://github.com/devantler-tech/platform/.github/workflows/publish-kagent-claude-harness.yaml@refs/heads/main" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "${IMAGE}@${DIGEST}"
