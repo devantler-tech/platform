@@ -67,10 +67,9 @@ spec:
                 # kubectl keeps its cache under $HOME, and the root is read-only.
                 - name: HOME
                   value: /tmp
-                # "false" only reports a broken operator and fails the job. Set it to "true"
-                # once the reports from production are right (#6793).
+                # Set this to "false" to return to reporting without evictions.
                 - name: RESTART
-                  value: "false"
+                  value: "true"
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp

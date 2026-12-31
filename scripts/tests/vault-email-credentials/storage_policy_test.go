@@ -57,10 +57,21 @@ func readerPolicyAndRole(t *testing.T, policyName, roleName string) (string, map
 	return policy, role.Spec.ForProvider
 }
 
-func TestEmailDriftKeyRoleReadsOnlyOneRecord(t *testing.T) {
-	policy, role := readerPolicyAndRole(t, "infra-email-drift-readonly", "email-drift-check")
+// The hourly drift check and the program that answers mail each read one record of their own.
+func TestEmailJobRolesReadOnlyOneRecord(t *testing.T) {
+	for _, job := range []struct{ policy, role, record, serviceAccount string }{
+		{"infra-email-drift-readonly", "email-drift-check", "drift-check", "private-mail-drift-check"},
+		{"infra-email-replies-readonly", "email-replies", "replies", "mail-replies"},
+	} {
+		t.Run(job.role, func(t *testing.T) { emailJobReadsOneRecord(t, job.policy, job.role, job.record, job.serviceAccount) })
+	}
+}
+
+func emailJobReadsOneRecord(t *testing.T, policyName, roleName, record, serviceAccount string) {
+	t.Helper()
+	policy, role := readerPolicyAndRole(t, policyName, roleName)
 	wantPolicy := `
-		path "secret/data/infrastructure/email/drift-check" {
+		path "secret/data/infrastructure/email/` + record + `" {
 			capabilities = ["read"]
 		}
 		path "auth/token/lookup-self" {
@@ -71,19 +82,19 @@ func TestEmailDriftKeyRoleReadsOnlyOneRecord(t *testing.T) {
 		}
 	`
 	if !reflect.DeepEqual(strings.Fields(policy), strings.Fields(wantPolicy)) {
-		t.Fatal("the drift key reader must access only its exact secret and its own session")
+		t.Fatal("the reader must access only its exact secret and its own session")
 	}
 	wantRole := map[string]any{
-		"backend": "kubernetes", "roleName": "email-drift-check",
-		"boundServiceAccountNames":      []any{"private-mail-drift-check"},
+		"backend": "kubernetes", "roleName": roleName,
+		"boundServiceAccountNames":      []any{serviceAccount},
 		"boundServiceAccountNamespaces": []any{"private-mail"},
-		"tokenPolicies":                 []any{"infra-email-drift-readonly"},
+		"tokenPolicies":                 []any{policyName},
 		"tokenNoDefaultPolicy":          true,
 		"tokenTtl":                      3600,
 		"tokenMaxTtl":                   3600,
 	}
 	if !reflect.DeepEqual(role, wantRole) {
-		t.Fatal("the drift key's role must bind only its namespaced identity and exact policy")
+		t.Fatal("the reader's role must bind only its namespaced identity and exact policy")
 	}
 }
 

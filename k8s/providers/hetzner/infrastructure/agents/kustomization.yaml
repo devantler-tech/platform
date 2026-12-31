@@ -33,7 +33,11 @@ resources:
   - openai-subscription/
   # The agents only KTurbine can call.
   - kturbine/
+  # The agent only the mail program can call.
+  - mail-reader/
   - github-upstream/
+  # Reads public web pages. No Agent may use it yet (docs/operations/page-reader.md).
+  - page-reader/
 replacements:
   # Both OpenAI templates use this OCI image. The Codex wrapper verifies the mount.
   - source:

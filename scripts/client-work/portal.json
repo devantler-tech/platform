@@ -1,0 +1,9 @@
+{
+  "issuer": "urn:devantler-tech:client-work",
+  "audience": "urn:devantler-tech:portal:work",
+  "subject": "client-turn",
+  "grants": ["work.claim", "work.current", "work.renew", "work.release"],
+  "proofLifetimeSeconds": 120,
+  "proofFile": "/run/client-work/proof",
+  "origin": "https://portal.devantler.tech"
+}

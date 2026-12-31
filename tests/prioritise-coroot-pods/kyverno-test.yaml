@@ -1,0 +1,29 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prioritise-coroot-pods
+policies:
+  - ../../k8s/providers/hetzner/infrastructure/cluster-policies/prioritise-coroot-pods.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: prioritise-coroot-pods
+    rule: prioritise-coroot-stores
+    resources:
+      - observability/server
+      - observability/clickhouse
+      - observability/prometheus
+    kind: Pod
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: prioritise-coroot-pods
+    rule: prioritise-coroot-stores
+    resources:
+      - observability/explicit-priority
+      - observability/keeper
+      - observability/agent
+      - default/elsewhere
+    kind: Pod
+    result: skip

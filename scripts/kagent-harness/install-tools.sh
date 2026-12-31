@@ -3,7 +3,7 @@ set -eu
 
 # Install from the pinned base image's Alpine release. Each final image
 # runs by its signed digest.
-apk add --no-cache bubblewrap coreutils curl flock github-cli jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
+apk add --no-cache bubblewrap coreutils curl flock github-cli grep jq libstdc++ openssl perl perl-utils procps-ng socat yq-go
 # npm runs no package's install scripts unless a command asks for them, for example with
 # npm rebuild --ignore-scripts=false <package>.
 ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
@@ -28,6 +28,13 @@ case "$(timeout --version) $(date --version)" in
   *'GNU coreutils'*' '*'GNU coreutils'*) ;;
   *)
     echo 'BusyBox still shadows GNU timeout or date' >&2
+    exit 1
+    ;;
+esac
+case "$(grep --version)" in
+  'grep (GNU grep) '*) ;;
+  *)
+    echo 'BusyBox still shadows GNU grep' >&2
     exit 1
     ;;
 esac

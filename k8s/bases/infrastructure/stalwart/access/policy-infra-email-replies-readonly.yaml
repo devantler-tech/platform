@@ -1,0 +1,31 @@
+# The mailbox sign-in of the program that answers mail nobody answered, for its own
+# SecretStore through its OpenBao role `email-replies`. The role adds no default policy, so
+# the two token paths External Secrets uses to validate the store and end the session are here.
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: infra-email-replies-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: infra-email-replies-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: infra-email-replies-readonly
+    policy: |
+      path "secret/data/infrastructure/email/replies" {
+        capabilities = ["read"]
+      }
+      path "auth/token/lookup-self" {
+        capabilities = ["read"]
+      }
+      path "auth/token/revoke-self" {
+        capabilities = ["update"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

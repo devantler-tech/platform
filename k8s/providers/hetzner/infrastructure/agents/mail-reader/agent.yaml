@@ -1,0 +1,14 @@
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: mail-reader
+  namespace: agentic-engineer
+spec:
+  template:
+    ref:
+      name: mail-reader
+  harnessRef:
+    name: claude-subscription
+  egressPolicyRefs:
+    - name: claude-sign-in
+    - name: lane-switch

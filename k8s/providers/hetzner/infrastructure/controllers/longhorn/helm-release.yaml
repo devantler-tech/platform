@@ -37,12 +37,12 @@ spec:
   values:
     defaultSettings:
       defaultDataPath: /var/lib/longhorn
-      # Coexist during migration; retire V1 only after all active and retained
-      # application data has been recovered and verified on V2.
-      v1DataEngine: true
+      # Nothing is left on V1. Production also tells Longhorn to run V2 only, and
+      # Longhorn then refuses a volume of V1.
+      v1DataEngine: false
       v2DataEngine: true
-      # Each migration worker has eight CPUs. Reserve two polling reactors;
-      # preserve the V1 reservation while the original replicas remain live.
+      # Each worker has eight CPUs. Two of them poll for V2. The V1 value reserves
+      # nothing, because no V1 instance manager runs.
       guaranteedInstanceManagerCPU: '{"v1":"6","v2":"25"}'
       dataEngineCPUMask: '{"v2":"0x3"}'
       dataEngineNumberOfCPUCores: '{"v2":"0"}'
@@ -51,7 +51,7 @@ spec:
       dataEngineHugepageEnabled: '{"v2":"true"}'
       dataEngineMemorySize: '{"v2":"2048"}'
       # The value production runs. 1.13.1 raises the default to 6144 for new
-      # clusters only, and the migration tools check this one.
+      # clusters only.
       dataEngineIobufLargePoolSize: '{"v2":"1024"}'
       # Move running V2 volumes onto the engine of the installed release, one node
       # at a time, without detaching them. Every node must finish before the
@@ -69,14 +69,12 @@ spec:
       # written. On 29 November 2026 each V2 disk had 125 of 139 GiB reserved and
       # about 10 GiB written, and all data still to be migrated measured about
       # 90 GiB per disk. Reservations may therefore reach 3.2 times a disk, while
-      # the free-space floor below still limits what is really stored. Change this
-      # together with longhornOverProvisioningPercent in scripts/migrate-longhorn-v2.
+      # the free-space floor below still limits what is really stored.
       storageOverProvisioningPercentage: 320
       # TEMPORARY (platform#7947): 15 instead of the Longhorn default of 25. Below this
       # share of free space Longhorn places no new copy and takes no interrupted copy
       # back. The lower value frees nothing; it keeps repairs possible until deleted
-      # space is returned (platform#8373). Goes back to 25 by 8 January 2027. Change
-      # it together with longhornMinimalAvailablePercent in scripts/migrate-longhorn-v2.
+      # space is returned (platform#8373). Goes back to 25 by 8 January 2027.
       storageMinimalAvailablePercentage: 15
       # Redistribute replicas onto fresh nodes as the worker pool changes.
       # With auto-balance disabled (the Longhorn default), a worker roll — the
@@ -113,8 +111,10 @@ spec:
       # replica-data is the only type that reclaims disk; orphaned instances are
       # runtime processes and are deliberately not swept here.
       orphanResourceAutoDeletion: replica-data
-      # Reclaim space from deleted volumes automatically.
+      # Let workload controllers recreate their pods after an unexpected detach.
+      # A deleted Velero data mover cancels its backup or restore transfer.
       autoDeletePodWhenVolumeDetachedUnexpectedly: true
+      blacklistForAutoDeletePodWhenVolumeDetachedUnexpectedly: "velero.io/DataUpload;velero.io/DataDownload"
       # Only create default disks on nodes explicitly labeled for storage.
       # This prevents control plane nodes (which lack dedicated volumes)
       # from hosting replicas and running out of memory.
@@ -143,6 +143,10 @@ spec:
       # against it). Longhorn briefly attaches the volume in maintenance mode,
       # rebuilds, and detaches again.
       offlineReplicaRebuilding: true
+      # Build up to five missing copies at once on each server, which is Longhorn's default, so
+      # that all volumes are complete again soon after a server restarted or was lost. Named
+      # here because Longhorn keeps the last value of a setting that is no longer declared.
+      concurrentReplicaRebuildPerNodeLimit: 5
       # Engine->replica gRPC timeout. Raised from the 8s chart default to the
       # 30s maximum after live prod saw otherwise-healthy replicas declared
       # `in error` during transient node/CNI churn, causing Faulted -> rebuild
@@ -165,12 +169,9 @@ spec:
       concurrentAutomaticEngineUpgradePerNodeLimit: "1"
 
     persistence:
-      # The chart-managed `longhorn` StorageClass uses volumeBindingMode: Immediate,
-      # binding a PVC (and provisioning its Longhorn volume) BEFORE the consuming pod
-      # is scheduled — which strands stateful pods on whatever node the volume landed
-      # on (incl. autoscaler overflow nodes) and defeats scale-down. The cluster
-      # defaults to `longhorn-v2` with WaitForFirstConsumer. Keep this explicit class
-      # available until each workload using it completes its storage migration.
+      # The classes are manifests next to this file. The chart's own `longhorn` class ran on
+      # the V1 engine and bound a claim before its Pod was scheduled.
+      createStorageClass: false
       defaultClass: false
       defaultClassReplicaCount: ${longhorn_replica_count:=3}
       # RWX support via Longhorn's built-in NFS server.

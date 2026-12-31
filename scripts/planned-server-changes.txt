@@ -1,0 +1,21 @@
+# Changes the next production deploy may make to the servers or to KSail's own
+# settings. Normally this list is empty.
+#
+# scripts/guard-ksail-plan.sh stops a deploy whose plan upgrades Kubernetes or
+# changes a KSail setting, unless a line here names that change. Add the line in the
+# pull request that makes the change:
+#   <last day, UTC>  kubernetes  <version>   upgrade Kubernetes to this version
+#   <last day, UTC>  setting     <name>      change this KSail setting, as the plan names it
+#
+# Example: 2027-01-31  setting  cluster.csi.chartValues
+#
+# Another Talos version or boot image cannot be named, nor can a pool change that does
+# more than add capacity: both can replace servers. docs/ci-cd.md says what to do.
+#
+# The last day may be at most 14 days ahead. After it the line permits nothing, so
+# a forgotten line cannot let a later change through.
+#
+# Keep the line until a deployment of main with the change has finished green: a
+# recovery may need it again. After that, remove it in any pull request. Until its
+# last day, a leftover line still permits the change again, with any value of that
+# setting.

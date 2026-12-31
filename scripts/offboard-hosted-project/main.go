@@ -58,6 +58,7 @@ const (
 
 var (
 	namespaces  = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	secrets     = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 	claims      = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
 	volumes     = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
 	attachments = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
@@ -73,7 +74,7 @@ var (
 	workloads   = []schema.GroupVersionResource{
 		{Group: "apps", Version: "v1", Resource: "deployments"},
 		{Group: "apps", Version: "v1", Resource: "statefulsets"},
-		{Version: "v1", Resource: "secrets"},
+		secrets,
 		{Version: "v1", Resource: "configmaps"},
 	}
 
@@ -383,9 +384,6 @@ func (o offboarding) removed(ctx context.Context, project string) error {
 	}); err != nil {
 		return err
 	}
-	if err := read(filepath.Join(o.root, "scripts/migrate-longhorn-v2/host_reboot.go")); err != nil {
-		return err
-	}
 	if len(found) > 0 {
 		return fmt.Errorf("the manifests in Git still name the project, so remove it there first:\n  %s", strings.Join(found, "\n  "))
 	}
@@ -401,7 +399,7 @@ func (o offboarding) removed(ctx context.Context, project string) error {
 			return fmt.Errorf("the Tenant %s still exists, so its removal from Git is not deployed", tenant.GetName())
 		}
 	}
-	return nil
+	return o.domainRemoved(ctx, project)
 }
 
 // items returns everything of the project that is left in the cluster, in the order it goes.
@@ -418,6 +416,9 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 		// Every project's namespace carries one of these. The platform's own do not, or are in Git.
 		if by := namespace.GetLabels()["app.kubernetes.io/managed-by"]; by != "kro" && by != "ksail" {
 			return nil, errors.New("the namespace does not belong to a hosted project")
+		}
+		if namespace.GetLabels()["platform.devantler.tech/hosted-domain"] != "" {
+			return nil, errors.New("the hosted domain approval still exists on the namespace")
 		}
 		clusters, err := o.kube.Resource(databases).Namespace(project).List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -494,6 +495,13 @@ func (o offboarding) items(ctx context.Context, project string) ([]item, error) 
 		case project:
 			add(longhorn, v, ", storage without a volume")
 		}
+	}
+	certificate, err := o.domainCertificate(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	if certificate != nil {
+		add(secrets, certificate, ", the certificate of its domain")
 	}
 	return items, nil
 }

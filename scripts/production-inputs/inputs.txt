@@ -36,17 +36,10 @@ schemas/
 .github/actions/
 .github/scripts/
 
-# Kubescape replay verifies the reviewed publisher patch against its signed source.
-.github/kubescape/storage-replay.patch
-
 # The Go toolchain pin, the module graph and the shared package the programs
 # below import.
 go.mod
 go.sum
-internal/hubblepolicy/
-internal/longhornmigration/
-internal/longhorninventory/
-internal/namespaceinventory/
 internal/productioninputs/
 internal/recipient/production.go
 internal/strictflag/
@@ -58,7 +51,6 @@ scripts/gateway-receiver-binding/
 scripts/guard-arc-recovery/
 scripts/judge-openbao-health/
 scripts/judge-openbao-quorum/
-scripts/migrate-longhorn-v2/
 scripts/production-inputs/
 scripts/recover-private-mail-probes/
 scripts/restore-umami-rebuild/
@@ -70,7 +62,6 @@ scripts/validate-eks-ci-role-policy/approved-surface.txt
 
 # Scripts the deploy runs, the libraries they source and the data they read.
 scripts/admit-coroot-baseline-context.sh
-scripts/attached-disk-settings.sha256
 scripts/check-flux-orphaned-objects.sh
 scripts/check-flux-prune-failures.sh
 scripts/check-production-servers.sh
@@ -84,14 +75,15 @@ scripts/dr-restore-databases.sh
 scripts/dr-restore-stalwart.sh
 scripts/dr-restore-umami.sh
 scripts/dr-restore-volumes.sh
-scripts/guard-attached-disk-settings.sh
 scripts/guard-cilium-homogeneous-device-rollout.sh
 scripts/guard-coroot-baseline-context.sh
 scripts/guard-github-bootstrap-isolation.sh
+scripts/guard-ksail-plan.sh
 scripts/guard-longhorn-ui-baseline-context.sh
 scripts/judge-openbao-replacement.shlib
 scripts/lock-openbao-unseal-key.sh
 scripts/open-openbao-unseal-copy.sh
+scripts/planned-server-changes.txt
 scripts/reassert-flux-root-verify.sh
 scripts/reconcile-flux-workloads.sh
 scripts/register-talos-factory-schematic.sh

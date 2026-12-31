@@ -77,7 +77,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
   and ($image | test("^ghcr[.]io/devantler-tech/platform-kagent-claude-harness@sha256:[0-9a-f]{64}$"))
   and .spec.substrate == {"workerPoolRef": {"name": "agent-workers"},
     "snapshotPolicy": {"location": "gs://ate-snapshots/claude-subscription/"}}
-  and (.spec.env | length) == 16
+  and (.spec.env | length) == 17
   and (.spec.env | map({(.name): .value}) | add | .LANE_MEMORY_STORE_BINDINGS |= fromjson | .LANE_MODEL_EFFORTS |= fromjson) == {
     "LANE_PLUGIN_OCI": $pluginImage,
     "LANE_SIGN_IN_URL": $signIn,
@@ -94,6 +94,7 @@ object Harness claude-subscription | holds 'the harness does not use the pinned 
     "GH_TOKEN": "kagent-credential-injected",
     "KUBECONFIG": "/opt/kagent-lane/kubeconfig",
     "LANE_MEMORY_STORE_BINDINGS": $bindings,
+    "LANE_AGENTS_WITHOUT_TOOLS": "agentic-engineer/mail-reader",
     "LANE_MODEL_EFFORTS": {"agentic-engineer/kturbine-claude-low": "low", "agentic-engineer/kturbine-claude-medium": "medium",
       "agentic-engineer/kturbine-claude-closed-low": "low", "agentic-engineer/kturbine-claude-closed-medium": "medium"}
   }' --arg image "${image}" --arg pluginImage "${plugin_image}" --arg signIn "${store}/token" --arg switch "${switch}" --argjson bindings "${bindings}"
@@ -118,14 +119,14 @@ kubectl kustomize "${lane}/.." >"${work}/catalog.yaml"
 # <role>-<provider> on them. Each subscription has a second Engineer, and OpenAI a third. The OpenAI providers
 # share the harness `openai`, and the further Engineers there use `openai-2`; every other provider
 # has its own, named after it.
-# KTurbine's Agents are none of them and have rules of their own below.
+# KTurbine's Agents and the mail reader are none of them and have rules of their own below.
 yq -N -o=json -I=0 '
   select(.metadata.namespace == "agentic-engineer" and
     (.kind == "Agent" or .kind == "AgentTemplate" or .kind == "Harness" or .kind == "ModelConfig"))
 ' "${work}/catalog.yaml" |
   jq -se '
-    map(select((.kind == "Agent" and (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$")) or
-      (.kind == "AgentTemplate" and (.metadata.name | IN("kturbine-claude", "kturbine-claude-closed")))) | not)) |
+    map(select((.kind == "Agent" and (.metadata.name | test("^(kturbine-claude-(closed-)?(low|medium)|mail-reader)$")) or
+      (.kind == "AgentTemplate" and (.metadata.name | IN("kturbine-claude", "kturbine-claude-closed", "mail-reader")))) | not)) |
     def harness: if startswith("openai-") then "openai" else . end;
     (map(select(.kind == "AgentTemplate") | .metadata.name) | sort) as $providers |
     ($providers | length) > 0 and
@@ -326,6 +327,13 @@ shared EgressPolicy public-code | holds "KTurbine's Agents reach more than publi
 if grep -rq 'kturbine-claude' "${root}/k8s/providers/hetzner/infrastructure/services/agent-schedules"; then
   fail "a schedule names one of KTurbine's Agents"
 fi
+# The mail reader, whole. The harness test above takes its built-in tools away, and it reaches its sign-in
+# and the lane's switch only, so a mail it reads has nothing to use and nowhere to send anything.
+shared Agent mail-reader | holds "the mail reader is not the reviewed one, or can reach something" '
+  .metadata.namespace == "agentic-engineer" and .spec == {"template": {"ref": {"name": "mail-reader"}},
+    "harnessRef": {"name": "claude-subscription"}, "egressPolicyRefs": [{"name": "claude-sign-in"}, {"name": "lane-switch"}]}'
+shared AgentTemplate mail-reader | holds "the mail reader has more than a model and a prompt" \
+  '(.spec | keys == ["modelConfig", "systemPrompt"]) and .spec.modelConfig == {"name": "claude-subscription"}'
 # What production applies: the lane is in its layer, the gateway may reach the store, and no other egress
 # policy covers it. An origin is a whole host, or starts with one wildcard label.
 # Production is built from an artifact that holds no other files than these, so the layer must not need any.
@@ -404,13 +412,14 @@ POLICY
   fail 'the OpenBao kagent policy must grant read access to exactly the three active records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
-# lane and KTurbine's Agents, which run on it, may reference the sign-in store itself.
+# lane, KTurbine's Agents and the mail reader, which run on it, may reference the sign-in store itself.
 policy_rule="${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml:      path \"secret/data/apps/kagent/claude-sign-in\" {"
 kturbine_agent="${root}/k8s/providers/hetzner/infrastructure/agents/kturbine/agent-claude-"
+mail_agent="${root}/k8s/providers/hetzner/infrastructure/agents/mail-reader/agent.yaml:    - name: claude-sign-in"
 outside_lane_references="$(
   grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
-    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" -v agent="${kturbine_agent}" '
-      index($0, lane) != 1 && $0 != policy_rule &&
+    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" -v agent="${kturbine_agent}" -v mail_agent="${mail_agent}" '
+      index($0, lane) != 1 && $0 != policy_rule && $0 != mail_agent &&
       $0 != agent "low.yaml:    - name: claude-sign-in" && $0 != agent "medium.yaml:    - name: claude-sign-in" &&
       $0 != agent "closed-low.yaml:    - name: claude-sign-in" && $0 != agent "closed-medium.yaml:    - name: claude-sign-in"'
 )" || fail 'could not check sign-in store references'
@@ -509,7 +518,7 @@ store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") 
   "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"
 [[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "the role store does not run a digest-pinned rclone: ${store_image}"
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 # The harness takes these tables as they are: one mistake in a table stops every Agent it names.
 for table in "${bindings}" "${api_bindings}"; do
   while IFS=$'\t' read -r agent want; do

@@ -1,0 +1,72 @@
+# Only platform Git can label a Namespace or its parent Tenant. A tenant
+# cannot approve a name by creating the first route or by labelling it.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-hosted-domains
+  annotations:
+    policies.kyverno.io/title: Restrict hosted listeners
+    policies.kyverno.io/category: Multi-Tenancy
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: ListenerSet
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: app.kubernetes.io/managed-by
+          operator: In
+          values: [ksail, kro]
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["listenersets"]
+  variables:
+    - name: entries
+      expression: object.spec.?listeners.orValue([])
+    # Flux dry-runs the ListenerSet before KRO can update the namespace.
+    - name: domain
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:flux-system:kustomize-controller'
+        ? object.metadata.?labels[?'platform.devantler.tech/hosted-domain'].orValue('')
+        : namespaceObject.metadata.labels[?'platform.devantler.tech/hosted-domain'].orValue('')
+  validations:
+    - expression: >-
+        !variables.domain.contains('*') &&
+        variables.domain != 'devantler.tech' && !variables.domain.endsWith('.devantler.tech') &&
+        variables.domain != 'platform.lan' && !variables.domain.endsWith('.platform.lan')
+      message: A hosted project needs an approved external domain.
+    - expression: >-
+        variables.domain != '' && size(variables.entries) > 0 &&
+        variables.entries.all(l, has(l.hostname) &&
+        (l.hostname == variables.domain || l.hostname == 'www.' + variables.domain))
+      message: Every hostname must be the approved domain or its www name.
+    - expression: >-
+        object.metadata.name == 'hosted-domain' &&
+        object.spec.parentRef.name == 'platform' && object.spec.parentRef.namespace == 'kube-system' &&
+        object.spec.parentRef.?group.orValue('gateway.networking.k8s.io') == 'gateway.networking.k8s.io' &&
+        object.spec.parentRef.?kind.orValue('Gateway') == 'Gateway'
+      message: Only hosted-domain on the shared platform Gateway is supported.
+    - expression: >-
+        variables.entries.all(l, l.protocol == 'HTTPS' && l.?port.orValue(0) == 443 &&
+        l.?tls.?mode.orValue('') == 'Terminate')
+      message: Hosted listeners must terminate HTTPS on port 443.
+    - expression: >-
+        variables.entries.all(l, !has(l.tls) || size(l.tls.?certificateRefs.orValue([])) == 1 &&
+        l.tls.certificateRefs.all(r, r.?group.orValue('') == '' && r.?kind.orValue('Secret') == 'Secret' &&
+        r.?namespace.orValue('') == 'kube-system' && r.name == 'hosted-' + object.metadata.namespace))
+      message: Use only this project's granted TLS Secret.
+    - expression: >-
+        variables.entries.all(l, l.?allowedRoutes.?namespaces.?from.orValue('') == 'Same')
+      message: Only routes from this project's namespace may attach.
+    - expression: >-
+        variables.entries.all(l, size(l.?allowedRoutes.?kinds.orValue([])) == 1 &&
+        l.allowedRoutes.kinds.all(k, k.kind == 'HTTPRoute' &&
+        k.?group.orValue('gateway.networking.k8s.io') == 'gateway.networking.k8s.io'))
+      message: Allow only Gateway API HTTPRoutes.

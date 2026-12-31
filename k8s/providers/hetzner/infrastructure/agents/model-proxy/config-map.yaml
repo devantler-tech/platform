@@ -342,6 +342,13 @@ data:
                               route:
                                 cluster: github-upstream
                                 host_rewrite_literal: api.github.com
+                            - match:
+                                safe_regex:
+                                  regex: "/repos/coroot/coroot/(forks|issues|pulls|issues/[0-9]+/comments|pulls/[0-9]+/comments/[0-9]+/replies)"
+                                headers: [{name: ":method", string_match: {exact: POST}}]
+                              route:
+                                cluster: github-upstream
+                                host_rewrite_literal: api.github.com
                             - match: {prefix: /}
                               direct_response:
                                 status: 403
