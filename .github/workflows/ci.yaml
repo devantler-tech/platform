@@ -1310,6 +1310,11 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
+      - name: Validate the website release wait check
+        run: |
+          shellcheck scripts/website-release-wait.sh scripts/tests/test-website-release-wait.sh
+          bash scripts/tests/test-website-release-wait.sh
+
       - name: 💶 Validate the server price checks
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh

@@ -7,7 +7,11 @@ How to choose the next change, diagnose merge-queue evictions, cancel a deploy s
 Nobody keeps this queue. Any run that is about to queue a change follows these steps.
 
 1. **Check that production is free and healthy.** [The switch #9008](https://github.com/devantler-tech/platform/issues/9008) is closed: while it is open, production is reserved and nothing is queued without its owner. The merge queue is empty or holds only changes that may go together (step 3), no deploy or heal is running, and the monorepo's `.claude/scripts/platform-live-health.sh` exits `0`.
-2. **Leave the website its gap.** A release of `business-site` rolls out to the same cluster. If one is running or announced, wait until it is verified. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
+2. **Leave the website its gap.** A release of `business-site` rolls out to the same cluster.
+   If one is running or announced, wait until it is verified. Run `bash scripts/website-release-wait.sh`
+   to read the scheduler's latest signal. `WAIT` gives the website commit, workflow run and expiry.
+   Give it the next free turn after live repairs. For `UNKNOWN`, verify running releases and existing
+   announcements directly. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
 3. **Queue one change at a time if it restarts a program, changes a database or touches the servers.** Changes that do none of these and don't affect each other may be queued together. For changes to the same workflow or Go package, first run that package's tests on the combined tree: a clean merge does not prove that they work together.
 4. **Give a change that cannot be undone its own deploy, and follow it until it is live.** Examples are growing a disk, a storage or database upgrade and removing a provider.
 5. **Take the first ready change, at any hour.** Repairs go first, then changes that must be live before a fixed date, then alerting, backup and recovery, then everything else. If the next one is not ready, the first ready one behind it goes. Nobody holds a place.
