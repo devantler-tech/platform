@@ -311,6 +311,7 @@ func runtimeV2OnlyManagerProcesses(record, manager object) bool {
 type runtimeV2OnlyEpoch struct {
 	Digest    string
 	V1Enabled bool
+	V1Records int
 }
 
 func observeRuntimeV2OnlyEpoch(ctx context.Context, c client, source string, allowV1 bool) (runtimeV2OnlyEpoch, error) {
@@ -338,6 +339,19 @@ func observeRuntimeV2OnlyEpoch(ctx context.Context, c client, source string, all
 		}
 	}
 	return zero, errRuntimePublication
+}
+
+// v1Records counts what does not name V2, whether it runs or not.
+func (s runtimeV2OnlyStorage) v1Records() int {
+	count := 0
+	for _, items := range [][]object{s.volumes, s.engines, s.replicas, s.managers} {
+		for _, item := range items {
+			if text(item, "spec", "dataEngine") != "v2" {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 func readRuntimeV2OnlyStorage(ctx context.Context, c client, allowV1 bool) (runtimeV2OnlyEpoch, error) {
@@ -373,7 +387,9 @@ func readRuntimeV2OnlyStorage(ctx context.Context, c client, allowV1 bool) (runt
 		}
 	}
 	digest, err := estate.epochWithIdleV1(allowV1)
-	return runtimeV2OnlyEpoch{Digest: digest, V1Enabled: text(estate.v1Setting, "value") == "true"}, err
+	return runtimeV2OnlyEpoch{
+		Digest: digest, V1Enabled: text(estate.v1Setting, "value") == "true", V1Records: estate.v1Records(),
+	}, err
 }
 
 func runtimeV2OnlyStorageReadCommand(ctx context.Context, input []byte, program string, args ...string) ([]byte, error) {

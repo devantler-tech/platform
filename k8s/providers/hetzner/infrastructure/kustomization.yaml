@@ -120,6 +120,7 @@ resources:
   # bootstrap layer so it exists before any Pod names it.
   - cluster-policies/prioritise-hcloud-volume-pods.yaml
   - cluster-policies/prioritise-database-pods.yaml
+  - cluster-policies/prioritise-coroot-pods.yaml
   - coroot/
   # Prod-only safety-net alerting: a Flux notification-controller Provider + Alert
   # that posts reconciliation errors to the in-cluster Alertmanager, where the

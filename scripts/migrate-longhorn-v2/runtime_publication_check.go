@@ -99,7 +99,19 @@ func runRuntimePublication(ctx context.Context, getenv func(string) string) (err
 	}
 	verdict := "NOT_REQUESTED"
 	var receipt runtimeInventoryReceipt
-	if image == runtimePlatformV1DisabledPublication {
+	if image == runtimePlatformV2OnlyPublication {
+		// The manager refuses to start in this mode while anything of V1 is left.
+		phase = "native-v2-only"
+		estate, err := observeRuntimeV2OnlyEpoch(ctx, client{run: runtimeV2OnlyStorageReadCommand, context: "admin@prod"}, binding.Base, false)
+		if err != nil {
+			return err
+		}
+		if estate.V1Records != 0 {
+			return errRuntimePublication
+		}
+		verdict = "PLATFORM_V2_ONLY"
+		receipt.EpochSHA = estate.Digest
+	} else if image == runtimePlatformV1DisabledPublication {
 		phase = "native-v1-shutdown"
 		estate, err := observeRuntimeV2OnlyEpoch(ctx, client{run: runtimeV2OnlyStorageReadCommand, context: "admin@prod"}, binding.Base, true)
 		if err != nil {

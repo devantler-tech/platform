@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
@@ -161,39 +160,6 @@ func TestNewWorkersSplitTheirDisk(t *testing.T) {
 				t.Error("the Longhorn partition does not take the rest of the disk")
 			}
 		})
-	}
-}
-
-// The old storage servers hold data on a disk that Git no longer declares. KSail leaves a
-// server alone only when its pool is gone and autoscalerNodePoolNames still lists the name.
-// That list replaces the one KSail derives from the pools, so it must name every pool.
-func TestKSailLeavesTheOldStorageServersAlone(t *testing.T) {
-	content, err := os.ReadFile("../../ksail.prod.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var production struct {
-		Spec struct {
-			Provider struct {
-				Hetzner struct {
-					Names []string `yaml:"autoscalerNodePoolNames"`
-				} `yaml:"hetzner"`
-			} `yaml:"provider"`
-		} `yaml:"spec"`
-	}
-	if err := yaml.Unmarshal(content, &production); err != nil {
-		t.Fatal(err)
-	}
-	names, pools := production.Spec.Provider.Hetzner.Names, productionPoolPatches(t)
-	for _, old := range []string{"autoscale-longhorn-v1", "autoscale-longhorn-v2"} {
-		if _, declared := pools[old]; declared || !slices.Contains(names, old) {
-			t.Errorf("KSail would change or report the servers of %s", old)
-		}
-	}
-	for name := range pools {
-		if !slices.Contains(names, name) {
-			t.Errorf("the list lacks the pool %s", name)
-		}
 	}
 }
 

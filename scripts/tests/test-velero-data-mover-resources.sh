@@ -679,11 +679,17 @@ controller_hcloud_claims="$({
 } | sed '/^---$/d' | sort)" || fail 'the controller-created hcloud PVC inventory could not be read'
 readonly controller_hcloud_claims
 
-expected_controller_hcloud_claims=$'coroot/clickhouse\ncoroot/prometheus\ncoroot/server'
-readonly expected_controller_hcloud_claims
+[[ -z "${controller_hcloud_claims}" ]] ||
+  fail "no controller may create a claim on hcloud any more; found: ${controller_hcloud_claims}"
 
-[[ "${controller_hcloud_claims}" == "${expected_controller_hcloud_claims}" ]] ||
-  fail "the controller-created hcloud PVC inventory changed; found: ${controller_hcloud_claims:-none}"
+# A class that is not named would use the default class, so all four must name it (#6009).
+if ! yq -N -o=json -I0 '
+  select(.kind == "Coroot" and .metadata.namespace == "observability" and .metadata.name == "coroot") |
+  {"server": .spec.storage.className, "prometheus": .spec.prometheus.storage.className,
+    "clickhouse": .spec.clickhouse.storage.className, "keeper": .spec.clickhouse.keeper.storage.className}
+' "${rendered_infrastructure}" | jq -e -s 'length == 1 and ([.[0][]] == ["longhorn-v2", "longhorn-v2", "longhorn-v2", "longhorn-v2"])' >/dev/null; then
+  fail 'every Coroot claim must use Longhorn V2'
+fi
 
 if ! yq -N -o=json -I0 '
   select(.kind == "Coroot" and .metadata.namespace == "observability" and .metadata.name == "coroot") |
