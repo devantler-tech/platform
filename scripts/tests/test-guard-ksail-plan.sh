@@ -459,6 +459,7 @@ if grep -q iscsi "${tmp_dir}/repo/talos/factory-schematic.yaml"; then refuses 'f
 rm -r "${tmp_dir}/repo/talos"
 refuses 'no image file' "${new_image_plan}"
 stops 'the same image in a deploy or a heal' "${new_image_plan}" "${config}${image}"
+stops 'the same row alone in a deploy' "$(plan "${restart[@]}")"
 
 resize_workflow="${repo_root}/.github/workflows/resize-permanent-servers.yaml"
 # shellcheck disable=SC2016 # yq's variables, not the shell's

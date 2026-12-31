@@ -51,10 +51,10 @@ hcloud StorageClass (non-default — Hetzner block only)
 
 ### 1. Custom Talos installer image with Longhorn extensions
 
-Longhorn requires one Talos system extension baked into the installer image.
-The installer image also includes two others:
+Longhorn requires two Talos system extensions baked into the installer image.
+The installer image also includes one additional recommended extension:
 
-- `siderolabs/iscsi-tools` — **not used** by the V2 engine in its V2-only mode. The servers lose it with #5781
+- `siderolabs/iscsi-tools` — **required** by Longhorn for the iSCSI initiator/target data plane
 - `siderolabs/util-linux-tools` — **required** by Longhorn for `fstrim` volume trimming
 - `siderolabs/qemu-guest-agent` — **recommended** for Hetzner Cloud VM integration (not required by Longhorn)
 
