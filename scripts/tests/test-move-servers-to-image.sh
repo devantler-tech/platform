@@ -235,6 +235,7 @@ cat >"${tmp_dir}/bin/ksail" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == '--config ksail.prod.yaml cluster update --yes' ]] || exit 95
 if grep -Eq '^ *storageHealthTimeout:' ksail.prod.yaml; then exit 96; fi
+[[ "$(yq '.spec.cluster.talos.drainTimeout' ksail.prod.yaml)" == 65m ]] || exit 97
 change() { jq "$@" "${STATE}/all.json" >"${STATE}/next.json" && mv "${STATE}/next.json" "${STATE}/all.json"; }
 echo start >>"${STATE}/calls"
 echo '⏳ Load config...'

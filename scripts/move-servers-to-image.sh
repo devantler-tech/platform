@@ -29,8 +29,8 @@ readonly interval="${MOVE_INTERVAL_SECONDS:-20}"
 # How long nothing may get better before the run ends, and how long a backup may take. Longhorn
 # waits 10 minutes before it replaces a missing copy, so the first limit is well above that.
 readonly sick_limit="${MOVE_SICK_SECONDS:-1200}" busy_limit="${MOVE_BUSY_SECONDS:-3600}"
-# The job ends after 350 minutes. A worker may need about 70 minutes until it is open again.
-readonly last_start="${MOVE_LAST_START_SECONDS:-15000}"
+# The job ends after 350 minutes. A worker may need about 95 minutes until it is open again.
+readonly last_start="${MOVE_LAST_START_SECONDS:-14000}"
 # What the nightly backup leaves out on purpose.
 readonly backup_policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
 # How long to try when the cluster could not be read even once: then something is set up wrong.
@@ -163,6 +163,10 @@ yq -i 'del(.spec.cluster.talos.storageHealthTimeout)' ksail.prod.yaml
 yq -o=json '.spec.cluster.talos' ksail.prod.yaml |
   jq -e 'has("extensions") and (has("storageHealthTimeout") or has("requireStorageHealth") | not)' >/dev/null ||
   stop "KSail's own wait for storage could not be turned off, so no server restarts."
+
+# An agent worker gets an hour to finish its agent's run before it ends. When emptying a server
+# takes longer than KSail's limit, KSail opens the server again and stops.
+yq -i '.spec.cluster.talos.drainTimeout = "65m"' ksail.prod.yaml
 
 was_read=false
 # settle: returns when the next server may restart, and ends the run when it may not.
