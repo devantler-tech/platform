@@ -331,6 +331,10 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   hour without a finished run alert. A watched
   CronJob the detector cannot read is reported in the Job log with the HTTP code,
   next to the other watches' findings, and the run fails like any finding.
+  The production voucher collector (`business-site/bookkeeper`) alerts when its schedule is
+  suspended or it has gone 48 hours without a successful run. For a collector that has never
+  succeeded, that window starts when the CronJob was created. The detector reads the CronJob
+  status and reports through the existing `cronjob-failure` issue.
 - **A workload that cannot download its image alerts.** The 15-minute
   `stranded-autoscaler-node-alerter` raises `ImagePullFailing` for a workload that has
   waited 15 minutes for an image (#8667), so it reaches the publisher within half an

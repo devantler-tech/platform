@@ -51,8 +51,8 @@ pass 'RBAC is read-only on CronJobs and Jobs, for the detector alone'
 # finding, and the platform alert publisher reads those CronJobs' last run and
 # staleness directly, so a watch here would open a second issue for the same
 # incident (#4683).
-[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600' ] ||
-  fail 'watch list must be the Umami reconcile and retention loops, the Kubescape loop, the stranded-node sensor, the mail drift check and the ZITADEL setup, and not the Velero or CNPG backup checks'
+[ "$(env_value WATCH)" = 'umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600 business-site/bookkeeper:1:172800' ] ||
+  fail 'watch list must include Bookkeeper with its 48-hour success window and retain exactly the other watched CronJobs'
 # A CronJob is left out of the general rule only when something else reports it:
 # the publisher reads the detectors itself, and Healthchecks watches the
 # publisher and the heartbeats from outside the cluster.
@@ -178,6 +178,8 @@ if [ -n "$out" ] && [ -n "$url" ]; then
     */apis/batch/v1/jobs\?limit=50) key=all-jobs ;;
     */apis/batch/v1/namespaces/umami/cronjobs/umami-provision-tenants) key=cronjob ;;
     */apis/batch/v1/namespaces/umami/jobs) key=jobs ;;
+    */apis/batch/v1/namespaces/business-site/cronjobs/bookkeeper|*/apis/batch/v1/namespaces/other/cronjobs/bookkeeper) key=cronjob ;;
+    */apis/batch/v1/namespaces/business-site/jobs|*/apis/batch/v1/namespaces/other/jobs) key=jobs ;;
     */apis/batch/v1/namespaces/kubescape/cronjobs/kubescape-hostdata-cleanup)
       key=cronjob
       [ -f "${dir}/ks-cronjob.code" ] && key=ks-cronjob
@@ -374,6 +376,37 @@ dir="$(setup_scenario suspended)"
 cronjob 8640000 true >"${dir}/cronjob.body"
 # A suspension stops the reconcile loop, so it is judged by the same staleness rule as any stall.
 expect_firing "$dir" 'a suspended CronJob with no recent run alerts like any stalled loop' 'no retained run has finished'
+
+# Bookkeeper uses the CronJob's last success, even when Job history has been pruned.
+bookkeeper_watch='business-site/bookkeeper:1:172800'
+bookkeeper_healthy='healthy (success within 172800s or within its first 172800s)'
+dir="$(setup_scenario bookkeeper)"
+any_cronjob business-site/bookkeeper 8640000 60 30 0 true >"${dir}/cronjob.body"
+job bookkeeper-success Complete 90 bookkeeper | job_list >"${dir}/jobs.body"
+WATCH_OVERRIDE="$bookkeeper_watch" expect_firing "$dir" 'Bookkeeper suspension alerts despite a recent success' \
+  'business-site/bookkeeper' 'the CronJob is suspended'
+
+any_cronjob business-site/bookkeeper 8640000 172800 30 1 >"${dir}/cronjob.body"
+printf '' | job_list >"${dir}/jobs.body"
+WATCH_OVERRIDE="$bookkeeper_watch" expect_firing "$dir" 'Bookkeeper alerts at exactly 48 hours since success, even with an active run' \
+  'business-site/bookkeeper' 'no successful run for at least 172800s'
+
+any_cronjob business-site/bookkeeper 8640000 172799 30 >"${dir}/cronjob.body"
+job bookkeeper-failure Failed 60 bookkeeper | job_list >"${dir}/jobs.body"
+WATCH_OVERRIDE="$bookkeeper_watch" expect_quiet "$dir" 'Bookkeeper recovers with a success inside the window despite a retained failure' \
+  "$bookkeeper_healthy"
+
+any_cronjob business-site/bookkeeper 172799 never 30 >"${dir}/cronjob.body"
+WATCH_OVERRIDE="$bookkeeper_watch" expect_quiet "$dir" 'Bookkeeper gets its first 48 hours to succeed' "$bookkeeper_healthy"
+any_cronjob business-site/bookkeeper 172800 never 30 >"${dir}/cronjob.body"
+WATCH_OVERRIDE="$bookkeeper_watch" expect_firing "$dir" 'Bookkeeper alerts if it never succeeded within its first 48 hours' \
+  'business-site/bookkeeper' 'no successful run for at least 172800s'
+
+dir="$(setup_scenario bookkeeper-namesake)"
+any_cronjob other/bookkeeper 8640000 60 30 0 true >"${dir}/cronjob.body"
+job namesake-success Complete 90 bookkeeper | job_list >"${dir}/jobs.body"
+WATCH_OVERRIDE='other/bookkeeper:1:172800' \
+  expect_quiet "$dir" 'a watched Bookkeeper namesake keeps the ordinary rule' 'healthy (1 finished run(s) retained'
 
 # ---- Every other CronJob (#6269) ----
 healthy_watch() { job run-1 Complete 60 | job_list >"$1/jobs.body"; }
