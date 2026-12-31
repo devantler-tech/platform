@@ -64,8 +64,11 @@ and its access to one record in OpenBao are deployed. The CronJob is suspended a
    threads and identities; create submissions; send mail.
 2. He stores it in OpenBao at `secret/infrastructure/email/replies`, with the properties `username` (the mailbox's
    address) and `password`. Never paste it anywhere else.
-3. Then one change adds the External Secret `mail-replies`, pins the image with this program and resumes the
-   CronJob. An External Secret without a value holds up deploys. The job now judges real mail, changes nothing and logs the counts.
+3. Then one change pins the harness image that has room for a fifth Agent without a role and binds the mail reader
+   to its sign-in in `LANE_MEMORY_STORE_BINDINGS`. With an older image, that entry stops every Claude Agent; without
+   the entry, the mail reader refuses to start. The same change adds the External Secret `mail-replies`, pins the
+   image with this program and resumes the CronJob. An External Secret without a value holds up deploys. The job now
+   judges real mail, changes nothing and logs the counts.
 4. Send test mails, among them an attack on the agent and a forged sender. Then add `--send`.
 
 To stop it, suspend the CronJob, delete its running Job if there is one, and check that the pod is gone.

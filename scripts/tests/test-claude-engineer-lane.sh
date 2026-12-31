@@ -65,8 +65,7 @@ bindings='[
   {"agent":"agentic-engineer/kturbine-claude-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
   {"agent":"agentic-engineer/kturbine-claude-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
   {"agent":"agentic-engineer/kturbine-claude-closed-low","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
-  {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"},
-  {"agent":"agentic-engineer/mail-reader","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
+  {"agent":"agentic-engineer/kturbine-claude-closed-medium","signIn":"http://claude-sign-in.kagent-credentials.svc.cluster.local:8080"}
 ]'
 
 object Harness claude-subscription | holds 'the harness is another runtime' '(.spec | keys == ["claude", "env", "substrate", "workload"]) and .spec.claude == {}'
