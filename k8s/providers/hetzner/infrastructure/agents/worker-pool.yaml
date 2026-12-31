@@ -53,11 +53,9 @@ spec:
     # Keep workers off the old storage servers. They are being removed (platform#5582),
     # and a server can only go once no run is on it. Drop this rule when they are gone.
     #
-    # A template change, including a new spread-again value, replaces every worker.
-    # Lowering replicas removes only the excess workers. In either case, kagent
-    # stops any run still on a retiring worker after 20 minutes, before the pod's
-    # one-hour grace period ends (platform#9115). Raising replicas leaves running
-    # workers alone.
+    # Any change to this template replaces every worker, and so does a new
+    # spread-again value. kagent stops a run 20 minutes after its worker is told to go,
+    # long before the hour the pod gets (platform#9115). A higher count stops nothing.
     #
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
