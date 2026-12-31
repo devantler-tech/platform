@@ -44,9 +44,9 @@ jq -n --arg old "${old}" '
     pods: ([member(1; "primary"), member(2; "replica"), member(3; "replica"), pod("web"; "prod-worker-5"; "ReplicaSet"; {}; "10.1.0.9"; [])]
       + [$workers[] | pod("agent-\(.)"; .; "DaemonSet"; {}; "10.1.1.1"; [])]),
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
-    replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, engineName: "\($v)-e", active: true, nodeID: ., healthyAt: "x", failedAt: ""}}],
+    replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, engineName: "\($v)-e", active: true, nodeID: ., diskID: "disk-\(.)", healthyAt: "x", failedAt: ""}}],
     claims: [range(1; 4) | {metadata: {name: "db-\(.)", uid: "claim-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
-    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes}}],
+    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes, diskStatus: {main: {diskUUID: "disk-\(.)", conditions: yes}}}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
     databases: [{metadata: {name: "db", namespace: "app"}, spec: {instances: 3},
@@ -100,6 +100,8 @@ says sick 'Longhorn is still starting' 'a manager is missing' '.managers[0].stat
 for state in degraded faulted unknown; do says sick 'in use are not healthy' "a volume is ${state}" ".volumes[0].status.robustness = \"${state}\""; done
 says sick 'fewer than three' 'a detached volume lacks a copy' '.replicas[5].spec.failedAt = "x"'
 says sick 'fewer than three' 'a copy was never complete' '.replicas[5].spec.healthyAt = ""'
+says sick 'fewer than three' 'the disk of a copy does not work' '.storageNodes[0].status.diskStatus.main.conditions[0].status = "False"'
+says sick 'fewer than three' 'a copy is on a disk that was replaced' '.storageNodes[0].status.diskStatus.main.diskUUID = "disk-new"'
 says sick 'fewer than three' 'a copy is not in use any more' '.replicas[3].spec.active = false'
 says sick 'fewer than three' 'a copy of an earlier engine' '.replicas[3].spec.engineName = "pvc-idle-e-old"'
 says sick 'fewer than three' 'no engine is current' '.engines[1].spec.active = false'
@@ -132,6 +134,9 @@ clear 'the others count on the closed server' "${cut} | .pods[2].spec.containers
 lost="${cut} | .volumes[0].status.robustness = \"degraded\" | (.replicas[] | select(.spec.nodeID == \"prod-worker-5\")).spec.failedAt = \"x\""
 clear 'the closed server has lost its copies' "${lost}"
 clear 'the closed server has lost its copies and has the new image' "${lost} | ${moved}"
+pool='.nodes += [.nodes[4] | .metadata.name = "autoscale-a-1" | .metadata.annotations = {} | .spec = {}] | .storageNodes += [.storageNodes[0] | .metadata.name = "autoscale-a-1" | .status.diskStatus = {}]'
+clear 'an autoscaler server while a worker is closed' "${lost} | ${pool}"
+says sick 'fewer than three' 'a copy on an autoscaler server does not count' "${pool} | .storageNodes[-1].status.diskStatus = {main: {diskUUID: \"disk-a\", conditions: .nodes[0].status.conditions}} | .replicas[5].spec |= (.nodeID = \"autoscale-a-1\" | .diskID = \"disk-a\")"
 says sick 'fewer than three' 'a copy is missing elsewhere too' "${lost} | .replicas[5].spec.failedAt = \"x\""
 says sick 'in use are not healthy' 'no copy works' "${lost} | .volumes[0].status.robustness = \"faulted\""
 says sick 'fewer than three' 'the closed server opened again without its copies' "${lost} | .nodes[4].spec.unschedulable = false | .nodes[4].metadata.annotations |= del(.[\"ksail.devantler.tech/image-upgrade-cordon\"])"

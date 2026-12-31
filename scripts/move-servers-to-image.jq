@@ -49,24 +49,29 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
 | [$pods[] | select(.status.phase | IN("Succeeded", "Failed") | not)] as $running
 | ([$running[] | {key: .metadata.uid, value: .spec.nodeName}] | from_entries) as $place
 
-# Every volume needs three healthy copies on three servers whose storage works. A detached
+# Every volume needs a healthy copy on each of the three workers, on a disk that works. Autoscaler
+# servers hold no copies. A detached
 # volume reports no health at all, and KSail does not wait for it, so the copies are counted.
 # A copy of an earlier engine can still look healthy, so only the current engine's count.
 | ([$engines[] | select(.spec.active != false and .metadata.deletionTimestamp == null)
     | {key: "\(.spec.volumeName) \(.metadata.name)", value: true}] | from_entries) as $current
 | ([$storage_nodes[] | {key: .metadata.name, value: ready}] | from_entries) as $storage_up
+| [$permanent[] | select(control_plane | not) | .metadata.name] as $keepers
+| ([$storage_nodes[] | select(ready and (.metadata.name | IN($keepers[]))) | .metadata.name as $n
+    | .status.diskStatus // {} | .[] | select((.diskUUID // "") != "" and any(.conditions[]?; .type == "Ready" and .status == "True"))
+    | {key: "\($n) \(.diskUUID)", value: true}] | from_entries) as $disks
 | ([$replicas[]
-    | select($storage_up[.spec.nodeID // ""] and .metadata.deletionTimestamp == null and
+    | select($disks["\(.spec.nodeID) \(.spec.diskID)"] and .metadata.deletionTimestamp == null and
         .spec.active == true and $current["\(.spec.volumeName) \(.spec.engineName)"] and
         (.spec.healthyAt // "") != "" and (.spec.failedAt // "") == "")
     | {volume: .spec.volumeName, node: .spec.nodeID}]
     | group_by(.volume) | map({key: .[0].volume, value: (map(.node) | unique)}) | from_entries) as $copies
 # A server that KSail holds closed has lost its copies when it was emptied, and Longhorn builds
-# none there before it opens. Only KSail opens it, so then the copies on all other servers are enough.
+# none there before it opens. Only KSail opens it, so then the copies on the other workers are enough.
 | [$held[] | select(control_plane | not) | .metadata.name] as $held_workers
-| ([$storage_nodes[].metadata.name] - $held_workers) as $other_storage
+| ($keepers - $held_workers) as $others
 | def complete: ($copies[.metadata.name] // []) as $c
-    | ($c | length) >= 3 or (($held_workers | length) == 1 and ($other_storage | length) >= 2 and ($other_storage - $c) == []);
+    | ($c | length) >= 3 or (($held_workers | length) == 1 and ($others - $c) == []);
   .
 # A backup reads from a temporary volume with one copy.
 | [$volumes[] | select(.status.kubernetesStatus.namespace != "velero")] as $kept
