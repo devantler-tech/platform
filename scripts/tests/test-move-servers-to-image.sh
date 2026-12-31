@@ -11,6 +11,7 @@ cp "${repo_root}/scripts/move-servers-to-image.sh" "${repo_root}/scripts/move-se
 policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
 mkdir -p "${tmp_dir}/${policy%/*}"
 cp "${repo_root}/${policy}" "${tmp_dir}/${policy}"
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
 export STATE="${tmp_dir}/state" PATH="${tmp_dir}/bin:${PATH}"
 
 old=93f5f26de33d6534dcd3444c2b244d125f8e72eac7d6b9eddd17e11046cf50d1
@@ -233,6 +234,7 @@ printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >"${tmp_dir}/bin/timeout"
 cat >"${tmp_dir}/bin/ksail" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == '--config ksail.prod.yaml cluster update --yes' ]] || exit 95
+if grep -Eq '^ *storageHealthTimeout:' ksail.prod.yaml; then exit 96; fi
 change() { jq "$@" "${STATE}/all.json" >"${STATE}/next.json" && mv "${STATE}/next.json" "${STATE}/all.json"; }
 echo start >>"${STATE}/calls"
 echo '⏳ Load config...'
@@ -374,6 +376,10 @@ done <"${STATE}/forwards"
 PLAN_EXIT=1 run
 [[ "${code}" != 0 ]] || fail 'went on after the plan check stopped'
 calls plan 'KSail started although its plan was refused'
+yq -i '.spec.cluster.talos.requireStorageHealth = true' "${tmp_dir}/ksail.prod.yaml"
+run
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
+[[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail "started although KSail's own wait for storage was still on"
 LAST_START=0 run
 [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail 'started a server without enough time left'
 FAIL_AT=prod-worker-4 run
@@ -402,9 +408,8 @@ cp "${repo_root}/talos/factory-schematic.yaml" "${checkout}/talos/"
 step || fail 'iSCSI cannot be taken out of the files'
 step || fail 'files without iSCSI are refused'
 if grep -rq 'siderolabs/iscsi-tools$' "${checkout}"; then fail 'iSCSI is still in the files'; fi
-if grep -Eq '^ *(storageHealthTimeout|requireStorageHealth):' "${checkout}/ksail.prod.yaml"; then fail "KSail's own wait for storage is still on"; fi
-yq -i '.spec.cluster.talos.requireStorageHealth = true' "${checkout}/ksail.prod.yaml"
-if step; then fail 'went on with requireStorageHealth'; fi
+yq -i 'del(.spec.cluster.talos.storageHealthTimeout)' "${checkout}/ksail.prod.yaml"
+if step; then fail 'went on without storageHealthTimeout'; fi
 cp "${repo_root}/ksail.prod.yaml" "${checkout}/"
 yq -i '.spec.cluster.talos.extensions += "siderolabs/other"' "${checkout}/ksail.prod.yaml"
 if step; then fail 'went on with different extensions'; fi

@@ -3,8 +3,8 @@
 # Only remove-iscsi-from-servers.yaml runs this.
 #
 # KSail does the work on each server: it moves the programs away, installs the image,
-# restarts the server and opens it again. The workflow turns off KSail's own wait for storage
-# between two servers, because it never ends. So this script starts KSail once for each server,
+# restarts the server and opens it again. This script turns off KSail's own wait for storage
+# between two servers, because it never ends. It starts KSail once for each server,
 # ends it as soon as that server is back and open, and starts it again only when all of this
 # holds:
 #   - every server is ready, and no one else closed one;
@@ -155,6 +155,13 @@ look() {
   done | jq -cs add | jq -c --argjson servers "${servers}" --arg old "${old_image}" --arg new "${new_image}" --argjson left_out "${left_out}" \
     -f "${here}/move-servers-to-image.jq" >"${work}/verdict.json" 2>/dev/null
 }
+
+# KSail's wait cannot read the state of a volume that is not in use, and then waits out its hour,
+# also at a server that is finished already. Everything it looks at is checked below. Only this
+# run's checkout changes, so a deploy keeps the wait.
+yq -i 'del(.spec.cluster.talos.storageHealthTimeout)' ksail.prod.yaml
+yq -e '.spec.cluster.talos | has("extensions") and (has("storageHealthTimeout") or has("requireStorageHealth") | not)' ksail.prod.yaml >/dev/null ||
+  stop "KSail's own wait for storage could not be turned off, so no server restarts."
 
 was_read=false
 # settle: returns when the next server may restart, and ends the run when it may not.
