@@ -730,6 +730,7 @@ jobs:
               - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
+              - 'scripts/tests/test-snapshot-storage-space.sh'
               - 'scripts/tests/test-posture-staleness-alert.sh'
               # It reads the publisher's route vocabulary, so a route edit alone
               # still runs the check that every source maps to a known route.
@@ -3031,6 +3032,14 @@ jobs:
         # shape against a stubbed API and delivery, so the fire, each quiet
         # verdict and both silent-zero guards are pinned by behaviour.
         run: bash scripts/tests/test-stranded-volume-attach-alert.sh
+
+      - name: 🩺 Validate the snapshot storage check
+        if: needs.changes.outputs.k8s == 'true'
+        # A full snapshot storage stops every deployment that changes an Agent (#9030).
+        # Runs the real script against a stand-in df (#9034).
+        run: |
+          shellcheck scripts/tests/test-snapshot-storage-space.sh
+          bash scripts/tests/test-snapshot-storage-space.sh
 
       - name: 🩺 Validate the posture-staleness alert
         if: needs.changes.outputs.k8s == 'true'
