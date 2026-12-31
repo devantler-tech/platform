@@ -207,8 +207,7 @@ kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.ann
 ```
 
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
-named: lowering a limit, or changing a pool's server type, location, labels or taints. Removing one
-of the two `autoscale-longhorn-*` pools can be named, but only while `autoscalerNodePoolNames` still lists it, because KSail then leaves its servers alone.
+named: lowering a limit, removing a pool, or changing its server type, location, labels or taints.
 If one is needed, the maintainer decides; the only way is a
 reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 

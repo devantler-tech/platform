@@ -25,8 +25,9 @@ readonly servers='["prod-control-plane-1","prod-control-plane-2","prod-control-p
 readonly old_image=93f5f26de33d6534dcd3444c2b244d125f8e72eac7d6b9eddd17e11046cf50d1
 readonly new_image="${KSAIL_PLANNED_IMAGE:?}"
 readonly interval="${MOVE_INTERVAL_SECONDS:-20}"
-# How long nothing may get better before the run ends, and how long a backup may take.
-readonly sick_limit="${MOVE_SICK_SECONDS:-600}" busy_limit="${MOVE_BUSY_SECONDS:-3600}"
+# How long nothing may get better before the run ends, and how long a backup may take. Longhorn
+# waits 10 minutes before it replaces a missing copy, so the first limit is well above that.
+readonly sick_limit="${MOVE_SICK_SECONDS:-1200}" busy_limit="${MOVE_BUSY_SECONDS:-3600}"
 # The job ends after 350 minutes. A worker may need about 70 minutes until it is open again.
 readonly last_start="${MOVE_LAST_START_SECONDS:-15000}"
 readonly prometheus='/api/v1/namespaces/observability/services/coroot-prometheus:9090/proxy/api/v1/query?query=pg_wal_receiver_status'

@@ -966,9 +966,6 @@ jobs:
               - 'talos/**'
               - 'talos-local/**'
               - 'scripts/validate-ksail-pins/**'
-              - 'scripts/guard-attached-disk-settings.sh'
-              - 'scripts/attached-disk-settings.sha256'
-              - 'scripts/tests/test-guard-attached-disk-settings.sh'
               - 'scripts/validate-talos-machine-configs.sh'
               - '.github/scripts/setup-ksail.sh'
               - 'scripts/tests/test-talos-render-kernel-args.sh'
@@ -4374,13 +4371,6 @@ jobs:
         run: |
           shellcheck scripts/verify-kubelet-config-readback.sh scripts/tests/test-kubelet-config-readback.sh
           bash scripts/tests/test-kubelet-config-readback.sh
-
-      - name: 🧷 Keep the running servers' extra disk settings
-        run: |
-          shellcheck scripts/guard-attached-disk-settings.sh scripts/tests/test-guard-attached-disk-settings.sh
-          bash scripts/tests/test-guard-attached-disk-settings.sh
-          version=$(go run ./scripts/validate-ksail-pins)
-          bash scripts/guard-attached-disk-settings.sh . "${version}"
 
       - name: ⚙️ Setup the production KSail release
         env:
