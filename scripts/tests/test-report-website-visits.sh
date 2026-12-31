@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Covers scripts/report-website-visits.sh with made-up answers in the shape Cloudflare documents.
+# Covers k8s/bases/infrastructure/website-visits/report-website-visits.sh with made-up answers in the shape Cloudflare documents.
 #
 # fixtures/website-visits holds one answer per day and the report they must give. In the week before
 # last each day fails in its own way. The answers for today and for the day before the 14 days are
@@ -8,7 +8,7 @@ set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly root_dir
-readonly script="${root_dir}/scripts/report-website-visits.sh"
+readonly script="${root_dir}/k8s/bases/infrastructure/website-visits/report-website-visits.sh"
 readonly fixtures="${root_dir}/scripts/tests/fixtures/website-visits"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

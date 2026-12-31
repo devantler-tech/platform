@@ -187,6 +187,27 @@ kubectl -n umami get pods -l app=umami-usage-report \
   3. Set `login: false` for `umami_usage_report` in `cluster.yaml`, and merge. The login can then read
      nothing. Leave the entry in place: CloudNativePG ignores a role that is no longer listed.
 
+## How people find our websites
+
+The `website-visits` report covers the last two full weeks of HTML page requests to
+devantler.tech and ksail.devantler.tech. It uses Cloudflare's estimated daily counts.
+Visits count page openings, and known bots are included. When a day or referrer breakdown
+cannot be read, the report marks the missing coverage. Referrers with fewer than five
+visits are grouped with other sources.
+
+The CronJob remains suspended until the scope of its read-only access has been verified.
+Once enabled, it runs daily at 05:30 UTC. Read the newest finished pod's timestamp, exit code,
+and report:
+
+```bash
+kubectl -n umami get pods -l app=website-visits \
+  -o jsonpath='{range .items[*].status.containerStatuses[0].state.terminated}{.finishedAt}{"\t"}{.exitCode}{"\n"}{.message}{"\n"}{end}'
+```
+
+Check the day coverage for both sites before using weekly totals. A successful job can
+still report individual days as unknown. The report reads aggregate Cloudflare data for
+the two named sites and does not request visitor records or URL paths.
+
 ## Data retention: visitor statistics older than 12 months
 
 Umami keeps visitor statistics until something deletes them, and the devantler.tech privacy notice

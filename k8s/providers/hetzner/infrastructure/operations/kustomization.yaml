@@ -11,3 +11,5 @@ resources:
   - ../oauth2-proxy-mail/
   # KTurbine. Outside the readiness gate: its runs may not hold up a deployment.
   - ../../../../bases/infrastructure/kturbine/run/
+  # Aggregate website counts can be unavailable without holding up a deploy.
+  - ../../../../bases/infrastructure/website-visits/
