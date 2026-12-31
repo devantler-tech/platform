@@ -78,11 +78,11 @@ jobs:
           POSTGRES_PASSWORD="$db_password" docker run --detach --name "$db" --network "$network" \
             --env POSTGRES_USER=umami --env POSTGRES_DB=umami --env POSTGRES_PASSWORD \
             "$POSTGRES_IMAGE" >/dev/null
-          timeout 35s bash -c '
-            until docker exec "$1" pg_isready --host 127.0.0.1 --username umami --dbname umami; do
-              sleep 1
-            done
-          ' bash "$db" >/dev/null 2>&1 || fail 'Fixture PostgreSQL did not become ready.'
+          timeout 35s bash -s -- "$db" >/dev/null 2>&1 <<'BASH' || fail 'Fixture PostgreSQL did not become ready.'
+          until docker exec "$1" pg_isready --host 127.0.0.1 --username umami --dbname umami; do
+            sleep 1
+          done
+          BASH
 
           DATABASE_URL="postgresql://umami:$db_password@$db:5432/umami" APP_SECRET="$app_secret" \
             docker run --detach --name "$app" --network "$network" --publish 127.0.0.1::3000 \
