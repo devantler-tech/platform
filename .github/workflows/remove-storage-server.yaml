@@ -26,4 +26,4 @@ jobs:
       program: scripts/retire-storage-server
       args: remove
       hcloud-token: true
-      timeout-minutes: 50
+      timeout-minutes: 65

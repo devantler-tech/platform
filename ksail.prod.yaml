@@ -62,8 +62,6 @@ spec:
     # maxNodesTotal is the HARD CEILING ON TOTAL CLUSTER NODES, INCLUDING the
     # static baseline. 9 = the Hetzner account cap (10) MINUS ONE RESERVED SLOT:
     # Normally 6 static (3 control-planes + 3 workers) + up to 3 autoscaler nodes.
-    # During #5582, 3 fixed migration-pool workers use those slots. Existing
-    # compute overflow must be gone before adding the V2 migration worker.
     # The Image Factory builder slot stays reserved. KSail
     # passes it to cluster-autoscaler --max-nodes-total, which counts every node,
     # so this total framing already matches the runtime. The general pools each
@@ -119,118 +117,6 @@ spec:
         # alerter CronJob equal to this list; CI fails until they match, and the
         # CronJob alerts on any autoscaler node whose pool is not in it.
         pools:
-          # Temporary capacity for #5582. The configured static CX43 type is
-          # unavailable across the configured locations, so use an independent
-          # pool rather than changing the existing workers' server type.
-          # The temporary native CapacityBuffer requests both workers; min ==
-          # max then prevents voluntary scale-down. Deployment reads back both
-          # Ready nodes before accepting this capacity. Keep this pool declared
-          # until its replicas have been evacuated and its nodes retired.
-          # The replica exclusion policy initially keeps these nodes fenced.
-          - name: autoscale-longhorn-v1
-            serverType: cpx42
-            location: fsn1
-            min: 2
-            max: 2
-            labels:
-              storage.platform.devantler.tech/migration-pool: v1
-            # Preserve the prepared layout when cluster update reapplies the
-            # worker config. The preparation and this patch are tested together.
-            talosPatches:
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: VolumeConfig
-                name: EPHEMERAL
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 40GiB
-                  maxSize: -152GiB
-                  grow: false
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 144GiB
-                  maxSize: 144GiB
-                  grow: false
-              # The extra V2 disk of both servers (#5842). KSail rebuilds a server's settings
-              # from Git, so without this entry an update would drop the disk. Talos finds
-              # the existing partition by its label. The selector matches no disk, so Talos
-              # can never create this partition on another one.
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn-attached
-                provisioning:
-                  diskSelector:
-                    match: "false"
-                  minSize: 56GiB
-                  grow: false
-                encryption:
-                  provider: luks2
-                  keys:
-                    - nodeID: {}
-                      slot: 0
-                      lockToState: true
-          # Fresh raw-disk capacity; created after the worker layout changed.
-          # Together with rebuilt permanent workers 1 and 2, this provides three
-          # V2 targets while V1 retains worker 3 and its two migration workers.
-          - name: autoscale-longhorn-v2
-            serverType: cpx42
-            location: fsn1
-            min: 1
-            max: 1
-            labels:
-              storage.platform.devantler.tech/migration-pool: v2
-            # The base worker config still owns the retained longhorn extent.
-            # This separate declaration keeps the staged extent open.
-            talosPatches:
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: VolumeConfig
-                name: EPHEMERAL
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 40GiB
-                  maxSize: 44GiB
-                  grow: false
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn-stage
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 144GiB
-                  maxSize: 144GiB
-                  grow: false
-                encryption:
-                  provider: luks2
-                  keys:
-                    - slot: 0
-                      nodeID: {}
-                      lockToState: true
-              # The base takes the rest of the disk. Here the staged extent needs it.
-              # The base also encrypts it. Talos adds list entries, so a key repeated here is refused.
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 96GiB
-                  maxSize: 96GiB
-                  grow: false
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
@@ -282,8 +168,6 @@ spec:
     metricsServer: Enabled
     policyEngine: Kyverno
     controlPlanes: 3
-    # Preserve the existing static workers; temporary migration capacity is
-    # supplied by the separately typed, fixed-size pool above (#5582).
     workers: 3
     # Pin Kubernetes deliberately so 'ksail cluster update' doesn't roll nodes
     # to ksail's newer default when that default outruns what the pinned Talos
@@ -342,6 +226,12 @@ spec:
       # PodDisruptionBudgets, which on Longhorn risks removing the
       # instance-manager still serving a volume's last healthy replica.
       drainTimeout: 40m
+      # How long KSail waits after a server restarted until every volume in use has all its
+      # copies again, before it takes the next server. Without it KSail does not wait at all.
+      # It does not look at detached volumes. Do not add requireStorageHealth: that also waits
+      # while a server is drained, and with three storage servers and three copies the volumes
+      # cannot be complete then.
+      storageHealthTimeout: 60m
       # Talos Image Factory extensions baked into the node image. KSail
       # computes the schematic ID from this list and uses it both for
       # machine.install.image (derived during config generation — there is no

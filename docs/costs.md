@@ -25,10 +25,8 @@ workloads can start without waiting for a server to boot. One spare fits a
 single server of either autoscaled size, so the autoscaler's least-waste
 tiebreak picks the smaller CX43. Include its server and IPv4 charges if you
 enable the [capacity buffer](../k8s/providers/hetzner/infrastructure/overprovisioning/capacity-buffer.yaml).
-Without the buffer, scale-up takes longer.
-During the Longhorn V2 migration (#5582) the ordinary overprovisioning buffer is
-set to zero and the fixed
-migration workers supply the spare room; restore it when they are retired.
+Without the buffer, scale-up takes longer. Production has it set to zero, because its
+permanent workers have room to spare.
 
 ## Add storage and usage
 

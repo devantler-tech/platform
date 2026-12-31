@@ -38,10 +38,8 @@ metadata:
     app.kubernetes.io/component: cluster-buffer
     app.kubernetes.io/part-of: platform
 spec:
-  # Temporary during #5582: the three fixed migration workers supply spare
-  # capacity. Release ordinary virtual demand so its compute node can retire
-  # and leave room for the V2 worker within the existing nine-node ceiling.
-  # Restore the normal one-chunk buffer when migration capacity is retired.
+  # The larger permanent workers have room to spare. A chunk that does not fit on
+  # them would buy a server, so raise this only when starts have to wait for one.
   replicas: 0
   # Shape of one chunk — see pod-template.yaml (same namespace).
   podTemplateRef:

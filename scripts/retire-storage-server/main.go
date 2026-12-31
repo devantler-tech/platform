@@ -4,7 +4,9 @@
 //	empty   Longhorn copies every volume copy to another server while this one runs
 //	keep    undoes the last empty
 //	        then, with all of them empty, their pools are taken out of ksail.prod.yaml
-//	remove  the remaining programs move away and the server is deleted at Hetzner
+//	remove  the remaining programs move away, the server leaves the load balancers, shuts down
+//	        and is deleted at Hetzner. This also works during a backup: a program with a
+//	        volume then moves once the backup has copied it
 //
 // A run takes one server and chooses it itself, always in the same order. Each step checks
 // first that the one before it is complete, and changes nothing if not.
@@ -39,10 +41,11 @@ type operation struct {
 	hetzner, token string
 	client         *http.Client
 	node           string
-	// now tells the time, for the hours in which the nightly backup runs.
-	now func() time.Time
 	// pause is the wait between two looks at something that takes time.
 	pause time.Duration
+	// linger is how long open connections get to end once no load balancer uses the server, and
+	// then how long the server gets to turn off.
+	linger time.Duration
 }
 
 func main() {
@@ -68,11 +71,13 @@ func run() error {
 	}
 	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(interrupted, 40*time.Minute)
+	// A backup takes about 35 minutes, and the server up to 10 to leave the load balancers and
+	// turn off. The rest is for the programs that move last. The workflow stops 10 minutes later.
+	ctx, cancel := context.WithTimeout(interrupted, 55*time.Minute)
 	defer cancel()
 	o := operation{
 		kube: kube, hetzner: "https://api.hetzner.cloud/v1", token: os.Getenv("HCLOUD_TOKEN"),
-		client: &http.Client{Timeout: 30 * time.Second}, now: time.Now, pause: 10 * time.Second,
+		client: &http.Client{Timeout: 30 * time.Second}, pause: 10 * time.Second, linger: 5 * time.Minute,
 	}
 	if err := o.step(ctx, os.Args[1]); err != nil {
 		return err

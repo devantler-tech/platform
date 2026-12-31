@@ -1,0 +1,56 @@
+# Prod-only: keep Coroot in the storage scheduling tier after its volumes leave
+# Hetzner storage (platform#6009). prioritise-hcloud-volume-pods goes by the class
+# of a claim, so it no longer matches them. The pods still require a permanent
+# worker, so at priority 0 a restart into full workers would stay Pending, as it
+# did for other stores that moved (platform#7922). The Coroot resource has no
+# field for a priority class. Keeper never had this priority and does not need it:
+# two of its three members are enough.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: prioritise-coroot-pods
+  annotations:
+    pod-policies.kyverno.io/autogen-controllers: none
+    policies.kyverno.io/title: Prioritise Coroot Stores
+    policies.kyverno.io/category: Scheduling, Storage
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Gives the Coroot servers, ClickHouse and Prometheus the same priority as
+      other stores that can only run on permanent workers. Explicit priority
+      classes are preserved.
+spec:
+  background: false
+  failurePolicy: Ignore
+  rules:
+    - name: prioritise-coroot-stores
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              operations:
+                - CREATE
+              namespaces:
+                - observability
+              selector:
+                matchLabels:
+                  app.kubernetes.io/managed-by: coroot-operator
+                  app.kubernetes.io/part-of: coroot
+                matchExpressions:
+                  - key: app.kubernetes.io/component
+                    operator: In
+                    values:
+                      - coroot
+                      - clickhouse
+                      - prometheus
+      preconditions:
+        all:
+          - key: "{{ request.object.spec.priorityClassName || '' }}"
+            operator: Equals
+            value: ""
+      mutate:
+        patchStrategicMerge:
+          spec:
+            priorityClassName: hcloud-volume-workload
+            priority: 1000

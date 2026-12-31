@@ -163,63 +163,6 @@ func TestNewWorkersSplitTheirDisk(t *testing.T) {
 	}
 }
 
-// KSail rebuilds a server's settings from Git. What Git declares for the servers with an
-// extra disk must be what the protected operation applied there, apart from the selector.
-func TestGitKeepsTheExtraDisk(t *testing.T) {
-	const applied = `disk.size == 57u * GiB`
-	pools := productionPoolPatches(t)
-	for name, patches := range pools {
-		declared := rawDiskLayouts(patchedDiskLayout(t, patches...))
-		attached, found := declared["longhorn-attached"]
-		if want := name == "autoscale-longhorn-v1"; found != want {
-			t.Fatalf("pool %s declares the extra disk: %t, want %t", name, found, want)
-		}
-		if !found {
-			continue
-		}
-		running := rawDiskLayouts(patchedDiskLayout(t, attachedEncryptedVolumePatch(applied)))["longhorn-attached"]
-		if running.Provisioning().MinSize() != attached.Provisioning().MinSize() ||
-			running.Provisioning().MaxSize() != attached.Provisioning().MaxSize() ||
-			running.Provisioning().Grow() != attached.Provisioning().Grow() {
-			t.Error("the declared extra disk differs from the one on the servers")
-		}
-		want, got := running.Encryption(), attached.Encryption()
-		if got.Provider() != want.Provider() || len(got.Keys()) != 1 || len(want.Keys()) != 1 ||
-			got.Keys()[0].NodeID() == nil || got.Keys()[0].Slot() != want.Keys()[0].Slot() ||
-			!got.Keys()[0].LockToSTATE() || !want.Keys()[0].LockToSTATE() {
-			t.Error("the declared extra disk is encrypted in another way than on the servers")
-		}
-		selector, ok := attached.Provisioning().DiskSelector().Get()
-		if !ok || selector.String() != declaredAttachedDiskSelector {
-			t.Errorf("the declared extra disk may be created on another disk: %q", selector.String())
-		}
-	}
-}
-
-func TestStorageServersKeepTheirPartitions(t *testing.T) {
-	pools := productionPoolPatches(t)
-	for _, tc := range []struct {
-		pool, volume string
-		want         uint64
-	}{
-		{"autoscale-longhorn-v1", "longhorn", stagingRawDiskGiB},
-		{"autoscale-longhorn-v2", "longhorn", permanentRawDiskGiB},
-		{"autoscale-longhorn-v2", "longhorn-stage", stagingRawDiskGiB},
-	} {
-		volume, found := rawDiskLayouts(patchedDiskLayout(t, pools[tc.pool]...))[tc.volume]
-		if !found {
-			t.Fatalf("%s lost %s", tc.pool, tc.volume)
-		}
-		provisioning := volume.Provisioning()
-		if provisioning.MinSize().ValueOrZero() != tc.want<<30 || provisioning.MaxSize().ValueOrZero() != tc.want<<30 {
-			t.Errorf("%s changes the size of %s", tc.pool, tc.volume)
-		}
-		if key := volume.Encryption(); key == nil || key.Provider().String() != "luks2" {
-			t.Errorf("%s no longer encrypts %s", tc.pool, tc.volume)
-		}
-	}
-}
-
 // The recovery of a retained worker opens the original partition with its fixed size,
 // whatever size a new worker gets. The preparation has removed the volume before that.
 func TestRetainedRecoveryKeepsTheOriginalSize(t *testing.T) {

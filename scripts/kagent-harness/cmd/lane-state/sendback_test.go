@@ -211,3 +211,22 @@ func TestASentBackRunIsToldWhenTheBoardsLimitsLetItStart(t *testing.T) {
 		t.Errorf("the agent can read this as a reason to stop: %q", reason)
 	}
 }
+
+// A run that finds the list too short fills it instead of ending, also when nothing on it can start.
+func TestARunThatFindsTheListTooShortFillsIt(t *testing.T) {
+	tell := func(list string) string {
+		b := &sendBack{limit: 3, checkout: readyCheckout(t, list), record: &runRecord{Session: "s", started: time.Now()}}
+		return b.decide(t.Context(), stopQuestion{Session: "s"}, time.Now())
+	}
+	for _, count := range []string{"0", "7"} {
+		reason := tell("echo 'board-flow-fields: ready=9 startable=" + count + " growth=0'; echo 'continue High x#1'; echo 'refill - startable=" + count + "/12 business=1/3 growth=0/1'")
+		for _, want := range []string{"can start now: " + count + ".", "*Keep the list filled*", "business and growth first", "Then claim one of them"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("with %s that can start, the agent is not told %q: %q", count, want, reason)
+			}
+		}
+	}
+	if reason := tell(readyList); reason == "" || strings.Contains(reason, "refill") {
+		t.Errorf("a run with a full list is told to fill it: %q", reason)
+	}
+}

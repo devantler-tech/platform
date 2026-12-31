@@ -9,6 +9,7 @@ import (
 )
 
 const runtimePlatformV1DisabledPublication = "platform-v1-disabled"
+const runtimePlatformV2OnlyPublication = "platform-v2-only"
 const runtimeLonghornRelease = "k8s/providers/hetzner/infrastructure/controllers/longhorn/helm-release.yaml"
 
 func runtimePublicationV1Shutdown(ctx context.Context, binding runtimePublicationBinding) error {

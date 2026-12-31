@@ -151,6 +151,10 @@ func (s storage) healthy(without string) error {
 		if text(volume, "spec", "dataEngine") != "v2" {
 			return errors.New("a volume does not run on V2")
 		}
+		// A backup reads from a temporary volume that has one copy and is deleted right after.
+		if text(volume, "status", "kubernetesStatus", "namespace") == veleroNamespace {
+			continue
+		}
 		state, robustness := text(volume, "status", "state"), text(volume, "status", "robustness")
 		if state != "detached" && (state != "attached" || robustness != "healthy") {
 			return errors.New("a volume in use is not healthy")
@@ -287,8 +291,15 @@ func (o operation) keep(ctx context.Context) error {
 }
 
 func (o operation) schedule(ctx context.Context, server unstructured.Unstructured, use bool) error {
+	metadata := map[string]any{"uid": server.GetUID()}
+	// Emptying is only right for the state that was checked. Using a server again is always
+	// right, and Longhorn changes this record all the time while copies move, which would
+	// refuse the pause just when it is needed.
+	if !use {
+		metadata["resourceVersion"] = server.GetResourceVersion()
+	}
 	patch, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"uid": server.GetUID(), "resourceVersion": server.GetResourceVersion()},
+		"metadata": metadata,
 		"spec":     map[string]any{"allowScheduling": use, "evictionRequested": !use},
 	})
 	if err != nil {
