@@ -22,11 +22,13 @@ permissions: {}
 
 jobs:
   recover:
+    # Bind the dispatching accounts to GitHub's event sender IDs.
     if: >-
       github.repository == 'devantler-tech/platform' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && github.actor == github.triggering_actor &&
-      (github.actor == 'devantler' || (inputs.mode == 'inspect' &&
-      (github.actor == 'botantler-1[bot]' || github.actor == 'botantler-2[bot]')))
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      ((github.event.sender.type == 'User' && github.event.sender.id == 26203420) ||
+      (inputs.mode == 'inspect' && github.event.sender.type == 'Bot' &&
+      (github.event.sender.id == 185060876 || github.event.sender.id == 296234498)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: prod
@@ -44,6 +46,10 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
+          if [[ "${RUNNER_ENVIRONMENT}" != github-hosted ]]; then
+            echo '::error::Gateway recovery requires a GitHub-hosted runner.'
+            exit 1
+          fi
           case "${MODE}:${CONFIRM}" in
             inspect: | restore:restore-gateway-health-checks) ;;
             *) echo '::error::Select inspect without a confirmation or confirm the restore exactly.'; exit 1 ;;
