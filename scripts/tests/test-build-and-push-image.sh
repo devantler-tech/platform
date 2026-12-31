@@ -23,8 +23,8 @@ printf '%s\n' --push --platform=linux/amd64 --provenance=mode=max --sbom=true \
   "--tag=${IMAGE}:${IMAGE_TAG}" \
   "--label=org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
   "--label=org.opencontainers.image.revision=${GITHUB_SHA}" \
-  "--label=org.opencontainers.image.version=${IMAGE_TAG}" \
-  | sort >"${scratch}/expected-build-flags"
+  "--label=org.opencontainers.image.version=${IMAGE_TAG}" |
+  sort >"${scratch}/expected-build-flags"
 
 cat >"${scratch}/bin/docker" <<'SH'
 #!/usr/bin/env bash
@@ -87,14 +87,14 @@ chmod +x "${scratch}/bin/docker" "${scratch}/bin/sleep"
 
 check_attempts() {
   local runs="$1" attempt
-  for (( attempt = 1; attempt <= runs; attempt++ )); do
-    if (( attempt > 1 )); then
+  for ((attempt = 1; attempt <= runs; attempt++)); do
+    if ((attempt > 1)); then
       printf 'sleep\n'
     fi
     printf 'build\n'
   done >"${scratch}/expected-events"
   diff -u "${scratch}/expected-events" "${FAKE_EVENTS}" || return 1
-  for (( attempt = 1; attempt <= runs; attempt++ )); do
+  for ((attempt = 1; attempt <= runs; attempt++)); do
     diff -u "${scratch}/expected-build-flags" <(sort "${FAKE_EVENTS}.${attempt}.build-flags") || return 1
     diff -u "${scratch}/expected-extra-flags" "${FAKE_EVENTS}.${attempt}.extra-flags" || return 1
   done
@@ -150,4 +150,4 @@ expect 'a fresh build without metadata fails' 0 '' 1 1 ''
 expect 'malformed metadata fails' 0 '' 1 1 '{'
 expect 'metadata with an invalid digest fails' 0 '' 1 1 '{"containerimage.digest":"sha256:123"}'
 
-(( failures == 0 ))
+((failures == 0))
