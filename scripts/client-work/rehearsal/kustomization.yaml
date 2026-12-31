@@ -1,0 +1,9 @@
+# Offline fixture. Do not reconcile it. Even preparing a template needs a worker.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - service-account.yaml
+  - cilium-network-policy.yaml
+  - worker-pool.yaml
+  - sandbox-template.yaml
