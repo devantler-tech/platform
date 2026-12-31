@@ -117,9 +117,10 @@ FROM ghcr.io/devantler-tech/ksail:v7.222.2@sha256:f225c629c830a956761a48d61b11d3
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 
 # What the repositories' own checks call, from the tools' release images. Kyverno stays at the version
-# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 24, and Alpine 3.22
-# packages 22.
-FROM docker.io/library/node:24-alpine3.22@sha256:191c9f0080fcbbc6547a85dc0ff7988072214a355aabdc1d2ec55a7dae5eea8a AS node
+# the checks use (.github/scripts/kyverno-version.sh). The website needs Node 26.15.1 or
+# later, which install-tools.sh checks. Keep the Alpine release of the harness images: Node stops updating
+# the images of an older one, and Renovate then goes on proposing the last one published.
+FROM docker.io/library/node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS node
 # The npm inside the Node image can lag behind its own security fixes, so npm has its own pin.
 ARG NPM_VERSION=12.2.3
 RUN npm install --global "npm@${NPM_VERSION}"
