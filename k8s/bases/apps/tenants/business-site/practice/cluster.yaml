@@ -3,8 +3,6 @@ kind: Cluster
 metadata:
   name: portal-preview-db
   namespace: business-site-dev
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
