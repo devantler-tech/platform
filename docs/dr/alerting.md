@@ -205,7 +205,9 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   answer, the check fails and opens the same issue although the databases may be
   healthy; the Job log tells the two apart. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
-  remove this coverage. The archive branch was added after wedding-db remained
+  remove this coverage. When the Job log shows fewer ready instances than
+  requested, follow the [CNPG replica recovery runbook](cnpg-replica-recovery.md).
+  The archive branch was added after wedding-db remained
   3/3 Ready while Barman rejected WAL from a replacement system ID for roughly
   three days.
 - **Flux reports unhealthy Crossplane Providers and CNPG Clusters (platform#6269).** kstatus has no

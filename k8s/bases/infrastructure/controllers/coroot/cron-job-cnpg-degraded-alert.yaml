@@ -183,6 +183,7 @@ spec:
                     | [
                         if (($r < $d or (($ready.status // "Unknown") != "True")) and $replicaPastGrace)
                         then "• `\($c.metadata.namespace)/\($c.metadata.name)` — \($r)/\($d) instances ready, Ready=\($ready.status // "Unknown") since \($replicaSince)"
+                             + (if $r < $d then " — see docs/dr/cnpg-replica-recovery.md" else "" end)
                         else empty
                         end,
                         if ($archiveConfigured and (($archive.status // "Unknown") != "True") and $archivePastGrace)
