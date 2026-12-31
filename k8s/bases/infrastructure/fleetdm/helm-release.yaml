@@ -110,6 +110,14 @@ spec:
                         emptyDir: {}
                     containers:
                       - name: mysql
+                        # MySQL can upgrade its data on startup. Give it ten minutes
+                        # to answer before Kubernetes starts the liveness checks.
+                        startupProbe:
+                          exec:
+                            command: ["sh", "-c", 'mysqladmin ping -h localhost -u root -p"$MYSQL_ROOT_PASSWORD"']
+                          periodSeconds: 10
+                          failureThreshold: 60
+                          timeoutSeconds: 5
                         securityContext:
                           allowPrivilegeEscalation: false
                           capabilities:
