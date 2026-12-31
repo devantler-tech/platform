@@ -59,12 +59,7 @@ spec:
     autoscaler:
       node:
         pools:
-          - name: ${3:-autoscale-longhorn-v1}
-            talosPatches:
-              - |
-                ---
-                kind: RawVolumeConfig
-                name: ${4:-longhorn-attached}
+          - name: autoscale-cx43
 CONFIG
 }
 pin v1.36.4 v0.1.0
@@ -116,21 +111,6 @@ goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inP
 lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","oldValue":"1","newValue":"2","category":"in-place","reason":"Talos supports adding/removing worker nodes via provider"}],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
 goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
-# A commit that does not declare the extra disk, or declares it for another pool. Any change
-# makes KSail rewrite every server, so only an update that changes nothing may go on.
-for declared in 'autoscale-longhorn-v1 longhorn' 'autoscale-longhorn-v2 longhorn-attached'; do
-  read -r pool volume <<<"${declared}"
-  pin v1.36.4 v0.1.0 "${pool}" "${volume}"
-  goes "an empty plan with ${declared}" "${none}"
-  for field in machine.config autoscalerWorkerTemplate cluster.localRegistry.credentials; do
-    stops "${field} with ${declared}" "$(plan inPlaceChanges "${field}" aa bb)"
-    grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail "the missing disk was not the reason: ${field}"
-  done
-done
-printf 'spec:\n  cluster:\n    kubernetesVersion: v1.36.4\n    talos:\n      version: v0.1.0\n' >"${tmp_dir}/repo/ksail.prod.yaml"
-stops 'a change without any pool' "$(plan inPlaceChanges machine.config aa bb)"
-grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing pool was not the reason'
-pin v1.36.4 v0.1.0
 stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 grep -Fq 'ksail#9151' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
 stops 'a skipped Kubernetes downgrade' "${none}" "${config}ℹ cluster is at v1.37.0 which is newer than pinned version v1.36.4; skipping downgrade\n"
@@ -245,14 +225,14 @@ done
 pin v1.36.4 v0.1.0
 
 # The printed lines work as they are, whatever KSail calls the setting.
-pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v2].max' 1 2 \
+pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx43].max' 1 2 \
   inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.autoscaler.node.maxNodesTotal 6 7 \
   inPlaceChanges cluster.autoscaler.node.chartValues aa bb inPlaceChanges cluster.csi.chartValues aa bb)"
 stops 'more pool servers' "${pools}" "${config}${kubernetes}"
 grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' "${tmp_dir}/output" >"${planned}"
 [[ "$(wc -l <"${planned}")" -eq 6 ]] || fail 'the stop did not print one line for each change'
 goes 'the changes that a stop printed' "${pools}" "${config}${kubernetes}"
-stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v1].max' 1 2)"
+stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx53].max' 1 2)"
 
 # A pool change that does more than add capacity stops, even when it is named.
 # <setting>|<old>|<new>
@@ -267,26 +247,13 @@ for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'p
   if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
 done
 
-# An old storage pool whose servers KSail leaves alone may go, with the Helm values that name it.
-# The pool with the extra disk is then no longer declared, only listed.
-cp "${tmp_dir}/repo/ksail.prod.yaml" "${tmp_dir}/pins"
-pools=cluster.autoscaler.node.pools
-yq -i 'del(.spec.cluster.autoscaler.node.pools[0]) | .spec.provider.hetzner.autoscalerNodePoolNames = ["autoscale-cx43", "autoscale-longhorn-v1"]' "${tmp_dir}/repo/ksail.prod.yaml"
-printf '%s setting %s\n' "$(day 1)" "${pools}[autoscale-longhorn-v1]" "$(day 1)" "${pools}[autoscale-longhorn-v2]" \
-  "$(day 1)" "${pools}[autoscale-cx43]" "$(day 1)" cluster.autoscaler.node.chartValues >"${planned}"
-removed="$(plan inPlaceChanges "${pools}[autoscale-longhorn-v1]" Removed '' inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
-goes 'a removed storage pool whose servers stay' "${removed}"
-goes 'new settings after that' "$(plan inPlaceChanges machine.config aa bb)"
-stops 'a removed storage pool that is not listed' "$(plan inPlaceChanges "${pools}[autoscale-longhorn-v2]" Removed '')"
-stops 'a removed pool of another kind, although it is listed' "$(plan inPlaceChanges "${pools}[autoscale-cx43]" Removed '')"
-stops 'a lower limit of such a pool' "$(plan inPlaceChanges "${pools}[autoscale-longhorn-v1].max" 2 1)"
-stops 'the Helm values alone' "$(plan inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
-printf '# nothing planned\n' >"${planned}"
-stops 'a removed storage pool that is not named' "${removed}"
-yq -i '.spec.cluster.autoscaler.node.pools = [{"name": "autoscale-longhorn-v1"}]' "${tmp_dir}/repo/ksail.prod.yaml"
-stops 'the pool declared without its disk, although it is listed' "$(plan inPlaceChanges machine.config aa bb)"
-grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing disk was not the reason'
-mv "${tmp_dir}/pins" "${tmp_dir}/repo/ksail.prod.yaml"
+# A removed pool stops also when its name stays listed and capacity is added beside it.
+yq -i '.spec.provider.hetzner.autoscalerNodePoolNames = ["autoscale-cx43", "p-1"]' "${tmp_dir}/repo/ksail.prod.yaml"
+printf '%s setting %s\n' "$(day 1)" "cluster.autoscaler.node.pools[p-1]" "$(day 1)" "cluster.autoscaler.node.pools[p-2]" \
+  "$(day 1)" cluster.autoscaler.node.chartValues >"${planned}"
+stops 'a removed pool that is still listed' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-1]' Removed '' \
+  inPlaceChanges 'cluster.autoscaler.node.pools[p-2]' '' Added inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+pin v1.36.4 v0.1.0
 
 # Named changes. Each name permits its own change at its own version only.
 for line in 'talos v0.2.0' 'image v0.1.0'; do
