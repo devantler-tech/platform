@@ -36,7 +36,7 @@ extra_flags="${FAKE_EVENTS}.${attempt}.extra-flags"
 : >"${build_flags}"
 : >"${extra_flags}"
 [[ $# -ge 3 && "$1" == buildx && "$2" == build && "${!#}" == "${BUILD_CONTEXT}" ]] || {
-  printf 'Expected docker buildx build with context last, got %q\n' "$@" >&2
+  printf 'Expected a Buildx build with the context last, got %q\n' "$@" >&2
   exit 97
 }
 shift 2
