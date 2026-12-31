@@ -31,6 +31,7 @@ readonly root_dir
 readonly coroot_dir="${root_dir}/k8s/bases/infrastructure/controllers/coroot"
 readonly manifest="${coroot_dir}/cron-job-cnpg-degraded-alert.yaml"
 readonly ci_workflow="${root_dir}/.github/workflows/ci.yaml"
+readonly replica_runbook='docs/dr/cnpg-replica-recovery.md'
 
 # shellcheck source=scripts/tests/lib/alert-contract.shlib
 . "${root_dir}/scripts/tests/lib/alert-contract.shlib"
@@ -210,11 +211,19 @@ expect_firing() {
   [ "$(deliveries "${dir}")" = "0" ] || fail "${what} attempted a webhook delivery"
 }
 
+expect_no_replica_runbook() {
+  local dir="$1" what="$2"
+  if grep -Fq "${replica_runbook}" "${dir}/stdout.log" "${dir}/stderr.log"; then
+    fail "${what} logged the replica runbook without a replica finding"
+  fi
+}
+
 expect_quiet() {
   local dir="$1" what="$2"
   run_scenario "${dir}" || fail "${what}: script exited non-zero: $(cat "${dir}/stderr.log")"
   if grep -Fq 'ALERT_STATE=' "${dir}/stdout.log"; then fail "${what} reported a finding"; fi
   [ "$(deliveries "${dir}")" = "0" ] || fail "${what} attempted a webhook delivery"
+  expect_no_replica_runbook "${dir}" "${what}"
 }
 
 # A cluster degraded well past any grace period.
@@ -278,14 +287,19 @@ archive_disabled_body="$(
 readonly archive_disabled_body
 
 # Scenario 1 — a degraded cluster fails the Job with the firing line, names the
-# cluster and its ready/desired counts in the Job log, and posts nothing.
+# cluster, its ready/desired counts and the replica runbook in the Job log.
 dir="$(setup_scenario degraded 200 "${degraded_body}")"
 expect_firing "${dir}" "scenario 'degraded'"
 grep -Fq 'umami/umami-db' "${dir}/stdout.log" ||
   fail "scenario 'degraded': the Job log does not name the degraded cluster"
 grep -Fq '2/3 instances ready' "${dir}/stdout.log" ||
   fail "scenario 'degraded': the Job log does not carry the ready/desired counts"
-pass "a degraded cluster fails the Job and names the cluster in its log"
+replica_finding="$(grep -F '2/3 instances ready' "${dir}/stdout.log")"
+[[ "${replica_finding}" == *"since ${old_stamp}"*"${replica_runbook}"* ]] ||
+  fail "scenario 'degraded': the Job log does not append the runbook to the replica finding"
+[ "$(grep -hFo "${replica_runbook}" "${dir}/stdout.log" "${dir}/stderr.log" | wc -l)" -eq 1 ] ||
+  fail "scenario 'degraded': the Job log must include the replica runbook exactly once"
+pass "a degraded cluster fails the Job and logs the cluster and replica runbook"
 
 # Scenario 1b — INCIDENT REGRESSION. A database can be fully Ready while every
 # WAL upload is rejected. That happened to wedding-db after its 2026-09-09
@@ -299,6 +313,7 @@ grep -Fq 'WAL archiving' "${dir}/stdout.log" ||
   fail "scenario 'archive_failed': the Job log does not identify the failed archival condition"
 grep -Fq 'ContinuousArchiving=False' "${dir}/stdout.log" ||
   fail "scenario 'archive_failed': the Job log does not identify the failed archival condition"
+expect_no_replica_runbook "${dir}" "scenario 'archive_failed'"
 pass "a Ready cluster with sustained WAL archival failure fails the Job"
 
 # Scenario 1c — a configured archiver that never publishes its condition must
@@ -308,6 +323,7 @@ dir="$(setup_scenario archive_missing 200 "${archive_missing_body}")"
 expect_firing "${dir}" "scenario 'archive_missing'"
 grep -Fq 'ContinuousArchiving=Unknown' "${dir}/stdout.log" ||
   fail "scenario 'archive_missing': the Job log does not identify the missing archival condition"
+expect_no_replica_runbook "${dir}" "scenario 'archive_missing'"
 pass "a configured archiver with no condition alerts after the grace period"
 
 # Scenario 1d — an explicitly disabled plugin is retained configuration, not an
