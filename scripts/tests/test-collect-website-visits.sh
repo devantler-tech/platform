@@ -21,6 +21,25 @@ fail() {
   exit 1
 }
 
+# Remove this check with the temporary Job when enabling the CronJob.
+kubectl kustomize "$root_dir/k8s/providers/hetzner/infrastructure/operations" |
+  yq -N -o=json 'select(.metadata.namespace == "umami" and
+    ((.kind == "Job" and .metadata.name == "website-visits-probe") or
+    (.kind == "CronJob" and .metadata.name == "website-visits")))' |
+  jq -se '
+    map(select(.kind == "Job")) as $jobs |
+    map(select(.kind == "CronJob")) as $cronjobs |
+    ($jobs | length) == 1 and ($cronjobs | length) == 1 and
+    ($jobs[0] as $probe | $cronjobs[0].spec as $schedule |
+      $schedule.suspend == true and
+      $probe.spec == $schedule.jobTemplate.spec and
+      $probe.spec.backoffLimit == 0 and $probe.spec.activeDeadlineSeconds == 360 and
+      (($probe.spec.completions // 1) == 1) and (($probe.spec.parallelism // 1) == 1) and
+      ($probe.spec.suspend != true) and ($probe.spec | has("ttlSecondsAfterFinished") | not) and
+      ($probe.metadata.annotations["kustomize.toolkit.fluxcd.io/force"] != "enabled"))
+  ' >/dev/null || fail 'the production probe must match the suspended schedule and run once with a deadline'
+printf '%s\n' 'ok: the production probe uses the suspended CronJob template and keeps its result'
+
 cat >"$work/bin/date" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TEST_WORK/clock"

@@ -889,6 +889,128 @@
       }
     },
     {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "name": "website-visits-probe",
+        "namespace": "umami"
+      },
+      "spec": {
+        "activeDeadlineSeconds": 360,
+        "backoffLimit": 0,
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "website-visits"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "command": [
+                  "/bin/sh",
+                  "-c",
+                  "exec /bin/sh /report/collect-website-visits.sh \u003e/dev/termination-log"
+                ],
+                "env": [
+                  {
+                    "name": "ROW_LIMIT",
+                    "value": "1000"
+                  }
+                ],
+                "image": "docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "report",
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "20m",
+                    "memory": "32Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": ["ALL"]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsNonRoot": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/credentials",
+                    "name": "credentials",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/report",
+                    "name": "report",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  }
+                ]
+              }
+            ],
+            "dnsConfig": {
+              "options": [
+                {
+                  "name": "ndots",
+                  "value": "1"
+                }
+              ]
+            },
+            "enableServiceLinks": false,
+            "restartPolicy": "Never",
+            "securityContext": {
+              "fsGroup": 65532,
+              "runAsGroup": 65532,
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "serviceAccountName": "website-visits",
+            "volumes": [
+              {
+                "name": "credentials",
+                "secret": {
+                  "defaultMode": 288,
+                  "items": [
+                    {
+                      "key": "request-header",
+                      "path": "request-header"
+                    }
+                  ],
+                  "secretName": "website-visits"
+                }
+              },
+              {
+                "configMap": {
+                  "name": "website-visits"
+                },
+                "name": "report"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "32Mi"
+                },
+                "name": "scratch"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiVersion": "cilium.io/v2",
       "kind": "CiliumNetworkPolicy",
       "metadata": {

@@ -9,3 +9,4 @@ resources:
   - external-secret-website-visits.yaml
   - cilium-network-policy-website-visits.yaml
   - cron-job-website-visits.yaml
+  - job.yaml

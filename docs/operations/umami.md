@@ -196,9 +196,22 @@ Visits count page openings, and known bots are included. When a day or referrer 
 cannot be read, the report marks the missing coverage. Referrers with fewer than five
 visits are grouped with other sources.
 
-The CronJob remains suspended until the scope of its read-only access has been verified.
-Once enabled, it runs daily at 05:30 UTC. Read the newest finished pod's timestamp, exit code,
-and report:
+The production probe `website-visits-probe` runs the same job template once while the daily
+CronJob is suspended. The probe pod retains its result for inspection. Read it with the Job label:
+
+```bash
+kubectl -n umami get pods -l batch.kubernetes.io/job-name=website-visits-probe \
+  -o jsonpath='{range .items[*].status.containerStatuses[0].state.terminated}{.finishedAt}{"\t"}{.exitCode}{"\n"}{.message}{"\n"}{end}'
+```
+
+Look for exit code `0` and `days_read=7/7` for both weeks on both websites. The collector
+requires exactly one visible Analytics zone. Confirm the provider-side policy grants only
+Analytics Read for the approved zone before enabling the schedule. Keep the report totals
+private. Once the proof passes, remove the probe Job and enable the CronJob in the same
+follow-up change.
+
+The daily schedule runs at 05:30 UTC once enabled. Read the newest finished pod's timestamp,
+exit code, and report:
 
 ```bash
 kubectl -n umami get pods -l app=website-visits \
