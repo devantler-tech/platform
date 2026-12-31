@@ -226,6 +226,12 @@ spec:
       # PodDisruptionBudgets, which on Longhorn risks removing the
       # instance-manager still serving a volume's last healthy replica.
       drainTimeout: 40m
+      # How long KSail waits after a server restarted until every volume in use has all its
+      # copies again, before it takes the next server. Without it KSail does not wait at all.
+      # It does not look at detached volumes. Do not add requireStorageHealth: that also waits
+      # while a server is drained, and with three storage servers and three copies the volumes
+      # cannot be complete then.
+      storageHealthTimeout: 60m
       # Talos Image Factory extensions baked into the node image. KSail
       # computes the schematic ID from this list and uses it both for
       # machine.install.image (derived during config generation — there is no

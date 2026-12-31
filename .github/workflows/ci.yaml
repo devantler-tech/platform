@@ -944,6 +944,9 @@ jobs:
               - 'scripts/guard-ksail-plan.sh'
               - 'scripts/planned-server-changes.txt'
               - 'scripts/tests/test-guard-ksail-plan.sh'
+              - 'scripts/move-servers-to-image.sh'
+              - 'scripts/move-servers-to-image.jq'
+              - 'scripts/tests/test-move-servers-to-image.sh'
               - 'scripts/dr-rebuild-context.shlib'
               - 'scripts/use-prod-stable-api-endpoint.sh'
               - 'scripts/tests/test-use-prod-stable-api-endpoint.sh'
@@ -4256,6 +4259,8 @@ jobs:
           bash -n \
             scripts/run-ksail-prod.sh \
             scripts/guard-ksail-plan.sh \
+            scripts/move-servers-to-image.sh \
+            scripts/tests/test-move-servers-to-image.sh \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
             scripts/tests/test-run-ksail-prod-traces.sh \
@@ -4265,6 +4270,8 @@ jobs:
           shellcheck \
             scripts/run-ksail-prod.sh \
             scripts/guard-ksail-plan.sh \
+            scripts/move-servers-to-image.sh \
+            scripts/tests/test-move-servers-to-image.sh \
             scripts/dr-rebuild-context.shlib \
             scripts/use-prod-stable-api-endpoint.sh \
             scripts/wait-for-prod-api-stability.sh \
@@ -4274,6 +4281,7 @@ jobs:
             scripts/tests/test-wait-for-prod-api-stability.sh
           bash scripts/tests/test-run-ksail-prod-traces.sh
           bash scripts/tests/test-guard-ksail-plan.sh
+          bash scripts/tests/test-move-servers-to-image.sh
           bash scripts/tests/test-use-prod-stable-api-endpoint.sh
           bash scripts/tests/test-wait-for-prod-api-stability.sh
           # Required CI rejects every non-success result from this job.
