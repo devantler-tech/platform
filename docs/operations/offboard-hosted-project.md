@@ -179,9 +179,8 @@ deliberate deletion of what production protects from pruning.
    `scripts/check-restored-projects/projects-without-files.yaml`. CI refuses most entries of a project
    that is gone, but not one left in `charts` in `scripts/tests/test-restored-volumes-list.sh`. Remove
    that one too.
-4. Remove the database from `hostDatabases` in `scripts/migrate-longhorn-v2/host_reboot.go`. **Keep the
-   bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other reference
-   and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
+4. **Keep the bucket and its rule in devantler-tech/cloudflare** (step 5). Then search for every other
+   reference and remove it: `grep -rn "<tenant>" k8s scripts docs`. Typical
    leftovers are Kyverno exceptions, network-policy allow-lists in other namespaces, a Flagger or
    alert rule, and a `docs` mention.
 5. Open the pull request as a draft, run the repository checks, and merge it through the normal

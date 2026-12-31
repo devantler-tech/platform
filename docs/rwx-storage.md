@@ -2,7 +2,7 @@
 
 Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). Its volumes run on Longhorn's V2 engine, which keeps the copies on a disk partition of its own on each storage worker. The `longhorn-v2` StorageClass is the cluster default.
 
-> **Local Docker clusters do not support Longhorn** — the iSCSI kernel modules required by Longhorn are not available in Docker-based Talos containers.
+> **Local Docker clusters do not support Longhorn.** It needs kernel modules and a disk partition of its own, and a Talos container has neither.
 
 ## Architecture
 
@@ -51,10 +51,10 @@ hcloud StorageClass (non-default — Hetzner block only)
 
 ### 1. Custom Talos installer image with Longhorn extensions
 
-Longhorn requires two Talos system extensions baked into the installer image.
-The installer image also includes one additional recommended extension:
+Longhorn requires one Talos system extension baked into the installer image.
+The installer image also includes one additional recommended extension. It has no
+`siderolabs/iscsi-tools`: Longhorn runs in its V2-only mode, which does not use iSCSI.
 
-- `siderolabs/iscsi-tools` — **required** by Longhorn for the iSCSI initiator/target data plane
 - `siderolabs/util-linux-tools` — **required** by Longhorn for `fstrim` volume trimming
 - `siderolabs/qemu-guest-agent` — **recommended** for Hetzner Cloud VM integration (not required by Longhorn)
 

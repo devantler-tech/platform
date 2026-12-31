@@ -9,11 +9,8 @@ on their [kagent schedules](../../services/agent-schedules/). The maintainer cho
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-Each Engineer is offered a start every 30 minutes, all day: the first at `:10` and `:40`, the second at `:25` and
-`:55`, the third at `:15` and `:45`. Each has a memory of its own, so all three can work at the same time. The Improver runs at 03:05 and 15:05 (Europe/Copenhagen). An Engineer ends at once while the
-plan's week is used too fast (`LANE_PACE_LEAD`); a share of the week stays free for code reviews
-(`LANE_PACE_RESERVE`). While the plan's limits are spent, the plan refuses
-the runs and each ends at once.
+Each Engineer uses a separate memory store. A scheduled Engineer run ends if usage is
+ahead of its configured pace. A provider refusal ends the run immediately.
 
 ## Change how many Engineers work
 
@@ -40,14 +37,10 @@ lane too.
   only while the week is far enough behind its pace (`LANE_PACE_FAST` in
   [harness.yaml](../harness-openai/harness.yaml)). Every other run gets the ordinary tier, also when the week
   cannot be read or the setting is missing. The API lane never asks for it.
-- **Room for code reviews:** they use the same plan, so paced runs leave them a share of the week
-  (`LANE_PACE_RESERVE`) until the line ends (`LANE_PACE_LEAD`). From then on runs may use that too.
-- **A week planned as one day, for now:** the line ends 144 hours before the reset, a run may be up to 15 points
-  ahead of it when the week starts, and one a single point behind it asks for the fast tier. OpenAI often starts a
-  new week early, over these holidays about every day, and what such a week leaves unused is lost. Using a week
-  early loses nothing. It only leaves less at the end of a week that does last seven days. Once a week has lasted
-  three days again, go back to four days: `LANE_PACE_LEAD` `72h` and `LANE_PACE_FAST` `5`.
-  The lead also ends the reserve for code reviews, so for now watch the used share in the runs' reports.
+- **Reserve:** `LANE_PACE_RESERVE` leaves part of the shared allowance for reviews
+  until the line ends (`LANE_PACE_LEAD`). Runs may then use that share too.
+  Check the usage in the reports. Devantler Tech agents read
+  `work/pace.md` in the private handbook before they change these settings, and leave them alone if they can't.
 
 ## What keeps it in
 

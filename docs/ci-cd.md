@@ -111,31 +111,26 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
     setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
     it needs a reviewed change of the check.
   - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
-    down; fewer workers; another number of control planes; any other pool change except removing one of the two
-    `autoscale-longhorn-*` pools while `autoscalerNodePoolNames` still lists it; another network plugin, disk quota or
-    disk encryption. A settings diff that KSail cuts off stops too: split the change.
+    down; fewer workers; another number of control planes; any other pool change; another network plugin, disk quota or disk
+    encryption. A settings diff that KSail cuts off stops too: split the change.
   - **Every server must run the pinned Talos version,** and both versions must be pinned in `ksail.prod.yaml`. KSail
     can replace a pool server on another version without saying so.
   - **A merge that also brings another KSail version** passes only with an empty plan or with named changes,
     `setting machine.config` included, because a new version may do more than its plan shows. A Kubernetes upgrade in
     such a merge needs that line too.
-  - **While two pool servers have an extra storage disk** (#5842), a commit that does not declare that disk passes only
-    with an empty plan. For any change KSail rebuilds every server's settings from Git, and the disk's setting would go.
-    That also holds for a heal, which goes back to an older commit. A commit without the whole
-    pool passes if `autoscalerNodePoolNames` still lists it: KSail then leaves those servers alone.
   - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
     it can be zero while an upgrade waits (devantler-tech/ksail#8542).
   - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
     up to date. That restarts or replaces no server. In the settings diff it judges each changed line by itself, so a new URL
-    under `cni:` or another key slot under `encryption:` passes. It compares the servers' Talos version, not the
-    extensions in their image, and it reads that version from Kubernetes: a server that has not joined is not seen.
+    under `cni:` or another key slot under `encryption:` passes. It reads the servers' Talos version from Kubernetes: a
+    server that has not joined is not seen.
 
   **To continue after a stop:** read the log. It names what was refused, and the lines to add if the change is planned
   and may be named. If it is not planned, find out why KSail plans it; do not run KSail directly to get past the check.
 
-  **Talos versions and boot images wait** until production runs a KSail release with the fix of
-  devantler-tech/ksail#9151, so keep such an update, also from Renovate, out of the merge queue. What to do when one
-  cannot wait is in [runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade).
+  **A deploy never changes the Talos version or the boot image,** because that restarts every server. Keep such an
+  update, also from Renovate, out of the merge queue. What to do instead is in
+  [runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade).
 
   **If a deploy fails after it already changed a named setting,** its line never reaches `main`. The heal and every
   later deploy then stop at the way back, so the merge queue is blocked until one pull request is merged: the corrected

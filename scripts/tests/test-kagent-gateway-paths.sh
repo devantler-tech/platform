@@ -27,7 +27,7 @@ done
 # The reviewed policy, whole. A run needs its start-up bundle and its task's state, and nothing else.
 cat >"${work}/expected.json" <<'EXPECTED'
 {
-  "endpointSelector": {"matchExpressions": [{"key": "k8s:storage.platform.devantler.tech/stream-recovery-run", "operator": "DoesNotExist"}]},
+  "endpointSelector": {},
   "ingress": [
     {"fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kagent"}}]},
     {
@@ -64,6 +64,13 @@ cat >"${work}/expected.json" <<'EXPECTED'
           {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-claude-closed-low$"},
           {"method": "^POST$", "path": "^/agents/agentic-engineer/kturbine-claude-closed-medium$"}
         ]}
+      }]
+    },
+    {
+      "fromEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "private-mail", "app": "mail-replies"}}],
+      "toPorts": [{
+        "ports": [{"port": "8083", "protocol": "TCP"}],
+        "rules": {"http": [{"method": "^POST$", "path": "^/agents/agentic-engineer/mail-reader$"}]}
       }]
     },
     {

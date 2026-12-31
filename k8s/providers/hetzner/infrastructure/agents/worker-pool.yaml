@@ -1,8 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
-# run. Four until the old storage servers are gone (platform#5582). A deploy that
-# changes an Agent template needs a free worker. Then go back to seven: seven let two
-# Engineers and the Improver of two providers overlap and still leave room for the
-# golden actor a deploy needs for each Agent template it changes (platform#7663).
+# run, so seven let the five Engineers on a subscription and an Improver work at
+# the same time and still leave room for the golden actor a deploy needs for each
+# Agent template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -20,7 +19,7 @@ metadata:
     kagent.dev/worker-pool-name: agent-workers
     kagent.dev/worker-pool-namespace: agentic-engineer
 spec:
-  replicas: 4
+  replicas: 7
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
   sandboxClasses:
     - name: gvisor
@@ -43,15 +42,12 @@ spec:
     # no run is open to divide them evenly again.
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
-      platform.devantler.tech/spread-again: "2026-12-30"
+      platform.devantler.tech/spread-again: "2026-12-31"
     serviceAccountName: agentic-engineer-worker
     # A long run can fill several gigabytes of memory, far more than a worker requests,
     # so no server should get most of them. The preference below lets the
     # scheduler divide them. The number of permanent workers is fixed, so the
     # autoscaler takes none of them away.
-    #
-    # Keep workers off the old storage servers. They are being removed (platform#5582),
-    # and a server can only go once no run is on it. Drop this rule when they are gone.
     #
     # Any change to this template replaces every worker, and so does a new
     # spread-again value. kagent stops a run 20 minutes after its worker is told to go,
@@ -71,16 +67,10 @@ spec:
               - key: kubernetes.io/os
                 operator: In
                 values: [linux]
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - key: storage.platform.devantler.tech/migration-pool
-                operator: NotIn
-                values: [v1, v2]
     # The CPU request decides a worker's share when its server is busy. With 250m a
     # run waited behind the other services, and checks that start many small programs
-    # took so long that they were cut off (monorepo#5721). With 350m all workers and
-    # one more fit on two servers.
+    # took so long that they were cut off (monorepo#5721). With 350m all workers fit on two
+    # servers, also while the third restarts.
     resources:
       requests:
         cpu: 350m

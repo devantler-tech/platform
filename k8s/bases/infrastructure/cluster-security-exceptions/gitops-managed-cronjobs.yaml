@@ -10,11 +10,14 @@
 # Helm chart it deploys) and reaches the cluster only through Flux after pull-request
 # review — so the PR review IS the C-0026 "approve" step. The current CronJobs and
 # why each is legitimate:
+#   * ate-system/snapshot-storage-space           — fails when the agents' snapshot storage fills up (platform)
 #   * healthchecks/alert-publisher-heartbeat      — pings Healthchecks while the platform alert
 #                                                   publisher keeps succeeding (platform)
 #   * healthchecks/cluster-heartbeat              — reports outside the cluster whether every server is ready (platform)
 #   * healthchecks/customer-services-heartbeat    — pings Healthchecks while the website, portal and
 #                                                   sign-in services answer (platform)
+#   * kagent/forget-mail                          — deletes the mail that kagent keeps of the closed agent
+#                                                   that reads it (platform)
 #   * kube-system/gateway-controller-recovery     — restarts a Cilium operator that runs without its
 #                                                   Gateway API controller (platform)
 #   * kube-system/hubble-generate-certs           — Cilium Hubble mTLS cert rotation (Cilium chart)
@@ -55,6 +58,8 @@
 #   * openbao/umami-db-rotation                   — weekly blue/green rotation of Umami's DB login (platform)
 #   * private-mail/private-mail-drift-check       — compares the mail server's serving configuration with
 #                                                   the declared one (platform)
+#   * private-mail/mail-replies                   — answers mail the maintainer has not answered for a
+#                                                   week, suspended for now (platform)
 #   * umami/umami-provision-tenants               — rotates Umami's default admin password to the managed
 #                                                   value (platform)
 #   * umami/umami-retention                       — deletes Umami visitor statistics older than 12 months
@@ -87,7 +92,7 @@ spec:
     Velero maintenance OOM, nightly Velero backup result) / Coroot reconcilers (alert autosuppression, cloud
     pricing, application health, risk acceptance), the OpenBao
     raft-snapshot backup, the Umami database-login rotation, the mail server
-    drift check, and the Umami admin password rotation.
+    drift check, the fill level of the agents' snapshot storage, and the Umami admin password rotation.
     Namespace-scoped to the infrastructure namespaces that run these, so a CronJob
     in any unexpected namespace still surfaces for review.
   posture:
@@ -99,7 +104,9 @@ spec:
         - key: kubernetes.io/metadata.name
           operator: In
           values:
+            - ate-system
             - healthchecks
+            - kagent
             - kube-system
             - kubescape
             - longhorn-system

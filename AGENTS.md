@@ -381,6 +381,7 @@ add a row here.
 | [docs/operator-bundles.md](docs/operator-bundles.md) | refreshing kubelet-serving-cert-approver |
 | [docs/local-development.md](docs/local-development.md) | running or changing the local test-bed |
 | [docs/manifest-naming.md](docs/manifest-naming.md) | adding, moving or renaming a manifest, or running the naming check locally |
+| [docs/operations/mail-replies.md](docs/operations/mail-replies.md) | changing who may read, answer or flag mail |
 
 ## Maintenance
 
@@ -435,8 +436,8 @@ merge-group deploy, or retire anything stateful:
 - Tell a timeout eviction (`checks_timed_out`) from a failed-check eviction before diagnosing the run.
 - Green checks with `mergeStateStatus: BLOCKED` do not identify the blocker, and a failed read is UNKNOWN.
 - Cancel a merge-group deploy only with a normal cancellation, never a force-cancel.
-- Never cancel a running heal. Keep the queue empty during the nightly backup, and check that Longhorn can reserve
-  the space before a change adds or grows a volume.
+- Never cancel a running heal. Deploys go on during the nightly backup; only changes to Velero and changes to stored
+  data that cannot be undone wait for it. Check that Longhorn can reserve the space before a change adds or grows a volume.
 - Never hold production with an approval on the `prod` environment. Use the fail-fast rule in the
   recovery runbook instead.
 - Retire a PVC, HelmRelease or Namespace in two revisions: deploy its protection first, remove the

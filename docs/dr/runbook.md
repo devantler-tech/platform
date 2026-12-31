@@ -147,6 +147,10 @@ These steps are only for one failed permanent worker, which carries the label
    - If the waiting pod is on a server that is down, bring that server back or
      finish replacing it first. Otherwise the pod stays `Terminating` and the
      operator keeps waiting.
+   - If the portal database is not stuck, the same workflow looks at kagent's
+     database: a former primary that asks for a log which the new primary has removed
+     never catches up. Observing names it. Releasing marks it for the operator, which
+     copies a new member from the primary. The old volume is kept.
 9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
@@ -156,22 +160,19 @@ rebuild workflow for a single worker.
 
 ## Scenario 2 — Planned rolling Talos / Kubernetes upgrade
 
-> **Talos versions and boot images wait.** The deploy and the command below stop at
-> such a change until production runs a KSail release with the fix of
-> devantler-tech/ksail#9151, because KSail replaces the pool servers for it. Until
-> then:
+> **A deploy never changes the Talos version or the boot image.** The deploy and the
+> command below stop at such a change, because it restarts every server. That takes
+> hours, and between two servers KSail checks only the volumes in use.
 >
-> - **If it can wait,** keep the version in `ksail.prod.yaml` and the pull request
->   out of the merge queue. Machine settings and Kubernetes upgrades still work.
-> - **If it cannot wait,** the maintainer decides first. The only way is a reviewed
->   pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly
->   that change. No agent decides that alone.
+> - **To change one of them,** keep the change out of the merge queue first. It needs a
+>   reviewed pull request that adds a workflow which restarts the servers one at a time,
+>   and the matching exception in `scripts/guard-ksail-plan.sh`. #9185 added both for
+>   the last such change (#5781), and is a good start for the next one.
 > - **If the servers already run a newer version than `main` pins,** every deploy
 >   stops, step 5 of scenario 1 included. If all servers run the same version, merge
 >   a pull request that pins it. If they differ, ask the maintainer.
 >
-> The rest of this scenario applies to Kubernetes upgrades now, and to Talos
-> upgrades once they are possible again.
+> The rest of this scenario applies to Kubernetes upgrades.
 
 Talos OS and Kubernetes upgrades are driven by the **version pins**, not by the
 ISO. Bump `spec.cluster.talos.version` (Renovate bumps this pin in
@@ -216,7 +217,7 @@ If anything reports `maxUnavailable` other than `0`, that workload was
 either added without an HA configuration or has a chart limitation — fix
 before upgrading.
 
-> **If a Talos upgrade stops halfway**, the servers run different versions and every
+> **If servers run different Talos versions**, every
 > later `cluster update` stops, the heal's included. Leave the servers as they are and
 > ask the maintainer: the way back is a reviewed pull request that changes the rule in
 > `scripts/guard-ksail-plan.sh` for exactly that step.
@@ -960,24 +961,6 @@ kubectl -n longhorn-system get volumes.longhorn.io -o json |
 ```
 
 #### Removal sequence
-
-For a server of the `autoscale-longhorn-*` pools, use the two workflows below instead of the commands.
-Each run takes one server and chooses it itself. It checks first that the step before it is complete, and
-changes nothing if not.
-
-1. **Empty a Storage Server** starts the move of the volume copies. Wait until no copy is left on the
-   server, then run it again for the next one.
-2. When all servers of both pools are empty, take the pools out of `ksail.prod.yaml`. The autoscaler would
-   buy new servers otherwise. This has to come before the next step: a deploy fails while a server is
-   closed for new programs.
-3. **Remove a Storage Server** moves the remaining programs away and deletes the server. It
-   refuses between 01:30 and 05:45 UTC because of the nightly backup.
-
-If a removal stops before the deletion, it opens the server for programs again. If a server is closed and no
-run is active, run **Empty a Storage Server** with `keep-storage-server`: it opens a server that a removal
-left closed. Otherwise it lets the last emptied server take copies again.
-
-Disks that were attached to the server stay at Hetzner.
 
 ```bash
 kubectl drain <node> --ignore-daemonsets --delete-emptydir-data --timeout=20m

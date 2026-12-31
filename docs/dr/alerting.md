@@ -205,7 +205,9 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   answer, the check fails and opens the same issue although the databases may be
   healthy; the Job log tells the two apart. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
-  remove this coverage. The archive branch was added after wedding-db remained
+  remove this coverage. When the Job log shows fewer ready instances than
+  requested, follow the [CNPG replica recovery runbook](cnpg-replica-recovery.md).
+  The archive branch was added after wedding-db remained
   3/3 Ready while Barman rejected WAL from a replacement system ID for roughly
   three days.
 - **Flux reports unhealthy Crossplane Providers and CNPG Clusters (platform#6269).** kstatus has no
@@ -223,6 +225,14 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   during credential recovery. `scripts/validate-alert-coverage.sh` fails CI
   when a Provider or database in this repository is missing from the list. A
   database defined in a tenant's own repository is added to the list by hand.
+- **The agents' snapshot storage fills up.** Substrate keeps the copy that every new Agent version starts from, and
+  the state of every run, in `ate-system/rustfs-data-v2`. When it is full, no new version gets its copy, and a
+  deployment that changes an Agent can't finish. That happened on 29 December 2026 without any warning (#9030).
+  `bases/infrastructure/substrate/cron-job-snapshot-storage-space.yaml` reads its fill level every hour and fails at
+  70%, or when it can't read it. The first failed run opens the `cronjob-failure` issue. When it fires:
+  1. Look at what recent runs store: an agent that leaves large files in its sandbox stores them with every run.
+  2. Look at how long finished runs are kept: `idleTtl` in the kagent release.
+  3. Give the volume more room last (`persistent-volume-claim-rustfs-v2.yaml`).
 - **Velero maintenance OOMKills remain visible after a successful retry.**
   `bases/components/coroot-velero-maintenance-oom-alert/cron-job-velero-maintenance-oom-alert.yaml`
   checks retained repository-maintenance pod status every 30 minutes. It alerts

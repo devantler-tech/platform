@@ -116,11 +116,6 @@ if [[ -n "${before}" && "${before}" == "${running}" ]]; then strict=false; fi
 [[ "${strict}" == false || -n "${resize}" ]] ||
   echo "KSail is ${running:-unknown} and main had ${before:-unknown}, so only an empty plan or named changes pass."
 
-# KSail leaves the servers of a pool alone when autoscalerNodePoolNames still lists it. Only the
-# two old storage pools may go that way: any other pool would leave servers that nobody removes.
-kept_pools="$(yq -o=json -I=0 '.spec.provider.hetzner.autoscalerNodePoolNames // [] | map(select(test("^autoscale-longhorn-v[12]$")))' ksail.prod.yaml 2>/dev/null)" ||
-  stop "ksail.prod.yaml cannot be read."
-
 # One "<kind> <name>" line for each change that is named and still valid today.
 [[ -f "${planned_file}" ]] || stop "${planned_file} is missing."
 today="$(date -u +%Y-%m-%d)"
@@ -152,23 +147,8 @@ jq -es 'length == 1 and (.[0] |
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
-# Two running pool servers have an extra storage disk (#5842). For any change at all KSail
-# rebuilds the settings of every server from Git, also when the plan names another server.
-# So a commit that does not declare the disk may only make an update that changes nothing.
-# A commit without the whole pool is safe if it still lists the pool's name: KSail then leaves
-# those servers alone.
-# That matters most for a heal: it goes back to an older commit. Remove this together with
-# scripts/guard-attached-disk-settings.sh.
-readonly disk_pool=autoscale-longhorn-v1 disk=longhorn-attached
-if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
-  yq -o=json ksail.prod.yaml 2>/dev/null | jq -e --arg pool "${disk_pool}" --arg disk "name: ${disk}" '
-    [.spec.cluster.autoscaler.node.pools[]? | select(.name == $pool)] as $declared
-    | if $declared == [] then .spec.provider.hetzner.autoscalerNodePoolNames // [] | any(.[]?; . == $pool)
-      else any($declared[].talosPatches[]? | split("\n")[]; . == $disk) end' >/dev/null 2>&1 ||
-    stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
-fi
 
-rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" \
+rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" \
   --arg resize_field "${resize_field}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
@@ -183,9 +163,7 @@ rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson st
       elif $setting | test("^pools\\[[^]]+\\][.](min|max)$") then added > 0
       elif $setting == "maxNodesTotal" then added > 0 and .oldValue != "0"
       else false end;
-  def leaves_servers: .newValue == "" and .oldValue == "Removed" and
-    (.field as $field | any($kept[]; $field == "cluster.autoscaler.node.pools[\(.)]"));
-  any(.inPlaceChanges[]; adds_capacity or leaves_servers) as $pools_change
+  any(.inPlaceChanges[]; adds_capacity) as $pools_change
   # What a line in the file may permit at all.
   | def nameable:
     if .field | test("controlPlanes$") then false
@@ -194,7 +172,7 @@ rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson st
     elif .field == "cluster.kubernetesVersion" then (.newValue | numbers) > (.oldValue | numbers)
     # The Helm values hold the pool sizes, so they change together with them.
     elif .field == "cluster.autoscaler.node.chartValues" then $pools_change
-    elif .field | startswith("cluster.autoscaler.node.") then adds_capacity or leaves_servers
+    elif .field | startswith("cluster.autoscaler.node.") then adds_capacity
     else true end;
   def allowed:
     if nameable | not then false
@@ -220,7 +198,7 @@ rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson st
   stop "KSail's plan cannot be read."
 
 readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
-readonly pools_wait="A pool change may only add capacity, or remove an autoscale-longhorn pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
+readonly pools_wait="A pool change may only add capacity, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {

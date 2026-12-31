@@ -42,7 +42,6 @@
     {
       "filename": [
         ".cspell.json",
-        "scripts/migrate-longhorn-v2/**/*.{go,sh}",
         "scripts/prepare-paired-portal-restore-source.sh",
         "scripts/tests/test-umami-retention.sh",
         "tests/testkube/runner-values.yaml"
@@ -85,7 +84,6 @@
     {
       "filename": [
         ".cspell.json",
-        "scripts/migrate-longhorn-v2/**",
         "scripts/tests/**",
         "scripts/verify-email-data-recovery/**"
       ],
@@ -695,7 +693,6 @@
     "logr",
     "longhorninventory",
     "longhornio",
-    "longhornmigration",
     "longhornvolume",
     "lookback",
     "loosenings",
