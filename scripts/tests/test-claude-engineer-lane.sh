@@ -413,13 +413,14 @@ POLICY
   fail 'the OpenBao kagent policy must grant read access to exactly the three active records'
 
 # The OpenBao rule above grants the projection access to the record. Only the
-# lane and KTurbine's Agents, which run on it, may reference the sign-in store itself.
+# lane, KTurbine's Agents and the mail reader, which run on it, may reference the sign-in store itself.
 policy_rule="${root}/k8s/providers/hetzner/apps/openbao/policy-app-kagent-readonly.yaml:      path \"secret/data/apps/kagent/claude-sign-in\" {"
 kturbine_agent="${root}/k8s/providers/hetzner/infrastructure/agents/kturbine/agent-claude-"
+mail_agent="${root}/k8s/providers/hetzner/infrastructure/agents/mail-reader/agent.yaml:    - name: claude-sign-in"
 outside_lane_references="$(
   grep -rH --include='*.yaml' -F 'claude-sign-in' "${root}/k8s" |
-    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" -v agent="${kturbine_agent}" '
-      index($0, lane) != 1 && $0 != policy_rule &&
+    awk -v lane="${lane}/" -v policy_rule="${policy_rule}" -v agent="${kturbine_agent}" -v mail_agent="${mail_agent}" '
+      index($0, lane) != 1 && $0 != policy_rule && $0 != mail_agent &&
       $0 != agent "low.yaml:    - name: claude-sign-in" && $0 != agent "medium.yaml:    - name: claude-sign-in" &&
       $0 != agent "closed-low.yaml:    - name: claude-sign-in" && $0 != agent "closed-medium.yaml:    - name: claude-sign-in"'
 )" || fail 'could not check sign-in store references'
