@@ -292,8 +292,7 @@ workflow="${repo_root}/.github/workflows/remove-iscsi-from-servers.yaml"
 grep -Fq "approved_image=${new}" "${repo_root}/scripts/guard-ksail-plan.sh" || fail 'the plan check approves another image'
 yq -e '.jobs.restart.concurrency.group == "prod-deploy" and .jobs.restart.concurrency["cancel-in-progress"] == false' "${workflow}" >/dev/null || fail 'a deploy could run meanwhile'
 yq -r '[.jobs.restart.steps[].run // "-" | split("\n") | .[0]] | .[]' "${workflow}" >"${tmp_dir}/output"
-[[ "$(grep -E '^\./scripts/' "${tmp_dir}/output" | paste -sd ' ' -)" == \
-  "./scripts/verify-prod-recovery-source.sh \"\${GITHUB_SHA}\" ./scripts/register-talos-factory-schematic.sh ./scripts/use-prod-stable-api-endpoint.sh ./scripts/move-servers-to-image.sh ./scripts/verify-talos-schematic-readback.sh" ]] ||
+[[ "$(grep -E '^\./scripts/' "${tmp_dir}/output" | paste -sd ' ' -)" == "./scripts/verify-prod-recovery-source.sh \"\${GITHUB_SHA}\" ./scripts/register-talos-factory-schematic.sh ./scripts/use-prod-stable-api-endpoint.sh ./scripts/move-servers-to-image.sh ./scripts/verify-talos-schematic-readback.sh" ]] ||
   fail 'the steps of the workflow changed'
 others="$(grep -rlE 'KSAIL_PLANNED_IMAGE|move-servers-to-image\.sh' "${repo_root}/.github/workflows" "${repo_root}/.github/actions" | grep -vE '/(remove-iscsi-from-servers|ci)\.yaml$' || true)"
 [[ -z "${others}" ]] || fail "something else uses the image: ${others}"
