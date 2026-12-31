@@ -34,7 +34,8 @@ jq -n --arg versions "${FAKE_SERVERS-v0.1.0 v0.1.0}" \
 FAKE
 chmod +x "${tmp_dir}/bin/ksail" "${tmp_dir}/bin/kubectl"
 export PATH="${tmp_dir}/bin:${PATH}" FAKE_UPDATES="${tmp_dir}/updates"
-unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE KSAIL_PLANNED_RESIZE_ROLE
+unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE KSAIL_PLANNED_RESIZE_ROLE \
+  KSAIL_PLANNED_IMAGE GITHUB_WORKFLOW_REF GITHUB_EVENT_NAME
 
 # Two commits: main pinned KSail 7.0.0 and then 7.1.0.
 git_test() { git -C "${tmp_dir}/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
@@ -132,10 +133,10 @@ stops 'a change without any pool' "$(plan inPlaceChanges machine.config aa bb)"
 grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing pool was not the reason'
 pin v1.36.4 v0.1.0
 stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
-grep -Fq 'ksail#9151' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
+grep -Fq 'A deploy never changes the Talos version' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
 stops 'a skipped Kubernetes downgrade' "${none}" "${config}ℹ cluster is at v1.37.0 which is newer than pinned version v1.36.4; skipping downgrade\n"
 grep -Fq 'If a Kubernetes upgrade is interrupted' "${tmp_dir}/output" || fail 'a newer Kubernetes version was not explained'
-if grep -Fq 'ksail#9151' "${tmp_dir}/output"; then fail 'a newer Kubernetes version was explained as Talos'; fi
+if grep -Fq 'A deploy never changes the Talos version' "${tmp_dir}/output"; then fail 'a newer Kubernetes version was explained as Talos'; fi
 retry='  Machine config fetch attempt 1/3 failed on 192.0.2.1 (retrying in 5s): failed to fetch: rpc error: code = Unavailable'
 goes 'a read that worked on a second attempt' "${none}" "${config}${retry}\n"
 goes 'a retried image check of a named server' "${none}" "${config}${retry/Machine config fetch attempt 1\/3 failed on 192.0.2.1/schematic check attempt 1/3 failed on worker-1}\n"
@@ -230,7 +231,7 @@ KSAIL_PLAN_SECONDS=never stops 'a time limit that is no number' "${none}"
 # A stop prints the lines that would name the changes, and nothing for a removal.
 stops 'new chart values and two upgrades' "$(plan inPlaceChanges cluster.csi.chartValues aa bb rollingRecreate cluster.cni a b)" "${config}${talos}${image}"
 [[ "$(grep -E '^[0-9]{4}-' "${tmp_dir}/output")" == "$(day 7)  setting cluster.csi.chartValues" ]] || fail 'the stop did not print exactly the one line that may be named'
-grep -Fq 'devantler-tech/ksail#9151' "${tmp_dir}/output" || fail 'the stop did not say why a Talos change waits'
+grep -Fq 'A deploy never changes the Talos version' "${tmp_dir}/output" || fail 'the stop did not say why a deploy makes no Talos change'
 stops 'two Kubernetes messages' "${none}" "${config}${kubernetes}"
 [[ "$(grep -Fxc "$(day 7)  kubernetes v1.37.0" "${tmp_dir}/output")" == 1 ]] || fail 'the stop did not print the Kubernetes line once'
 stops 'one more control plane' "$(plan inPlaceChanges controlPlanes 2 3)"
@@ -408,6 +409,56 @@ export KSAIL_PLANNED_RESIZE_ROLE=storage
 guard "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
 [[ "${code}" != 0 ]] || fail 'a resize of an unknown kind of server went on'
 unset KSAIL_PLANNED_RESIZE_ROLE
+
+# The workflow that removes iSCSI: the restart on its one image, and nothing else.
+new_image=cbe8b54248ecae548fdd6a6240d0cbd5ad1ce85d4f5d1c1e250a69d619c5d1c2
+workflow_ref=devantler-tech/platform/.github/workflows/remove-iscsi-from-servers.yaml@refs/heads/main
+mkdir -p "${tmp_dir}/repo/talos"
+sed '/^ *- siderolabs\/iscsi-tools$/d' "${repo_root}/talos/factory-schematic.yaml" >"${tmp_dir}/repo/talos/factory-schematic.yaml"
+guard() {
+  code=0
+  (cd "${tmp_dir}/repo" && KSAIL_PLANNED_IMAGE="${IMAGE-${new_image}}" GITHUB_WORKFLOW_REF="${REF-${workflow_ref}}" \
+    GITHUB_EVENT_NAME="${EVENT-workflow_dispatch}" FAKE_PLAN="$1" FAKE_MESSAGES="${2-${config}${image}}" \
+    ./scripts/guard-ksail-plan.sh) >"${tmp_dir}/output" 2>&1 || code=$?
+}
+refuses() {
+  guard "$2" "${3-${config}${image}}"
+  [[ "${code}" != 0 ]] || fail "the new image went on with $1"
+}
+restart=(rebootRequired distribution.image 'running boot image' 'configured boot image')
+new_image_plan="$(plan "${restart[@]}" | jq -c '.requiresConfirmation = true')"
+new_image_diff="  Machine config drift (secrets redacted):\n--- a\n+++ b\n-    image: factory.talos.dev/hcloud-installer/aa:v0.1.0\n+    image: factory.talos.dev/hcloud-installer/${new_image}:v0.1.0\n\n"
+guard "${new_image_plan}"
+[[ "${code}" == 0 ]] || fail 'the new image was stopped'
+guard "$(plan "${restart[@]}" inPlaceChanges machine.config aa bb inPlaceChanges autoscalerWorkerTemplate cc dd)" "${config}${new_image_diff}${image}"
+[[ "${code}" == 0 ]] || fail 'the new image was stopped with its own settings'
+guard "${none}" "${config}"
+[[ "${code}" == 0 ]] || fail 'a finished round was stopped'
+printf '%s setting cluster.cni\n%s kubernetes v1.37.0\n' "$(day 1)" "$(day 1)" >"${planned}"
+for other in 'recreateRequired distribution.image a b' 'rollingRecreate distribution.image a b' 'wipeRequired disk a b' 'unknownBaseline distribution.image a b' \
+  "rollingRecreate ${type} cx33 cx43" "rollingRecreate ${worker_type} cx33 cx43" 'rebootRequired distribution.image a b' 'rebootRequired cluster.talos.version a b' \
+  'inPlaceChanges workers 3 2' 'inPlaceChanges workers 2 3' 'inPlaceChanges controlPlanes 3 2' 'inPlaceChanges cluster.cni a b' \
+  'inPlaceChanges cluster.kubernetesVersion 1.36.4 1.37.0' 'inPlaceChanges cluster.autoscaler.node.pools[a] Removed x'; do
+  # shellcheck disable=SC2086 # four words
+  refuses "${other}" "$(plan "${restart[@]}" ${other})"
+done
+printf '# nothing planned\n' >"${planned}"
+refuses 'another Talos version' "${new_image_plan}" "${config}${image}${talos}"
+refuses 'an image at another version' "${new_image_plan}" "${config}ℹ Would reconcile distribution image at v0.2.0.\n"
+refuses 'another image in the settings' "${new_image_plan}" "${config}${new_image_diff//${new_image}/bb}${image}"
+refuses 'disk encryption in the settings' "${new_image_plan}" "${config}${new_image_diff%\\n}+    encryption: {}\n\n${image}"
+grep -Fq 'a setting that restarts or replaces servers: +    encryption: {}' "${tmp_dir}/output" || fail 'the encryption was not the reason'
+IMAGE="${new_image/c/d}" refuses 'an ID that is not approved' "${new_image_plan}"
+KSAIL_PLANNED_RESIZE=cx43 refuses 'a resize' "${new_image_plan}"
+EVENT=merge_group refuses 'a merge queue event' "${new_image_plan}"
+for ref in '' "${workflow_ref/remove-iscsi-from-servers/ci}" "${workflow_ref/main/other}"; do
+  REF="${ref}" refuses "the workflow '${ref}'" "${new_image_plan}"
+done
+cp "${repo_root}/talos/factory-schematic.yaml" "${tmp_dir}/repo/talos/"
+if grep -q iscsi "${tmp_dir}/repo/talos/factory-schematic.yaml"; then refuses 'files that still name iSCSI' "${new_image_plan}"; fi
+rm -r "${tmp_dir}/repo/talos"
+refuses 'no image file' "${new_image_plan}"
+stops 'the same image in a deploy or a heal' "${new_image_plan}" "${config}${image}"
 
 resize_workflow="${repo_root}/.github/workflows/resize-permanent-servers.yaml"
 # shellcheck disable=SC2016 # yq's variables, not the shell's

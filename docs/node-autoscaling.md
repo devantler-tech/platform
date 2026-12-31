@@ -209,7 +209,7 @@ kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.ann
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
 named: lowering a limit, or changing a pool's server type, location, labels or taints. Removing one
 of the two `autoscale-longhorn-*` pools can be named, but only while `autoscalerNodePoolNames` still lists it, because KSail then leaves its servers alone.
-They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
+If one is needed, the maintainer decides; the only way is a
 reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 
 ---
@@ -309,10 +309,9 @@ After a full cluster rebuild (`ksail cluster delete` + `create`):
 
 ### Talos version upgrades
 
-**Talos upgrades wait** until production runs a KSail release with the fix of
-devantler-tech/ksail#9151; the deploy stops at them.
+**The deploy stops at a Talos upgrade,** because it restarts every server.
 [Runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade) says what
-to do until then. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
+to do instead. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
 same pull request.
 
 A Talos upgrade brings **both** node classes onto the new baseline:
@@ -330,10 +329,7 @@ A Talos upgrade brings **both** node classes onto the new baseline:
    re-provisions any still-needed capacity from the new snapshot on demand.
    This runs only when the version actually changes — a no-op `cluster update`
    leaves autoscaler nodes untouched. A change to the image extensions counts as a
-   new version. ⚠️ **Don't change the version or the extensions while production
-   pins a KSail release without the fix for devantler-tech/ksail#9151:** older
-   releases delete the storage servers one after another without waiting until their
-   copies are rebuilt. See the KSail
+   new version. See the KSail
    [Autoscaler Node Upgrades](https://ksail.devantler.tech/providers/hetzner/#autoscaler-node-upgrades)
    docs.
 

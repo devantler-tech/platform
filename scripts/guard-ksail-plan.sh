@@ -16,8 +16,8 @@
 # takes too long. A dry run changes nothing in the cluster.
 #
 # These can never be named, because they can replace, remove or restart servers:
-#   - another Talos version or boot image, up or down. KSail replaces the pool servers
-#     for it, and must first do that safely (devantler-tech/ksail#9151);
+#   - another Talos version or boot image, up or down. KSail restarts every server for
+#     it, which takes hours and needs checks that a deploy does not make;
 #   - fewer workers, or another number of control planes;
 #   - a pool change that does more than add capacity;
 #   - another network plugin, disk quota or disk encryption. The plan does not count
@@ -41,6 +41,10 @@
 # the default, or workers) passes, and nothing else does. A worker joins before the old
 # one leaves, so a resize that stopped halfway leaves one worker too many. Going on with
 # it may remove that one.
+#
+# KSAIL_PLANNED_IMAGE=<image ID> is only for remove-iscsi-from-servers.yaml (#5781): the
+# restart on the one image named below passes, with the settings that go with it. Every row
+# that removes or replaces a server or erases a disk still stops it.
 
 set -euo pipefail
 set +x
@@ -50,6 +54,10 @@ readonly plan_seconds="${KSAIL_PLAN_SECONDS:-300}"
 readonly longest_days=14
 readonly resize="${KSAIL_PLANNED_RESIZE:-}"
 readonly resize_role="${KSAIL_PLANNED_RESIZE_ROLE:-control-planes}"
+readonly image="${KSAIL_PLANNED_IMAGE:-}"
+# The image without iSCSI: the SHA-256 of talos/factory-schematic.yaml without that line.
+readonly approved_image=cbe8b54248ecae548fdd6a6240d0cbd5ad1ce85d4f5d1c1e250a69d619c5d1c2
+readonly image_workflow=devantler-tech/platform/.github/workflows/remove-iscsi-from-servers.yaml@refs/heads/main
 
 # The KSail version a commit pins for the deploy.
 pinned_ksail() { git show "$1:.github/actions/deploy-prod/action.yml" 2>/dev/null | sed -nE 's/^ +KSAIL_VERSION: "([0-9.]+)"$/\1/p'; }
@@ -66,6 +74,15 @@ case "${resize_role}" in
   workers) readonly resize_field=provider.hetzner.workerServerType ;;
   *) stop "KSAIL_PLANNED_RESIZE_ROLE is not control-planes or workers." ;;
 esac
+
+if [[ -n "${image}" ]]; then
+  [[ "${image}" == "${approved_image}" ]] || stop "KSAIL_PLANNED_IMAGE is not the approved image."
+  [[ -z "${resize}" ]] || stop "A resize and a new image cannot go together."
+  [[ "${GITHUB_WORKFLOW_REF:-}" == "${image_workflow}" && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] ||
+    stop "KSAIL_PLANNED_IMAGE is only for remove-iscsi-from-servers.yaml on main."
+  written="$(openssl dgst -sha256 -r talos/factory-schematic.yaml 2>/dev/null | cut -d ' ' -f 1 || true)"
+  [[ "${written}" == "${approved_image}" ]] || stop "talos/factory-schematic.yaml describes another image."
+fi
 
 readonly no_answer="If a server does not respond, see docs/dr/runbook.md, scenario 1."
 
@@ -113,7 +130,7 @@ before="$(pinned_ksail "${base:-HEAD}" || true)"
 running="$(ksail --version 2>/dev/null | sed -nE 's/^ksail version v?([0-9.]+).*/\1/p' || true)"
 strict=true
 if [[ -n "${before}" && "${before}" == "${running}" ]]; then strict=false; fi
-[[ "${strict}" == false || -n "${resize}" ]] ||
+[[ "${strict}" == false || -n "${resize}${image}" ]] ||
   echo "KSail is ${running:-unknown} and main had ${before:-unknown}, so only an empty plan or named changes pass."
 
 # KSail leaves the servers of a pool alone when autoscalerNodePoolNames still lists it. Only the
@@ -141,8 +158,8 @@ while read -r last_day kind name rest || [[ -n "${last_day}" ]]; do
     named+="${kind} ${name}"$'\n'
   fi
 done <"${planned_file}"
-# A resize goes alone.
-if [[ -n "${resize}" ]]; then strict=true named=""; fi
+# A resize or a new image goes alone.
+if [[ -n "${resize}${image}" ]]; then strict=true named=""; fi
 is_named() { grep -Fxq -- "$1" <<<"${named}"; }
 
 # The plan itself, on standard output. Print each row that is not allowed, after the
@@ -168,7 +185,7 @@ if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
     stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
 fi
 
-rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" \
+rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" --arg image "${image}" \
   --arg resize_field "${resize_field}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
@@ -213,14 +230,18 @@ rows="$(jq -r --argjson kept "${kept_pools}" --arg named "${named}" --argjson st
   def planned_resize: $resize != "" and .field == $resize_field and .newValue == $resize;
   def worker_too_many: $resize != "" and ($resize_field | endswith(".workerServerType")) and
     worker_count and added == -1;
-  [.inPlaceChanges[] | select((allowed or worker_too_many) | not) | . + {name: name}] +
-    ([.rebootRequired, .recreateRequired, [.rollingRecreate[] | select(planned_resize | not)], .wipeRequired, .unknownBaseline]
+  # KSail does not name the image in the plan. Its files were compared above.
+  def planned_image: $image != "" and .field == "distribution.image" and
+    .oldValue == "running boot image" and .newValue == "configured boot image";
+  def goes_with_image: $image != "" and (.field | IN("machine.config", "autoscalerWorkerTemplate"));
+  [.inPlaceChanges[] | select((allowed or worker_too_many or goes_with_image) | not) | . + {name: name}] +
+    ([[.rebootRequired[] | select(planned_image | not)], .recreateRequired, [.rollingRecreate[] | select(planned_resize | not)], .wipeRequired, .unknownBaseline]
       | add | map(. + {name: "-"}))
   | .[] | "\(.name)\t\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
   stop "KSail's plan cannot be read."
 
-readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
-readonly pools_wait="A pool change may only add capacity, or remove an autoscale-longhorn pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
+readonly talos_waits="A deploy never changes the Talos version or boot image, because that restarts every server. See docs/dr/runbook.md, scenario 2."
+readonly pools_wait="A pool change may only add capacity, or remove an autoscale-longhorn pool that autoscalerNodePoolNames still lists, because KSail could replace or remove pool servers. Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {
@@ -231,7 +252,7 @@ while IFS=$'\t' read -r name row; do
   [[ -z "${row}" ]] || refuse "${name}" "${row}"
 done <<<"${rows}"
 # KSail's own mark for a dangerous plan. Each one it sets today is refused above too.
-[[ -n "${resize}" ]] || jq -e '.requiresConfirmation == false' "${plan}" >/dev/null ||
+[[ -n "${resize}${image}" ]] || jq -e '.requiresConfirmation == false' "${plan}" >/dev/null ||
   refuse - "KSail asks for confirmation of this plan"
 
 # Everything else KSail said, on standard error. Version and image changes appear
@@ -260,6 +281,10 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     refuse - "a setting that restarts or replaces servers: ${line}"
     continue
   fi
+  if [[ -n "${image}" && "${in_diff}" == true && "${line}" =~ ^\+.*factory\.talos\.dev/ && "${line}" != *"/${image}:${talos}"* ]]; then
+    refuse - "another boot image: ${line}"
+    continue
+  fi
   if [[ "${in_diff}" == true && ! "${line}" =~ ^\ \ [^\ ] && "${line}" =~ ^([-+\ @]|\\\ No\ newline) &&
     "${line}" != *⚠* && "${line}" != *✗* && "${line}" != *ℹ* ]]; then
     continue
@@ -269,6 +294,7 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ "${line}" == "  ✓ No stray floating IPs labelled for this cluster" ]]; then
     continue
   fi
+  if [[ -n "${image}" && "${line}" == "ℹ Would reconcile distribution image at ${talos}." ]]; then continue; fi
   name=-
   if [[ "${line}" =~ ^ℹ\ Kubernetes\ upgrade\ capped\ at\ pinned\ version\ (v[0-9.]+)\ \(current:\ [^\ ]+\)$ ]] ||
     [[ "${line}" =~ ^ℹ\ Dry\ run\ complete\.\ Would\ upgrade\ Kubernetes\ to\ pinned\ version\ (v[0-9.]+)\.$ ]]; then
