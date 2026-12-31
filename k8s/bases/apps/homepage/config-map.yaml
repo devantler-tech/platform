@@ -337,18 +337,15 @@ data:
   # and bookmarks as separate sections, so reusing a name paints the same heading
   # twice on one page with different contents under each.
   bookmarks.yaml: |
-    # GitHub views of the issues that wait for the maintainer. The agents start the title of
-    # each one with its kind, and every view finds one kind. A new kind gets its own view here.
+    # GitHub views of the issues that wait for the maintainer. Add a view here when something
+    # new needs attention and no view finds it.
     - Needs Attention:
-        # A view the maintainer saved on GitHub. Only that account can open it.
-        - Asks:
+        # A view the maintainer saved on GitHub. Only that account can open it. It finds the kinds
+        # that the agents start such a title with: Ask, Share and Announcement.
+        - Needs Me:
             - icon: mdi-comment-question-outline
               href: https://github.com/issues/SSC_kgDOAC9rSA
-              description: Questions and announcements from the agents
-        - Posts to Share:
-            - icon: mdi-share-variant-outline
-              href: https://github.com/issues?q=is%3Aissue%20is%3Aopen%20org%3Adevantler-tech%20label%3Amaintainer-ask%20in%3Atitle%20%22Share%3A%22
-              description: Posts that are ready for social media
+              description: Asks, shares and announcements from the agents
     - Internal Developer Platform:
         - GitHub:
             - icon: github-light
