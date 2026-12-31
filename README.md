@@ -40,17 +40,10 @@ When reviewing a GitOps change, start with the
 
 ## What does it cost?
 
-The configured six-node Hetzner baseline is approximately **€87/month for
-compute and networking, excluding VAT** at public prices checked on
-11 October 2026. This includes three control-plane nodes, three workers, a load
-balancer, and IPv4 addresses—not just worker compute. As deployed, the platform
-also keeps one warm spare worker for fast scale-up, which brings it to about
-**€103/month**.
-
-Storage, backups, domains, autoscaled capacity, and operator time are additional.
-See the [cost breakdown](docs/costs.md) for unit prices, a storage example, and
-the trade-offs behind the estimate. It is a starting budget, not an all-in bill
-or a managed-service equivalent.
+For a new Hetzner deployment, count the control planes, workers, load balancer
+and IPv4 addresses. Add any spare and autoscaled capacity, storage, backups,
+domains and operator time. The [cost breakdown](docs/costs.md) links to the
+public rates and explains how to size a deployment.
 
 ## Start here
 

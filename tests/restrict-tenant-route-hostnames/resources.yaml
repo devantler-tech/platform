@@ -361,3 +361,43 @@ spec:
     - backendRefs:
         - name: business-site
           port: 80
+---
+# eksempelby-cykler, the example website: its own two hostnames.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: approved-both-hostnames
+  namespace: eksempelby-cykler
+spec:
+  hostnames:
+    - eksempelby-cykler.platform.lan
+    - eksempelby-cykler.platform.devantler.tech
+  rules:
+    - backendRefs:
+        - name: eksempelby-cykler
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: approved-plus-smuggled
+  namespace: eksempelby-cykler
+spec:
+  hostnames:
+    - eksempelby-cykler.platform.devantler.tech
+    - portal.devantler.tech
+  rules:
+    - backendRefs:
+        - name: eksempelby-cykler
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: no-hostnames
+  namespace: eksempelby-cykler
+spec:
+  rules:
+    - backendRefs:
+        - name: eksempelby-cykler
+          port: 80

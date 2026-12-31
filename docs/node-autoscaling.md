@@ -14,7 +14,7 @@ KSail natively installs and manages the Cluster Autoscaler when
 ```text
 KSail (static baseline)
 ├── 3 control planes (cpx42, 8 vCPU / 16 GB, never autoscaled)
-└── 3 static workers (cx43, 8 vCPU / 16 GB, guaranteed minimum, Longhorn storage nodes)
+└── 3 static workers (cpx62, 16 vCPU / 32 GB, guaranteed minimum, Longhorn storage nodes)
 
 Cluster Autoscaler (dynamic workers, managed by KSail)
 ├── Pool: autoscale-cx43 → 0-4 × CX43 (8 vCPU, 16 GB)
@@ -42,14 +42,15 @@ Cluster Autoscaler (dynamic workers, managed by KSail)
   generates the worker config secret (`cluster-autoscaler-config`), and
   manages the Talos snapshot lifecycle. Node pool configuration lives in
   `ksail.prod.yaml`, not in Flux manifests.
-- **Storage architecture** — ⚠️ the three servers in the
-  `autoscale-longhorn-v1` and `autoscale-longhorn-v2` pools **hold data**: every
-  copy of every Longhorn V2 volume is on them. Never drain or delete one of them as
-  if it were spare capacity. Replace at most one at a time, and only after every
-  volume has all its copies back (#5582, #6351). The static KSail workers keep only
-  the remaining Longhorn V1 copies, on their root filesystem under
-  `/var/lib/longhorn`. The servers in the other pools are **compute-only**: their
+- **Storage architecture** — ⚠️ the permanent workers **hold data**: every copy of every
+  Longhorn volume is on them. Never drain or delete one of them as if it were spare
+  capacity. Replace at most one at a time, and only after every volume has all its
+  copies back (#5582). The servers in the autoscaler pools are **compute-only**: their
   pods reach Longhorn volumes over the network through the CSI driver.
+  A new worker gives about 30 % of its system disk to programs and the rest to
+  Longhorn (`talos/workers/reserve-ephemeral-space.yaml`), whatever its server type.
+  Servers in the `autoscale-cx53` and `autoscale-arc-runners` pools keep all but
+  104 GiB for programs. Changing these sizes never resizes a running server.
   The Hetzner Cluster Autoscaler [does not support volume attachment](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/cloudprovider/hetzner/README.md).
 
 ### Elastic V2 retirement components (inactive)
@@ -71,7 +72,6 @@ Longhorn placement, and requested replica eviction. Engine, frontend, replica,
 shard, shard-group and backing-image process maps must be empty. Complete native
 resource collections must also contain no matching placement, instance-manager
 reference or orphan. Missing reads or inconsistent identities refuse eviction.
-Fixed migration pools keep their existing retirement procedure.
 
 This is an additional admission check. It neither changes a disruption budget
 nor permits a cloud server deletion. Activation requires the reader in the
@@ -207,8 +207,8 @@ kubectl get nodes -o custom-columns='NODE:.metadata.name,PROTECTED:.metadata.ann
 ```
 
 Other pool changes can remove or replace servers, so the deploy stops at them and they cannot be
-named: removing a pool, lowering a limit, or changing its server type, location, labels or taints.
-They wait for devantler-tech/ksail#9151. If one cannot wait, the maintainer decides; the only way is a
+named: lowering a limit, removing a pool, or changing its server type, location, labels or taints.
+If one is needed, the maintainer decides; the only way is a
 reviewed pull request that changes the rule in `scripts/guard-ksail-plan.sh` for exactly that change.
 
 ---
@@ -308,10 +308,9 @@ After a full cluster rebuild (`ksail cluster delete` + `create`):
 
 ### Talos version upgrades
 
-**Talos upgrades wait** until production runs a KSail release with the fix of
-devantler-tech/ksail#9151; the deploy stops at them.
+**The deploy stops at a Talos upgrade,** because it restarts every server.
 [Runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade) says what
-to do until then. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
+to do instead. A Kubernetes upgrade must be named in `scripts/planned-server-changes.txt` in the
 same pull request.
 
 A Talos upgrade brings **both** node classes onto the new baseline:
@@ -329,10 +328,7 @@ A Talos upgrade brings **both** node classes onto the new baseline:
    re-provisions any still-needed capacity from the new snapshot on demand.
    This runs only when the version actually changes — a no-op `cluster update`
    leaves autoscaler nodes untouched. A change to the image extensions counts as a
-   new version. ⚠️ **Don't change the version or the extensions while production
-   pins a KSail release without the fix for devantler-tech/ksail#9151:** older
-   releases delete the storage servers one after another without waiting until their
-   copies are rebuilt. See the KSail
+   new version. See the KSail
    [Autoscaler Node Upgrades](https://ksail.devantler.tech/providers/hetzner/#autoscaler-node-upgrades)
    docs.
 

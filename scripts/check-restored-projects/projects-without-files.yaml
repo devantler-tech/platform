@@ -8,6 +8,8 @@
   reason: It runs from its image and has no volume.
 - project: business-site
   reason: Its data is in business-site-portal-db.
+- project: eksempelby-cykler
+  reason: It runs from its image and has no volume.
 - project: khoist-documentation
   reason: It runs from its image and has no volume.
 - project: wedding-app

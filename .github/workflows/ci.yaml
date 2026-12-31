@@ -308,6 +308,8 @@ jobs:
               - 'scripts/tests/private-mail-preparation/**'
               - 'scripts/tests/ingress-client-address/**'
               - 'scripts/tests/vault-email-credentials/**'
+              - 'scripts/client-work/**'
+              - 'scripts/tests/test-client-work-isolation.sh'
               - 'scripts/seed-bookkeeper-sandbox-mail/**'
               - 'scripts/prepare-email-credentials.sh'
               - '.github/workflows/verify-email-credential-custody.yaml'
@@ -437,6 +439,7 @@ jobs:
               - 'scripts/flux-render.shlib'
               - 'scripts/tests/test-customer-login-navigation.sh'
               - 'scripts/tests/test-organization-domain-policy.sh'
+              - 'scripts/tests/test-sign-in-choices.sh'
               - 'scripts/tests/longhorn-ui-readonly/**'
               - 'scripts/tests/test-dex-theme-mount.sh'
               - 'scripts/tests/test-umami-tracking-probe.sh'
@@ -546,6 +549,8 @@ jobs:
               - 'scripts/tests/test-kyverno-github-team-report-rbac.sh'
               - 'scripts/tests/test-kyverno-background-watch-versions.sh'
               - 'scripts/tests/test-tenant-route-hostname-boundary.sh'
+              - 'scripts/tests/hosted-domain/**'
+              - 'scripts/tests/test-hosted-domain*.sh'
               - 'scripts/tests/test-umami-provisioning-bootstrap.sh'
               # The snapshot manifests and this test are one contract: the
               # mirror may only stop depending on OWNING the snapshot while
@@ -715,6 +720,7 @@ jobs:
               - 'scripts/tests/test-crossplane-sync-exporter.sh'
               - 'scripts/tests/lib/rendered-resource.shlib'
               - 'scripts/tests/test-crossplane-sync-alerter.sh'
+              - 'scripts/tests/test-metrics-report.sh'
               - 'scripts/tests/test-stranded-autoscaler-node-alerter.sh'
               - 'scripts/tests/lib/ksail-validate.shlib'
               - 'scripts/tests/test-crossplane-egress-policy.sh'
@@ -726,13 +732,12 @@ jobs:
               - 'scripts/tests/lib/alert-contract.shlib'
               - 'scripts/tests/test-cnpg-degraded-alert.sh'
               - 'scripts/tests/test-stranded-volume-attach-alert.sh'
+              - 'scripts/tests/test-snapshot-storage-space.sh'
               - 'scripts/tests/test-posture-staleness-alert.sh'
               # It reads the publisher's route vocabulary, so a route edit alone
               # still runs the check that every source maps to a known route.
               - 'scripts/tests/test-platform-alert-observations.sh'
               - 'scripts/alert-publisher/publisher.go'
-              - 'scripts/tests/test-crossplane-provider-unhealthy-alert.sh'
-              - 'scripts/tests/fixtures/crossplane-provider-list/**'
               - 'scripts/tests/test-prune-protected-orphan-alert.sh'
               - 'scripts/tests/test-coroot-alert-autosuppressor.sh'
               - 'scripts/tests/test-coroot-application-health-reconciler.sh'
@@ -750,12 +755,14 @@ jobs:
               - 'scripts/verify-flux-handoff-phase.sh'
               - 'scripts/verify-flux-handoff.sh'
               - 'scripts/tests/test-kagent-gateway-paths.sh'
+              - 'scripts/tests/test-kagent-forget-mail.sh'
               - 'scripts/tests/test-kagent-claude-harness-wrapper.sh'
               - 'scripts/tests/test-kagent-image-scan.sh'
               - '.github/workflows/publish-kagent-claude-harness.yaml'
               - '.github/workflows/publish-kagent-controller.yaml'
               - 'scripts/kagent-harness/**'
               - 'scripts/tests/test-model-proxy-envoy-config.sh'
+              - 'scripts/tests/test-page-reader-envoy-config.sh'
               - 'scripts/tests/test-github-broker-gate.sh'
               - 'scripts/tests/github-broker-gate.reviewed.json'
               - 'scripts/tests/test-oidc-issuer.sh'
@@ -772,7 +779,6 @@ jobs:
               - 'scripts/tests/test-hosted-backup-isolation.sh'
               - 'scripts/tests/test-hosted-backup-restore.sh'
               - 'scripts/new-hosted-backup.sh'
-              - 'scripts/migrate-longhorn-v2/host_reboot.go'
               - 'scripts/tests/test-cronjob-failure-alert.sh'
               - 'scripts/tests/test-umami-retention.sh'
               - 'scripts/tests/test-umami-usage-report.sh'
@@ -961,18 +967,9 @@ jobs:
               - 'talos/**'
               - 'talos-local/**'
               - 'scripts/validate-ksail-pins/**'
-              - 'scripts/guard-attached-disk-settings.sh'
-              - 'scripts/attached-disk-settings.sha256'
-              - 'scripts/tests/test-guard-attached-disk-settings.sh'
               - 'scripts/validate-talos-machine-configs.sh'
               - '.github/scripts/setup-ksail.sh'
               - 'scripts/tests/test-talos-render-kernel-args.sh'
-              - 'scripts/tests/test-talos-storage-pool-preview.sh'
-              - 'scripts/render-talos-storage-pool-layout.sh'
-              - 'scripts/preview-prod-talos-pool-layout.sh'
-              - 'scripts/migrate-longhorn-v2/staging-layout.yaml'
-              - 'scripts/migrate-longhorn-v2/retained-staging-layout.yaml'
-              - '.github/workflows/observe-talos-storage-pool-layout.yaml'
               - 'scripts/register-talos-factory-schematic.sh'
               - 'scripts/verify-talos-schematic-readback.sh'
               - 'scripts/tests/test-talos-factory-schematic-registration.sh'
@@ -1306,10 +1303,14 @@ jobs:
           shellcheck scripts/tests/test-restore-stranded-prod-workflow.sh
           bash scripts/tests/test-restore-stranded-prod-workflow.sh
 
-      - name: 💶 Validate the control-plane price watch
+      - name: 💶 Validate the server price checks
         run: |
           shellcheck scripts/find-cheaper-control-plane-types.sh scripts/tests/test-find-cheaper-control-plane-types.sh
           bash scripts/tests/test-find-cheaper-control-plane-types.sh
+          shellcheck scripts/require-orderable-server-type.sh scripts/tests/test-require-orderable-server-type.sh
+          bash scripts/tests/test-require-orderable-server-type.sh
+          shellcheck scripts/require-free-engines.sh scripts/tests/test-require-free-engines.sh
+          bash scripts/tests/test-require-free-engines.sh
 
       - name: 🔎 Validate the website discovery report
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
@@ -1512,9 +1513,9 @@ jobs:
           tool_dir="$(mktemp -d "$RUNNER_TEMP/flux-profile.XXXXXX")"
           archive="$tool_dir/flux-operator.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 120 --connect-timeout 10 --max-time 120 \
-            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.65.0/flux-operator_0.65.0_linux_amd64.tar.gz \
+            https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.66.0/flux-operator_0.66.0_linux_amd64.tar.gz \
             --output "$archive"
-          printf '%s  %s\n' c80fbf938cb8e107b397805d5d2407ad2eb64250c5e9a6c5343f99d2a79be2a2 "$archive" | sha256sum --check
+          printf '%s  %s\n' 8657f7efa18ac6622f9917ab3aa753f03fb879b51987c72dc9489f730c732930 "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$tool_dir" flux-operator
           FLUX_OPERATOR_BIN="$tool_dir/flux-operator" bash scripts/tests/test-controller-helm-profile.sh
 
@@ -2064,7 +2065,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -2221,6 +2222,10 @@ jobs:
           bash scripts/tests/test-restrict-homepage-service-groups.sh
           shellcheck scripts/tests/test-tenant-route-hostname-boundary.sh
           bash scripts/tests/test-tenant-route-hostname-boundary.sh
+          shellcheck scripts/tests/test-hosted-domain*.sh
+          bash scripts/tests/test-hosted-domain.sh
+          bash scripts/tests/test-hosted-domain-solver.sh
+          bash scripts/tests/test-hosted-domain-monitor.sh
 
       - name: ⚖️ Validate cluster policies (services)
         if: matrix.suite == 'services'
@@ -2241,6 +2246,8 @@ jobs:
           bash scripts/tests/test-customer-login-navigation.sh
           shellcheck scripts/tests/test-organization-domain-policy.sh
           bash scripts/tests/test-organization-domain-policy.sh
+          shellcheck scripts/tests/test-sign-in-choices.sh
+          bash scripts/tests/test-sign-in-choices.sh
           shellcheck scripts/tests/test-umami-tracking-probe.sh
           bash scripts/tests/test-umami-tracking-probe.sh
           shellcheck scripts/verify-umami-tracking.sh
@@ -2865,6 +2872,15 @@ jobs:
           bash scripts/guard-postgres-major-archive.sh
           bash scripts/tests/test-guard-postgres-major-archive.sh
 
+      - name: 🔒 Validate that the client workspace stays closed and off
+        if: needs.changes.outputs.k8s == 'true'
+        # Nothing may start the workspace or give it network access before the
+        # rehearsal (platform#9142). It also reads every Flux layer, so a
+        # manifest that activates it by accident fails here.
+        run: |
+          shellcheck scripts/tests/test-client-work-*.sh
+          bash scripts/tests/test-client-work-isolation.sh
+
       - name: 🐘 Validate Coroot Postgres scrape policy
         if: needs.changes.outputs.k8s == 'true'
         # Every production database must ship Coroot's Postgres integration,
@@ -2990,6 +3006,14 @@ jobs:
         if: needs.changes.outputs.k8s == 'true'
         run: bash scripts/tests/test-crossplane-sync-alerter.sh
 
+      - name: 📈 Validate the daily metrics report
+        if: needs.changes.outputs.k8s == 'true'
+        # The agents may see figures of our own programs only. A question that reaches further,
+        # or a missing answer that reads as healthy, passes schema validation (monorepo#4750).
+        run: |
+          shellcheck scripts/tests/test-metrics-report.sh
+          bash scripts/tests/test-metrics-report.sh
+
       - name: 🖥️ Validate the stranded autoscaler node alert
         if: needs.changes.outputs.k8s == 'true'
         # Its declared pools must equal ksail.prod.yaml's, so removing a pool
@@ -3015,6 +3039,14 @@ jobs:
         # verdict and both silent-zero guards are pinned by behaviour.
         run: bash scripts/tests/test-stranded-volume-attach-alert.sh
 
+      - name: 🩺 Validate the snapshot storage check
+        if: needs.changes.outputs.k8s == 'true'
+        # A full snapshot storage stops every deployment that changes an Agent (#9030).
+        # Runs the real script against a stand-in df (#9034).
+        run: |
+          shellcheck scripts/tests/test-snapshot-storage-space.sh
+          bash scripts/tests/test-snapshot-storage-space.sh
+
       - name: 🩺 Validate the posture-staleness alert
         if: needs.changes.outputs.k8s == 'true'
         # A posture scan that stops refreshing leaves the last result looking
@@ -3037,15 +3069,6 @@ jobs:
         run: |
           shellcheck -x scripts/tests/test-platform-alert-observations.sh
           bash scripts/tests/test-platform-alert-observations.sh
-
-      - name: 🩺 Validate the unhealthy Crossplane provider alert
-        if: needs.changes.outputs.k8s == 'true'
-        # Flux does not gate on Provider health, so this CronJob is the only
-        # signal for a Provider fleet that is not Healthy (#3454, #3457). Runs its
-        # real script against a stubbed API and delivery, so the grace period,
-        # both silent-zero guards and the credential handling are pinned by
-        # behaviour.
-        run: bash scripts/tests/test-crossplane-provider-unhealthy-alert.sh
 
       - name: 🧹 Validate the prune-protected-orphan alert
         if: needs.changes.outputs.k8s == 'true'
@@ -3110,6 +3133,16 @@ jobs:
         run: |
           shellcheck scripts/tests/test-kagent-gateway-paths.sh
           bash scripts/tests/test-kagent-gateway-paths.sh
+
+      - name: ✉️ Validate the job that deletes kagent's copy of mail
+        if: needs.changes.outputs.k8s == 'true'
+        background: true
+        # Runs the manifest's real script on a disposable PostgreSQL (preinstalled on the
+        # runner) with the tables of the pinned kagent release and fictional conversations:
+        # only the mail reader's are deleted, and what stays too long fails the run (#9178).
+        run: |
+          shellcheck scripts/tests/test-kagent-forget-mail.sh
+          bash scripts/tests/test-kagent-forget-mail.sh
 
       - name: 🧠 Validate the kagent harness plugin wrapper
         if: needs.changes.outputs.k8s == 'true'
@@ -3529,7 +3562,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4001,6 +4034,13 @@ jobs:
           shellcheck scripts/tests/test-model-proxy-envoy-config.sh
           bash scripts/tests/test-model-proxy-envoy-config.sh
 
+      - name: 📖 Prove the page reader reads public pages only
+        # Runs its Envoy configuration in the pinned image against a stand-in website, and asks for
+        # internal addresses, other methods and too many pages.
+        run: |
+          shellcheck scripts/tests/test-page-reader-envoy-config.sh
+          bash scripts/tests/test-page-reader-envoy-config.sh
+
       - name: 🔑 Validate the GitHub token broker's caller gate
         # Runs the gate's Envoy config in its pinned image with signed test
         # tokens: only devantler-tech callers pass, refusals come before the
@@ -4090,7 +4130,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh
@@ -4290,7 +4330,7 @@ jobs:
 
       - name: 🏷️ Validate naming conventions
         id: naming
-        uses: devantler-tech/.github/actions/validate-naming@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+        uses: devantler-tech/.github/actions/validate-naming@4cfb1f69f8e67a6cf34d4b9e852800066ec421fe # v28.22.5
 
       - name: Confirm naming validation completed
         env:
@@ -4362,13 +4402,6 @@ jobs:
           shellcheck scripts/verify-kubelet-config-readback.sh scripts/tests/test-kubelet-config-readback.sh
           bash scripts/tests/test-kubelet-config-readback.sh
 
-      - name: 🧷 Keep the running servers' extra disk settings
-        run: |
-          shellcheck scripts/guard-attached-disk-settings.sh scripts/tests/test-guard-attached-disk-settings.sh
-          bash scripts/tests/test-guard-attached-disk-settings.sh
-          version=$(go run ./scripts/validate-ksail-pins)
-          bash scripts/guard-attached-disk-settings.sh . "${version}"
-
       - name: ⚙️ Setup the production KSail release
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -4382,11 +4415,6 @@ jobs:
         run: |
           shellcheck scripts/validate-talos-machine-configs.sh scripts/tests/test-talos-render-kernel-args.sh
           bash scripts/tests/test-talos-render-kernel-args.sh
-
-      - name: Prove temporary storage layouts and read-only preview
-        run: |
-          shellcheck scripts/render-talos-storage-pool-layout.sh scripts/preview-prod-talos-pool-layout.sh scripts/tests/test-talos-storage-pool-preview.sh
-          bash scripts/tests/test-talos-storage-pool-preview.sh
 
       - name: ✅ Render + validate patched machine configs
         run: bash scripts/validate-talos-machine-configs.sh
@@ -4500,7 +4528,7 @@ jobs:
           # From 7.225.25, KSail remembers which types have no schema, so a repeated validation asks
           # only for the answers it still lacks. Older releases ask for all of them again (#5012).
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.225.82"
+          KSAIL_WORKLOAD_VALIDATION_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: KSAIL_VERSION="$KSAIL_WORKLOAD_VALIDATION_VERSION" .github/scripts/setup-ksail.sh
 
@@ -5331,7 +5359,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -5541,7 +5569,7 @@ jobs:
           fi
 
       - name: 📊 Evaluate job results
-        uses: devantler-tech/.github/actions/aggregate-job-checks@a1cb0d83493c0f146879ef580c169a7868c61ff1 # v28.9.0
+        uses: devantler-tech/.github/actions/aggregate-job-checks@4cfb1f69f8e67a6cf34d4b9e852800066ec421fe # v28.22.5
         with:
           check-workflow-startup: "true"
           job-results: >-

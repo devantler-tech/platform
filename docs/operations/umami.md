@@ -107,6 +107,23 @@ A customer login is a `User` with role `view-only` and a `TeamUser` that makes i
 4. Hand the first password to the customer once, through a password-manager share, never by
    email. Ask them to change it at first sign-in.
 
+## Check tenant access in the statistics trial
+
+In a disposable Umami instance, create two synthetic teams with one website and one view-only
+login per team. Sign in as each fixture user and keep each login token in a separate private
+file. Forward the disposable Umami service to `127.0.0.1` and run the check from the repository
+root with the forwarded port and the website UUID and token file for each account.
+
+```bash
+go run ./scripts/verify-umami-tenant-access "$port" \
+  "$website_a" "$token_file_a" "$website_b" "$token_file_b"
+```
+
+Each login must read its own website and statistics and receive HTTP 401 for both API requests
+against the other website. The check confirms the sites belong to distinct teams and repeats
+the permitted statistics read after each denial. It prints a pass message once both directions
+are verified. Remove the fixture token files when the trial ends.
+
 ## Offboard a customer
 
 1. Delete `user-<customer>.yaml` and `team-user-<customer>.yaml`, remove both from
@@ -148,10 +165,11 @@ kubectl -n umami get pods -l app=umami-usage-report \
   -o jsonpath='{range .items[*]}{.status.containerStatuses[0].state.terminated.message}{"\n"}{end}'
 ```
 
-- **What it covers.** devantler.tech and ksail.devantler.tech. The other websites belong to a client
-  and to wedding guests, and stay out.
+- **What it covers.** devantler.tech, ksail.devantler.tech and khoist.devantler.tech. The other websites
+  belong to a client and to wedding guests, and stay out.
 - **How to read it.** Compare pages and events with each other. The numbers are not visitors:
-  devantler.tech counts only people who said yes to statistics.
+  all three websites count only people who said yes to statistics. KSail Docs began to ask at the end of
+  December 2026, so its earlier numbers are higher.
 - **What `weeks=` means.** The uses in each of the four weeks, oldest first. A week starts on Monday,
   00:00 UTC. To cover an experiment that lasts longer, write the weeks down before they drop out.
 - **What `(other)` means.** Everything used fewer than 5 times, names that hold unusual

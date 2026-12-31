@@ -14,9 +14,9 @@ die() {
 }
 # shellcheck source=scripts/flux-render.shlib
 source "$root/scripts/flux-render.shlib"
-[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.65.0 ]] || fail 'native composition must use the admitted operator version'
-[[ "$("$operator" version --client)" == 'client: 0.65.0' ]] || fail 'released flux-operator 0.65.0 is required'
-artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:033a75c33b911d534e10c58cbcc60dda75027c99054fcd414339c9fd5019f7c3'
+[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.66.0 ]] || fail 'native composition must use the admitted operator version'
+[[ "$("$operator" version --client)" == 'client: 0.66.0' ]] || fail 'released flux-operator 0.66.0 is required'
+artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:62b8611706bc896394e1651792933e91274f0dbdf9af31c57f0726586e101924'
 for provider in docker hetzner; do
   instance="$work/$provider-instance.yaml"
   cluster=local
@@ -51,9 +51,7 @@ for provider in docker hetzner; do
       (if $provider == "hetzner" then .spec.minReadySeconds == 30 and
         .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
           [{labelSelector:{matchLabels:{app:"kustomize-controller"}},topologyKey:"kubernetes.io/hostname"}] and
-        .spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms ==
-          [{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:["prod-worker-1"]}]},
-           {matchExpressions:[{key:"storage.platform.devantler.tech/migration-pool",operator:"In",values:["v1","v2"]}]}] else true end)) and
+        .spec.template.spec.affinity.nodeAffinity == null else true end)) and
     ([.[] | select(.kind == "ClusterRole" or .kind == "Role") | .rules[]?.resources[]? | select(. == "serviceaccounts/token")] | length == 0)
   ' "$work/$provider.json" >/dev/null || fail "$provider native image, HA, placement or identity boundary changed"
   actual="$(jq -cS '.[] | select(.kind == "CustomResourceDefinition" and .metadata.name == "helmreleases.helm.toolkit.fluxcd.io") | .spec' "$work/$provider.json" | shasum -a 256 | cut -d ' ' -f 1)"

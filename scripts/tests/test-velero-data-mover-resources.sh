@@ -108,22 +108,11 @@ readonly unsafe_hcloud_skip_rules
 [[ "${unsafe_hcloud_skip_rules}" == '0' ]] ||
   fail "every hcloud skip rule must require the independently mirrored PVC label; found ${unsafe_hcloud_skip_rules} unsafe rule(s)"
 
+# The Longhorn classes hold the live data, so no storage-class rule may match one.
 if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
-  [.volumePolicies[] | select((.conditions.storageClass // []) | index("longhorn"))] ==
-    [{conditions: {storageClass: ["longhorn"]}, action: {type: "fs-backup"}}]
+  [.volumePolicies[].conditions.storageClass // [] | .[] | select(. != "hcloud")] == []
 ' >/dev/null; then
-  fail 'daily backups of the legacy Longhorn class must use Kopia without provisioning snapshot scratch volumes'
-fi
-
-# The kept V1 volumes of the WFFC class must stay out of the nightly backup:
-# copying one needs the V1 engine. The rule may name no other class, and the V2
-# classes, which hold the live data, must match no storage-class rule at all.
-if ! yq -o=json '.data["policy.yaml"] | from_yaml' "${volume_policy}" | jq -e '
-  [.volumePolicies[] | select((.conditions.storageClass // []) | index("longhorn-wffc"))] ==
-    [{conditions: {storageClass: ["longhorn-wffc"]}, action: {type: "skip"}}] and
-  ([.volumePolicies[].conditions.storageClass // [] | .[] | select(startswith("longhorn-v2"))] | length) == 0
-' >/dev/null; then
-  fail 'the nightly volume policy must skip exactly the kept V1 WFFC volumes and no V2 volume'
+  fail 'the nightly volume policy may name only the hcloud class'
 fi
 
 # Velero applies the first matching rule. An unbound claim has no volume, and
@@ -598,64 +587,26 @@ yq -o=json -I=0 '.spec.template.spec.initContainers' "${vault_config}" |
      ["DR_SNAPSHOT_SHA256", "dr-openbao-snapshot-selection", "sha256", true]])' >/dev/null ||
   fail 'both restore containers must consume the same exact snapshot selection'
 
-# The production validation selects the disposable copy for the immediate
-# Longhorn class. Unset and the WFFC production path keep their source class.
-production_backup_class="$(yq -er '.data.velero_backup_pvc_storage_class // "longhorn"' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" ||
-  fail 'the production backup storage setting could not be read'
-readonly production_backup_class
-production_wffc_backup_class="$(yq -er '.data.velero_backup_wffc_pvc_storage_class // "longhorn-wffc"' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" ||
-  fail 'the production WFFC backup storage setting could not be read'
-readonly production_wffc_backup_class
+# Production copies a snapshot to the disposable class. Without the setting a copy keeps
+# its source class.
 production_v2_backup_class="$(yq -er '.data.velero_backup_v2_pvc_storage_class // "longhorn-v2"' "${root_dir}/k8s/clusters/prod/bootstrap/config-map.yaml")" ||
   fail 'the production V2 backup storage setting could not be read'
 readonly production_v2_backup_class
 
-# Both source classes occur in production CSI uploads. Exercise each switch on
-# its own as well as together; opting in one must not change the other class.
-for mode in unset production longhorn wffc both v2; do
+for mode in unset production; do
   : >"${substitution_variables}"
-  expected_longhorn='longhorn'
-  expected_wffc='longhorn-wffc'
   expected_v2='longhorn-v2|longhorn-v2-wffc'
-  case "${mode}" in
-    production)
-      printf 'velero_backup_pvc_storage_class\t%s\nvelero_backup_wffc_pvc_storage_class\t%s\nvelero_backup_v2_pvc_storage_class\t%s\n' \
-        "${production_backup_class}" "${production_wffc_backup_class}" "${production_v2_backup_class}" >"${substitution_variables}"
-      expected_longhorn='longhorn-backup'
-      expected_v2='longhorn-backup-v2|longhorn-backup-v2'
-      ;;
-    longhorn | both)
-      printf 'velero_backup_pvc_storage_class\tlonghorn-backup\n' >>"${substitution_variables}"
-      expected_longhorn='longhorn-backup'
-      ;;
-    v2)
-      printf 'velero_backup_v2_pvc_storage_class\tlonghorn-backup-v2\n' >>"${substitution_variables}"
-      expected_v2='longhorn-backup-v2|longhorn-backup-v2'
-      ;;
-  esac
-  if [[ "${mode}" == 'wffc' || "${mode}" == 'both' ]]; then
-    printf 'velero_backup_wffc_pvc_storage_class\tlonghorn-backup\n' >>"${substitution_variables}"
-    expected_wffc='longhorn-backup'
+  if [[ "${mode}" == production ]]; then
+    printf 'velero_backup_v2_pvc_storage_class\t%s\n' "${production_v2_backup_class}" >"${substitution_variables}"
+    expected_v2='longhorn-backup-v2|longhorn-backup-v2'
   fi
   flux_render_substitute "${substitution_variables}" "${rendered_controllers}" >"${rendered_effective}" ||
     fail "the ${mode} backup storage configuration did not substitute"
-  actual_longhorn="$(yq -N -er '
-    select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
-    .data["node-agent-config.json"] | from_json | .backupPVC.longhorn.storageClass
-  ' "${rendered_effective}")" || fail 'the Longhorn snapshot copy mapping is invalid'
-  actual_wffc="$(yq -N -er '
-    select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
-    .data["node-agent-config.json"] | from_json | .backupPVC["longhorn-wffc"].storageClass
-  ' "${rendered_effective}")" || fail 'the WFFC snapshot copy mapping is invalid'
   actual_v2="$(yq -N -er '
     select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
     .data["node-agent-config.json"] | from_json | .backupPVC |
     .["longhorn-v2"].storageClass + "|" + .["longhorn-v2-wffc"].storageClass
   ' "${rendered_effective}")" || fail 'the V2 snapshot copy mappings are invalid'
-  [[ "${actual_longhorn}" == "${expected_longhorn}" ]] ||
-    fail "${mode}: Longhorn copies need ${expected_longhorn}; found ${actual_longhorn}"
-  [[ "${actual_wffc}" == "${expected_wffc}" ]] ||
-    fail "${mode}: WFFC copies need ${expected_wffc}; found ${actual_wffc}"
   [[ "${actual_v2}" == "${expected_v2}" ]] ||
     fail "${mode}: V2 copies need ${expected_v2}; found ${actual_v2}"
 done
@@ -674,36 +625,12 @@ v2_source_storage_contract="$(yq -N -er '
 [[ "${v2_source_storage_contract}" == 'v2|3|Retain' ]] ||
   fail "V2 workload claims must retain three replicas; found ${v2_source_storage_contract}"
 
-# Opt in through the same postBuild variable, then follow the effective mapping
-# into the deployed StorageClass rather than testing an uncomposed fixture.
-printf 'velero_backup_pvc_storage_class\tlonghorn-backup\n' >"${substitution_variables}"
-flux_render_substitute "${substitution_variables}" "${rendered_controllers}" >"${rendered_effective}" ||
-  fail 'the opted-in backup storage configuration did not substitute'
-backup_storage_class="$(yq -N -er '
-  select(.kind == "ConfigMap" and .metadata.namespace == "velero" and .metadata.name == "node-agent-config") |
-  .data["node-agent-config.json"] | from_json | .backupPVC.longhorn.storageClass
-' "${rendered_effective}")" || fail 'Longhorn snapshot uploads need an explicit staging storage class'
-export backup_storage_class
-readonly backup_storage_class
-
-[[ "${backup_storage_class}" == 'longhorn-backup' ]] ||
-  fail 'opted-in snapshot uploads must select the disposable staging class'
-
-backup_storage_contract="$(yq -N -er '
-  select(.kind == "StorageClass" and .metadata.name == strenv(backup_storage_class)) |
-  .provisioner + "|" + .parameters.numberOfReplicas + "|" + .volumeBindingMode + "|" + .reclaimPolicy + "|" +
-  (.metadata.annotations."storageclass.kubernetes.io/is-default-class" // "false")
-' "${rendered_controllers}")" || fail 'the mapped snapshot staging class must be deployed with the controllers'
-readonly backup_storage_contract
-
-[[ "${backup_storage_contract}" == 'driver.longhorn.io|1|Immediate|Delete|false' ]] ||
-  fail "snapshot staging needs one disposable Longhorn replica and immediate binding, never the default class; found ${backup_storage_contract}"
-
-source_replica_count="$(yq -N -er '
-  select(.kind == "StorageClass" and .metadata.name == "longhorn-wffc") | .parameters.numberOfReplicas
-' "${rendered_controllers}")" || fail 'the durable source storage class must still render'
-readonly source_replica_count
-[[ "${source_replica_count}" == '3' ]] || fail 'source-volume redundancy must remain at three replicas'
+# The V1 engine is off, so a claim on one of its classes would never get a volume.
+v1_classes="$(yq -N -r 'select(.kind == "StorageClass" and .provisioner == "driver.longhorn.io" and .parameters.dataEngine != "v2") | .metadata.name' \
+  "${rendered_controllers}")" || fail 'the storage classes could not be read'
+[[ -z "${v1_classes}" ]] || fail "these classes use the V1 engine, which is off: ${v1_classes}"
+yq -N -e 'select(.kind == "HelmRelease" and .metadata.name == "longhorn") | .spec.values.persistence.createStorageClass == false' \
+  "${rendered_controllers}" >/dev/null || fail 'the Longhorn chart may not create its own V1 class'
 
 hcloud_pvcs="$(
   yq -N -r '
@@ -752,11 +679,17 @@ controller_hcloud_claims="$({
 } | sed '/^---$/d' | sort)" || fail 'the controller-created hcloud PVC inventory could not be read'
 readonly controller_hcloud_claims
 
-expected_controller_hcloud_claims=$'coroot/clickhouse\ncoroot/prometheus\ncoroot/server'
-readonly expected_controller_hcloud_claims
+[[ -z "${controller_hcloud_claims}" ]] ||
+  fail "no controller may create a claim on hcloud any more; found: ${controller_hcloud_claims}"
 
-[[ "${controller_hcloud_claims}" == "${expected_controller_hcloud_claims}" ]] ||
-  fail "the controller-created hcloud PVC inventory changed; found: ${controller_hcloud_claims:-none}"
+# A class that is not named would use the default class, so all four must name it (#6009).
+if ! yq -N -o=json -I0 '
+  select(.kind == "Coroot" and .metadata.namespace == "observability" and .metadata.name == "coroot") |
+  {"server": .spec.storage.className, "prometheus": .spec.prometheus.storage.className,
+    "clickhouse": .spec.clickhouse.storage.className, "keeper": .spec.clickhouse.keeper.storage.className}
+' "${rendered_infrastructure}" | jq -e -s 'length == 1 and ([.[0][]] == ["longhorn-v2", "longhorn-v2", "longhorn-v2", "longhorn-v2"])' >/dev/null; then
+  fail 'every Coroot claim must use Longhorn V2'
+fi
 
 if ! yq -N -o=json -I0 '
   select(.kind == "Coroot" and .metadata.namespace == "observability" and .metadata.name == "coroot") |

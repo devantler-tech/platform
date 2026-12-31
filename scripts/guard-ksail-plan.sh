@@ -36,8 +36,11 @@
 # KSail also brings its firewall rules, its token secret and the autoscaler's settings
 # up to date without saying so. That restarts or replaces no server.
 #
-# KSAIL_PLANNED_RESIZE=<server type> is for the workflow that resizes the control
-# planes: that one replacement passes, and nothing else does.
+# KSAIL_PLANNED_RESIZE=<server type> is for the workflow that resizes the permanent
+# servers: the replacement of the servers in KSAIL_PLANNED_RESIZE_ROLE (control-planes,
+# the default, or workers) passes, and nothing else does. A worker joins before the old
+# one leaves, so a resize that stopped halfway leaves one worker too many. Going on with
+# it may remove that one.
 
 set -euo pipefail
 set +x
@@ -46,6 +49,7 @@ readonly planned_file="scripts/planned-server-changes.txt"
 readonly plan_seconds="${KSAIL_PLAN_SECONDS:-300}"
 readonly longest_days=14
 readonly resize="${KSAIL_PLANNED_RESIZE:-}"
+readonly resize_role="${KSAIL_PLANNED_RESIZE_ROLE:-control-planes}"
 
 # The KSail version a commit pins for the deploy.
 pinned_ksail() { git show "$1:.github/actions/deploy-prod/action.yml" 2>/dev/null | sed -nE 's/^ +KSAIL_VERSION: "([0-9.]+)"$/\1/p'; }
@@ -57,6 +61,11 @@ stop() {
 }
 
 [[ "${plan_seconds}" =~ ^[1-9][0-9]*$ ]] || stop "KSAIL_PLAN_SECONDS is not a number of seconds."
+case "${resize_role}" in
+  control-planes) readonly resize_field=provider.hetzner.controlPlaneServerType ;;
+  workers) readonly resize_field=provider.hetzner.workerServerType ;;
+  *) stop "KSAIL_PLANNED_RESIZE_ROLE is not control-planes or workers." ;;
+esac
 
 readonly no_answer="If a server does not respond, see docs/dr/runbook.md, scenario 1."
 
@@ -138,19 +147,9 @@ jq -es 'length == 1 and (.[0] |
     | all(type == "array")) and
   .totalChanges == ([.inPlaceChanges, .rebootRequired, .recreateRequired, .rollingRecreate, .wipeRequired]
     | map(length) | add))' "${plan}" >/dev/null 2>&1 || stop "KSail's plan is empty or cannot be read."
-# Two running pool servers have an extra storage disk (#5842). For any change at all KSail
-# rebuilds the settings of every server from Git, also when the plan names another server.
-# So a commit that does not declare the disk may only make an update that changes nothing.
-# That matters most for a heal: it goes back to an older commit. Remove this together with
-# scripts/guard-attached-disk-settings.sh.
-readonly disk_pool=autoscale-longhorn-v1 disk=longhorn-attached
-if ! jq -e '.totalChanges == 0' "${plan}" >/dev/null; then
-  pool_settings="$(POOL="${disk_pool}" yq -r '.spec.cluster.autoscaler.node.pools[] | select(.name == strenv(POOL)) | .talosPatches[]' ksail.prod.yaml 2>/dev/null)" || pool_settings=""
-  grep -Eq "^name: ${disk}\$" <<<"${pool_settings}" ||
-    stop "ksail.prod.yaml does not declare the extra disk of the pool ${disk_pool}, and this plan makes KSail rewrite every server's settings. That would remove the disk's setting while it holds live data. Bring back the commit that declares it."
-fi
 
-rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" '
+rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "${resize}" \
+  --arg resize_field "${resize_field}" '
   ($named | split("\n")) as $named
   | def version: "v" + ltrimstr("v");
   def numbers: ltrimstr("v") | split(".") | map(tonumber? // -1);
@@ -164,7 +163,7 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
       elif $setting | test("^pools\\[[^]]+\\][.](min|max)$") then added > 0
       elif $setting == "maxNodesTotal" then added > 0 and .oldValue != "0"
       else false end;
-  any(.inPlaceChanges[]; adds_capacity) as $grows
+  any(.inPlaceChanges[]; adds_capacity) as $pools_change
   # What a line in the file may permit at all.
   | def nameable:
     if .field | test("controlPlanes$") then false
@@ -172,7 +171,7 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
     elif .field | startswith("cluster.talos.") then false
     elif .field == "cluster.kubernetesVersion" then (.newValue | numbers) > (.oldValue | numbers)
     # The Helm values hold the pool sizes, so they change together with them.
-    elif .field == "cluster.autoscaler.node.chartValues" then $grows
+    elif .field == "cluster.autoscaler.node.chartValues" then $pools_change
     elif .field | startswith("cluster.autoscaler.node.") then adds_capacity
     else true end;
   def allowed:
@@ -189,15 +188,17 @@ rows="$(jq -r --arg named "${named}" --argjson strict "${strict}" --arg resize "
     if worker_count or (nameable | not) then "-"
     elif .field == "cluster.kubernetesVersion" then "kubernetes \(.newValue | version)"
     else "setting \(.field)" end;
-  def planned_resize: $resize != "" and .field == "provider.hetzner.controlPlaneServerType" and .newValue == $resize;
-  [.inPlaceChanges[] | select(allowed | not) | . + {name: name}] +
+  def planned_resize: $resize != "" and .field == $resize_field and .newValue == $resize;
+  def worker_too_many: $resize != "" and ($resize_field | endswith(".workerServerType")) and
+    worker_count and added == -1;
+  [.inPlaceChanges[] | select((allowed or worker_too_many) | not) | . + {name: name}] +
     ([.rebootRequired, .recreateRequired, [.rollingRecreate[] | select(planned_resize | not)], .wipeRequired, .unknownBaseline]
       | add | map(. + {name: "-"}))
   | .[] | "\(.name)\t\(.field): \(.oldValue) -> \(.newValue) (\(.category))"' "${plan}")" ||
   stop "KSail's plan cannot be read."
 
 readonly talos_waits="A change of the Talos version or boot image waits until production runs a KSail release with the fix of devantler-tech/ksail#9151. Until then the maintainer decides: docs/dr/runbook.md, scenario 2."
-readonly pools_wait="A pool change may only add capacity for now, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
+readonly pools_wait="A pool change may only add capacity, because KSail could replace or remove pool servers (devantler-tech/ksail#9151). Ask the maintainer: docs/node-autoscaling.md, 'Adding more pools'."
 refused=""
 missing_lines=""
 refuse() {

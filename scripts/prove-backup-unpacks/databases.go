@@ -68,20 +68,26 @@ func proveDatabases(ctx context.Context, kube dynamic.Interface, now time.Time) 
 	if err != nil {
 		return err
 	}
-	if err := sweepDatabases(ctx, kube); err != nil {
-		return fmt.Errorf("clear an earlier proof: %w", err)
-	}
-	for _, cluster := range provenDatabases {
-		copies, err := databaseCopies(ctx, kube, backup, cluster)
-		if err != nil {
+	members := make([][]databaseCopy, len(provenDatabases))
+	for i, cluster := range provenDatabases {
+		if members[i], err = databaseCopies(ctx, kube, backup, cluster); err != nil {
 			return err
 		}
-		if err := proveOneOf(ctx, kube, copies); err != nil {
-			return fmt.Errorf("%s is not proven: %w", cluster.name, err)
+	}
+	// A database that does not pass says nothing about the next one, but a proof
+	// that could not be cleared away stops the run.
+	var failures []error
+	for i, cluster := range provenDatabases {
+		if err := sweepDatabases(ctx, kube); err != nil {
+			return errors.Join(append(failures, fmt.Errorf("clear an earlier proof: %w", err))...)
+		}
+		if err := proveOneOf(ctx, kube, members[i]); err != nil {
+			failures = append(failures, fmt.Errorf("%s is not proven: %w", cluster.name, err))
+			continue
 		}
 		fmt.Printf("DATABASE_RESTORES=yes database=%s backup=%s\n", cluster.name, backup)
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func proveOneOf(ctx context.Context, kube dynamic.Interface, copies []databaseCopy) error {

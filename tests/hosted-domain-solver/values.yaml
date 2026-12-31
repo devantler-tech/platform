@@ -1,0 +1,13 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: solver
+namespaceSelector:
+  - name: kube-system
+    labels:
+      kubernetes.io/metadata.name: kube-system
+  - name: corner-bakery
+    labels:
+      app.kubernetes.io/managed-by: ksail
+      platform.devantler.tech/hosted-domain: bakery.example

@@ -5,7 +5,7 @@ metadata:
   namespace: wedding-app
 spec:
   patches:
-    # wedding-app is Hetzner-only, so its storageClass (longhorn-wffc) is hardcoded
+    # wedding-app is Hetzner-only, so its storageClass is hardcoded
     # in the source artifact rather than overridden here; this overlay patches only
     # operational protections, replication and the archive identity. The tenant
     # source selects its backup ObjectStore.

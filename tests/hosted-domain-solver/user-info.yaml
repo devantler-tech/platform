@@ -1,0 +1,7 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: cert-manager
+userInfo:
+  username: system:serviceaccount:cert-manager:cert-manager

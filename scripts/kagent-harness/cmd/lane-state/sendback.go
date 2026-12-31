@@ -43,6 +43,15 @@ var readyTime = 90 * time.Second
 // startable is the count in the first line of the portfolio's ready list.
 var startable = regexp.MustCompile(`^board-flow-fields: [^\n]* startable=([0-9]+) `)
 
+// refill is the line with which that list says that it holds too little.
+var refill = regexp.MustCompile(`(?m)^refill - `)
+
+// refillFirst is added for a run that finds the list too short. Many of its items can wait
+// for an approval, a date or another role, so a count above zero doesn't mean that any can start.
+const refillFirst = "The list has a `refill` line, so it is too short. An item that waits for an approval, a date, a measurement or another role doesn't count as one that can start. " +
+	"When you find none that can, do what *Keep the list filled* in that guide says now: move the best Backlog issues to Ready and write the missing ones, business and growth first. Then claim one of them. " +
+	"An empty list is no reason to end. "
+
 // shipping matches a command that opens, changes or finishes something on
 // GitHub. A comment or a claim is none of these.
 var shipping = regexp.MustCompile(`\bgit\b[^\n|;&]*\spush\b|\bgh\s+(pr|issue)\s+(create|edit|merge|ready|close|reopen)\b|\bgh\s+(workflow\s+run|run\s+rerun)\b|\bgh\s+api\b[^\n|;&]*(-X|--method)[ =]?(POST|PUT|PATCH|DELETE)\b|\bcreateCommitOnBranch\b`)
@@ -137,9 +146,9 @@ func (b *sendBack) decide(ctx context.Context, question stopQuestion, now time.T
 		return ""
 	}
 	why := b.mustEnd(now)
-	ready := 0
+	ready, short := 0, ""
 	if why == "" {
-		ready, why = countReady(ctx, b.checkout)
+		ready, short, why = countReady(ctx, b.checkout)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -154,7 +163,8 @@ func (b *sendBack) decide(ctx context.Context, question stopQuestion, now time.T
 		"Read `.claude/scripts/board-flow-fields.sh --ready --limit 0`. When the first item has to wait, look at the ones after it. "+
 		"When only the board's limits hold you back, *One more when nothing can move* in the work selection guide says when you may still start one item. "+
 		"Claim one that can start, as the work selection guide says, and bring it as far as it goes. "+
-		"Claims, reviews and the limit on new drafts stay as the guides say. When no item can start, name what each one you looked at waits for, and end. Your last message is the report of the whole run.", ready)
+		"Claims, reviews and the limit on new drafts stay as the guides say. "+short+
+		"When there is still none, name what each one you looked at waits for, and end. Your last message is the report of the whole run.", ready)
 }
 
 // asks says whether the question is about the run's own turn, and about its end.
@@ -209,8 +219,9 @@ func urgentReady(ctx context.Context, checkout string) bool {
 	return err == nil && urgent.Match(list)
 }
 
-// countReady asks the portfolio's own list, from its checkout, how much can start.
-func countReady(ctx context.Context, checkout string) (int, string) {
+// countReady asks the portfolio's own list, from its checkout, how much can start, and
+// returns what a run is told when the list is too short.
+func countReady(ctx context.Context, checkout string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, readyTime)
 	defer cancel()
 	command := exec.CommandContext(ctx, ".claude/scripts/board-flow-fields.sh", "--ready", "--limit", "1")
@@ -219,16 +230,19 @@ func countReady(ctx context.Context, checkout string) (int, string) {
 	list, err := command.Output()
 	found := startable.FindSubmatch(list)
 	if err != nil || found == nil {
-		return 0, "the Ready list could not be read"
+		return 0, "", "the Ready list could not be read"
 	}
 	count, err := strconv.Atoi(string(found[1]))
 	if err != nil {
-		return 0, "the Ready list could not be read"
+		return 0, "", "the Ready list could not be read"
+	}
+	if refill.Match(list) {
+		return count, refillFirst, ""
 	}
 	if count == 0 {
-		return 0, "nothing on the Ready list can start"
+		return 0, "", "nothing on the Ready list can start"
 	}
-	return count, ""
+	return count, "", ""
 }
 
 // sawCommand counts a command of the run that changes something on GitHub.

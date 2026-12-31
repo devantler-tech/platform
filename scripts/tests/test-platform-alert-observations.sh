@@ -315,7 +315,7 @@ check_output() {
     fail 'the reader left work files in the observation directory'
 }
 
-all_routes=(cnpg-backup cnpg-degraded cronjob-failure crossplane-provider-unhealthy posture-staleness
+all_routes=(cnpg-backup cnpg-degraded cronjob-failure posture-staleness
   prune-protected-orphan stranded-volume-attach velero-backup-result velero-maintenance-oom
   crossplane-sync flux-reconciliation kubescape-runtime longhorn-disk-space longhorn-disk-space-critical platform-alert stranded-autoscaler-node
   coroot-incident)

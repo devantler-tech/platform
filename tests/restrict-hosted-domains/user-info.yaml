@@ -1,0 +1,6 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: project
+userInfo:
+  username: system:serviceaccount:corner-bakery:corner-bakery

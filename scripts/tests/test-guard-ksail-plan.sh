@@ -34,7 +34,7 @@ jq -n --arg versions "${FAKE_SERVERS-v0.1.0 v0.1.0}" \
 FAKE
 chmod +x "${tmp_dir}/bin/ksail" "${tmp_dir}/bin/kubectl"
 export PATH="${tmp_dir}/bin:${PATH}" FAKE_UPDATES="${tmp_dir}/updates"
-unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE
+unset KSAIL_PROD_TRACES GITHUB_OUTPUT GITHUB_EVENT_PATH KSAIL_PLANNED_RESIZE KSAIL_PLANNED_RESIZE_ROLE
 
 # Two commits: main pinned KSail 7.0.0 and then 7.1.0.
 git_test() { git -C "${tmp_dir}/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
@@ -59,12 +59,7 @@ spec:
     autoscaler:
       node:
         pools:
-          - name: ${3:-autoscale-longhorn-v1}
-            talosPatches:
-              - |
-                ---
-                kind: RawVolumeConfig
-                name: ${4:-longhorn-attached}
+          - name: autoscale-cx43
 CONFIG
 }
 pin v1.36.4 v0.1.0
@@ -116,21 +111,6 @@ goes 'settings applied in place' "$(plan inPlaceChanges machine.config aa bb inP
 lost_worker='{"totalChanges":1,"inPlaceChanges":[{"field":"cluster.workers","oldValue":"1","newValue":"2","category":"in-place","reason":"Talos supports adding/removing worker nodes via provider"}],"rebootRequired":[],"recreateRequired":[],"rollingRecreate":[],"wipeRequired":[],"unknownBaseline":[],"requiresConfirmation":false}'
 goes 'a missing worker, as KSail reports it' "${lost_worker}"
 goes 'a missing worker' "$(plan inPlaceChanges workers 2 3 inPlaceChanges cluster.workers 2 3)"
-# A commit that does not declare the extra disk, or declares it for another pool. Any change
-# makes KSail rewrite every server, so only an update that changes nothing may go on.
-for declared in 'autoscale-longhorn-v1 longhorn' 'autoscale-longhorn-v2 longhorn-attached'; do
-  read -r pool volume <<<"${declared}"
-  pin v1.36.4 v0.1.0 "${pool}" "${volume}"
-  goes "an empty plan with ${declared}" "${none}"
-  for field in machine.config autoscalerWorkerTemplate cluster.localRegistry.credentials; do
-    stops "${field} with ${declared}" "$(plan inPlaceChanges "${field}" aa bb)"
-    grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail "the missing disk was not the reason: ${field}"
-  done
-done
-printf 'spec:\n  cluster:\n    kubernetesVersion: v1.36.4\n    talos:\n      version: v0.1.0\n' >"${tmp_dir}/repo/ksail.prod.yaml"
-stops 'a change without any pool' "$(plan inPlaceChanges machine.config aa bb)"
-grep -Fq 'does not declare the extra disk' "${tmp_dir}/output" || fail 'the missing pool was not the reason'
-pin v1.36.4 v0.1.0
 stops 'a skipped downgrade' "${none}" "${config}ℹ cluster is at v0.2.0 which is newer than pinned version v0.1.0; skipping downgrade\n"
 grep -Fq 'ksail#9151' "${tmp_dir}/output" || fail 'a newer Talos version was not explained'
 stops 'a skipped Kubernetes downgrade' "${none}" "${config}ℹ cluster is at v1.37.0 which is newer than pinned version v1.36.4; skipping downgrade\n"
@@ -245,14 +225,14 @@ done
 pin v1.36.4 v0.1.0
 
 # The printed lines work as they are, whatever KSail calls the setting.
-pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v2].max' 1 2 \
+pools="$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx43].max' 1 2 \
   inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx33]' '' Added inPlaceChanges cluster.autoscaler.node.maxNodesTotal 6 7 \
   inPlaceChanges cluster.autoscaler.node.chartValues aa bb inPlaceChanges cluster.csi.chartValues aa bb)"
 stops 'more pool servers' "${pools}" "${config}${kubernetes}"
 grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}  ' "${tmp_dir}/output" >"${planned}"
 [[ "$(wc -l <"${planned}")" -eq 6 ]] || fail 'the stop did not print one line for each change'
 goes 'the changes that a stop printed' "${pools}" "${config}${kubernetes}"
-stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-longhorn-v1].max' 1 2)"
+stops 'the same change to another pool' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[autoscale-cx53].max' 1 2)"
 
 # A pool change that does more than add capacity stops, even when it is named.
 # <setting>|<old>|<new>
@@ -266,6 +246,14 @@ for change in 'pools[p-1]|Removed|' 'pools[p-1].max|2|1' 'pools[p-1].min|1|0' 'p
   grep -Fq 'A pool change may only add capacity' "${tmp_dir}/output" || fail "the pool change was not explained: ${change}"
   if grep -Fq 'If these changes are planned' "${tmp_dir}/output"; then fail "the stop offered to name: ${change}"; fi
 done
+
+# A removed pool stops also when its name stays listed and capacity is added beside it.
+yq -i '.spec.provider.hetzner.autoscalerNodePoolNames = ["autoscale-cx43", "p-1"]' "${tmp_dir}/repo/ksail.prod.yaml"
+printf '%s setting %s\n' "$(day 1)" "cluster.autoscaler.node.pools[p-1]" "$(day 1)" "cluster.autoscaler.node.pools[p-2]" \
+  "$(day 1)" cluster.autoscaler.node.chartValues >"${planned}"
+stops 'a removed pool that is still listed' "$(plan inPlaceChanges 'cluster.autoscaler.node.pools[p-1]' Removed '' \
+  inPlaceChanges 'cluster.autoscaler.node.pools[p-2]' '' Added inPlaceChanges cluster.autoscaler.node.chartValues aa bb)"
+pin v1.36.4 v0.1.0
 
 # Named changes. Each name permits its own change at its own version only.
 for line in 'talos v0.2.0' 'image v0.1.0'; do
@@ -365,12 +353,53 @@ done
 guard "$(plan rollingRecreate "${type}" cx33 cx43)" "${config}${talos}"
 [[ "${code}" != 0 ]] || fail 'the resize went on with a waiting Talos upgrade'
 stops 'the same resize in a deploy' "$(plan rollingRecreate "${type}" cx33 cx43)"
-resize_workflow="${repo_root}/.github/workflows/resize-control-planes.yaml"
+
+# The same for the workers. One worker too many is what a stopped run leaves behind.
+export KSAIL_PLANNED_RESIZE_ROLE=workers
+worker_type=provider.hetzner.workerServerType
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+[[ "${code}" == 0 ]] || fail 'the planned worker resize was stopped'
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43 inPlaceChanges workers 4 3)"
+[[ "${code}" == 0 ]] || fail 'the resize could not go on after it stopped with one worker too many'
+guard "$(plan inPlaceChanges cluster.workers 4 3)"
+[[ "${code}" == 0 ]] || fail 'the last old worker could not be removed'
+for other in "rollingRecreate ${worker_type} cx33 cx53" "rollingRecreate ${type} cx33 cx43" "recreateRequired ${worker_type} cx33 cx43" \
+  'inPlaceChanges workers 5 3' 'inPlaceChanges workers 2 3' 'inPlaceChanges controlPlanes 4 3' 'inPlaceChanges machine.config aa bb'; do
+  # shellcheck disable=SC2086 # four words
+  guard "$(plan rollingRecreate "${worker_type}" cx33 cx43 ${other})"
+  [[ "${code}" != 0 ]] || fail "the worker resize went on with: ${other}"
+done
+stops 'the same worker resize in a deploy' "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+stops 'fewer workers in a deploy' "$(plan inPlaceChanges workers 4 3)"
+export KSAIL_PLANNED_RESIZE_ROLE=storage
+guard "$(plan rollingRecreate "${worker_type}" cx33 cx43)"
+[[ "${code}" != 0 ]] || fail 'a resize of an unknown kind of server went on'
+unset KSAIL_PLANNED_RESIZE_ROLE
+
+resize_workflow="${repo_root}/.github/workflows/resize-permanent-servers.yaml"
 # shellcheck disable=SC2016 # yq's variables, not the shell's
 yq -e '[.jobs.resize.steps[].run // ""] as $runs
-  | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
+  | ($runs | to_entries | map(select(.value == "KSAIL_PLANNED_RESIZE=\"${SERVER_TYPE}\" KSAIL_PLANNED_RESIZE_ROLE=\"${ROLE}\" ./scripts/guard-ksail-plan.sh")) | .[0].key) as $guard
   | ($runs | to_entries | map(select(.value | contains("cluster update --yes"))) | .[0].key) as $update
   | $guard < $update' "${resize_workflow}" >/dev/null || fail 'the resize does not read the plan first'
+
+# Workers are replaced only with a KSail that creates the new server first.
+mkdir -p "${tmp_dir}/setup/.github/scripts"
+printf '#!/bin/sh\necho installed\n' >"${tmp_dir}/setup/.github/scripts/setup-ksail.sh"
+chmod +x "${tmp_dir}/setup/.github/scripts/setup-ksail.sh"
+yq -r '.jobs.resize.steps[] | select(.env.KSAIL_VERSION) | .run' "${resize_workflow}" >"${tmp_dir}/setup/step.sh"
+first_safe="$(yq -r '.jobs.resize.steps[] | select(.env.KSAIL_VERSION) | .env.FIRST_KSAIL_FOR_WORKERS' "${resize_workflow}")"
+[[ -z "${first_safe}" || "${first_safe}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the first KSail release for workers is no version: ${first_safe}"
+installs() { # role, first safe release, installed release
+  local said
+  said="$(cd "${tmp_dir}/setup" && ROLE="$1" FIRST_KSAIL_FOR_WORKERS="$2" KSAIL_VERSION="$3" bash -e step.sh 2>&1)" && [[ "${said}" == installed ]]
+}
+installs control-planes '' 7.225.12 || fail 'a resize of the control planes needs the release for workers'
+! installs workers '' 99.0.0 || fail 'workers can be replaced before a safe KSail is named'
+! installs workers 7.231.0 7.225.12 || fail 'workers can be replaced with a KSail that is too old'
+! installs workers 7.231.0 7.99.0 || fail 'workers can be replaced with a KSail that is too old'
+installs workers 7.231.0 7.231.0 || fail 'workers cannot be replaced with the first safe KSail'
+installs workers 7.231.0 7.231.10 || fail 'workers cannot be replaced with a newer KSail'
 
 # The list in the repository can be read as it is.
 cp "${repo_root}/scripts/planned-server-changes.txt" "${planned}"

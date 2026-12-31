@@ -28,7 +28,7 @@ patches:
       - op: remove
         path: /metadata/labels/platform.devantler.tech~1storage-stage
   # The claims on Longhorn's V1 engine are retired (#5582). Declared here, they would come
-  # back empty. The live ones are not pruned: a reviewed operation deletes them.
+  # back empty. The live ones are deleted.
   - target:
       version: v1
       kind: PersistentVolumeClaim
@@ -39,6 +39,18 @@ patches:
       kind: PersistentVolumeClaim
       metadata:
         name: retired-claim
+      $patch: delete
+  # The class of that claim, for the same engine.
+  - target:
+      group: storage.k8s.io
+      version: v1
+      kind: StorageClass
+      name: email-encrypted
+    patch: |-
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: retired-class
       $patch: delete
   # No Pod mounts the earlier claim. On a rebuilt cluster it stays unbound, so deployment
   # must not wait for it. Velero would copy a claim without a Pod by a snapshot each

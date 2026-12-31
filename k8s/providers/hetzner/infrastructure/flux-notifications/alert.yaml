@@ -103,6 +103,9 @@ spec:
       namespace: data-product-controller
     - kind: Kustomization
       name: "*"
+      namespace: eksempelby-cykler
+    - kind: Kustomization
+      name: "*"
       namespace: github-config
     - kind: Kustomization
       name: "*"
@@ -257,6 +260,9 @@ spec:
     - kind: OCIRepository
       name: "*"
       namespace: flux-system
+    - kind: OCIRepository
+      name: "*"
+      namespace: eksempelby-cykler
     - kind: OCIRepository
       name: "*"
       namespace: github-config

@@ -127,10 +127,10 @@ jq -es '
   fail "the schedules Job lost a schedule, its Agent, its name, its create request, its prompt or its run deadline: ${schedules_entries}"
 jq -es 'map(.name) | length == (unique | length)' <<<"${schedules_entries}" >/dev/null ||
   fail 'two schedules share a name'
-# KTurbine's agents are not Engineers: only its engine starts them, and what they may reach is a short list of
+# KTurbine's agents and the mail reader are not Engineers: only their programs start them, and what they may reach is a short list of
 # their own (test-claude-engineer-lane.sh and kturbine-place). So no rule below looks at them.
 catalog="$(kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure/agents" |
-  yq 'select(.kind != "Agent" or (.metadata.name | test("^kturbine-claude-(closed-)?(low|medium)$") | not))')"
+  yq 'select(.kind != "Agent" or (.metadata.name | test("^(kturbine-claude-(closed-)?(low|medium)|mail-reader)$") | not))')"
 catalog_agents="$(yq -N 'select(.kind == "Agent" and .metadata.namespace == "agentic-engineer") | .metadata.name' <<<"${catalog}" | sort)"
 [[ -n "${catalog_agents}" ]] || fail 'the agents catalog renders no Agent'
 [[ "$(jq -r 'select(.paused != "absent") | .agent' <<<"${schedules_entries}" | sort)" == "${catalog_agents}" ]] ||
@@ -706,13 +706,15 @@ STUB
 chmod +x "${work}/bin/curl"
 # ago <seconds> [format]: a time in the past, as kagent and the reports write it.
 ago() { jq -rn --argjson ago "$1" --arg format "${2:-%Y-%m-%dT%H:%M:%SZ}" 'now - $ago | strftime($format)'; }
-# report <scenario> <store> <started, seconds ago> <saved, seconds ago> <Agent>: one saved report.
+# report <scenario> <store> <started, seconds ago> <saved, seconds ago> <Agent> [session]: one saved
+# report, of session-1 unless another is named. An empty session leaves its line out.
 report() {
-  local folder
+  local folder owner="- kagent session: ${6-session-1}\n"
+  [[ -n "${6-session-1}" ]] || owner=""
   folder="${work}/$1/stores/$2/$(ago "$3" %Y-%m-%d)"
   mkdir -p "${folder}"
-  printf '# kagent run\n\n- Agent: %s\n- Started: %s\n- Ended: %s\n- Outcome: unfinished\n\n## Final message\n\n- Ended: 2020-01-01T00:00:00Z\n' \
-    "$5" "$(ago "$3")" "$(ago "$4")" >"${folder}/report-$(ago "$3" %H%M%S).md"
+  printf '# kagent run\n\n- Agent: %s\n%b- Started: %s\n- Ended: %s\n- Outcome: unfinished\n\n## Final message\n\n- kagent session: session-1\n- Ended: 2020-01-01T00:00:00Z\n' \
+    "$5" "${owner}" "$(ago "$3")" "$(ago "$4")" >"${folder}/report-$(ago "$3" %H%M%S).md"
 }
 long_ago=2026-12-01T00:00:00.123456Z
 just_expired="$(jq -rn --argjson grace "${grace}" 'now - ($grace / 2) | todate')"
@@ -752,8 +754,8 @@ jq -cs '{executions: .}' <(execution e-ahead RUNNING 2999-01-01T00:00:00Z sessio
 printf 'fail' >"${dir}/list-1.json"
 [[ "$(release none-expired)" != 0 ]] || fail 'the release passed although it could not list the schedules'
 
-# A run is also released before its deadline, when its Agent has saved no report for too long
-# (#9066). Each case is a run created two hours ago, or as many seconds ago as its third argument.
+# A run is also released before its deadline, when it has saved no report for too long
+# (#9066). Each case is a run created two hours ago, or as many seconds ago as its second argument.
 own="$(schedule "${want}" | jq -r '"\(.agent.namespace)/\(.agent.name)"')"
 hour=3600
 silent_case() {
@@ -786,20 +788,31 @@ free_silent=true
 silent_case long-command
 report long-command agentic-engineer 7100 1200 "${own}"
 released long-command 0
-# Two runs of one Agent: the fresh report may belong to the run that is asked about.
-silent_case two-runs
-report two-runs agentic-engineer 7100 $((2 * silent)) "${own}"
-report two-runs agent-improver 3500 300 "${own}"
-released two-runs 0
-# Nothing says that these runs are dead: no report yet, only one from before the run or of another
-# Agent, and a run that started a moment ago.
-silent_case no-report
-released no-report 0
-silent_case older-report
+# The next run of the same Agent works on. Its fresh report says nothing about the one that was cut
+# off, and it is not freed for the other's old report either.
+silent_case next-run
+report next-run agentic-engineer 7100 $((2 * silent)) "${own}"
+report next-run agent-improver 3500 300 "${own}" session-2
+released next-run 1
+silent_case works-on
+report works-on agentic-engineer 7100 $((2 * silent)) "${own}" session-2
+report works-on agent-improver 3500 300 "${own}"
+released works-on 0
+# A report that names no session may be this run's, so it releases nothing, however old it is.
+silent_case no-session
+report no-session agentic-engineer 7100 $((2 * silent)) "${own}" ""
+released no-session 0
+# Without a report a run gets twice as long, counted from its creation. A report from before the run
+# is not its own.
+silent_case no-report $((2 * silent + 60))
+released no-report 1
+silent_case no-report-yet $((2 * silent - 60))
+released no-report-yet 0
+silent_case older-report $((2 * silent - 60))
 report older-report agentic-engineer $((3 * hour)) $((2 * hour + 60)) "${own}"
 released older-report 0
-silent_case other-agent
-report other-agent agentic-engineer 7100 $((2 * silent)) agentic-engineer/another
+silent_case other-agent $((2 * silent - 60))
+report other-agent agentic-engineer $((2 * silent - 90)) $((2 * silent)) agentic-engineer/another
 released other-agent 0
 silent_case just-started 600
 released just-started 0

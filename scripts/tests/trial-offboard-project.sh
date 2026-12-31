@@ -127,8 +127,9 @@ install_controllers() {
   # Production keeps a volume when its claim goes. One node holds one copy.
   install_chart longhorn longhorn-system --set defaultSettings.defaultReplicaCount=1 --set persistence.defaultClass=false --set longhornUI.replicas=0 \
     --set csi.attacherReplicaCount=1 --set csi.provisionerReplicaCount=1 --set csi.resizerReplicaCount=1 --set csi.snapshotterReplicaCount=1
-  yq '.metadata.annotations["storageclass.kubernetes.io/is-default-class"] = "true" | .reclaimPolicy = "Retain" | .parameters.numberOfReplicas = "1"' \
-    "$root/k8s/providers/hetzner/infrastructure/controllers/longhorn/storage-class-longhorn-wffc.yaml" | kubectl create -f -
+  # The V2 engine needs huge pages and a disk of its own, which this node does not have.
+  yq '.parameters.numberOfReplicas = "1" | .parameters.dataEngine = "v1"' \
+    "$root/k8s/providers/hetzner/infrastructure/controllers/longhorn/storage-class-longhorn-v2.yaml" | kubectl create -f -
   install_chart cert-manager cert-manager --set crds.enabled=true
   install_chart cloudnative-pg cnpg-system
   install_chart plugin-barman-cloud cnpg-system \

@@ -62,8 +62,6 @@ spec:
     # maxNodesTotal is the HARD CEILING ON TOTAL CLUSTER NODES, INCLUDING the
     # static baseline. 9 = the Hetzner account cap (10) MINUS ONE RESERVED SLOT:
     # Normally 6 static (3 control-planes + 3 workers) + up to 3 autoscaler nodes.
-    # During #5582, 3 fixed migration-pool workers use those slots. Existing
-    # compute overflow must be gone before adding the V2 migration worker.
     # The Image Factory builder slot stays reserved. KSail
     # passes it to cluster-autoscaler --max-nodes-total, which counts every node,
     # so this total framing already matches the runtime. The general pools each
@@ -119,85 +117,6 @@ spec:
         # alerter CronJob equal to this list; CI fails until they match, and the
         # CronJob alerts on any autoscaler node whose pool is not in it.
         pools:
-          # Temporary capacity for #5582. The configured static CX43 type is
-          # unavailable across the configured locations, so use an independent
-          # pool rather than changing the existing workers' server type.
-          # The temporary native CapacityBuffer requests both workers; min ==
-          # max then prevents voluntary scale-down. Deployment reads back both
-          # Ready nodes before accepting this capacity. Keep this pool declared
-          # until its replicas have been evacuated and its nodes retired.
-          # The replica exclusion policy initially keeps these nodes fenced.
-          - name: autoscale-longhorn-v1
-            serverType: cpx42
-            location: fsn1
-            min: 2
-            max: 2
-            labels:
-              storage.platform.devantler.tech/migration-pool: v1
-            # Preserve the prepared layout when cluster update reapplies the
-            # worker config. The preparation and this patch are tested together.
-            talosPatches:
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: VolumeConfig
-                name: EPHEMERAL
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 40GiB
-                  maxSize: -152GiB
-                  grow: false
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 144GiB
-                  maxSize: 144GiB
-                  grow: false
-          # Fresh raw-disk capacity; created after the worker layout changed.
-          # Together with rebuilt permanent workers 1 and 2, this provides three
-          # V2 targets while V1 retains worker 3 and its two migration workers.
-          - name: autoscale-longhorn-v2
-            serverType: cpx42
-            location: fsn1
-            min: 1
-            max: 1
-            labels:
-              storage.platform.devantler.tech/migration-pool: v2
-            # The base worker config still owns the retained longhorn extent.
-            # This separate declaration keeps the staged extent open.
-            talosPatches:
-              - |
-                ---
-                apiVersion: v1alpha1
-                kind: VolumeConfig
-                name: EPHEMERAL
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 40GiB
-                  maxSize: 44GiB
-                  grow: false
-                ---
-                apiVersion: v1alpha1
-                kind: RawVolumeConfig
-                name: longhorn-stage
-                provisioning:
-                  diskSelector:
-                    match: system_disk
-                  minSize: 144GiB
-                  maxSize: 144GiB
-                  grow: false
-                encryption:
-                  provider: luks2
-                  keys:
-                    - slot: 0
-                      nodeID: {}
-                      lockToState: true
           - name: autoscale-cx43
             serverType: cx43
             location: fsn1
@@ -208,6 +127,15 @@ spec:
             location: fsn1
             min: 0
             max: 4
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
           # Zero idle organization runner capacity. The taint prevents ordinary workloads
           # and warm-capacity buffers from keeping this larger worker alive.
           - name: autoscale-arc-runners
@@ -215,6 +143,15 @@ spec:
             location: fsn1
             min: 0
             max: 1
+            # No Longhorn copies are placed here, so programs get the space.
+            talosPatches:
+              - |
+                ---
+                apiVersion: v1alpha1
+                kind: VolumeConfig
+                name: EPHEMERAL
+                provisioning:
+                  maxSize: -104GiB
             labels:
               platform.devantler.tech/ci-runner: enabled
             taints:
@@ -231,8 +168,6 @@ spec:
     metricsServer: Enabled
     policyEngine: Kyverno
     controlPlanes: 3
-    # Preserve the existing static workers; temporary migration capacity is
-    # supplied by the separately typed, fixed-size pool above (#5582).
     workers: 3
     # Pin Kubernetes deliberately so 'ksail cluster update' doesn't roll nodes
     # to ksail's newer default when that default outruns what the pinned Talos
@@ -291,16 +226,20 @@ spec:
       # PodDisruptionBudgets, which on Longhorn risks removing the
       # instance-manager still serving a volume's last healthy replica.
       drainTimeout: 40m
+      # How long KSail waits after a server restarted until every volume in use has all its
+      # copies again, before it takes the next server. Without it KSail does not wait at all.
+      # It does not look at detached volumes. Do not add requireStorageHealth: that also waits
+      # while a server is drained, and with three storage servers and three copies the volumes
+      # cannot be complete then.
+      storageHealthTimeout: 60m
       # Talos Image Factory extensions baked into the node image. KSail
       # computes the schematic ID from this list and uses it both for
       # machine.install.image (derived during config generation — there is no
       # hand-maintained install-image patch) and for the Hetzner snapshot the
       # Cluster Autoscaler boots new nodes from.
-      #   - siderolabs/iscsi-tools      (Longhorn data plane)
       #   - siderolabs/util-linux-tools (Longhorn fstrim)
       #   - siderolabs/qemu-guest-agent (Hetzner Cloud VM integration)
       extensions:
-        - siderolabs/iscsi-tools
         - siderolabs/util-linux-tools
         - siderolabs/qemu-guest-agent
     # The root manifests package is public (platform#6272), so Flux pulls it
@@ -326,19 +265,18 @@ spec:
       # (platform#7896). cx43 costs less but had no capacity in fsn1, nbg1 or
       # hel1 on 2026-12-18; move back once it has (platform#7976). A server-type
       # change is a KSail rolling replace, which needs `cluster update --yes`:
-      # dispatch resize-control-planes.yaml with this type while the merge queue
+      # dispatch resize-permanent-servers.yaml with this type while the merge queue
       # is empty, before this value reaches main.
       controlPlaneServerType: cpx42
-      # Baseline workers on cx43 (8c/16G) rather than cx33 (4c/8G). These 3
-      # static workers carry the platform's full memory footprint plus the
-      # ~2 GB/node fixed per-node agent tax (Cilium, Longhorn, coroot/kubescape
-      # node-agents). On 8 GB nodes that tax + VPA's peak-sized (correct,
-      # OOM-safe) memory requests saturated node *requests* to ~99% while real
-      # usage sat ~50%, leaving no reschedule headroom and forcing ~2-3m
-      # autoscaler cold-boots on every reschedule (the page-timeout flap). 16 GB
-      # workers amortize the fixed tax over more capacity and let VPA apply its
-      # requests without eviction churn.
-      workerServerType: cx43
+      # Baseline workers on cpx62 (16c/32G, 640 GB disk). These 3 static workers carry
+      # the platform's fixed programs, the ~2 GB per-node agent tax (Cilium, Longhorn,
+      # coroot/kubescape node-agents) and every Longhorn volume, three copies each, so
+      # each server's disk must hold a full copy (platform#5582). cx53 has the same
+      # processor count and memory for a quarter of the price, with half the disk, but had
+      # no capacity in fsn1, nbg1 or hel1 on 2026-12-29. Move back once it has room and
+      # the volumes fit. A server-type change needs resize-permanent-servers.yaml, see
+      # the control planes above.
+      workerServerType: cpx62
       location: fsn1
       # Stable API endpoint (#2120): provision a Hetzner floating IP and render
       # it as the Kubernetes/Talos API endpoint + certificate SANs, plus a

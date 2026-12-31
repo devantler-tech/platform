@@ -187,12 +187,14 @@ configMapGenerator:
             grpcurl -plaintext -emit-defaults -max-time 30 -d @ \
               "$api" "kagent.api.v1.ScheduledRunService/$1"
           }
-          # Print when an Agent last saved a report, in epoch seconds, counting
-          # only the reports of runs that started after $2 (YYYYMMDDHHMMSS). A run
-          # saves its report every ten minutes on a timer of its own, also during
-          # a long command (scripts/kagent-harness/cmd/lane-state/checkpoint.go).
-          # Every store is asked, and an answer that is missing or can't be read
-          # fails, because then nobody knows whether the run is alive.
+          # Print when the run of session $4 last saved its report, in epoch seconds,
+          # or nothing when it has none. A run saves its report every ten minutes on a
+          # timer of its own, also during a long command
+          # (scripts/kagent-harness/cmd/lane-state/checkpoint.go), and the report names
+          # its kagent session. Only the reports of Agent $1 that started after $2
+          # (YYYYMMDDHHMMSS) can be that run's. Every store is asked, and an answer
+          # that is missing, can't be read or names no session fails, because then
+          # nobody knows whether the run is alive.
           last_saved() {
             saved=''
             for store in $REPORT_STORES; do
@@ -215,6 +217,12 @@ configMapGenerator:
                     '' | unknown) return 1 ;;
                     *) continue ;;
                   esac
+                  owner=$(printf '%s\n' "$head" | sed -n 's/^- kagent session: //p' | head -n 1)
+                  case "$owner" in
+                    "$4") ;;
+                    '') return 1 ;;
+                    *) continue ;;
+                  esac
                   ended=$(printf '%s\n' "$head" | sed -n 's/^- Ended: //p' | head -n 1 |
                     jq -eR 'fromdateiso8601' 2>/dev/null) || return 1
                   if [ -z "$saved" ] || [ "$ended" -gt "$saved" ]; then saved=$ended; fi
@@ -227,8 +235,9 @@ configMapGenerator:
           # released only while kagent itself still calls it RUNNING and it has a
           # session. Its own deadline must have passed more than the grace period
           # ago, so a run kagent is still able to stop is never touched. Before
-          # that, its Agent must have saved a report since the run was created, and
-          # none of those reports in the last SILENT_SECONDS.
+          # that, its last report must be older than SILENT_SECONDS. A run without a
+          # report may still wait for its role's memory and then works ten minutes
+          # before its first save, so it gets twice as long, from its creation.
           release() {
             history=$(jq -cn --arg id "$1" '{scheduledRunId: $id, page: {limit: 20}}' |
               call ListScheduledRunExecutions)
@@ -242,16 +251,16 @@ configMapGenerator:
               if (.deadline | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601) + $grace < now then
                 [.sessionId, "Expired"]
               elif $created != null and $created + $silent < now then
-                [.sessionId, "Silent", ($created | strftime("%Y%m%d%H%M%S")),
+                [.sessionId, "Silent", ($created | strftime("%Y%m%d%H%M%S")), $created,
                   ([range($created - $created % 86400; now; 86400) | strftime("%Y-%m-%d")] | join(" "))]
               else empty end | @tsv' |
-              while IFS="$(printf '\t')" read -r session reason since days; do
+              while IFS="$(printf '\t')" read -r session reason since created days; do
                 if [ "$reason" = Silent ]; then
-                  if ! last=$(last_saved "$3" "$since" "$days"); then
+                  if ! last=$(last_saved "$3" "$since" "$days" "$session"); then
                     printf 'Run %s of %s: its reports cannot be read, so it is left alone\n' "$session" "$2"
                     continue
                   fi
-                  [ -n "$last" ] || continue
+                  [ -n "$last" ] || last=$((created + SILENT_SECONDS))
                   [ $((last + SILENT_SECONDS)) -lt "$(date +%s)" ] || continue
                   if [ "$FREE_SILENT_RUNS" != true ]; then
                     printf 'Silent run %s of %s: left alone, because FREE_SILENT_RUNS is off\n' "$session" "$2"

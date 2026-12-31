@@ -112,11 +112,13 @@ iam.aws.m.upbound.io/v1beta1|User|aws|business-site-smtp 5b06960fbcf3b7f24b3fb6c
 
 iam.aws.m.upbound.io/v1beta1|User|aws|email-smtp 917329c780cc4e875d4de862a8a678a78fc37870894168c67cd0ed700cff2e15
 
-kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run b07372f7f2b4c8d483c241745e325837fb1e47f972c414c4b71d8f57db125cb8
+kro.run/v1alpha1|ResourceGraphDefinition||tenant.kro.run 5d7f6ad380d4363a03479f316048a5f58a8cb6048bb1c51237e810cfa23306d9
 
 kro.run/v1alpha1|Tenant|flux-system|business-site 68322b06598b2053e01d028c0ab34af0c05b6cdc40b0ebd390ca101c8526edf3
 
 kro.run/v1alpha1|Tenant|flux-system|business-site-dev f39697232f017e5a4b976978ec02f86bc38cf70aceaa7a65fff89fc317258c57
+
+kro.run/v1alpha1|Tenant|flux-system|eksempelby-cykler 5d0989fa415be151da4c75db9d2129baa161ba4b5b2f43cb343df44fc8088eb4
 
 kustomize.toolkit.fluxcd.io/v1|Kustomization|cloudflare|cloudflare e689ffa6200857bdf82e00aebaf72a250b62786195c20cca05b812889f607bd9
 
@@ -180,8 +182,6 @@ rbac.authorization.k8s.io/v1|ClusterRoleBinding||coroot-security-progress 042127
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||cronjob-failure-alert 8c772c35d235dddd44d559660451885c5ec128c741123990cc21d4a39d84bd51
 
-rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-provider-unhealthy-alert de44b152ba70d85475dfc2e1b8dfaa08d629c6fafd416724bb7fb3e3eb32fff8
-
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-alerter b60f656f5f8a640ba3403a288613ecc2a12d0a90468eb5162b3f1427caddfc77
 
 rbac.authorization.k8s.io/v1|ClusterRoleBinding||crossplane-sync-exporter b040463b7649ecfc52fc44f550a08f8c529147d1c3d3f38cd54d58c696ffddc6
@@ -235,8 +235,6 @@ rbac.authorization.k8s.io/v1|ClusterRole||cnpg-tenant-edit 1ef8490619fe91fba24d3
 rbac.authorization.k8s.io/v1|ClusterRole||coroot-security-progress fa301cd937931568494d49458a47e9a3d4bdc3b82a5b0dac738d6fbc017f8a54
 
 rbac.authorization.k8s.io/v1|ClusterRole||cronjob-failure-alert ffdff2dd56c24bcf580bf30bc156b54afbea4bbd7f8dd1e1223567fd065d9f41
-
-rbac.authorization.k8s.io/v1|ClusterRole||crossplane-provider-unhealthy-alert cdb16f18302e8e7fdfd304311544b11c046f61c527c10e9e18b7eb9a4c53199c
 
 rbac.authorization.k8s.io/v1|ClusterRole||crossplane-sync-alerter 7e4b64e1e366b822b0925e25567645e6e5774ce75f95f7239cfd06a1247d7ece
 
@@ -434,7 +432,7 @@ rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2a
 
 rbac.authorization.k8s.io/v1|Role|observability|alert-publisher-heartbeat 56a5bea293955be2352f2b2a3d9b48e2fe97443993bef88e223e926c8daeadf1
 
-rbac.authorization.k8s.io/v1|Role|observability|platform-alert-publisher 02fc46bce11ac7ad9cb33cedad904537df3d238cfb7f44b2d83cce0cf7196d9c
+rbac.authorization.k8s.io/v1|Role|observability|platform-alert-publisher d88982a8a06ab45e2a1d3698764c787d672a66ee6a75ad00d73e7950a534ef2e
 
 rbac.authorization.k8s.io/v1|Role|observability|prune-protected-orphan-alert eb058ca5848d40ebfceb2d4394c412cbfd40565b02497701045ddd830cc8f169
 
@@ -454,7 +452,7 @@ rbac.authorization.k8s.io/v1|Role|world-at-ruin|world-at-ruin-zone-trial-operato
 
 v1|ConfigMap|flux-system|variables-base 58eed023e4a519b1cce5d0260a7ebdffe7cc2ecffbcb5409b71688c09c7efb5b
 
-v1|ConfigMap|flux-system|variables-cluster 72be1fae513c215135e4d2c7bcfd9d249e19edc646df91e918d96e6caaebc920
+v1|ConfigMap|flux-system|variables-cluster 1d562ce47ed71f019adf05872b092e8518fd9be4f9d2e377cdc23373a49bcda3
 
 v1|Secret|flux-system|variables-cluster d8b7e9e6520a3ae461a0c2df087492fab697464682176608baa1d1bac96046a6
 
