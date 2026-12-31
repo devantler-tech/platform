@@ -871,6 +871,7 @@ jobs:
               - 'scripts/tests/test-kubescape-storage-placement.sh'
               - 'scripts/tests/test-kubescape-runtime-rules-switch.sh'
               - 'scripts/generate-kubescape-rule-schema.sh'
+              - 'scripts/tests/pinned-downloads.txt'
               - 'scripts/tests/kubescape-rule-schema/**'
               - 'schemas/**'
               - 'scripts/tests/test-substrate-bucket-init-hook.sh'
@@ -4610,6 +4611,14 @@ jobs:
           # The guard renders the base revision too, to find which releases changed.
           fetch-depth: 0
 
+      - name: 📦 Restore the kept test downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
+
       - name: ⚙️ Setup the audited controller's Go toolchain
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -4786,7 +4795,7 @@ jobs:
             ${{ github.event.pull_request.base.sha ||
             github.event.merge_group.base_sha }}
         run: |
-          shellcheck scripts/tests/test-kubescape-runtime-rules-switch.sh scripts/generate-kubescape-rule-schema.sh
+          shellcheck -x scripts/tests/test-kubescape-runtime-rules-switch.sh scripts/generate-kubescape-rule-schema.sh
           changed_inputs="$(git diff --name-only "$BASE_SHA" HEAD -- \
             .github/workflows/ci.yaml \
             k8s/bases/infrastructure/controllers/kubescape \
@@ -4796,6 +4805,7 @@ jobs:
             k8s/bases/components ksail.prod.yaml \
             scripts/tests/test-kubescape-runtime-rules-switch.sh \
             scripts/generate-kubescape-rule-schema.sh schemas \
+            scripts/tests/lib/pinned-download.shlib scripts/tests/pinned-downloads.txt \
             scripts/build-controller-helm.sh \
             scripts/render-helm-chart/go.mod scripts/render-helm-chart/go.sum)"
           if [[ -n "$changed_inputs" ]]; then
