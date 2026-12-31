@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Offline tests for .github/scripts/retry-signing.sh (#7710, #9235).
 #
-# cosign is replaced by a fake that fails a set number of times with a recorded
-# message, so each case asserts how often it ran and what the caller got back.
+# Fake cosign records each call and can fail a set number of times with a
+# recorded message. The alert publisher also uses fake Docker.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -87,7 +87,8 @@ fi
 cat >"${scratch}/bin/cosign" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${CALLS}"
-[[ "$1" != verify ]] || (($(grep -c '^verify ' "${CALLS}") > FAILURES)) || {
+command_to_fail="${FAIL_COMMAND:-verify}"
+[[ "$1" != "${command_to_fail}" ]] || (($(grep -c "^${command_to_fail} " "${CALLS}") > FAILURES)) || {
   printf 'Error: %s\nerror during command execution: %s\n' "${MESSAGE}" "${MESSAGE}" >&2
   exit 10
 }
@@ -114,6 +115,77 @@ for publisher in publish-kagent-claude-harness.yaml publish-private-mail-bootstr
   publish "a signature never shown" "${publisher}" 99 "no signatures found" 4 10
   publish "a signature by somebody else" "${publisher}" 99 "no matching signatures: none of the expected identities matched what was in the certificate" 1 10
 done
+
+# Exercise the full alert publisher step, including the verified build receipt.
+alert_workflow=publish-alert-publisher.yaml
+alert_image="$(yq -er '.env.IMAGE' "${root}/.github/workflows/${alert_workflow}")"
+alert_identity="https://github.com/devantler-tech/platform/.github/workflows/${alert_workflow}@refs/heads/main"
+alert_certificate="--certificate-identity ${alert_identity} --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+alert_type=https://devantler.tech/attestations/alert-publisher-build/v1
+alert_tag=sha-reviewed-123-1
+alert_run=https://example.invalid/actions/runs/123/attempts/1
+printf -v alert_archive '%064d' 1
+printf -v alert_image_id 'sha256:%064d' 2
+printf -v alert_binary '%064d' 3
+printf -v alert_digest '%s@sha256:%064d' "${alert_image}" 4
+yq -er '.jobs.publish.steps[] | select(.name == "Push, sign and verify distribution").run' \
+  "${root}/.github/workflows/${alert_workflow}" >"${scratch}/step.sh"
+
+cat >"${scratch}/bin/docker" <<'SH'
+#!/usr/bin/env bash
+printf 'docker %s\n' "$*" >>"${CALLS}"
+case "$*" in
+  "push ${IMAGE}:${IMAGE_TAG}") ;;
+  "image inspect --format {{json .RepoDigests}} ${IMAGE}:${IMAGE_TAG}")
+    printf '["registry.invalid/copy@sha256:5","%s"]\n' "${PUBLISHED_DIGEST}"
+    ;;
+  *) exit 99 ;;
+esac
+SH
+chmod +x "${scratch}/bin/docker"
+printf '{}\n' >"${scratch}/alert-publisher-sbom.json"
+
+run_alert_publisher() (
+  cd "${root}"
+  : >"${CALLS}"
+  IMAGE="${alert_image}" IMAGE_TAG="${alert_tag}" PUBLISHED_DIGEST="${alert_digest}" \
+    GITHUB_SHA=reviewed ARCHIVE_SHA="${alert_archive}" IMAGE_ID="${alert_image_id}" \
+    BINARY_SHA="${alert_binary}" VERIFICATION_RUN="${alert_run}" \
+    FAIL_COMMAND="$1" FAILURES="$2" MESSAGE="$3" bash "${scratch}/step.sh" >"${scratch}/out" 2>&1
+)
+
+cat >"${scratch}/expected-calls" <<EOF
+docker push ${alert_image}:${alert_tag}
+docker image inspect --format {{json .RepoDigests}} ${alert_image}:${alert_tag}
+sign --yes ${alert_digest}
+verify ${alert_certificate} ${alert_digest}
+verify ${alert_certificate} ${alert_digest}
+attest --yes --type cyclonedx --predicate ${scratch}/alert-publisher-sbom.json ${alert_digest}
+attest --yes --type ${alert_type} --predicate ${scratch}/alert-publisher-provenance.json ${alert_digest}
+verify-attestation --type cyclonedx ${alert_certificate} ${alert_digest}
+verify-attestation --type ${alert_type} ${alert_certificate} ${alert_digest}
+EOF
+if run_alert_publisher verify 1 'no signatures found' &&
+  diff -u "${scratch}/expected-calls" "${CALLS}" &&
+  jq -e --arg archive "${alert_archive}" --arg image "${alert_image_id}" --arg binary "${alert_binary}" --arg run "${alert_run}" \
+    '. == {sourceRevision:"reviewed",verifiedArchiveSHA256:$archive,verifiedImageID:$image,binarySHA256:$binary,verificationRun:$run}' \
+    "${scratch}/alert-publisher-provenance.json" >/dev/null &&
+  grep -qxF "Published and verified: ${alert_digest}" "${scratch}/out"; then
+  echo 'ok the alert publisher retries verification and publishes the verified build receipt'
+else
+  echo 'FAIL the alert publisher did not retry verification and publish the verified build receipt'
+  cat "${scratch}/out"
+  failures=$((failures + 1))
+fi
+
+status=0
+run_alert_publisher verify-attestation 1 'invalid attestation' || status=$?
+if [[ "${status}" == 10 ]] && ! grep -q '^Published and verified:' "${scratch}/out"; then
+  echo 'ok the alert publisher stops on an invalid attestation'
+else
+  echo "FAIL the alert publisher did not stop on an invalid attestation (exit ${status})"
+  failures=$((failures + 1))
+fi
 
 ((failures == 0)) || {
   echo "${failures} checks failed" >&2
