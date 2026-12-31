@@ -51,7 +51,7 @@ func Prepare(parent string, environment []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err := mkdir(root, task); err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func Prepare(parent string, environment []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tree.Close()
+	defer func() { _ = tree.Close() }()
 	environment = slices.Clone(environment)
 	for _, dir := range []struct{ key, name string }{
 		{"GOPATH", ".go"}, {"GOCACHE", ".go-build"}, {"TMPDIR", ".tmp"},
@@ -118,7 +118,7 @@ func Clean(parent string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err := root.RemoveAll(task); !errors.Is(err, fs.ErrPermission) {
 		return err
 	}
@@ -127,7 +127,7 @@ func Clean(parent string) error {
 	if err != nil {
 		return err
 	}
-	defer tree.Close()
+	defer func() { _ = tree.Close() }()
 	// Go's downloaded modules contain directories without owner write
 	// access. Change only directories still present inside the task root.
 	if err := fs.WalkDir(tree.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
