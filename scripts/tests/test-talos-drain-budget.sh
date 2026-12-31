@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Keep the PDB-respecting Talos drain budget beyond CNPG's graceful stop window.
+# Keep the PDB-respecting Talos drain budget beyond CNPG's graceful stop window and
+# beyond the hour an agent worker gets to finish its run.
 
 set -euo pipefail
 
@@ -39,4 +40,11 @@ readonly minimum_drain_seconds=$((cnpg_default_stop_delay_seconds + detach_and_p
 ((drain_seconds >= minimum_drain_seconds)) ||
   fail "drainTimeout ${drain_timeout} does not cover CNPG's 1800s stopDelay plus 600s Longhorn detach/PDB headroom"
 
-printf 'ok — Talos drainTimeout %s covers CNPG grace plus Longhorn detach/PDB headroom\n' "${drain_timeout}"
+# An agent worker's Pod gets an hour to finish the run it holds. KSail opens the server again
+# and stops when emptying it takes longer than drainTimeout.
+readonly agent_worker_grace_seconds=3600
+readonly worker_removal_headroom_seconds=300
+((drain_seconds >= agent_worker_grace_seconds + worker_removal_headroom_seconds)) ||
+  fail "drainTimeout ${drain_timeout} does not cover an agent worker's 3600s grace plus 300s headroom"
+
+printf 'ok — Talos drainTimeout %s covers CNPG grace, Longhorn detach and the hour of an agent worker\n' "${drain_timeout}"
