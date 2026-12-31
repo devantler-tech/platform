@@ -85,7 +85,11 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
 | (["Completed", "Failed", "Canceled"]) as $settled
 | [$file_copies[] | select(.status.phase | IN($settled[]) | not) | .spec.pod.uid] as $copying
 | ([$file_copies[] | select(.status.phase == "Completed")
-    | {key: "\(.metadata.labels["velero.io/backup-uid"]) \(.spec.pod.uid) \(.spec.volume)", value: true}] | from_entries) as $saved
+    | .metadata.labels["velero.io/backup-uid"] as $b
+    # The claim too: a program that has moved since then has a new identity, its claim has not.
+    | "\($b) \(.spec.pod.uid) \(.spec.volume)", (.spec.tags["pvc-uid"] // empty | "\($b) \(.)")
+    | {key: ., value: true}] | from_entries) as $saved
+| ([$claims[] | {key: "\(.metadata.namespace)/\(.metadata.name)", value: .metadata.uid}] | from_entries) as $claim_uid
 | [$running[] | select(.spec.nodeName == $next and .metadata.labels["cnpg.io/instanceRole"] == "primary")
     | "\(.metadata.namespace)/\(.metadata.labels["cnpg.io/cluster"])"] as $switching
 # The backup skips some volumes on purpose, named by the claim's labels or by the program.
@@ -102,8 +106,9 @@ def must_be_list: if type == "array" then . else error("a list is missing") end;
     | select(($copying | index($uid)) or
         any(.spec.volumes[]? | select(.persistentVolumeClaim or .ephemeral)
             | select(.name | IN($excluded[]) | not)
-            | select($skipped["\($ns)/\(.persistentVolumeClaim.claimName // "")"] | not) | .name; . as $v
-          | any($active[]; $saved["\(.) \($uid) \($v)"] | not)))] as $uncopied
+            | "\($ns)/\(.persistentVolumeClaim.claimName // "")" as $claim
+            | select($skipped[$claim] | not) | [.name, $claim_uid[$claim] // "unknown"]; . as [$v, $c]
+          | any($active[]; $saved["\(.) \($uid) \($v)"] or $saved["\(.) \($c)"] | not)))] as $uncopied
 | [$uploads[] | select(.status.phase | IN($settled[]) | not) | select((.status.node // $next) == $next)] as $uploading
 | [$database_backups[] | select(.status.phase | IN("pending", "started", "running", "finalizing"))
     | "\(.metadata.namespace)/\(.spec.cluster.name)" as $d

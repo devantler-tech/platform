@@ -45,7 +45,7 @@ jq -n --arg old "${old}" '
       + [$workers[] | pod("agent-\(.)"; .; "DaemonSet"; {}; "10.1.1.1"; [])]),
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
     replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, nodeID: ., healthyAt: "x", failedAt: ""}}],
-    claims: [range(1; 4) | {metadata: {name: "db-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
+    claims: [range(1; 4) | {metadata: {name: "db-\(.)", uid: "claim-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
     engines: [], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
@@ -143,6 +143,10 @@ clear 'the backup leaves the claim out' "${active} | .claims[1].metadata.labels 
 says busy 'copied by the running backup' 'only one label fits' "${active} | .claims[1].metadata.labels.kind = \"logs\""
 says busy 'copied by the running backup' 'the rule is for another storage class' "${active} | .claims[1].metadata.labels.kind = \"mirrored\""
 says busy 'copied by the running backup' 'another claim is left out' "${active} | .claims[0].metadata.labels = {kind: \"logs\", part: \"x\"}"
+moved_since="${active} | $(copy 2 Completed) | .pods[1].metadata.uid = \"uid-new\""
+clear 'the program moved after it was copied' "${moved_since} | .fileCopies[0].spec.tags = {\"pvc-uid\": \"claim-2\"}"
+says busy 'copied by the running backup' 'the claim was made anew after the copy' "${moved_since} | .fileCopies[0].spec.tags = {\"pvc-uid\": \"claim-old\"}"
+says busy 'copied by the running backup' 'the moved program is being copied again' "${moved_since} | .fileCopies[0].spec.tags = {\"pvc-uid\": \"claim-2\"} | .fileCopies += [{metadata: {labels: {}}, spec: {pod: {uid: \"uid-new\"}, volume: \"pgdata\"}, status: {phase: \"InProgress\"}}]"
 clear 'the next server is copied' "${active} | $(copy 2 Completed)"
 main='.pods[0].metadata.labels["cnpg.io/instanceRole"] = "replica" | .pods[1].metadata.labels["cnpg.io/instanceRole"] = "primary" | .streaming[0].metric.address = "10.1.0.1:5432"'
 clear 'another main database' "${main}"
