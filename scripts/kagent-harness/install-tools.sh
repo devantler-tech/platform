@@ -15,6 +15,12 @@ jq --version
 yq --version
 curl --version
 node --version
+# The website refuses an older Node, so a run could not check a change to it.
+node -e 'const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  process.exit(major === 26 && (minor > 15 || (minor === 15 && patch >= 1)) ? 0 : 1);' || {
+  echo "Node $(node --version) is not 26.15.1 or later within Node 26" >&2
+  exit 1
+}
 npm --version
 perl -v
 shasum -a 256 /etc/alpine-release
