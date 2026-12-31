@@ -242,8 +242,32 @@ runs:
           bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
         fi
         LATEST_REF="${SUBJECT_NAME}:latest"
-        docker buildx imagetools create --prefer-index=false \
-          --tag "${LATEST_REF}" "${SUBJECT_NAME}@${STAGING_DIGEST}"
+        attempts=4
+        delay=5
+        transient='blob unknown to registry|manifest unknown|status(:| code:?)? ?5[0-9]{2}([^0-9]|$)|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)|i/o timeout|TLS handshake timeout|connection (reset|refused|timed out)|unexpected EOF|context deadline exceeded|Client\.Timeout exceeded'
+        permanent='(401 Unauthorized|403 Forbidden|authentication required|insufficient_scope|access denied|digest mismatch)'
+        errors="$(mktemp "${RUNNER_TEMP:-/tmp}/promote-manifests.XXXXXX")"
+        trap 'rm -f -- "${errors}"' EXIT
+
+        for ((attempt = 1; attempt <= attempts; attempt++)); do
+          if ((attempt > 1)) && [[ -n "${RECOVERY_SOURCE_SHA}" ]]; then
+            bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+          fi
+          status=0
+          docker buildx imagetools create --prefer-index=false \
+            --tag "${LATEST_REF}" "${SUBJECT_NAME}@${STAGING_DIGEST}" 2>"${errors}" || status=$?
+          cat "${errors}" >&2
+          if ((status == 0)); then
+            break
+          fi
+          if ((attempt == attempts)) || grep -qiE -- "${permanent}" "${errors}" ||
+            ! grep -qiE -- "${transient}" "${errors}"; then
+            exit "${status}"
+          fi
+          echo "::warning::The registry did not accept the manifest (attempt ${attempt} of ${attempts}). Trying again in ${delay} seconds."
+          sleep "${delay}"
+          delay=$((delay * 3))
+        done
         LATEST_DIGEST=$(docker buildx imagetools inspect "${LATEST_REF}" --format '{{.Manifest.Digest}}')
         if [[ "${LATEST_DIGEST}" != "${STAGING_DIGEST}" ]]; then
           echo "::error::latest resolved to ${LATEST_DIGEST:-<empty>}, expected ${STAGING_DIGEST}"
