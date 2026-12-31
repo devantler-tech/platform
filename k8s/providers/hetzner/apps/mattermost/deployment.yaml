@@ -43,7 +43,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mattermost
-          image: docker.io/mattermost/mattermost-team-edition:11.7.18@sha256:04b62e4b9160bd087935a0e0c9072134fc63c522547c3f86696422d5c4914846
+          image: docker.io/mattermost/mattermost-team-edition:11.11.6@sha256:7c2f8fb1ec4ca638617076141ec77cd19a2d7673f338b96bbf73a9bbf36b0c25
           imagePullPolicy: IfNotPresent
           env:
             # Settings, and the keys the server makes for itself, are kept in
