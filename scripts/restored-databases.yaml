@@ -18,6 +18,9 @@ business-site/business-site-portal-db:
 customer-identity/customer-identity-db:
   archive: customer-identity-db
   variable: customer_identity_db_archive
+mattermost/mattermost-db:
+  archive: mattermost-db
+  variable: mattermost_db_archive
 observability/coroot-db:
   archive: coroot-db
   variable: coroot_db_archive

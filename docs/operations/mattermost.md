@@ -5,8 +5,9 @@ server. Staff read and answer customers' messages in its web app and its apps fo
 desktops. Customers never see it: they write in the portal on `devantler.tech`, and the portal
 passes the messages on ([#9246](https://github.com/devantler-tech/platform/issues/9246)).
 
-**It is off.** The manifests are in `k8s/providers/hetzner/apps/mattermost/`, and no overlay lists
-that folder. It is a third-party app, so it belongs in production only (ADR 0016).
+**The server runs in production, and nothing can reach it yet.** The portal's chat is off. The manifests
+are in `k8s/providers/hetzner/apps/mattermost/`. It is a third-party app, so it belongs in production
+only (ADR 0016).
 
 ## What the manifests give
 
@@ -31,16 +32,9 @@ pull request.
 
 Follow the order. Each step is its own pull request, and the step before it must be healthy first.
 
-1. **The server, still private.** Add `mattermost` to `k8s/providers/hetzner/apps/kustomization.yaml`.
-   In the same pull request, name its database everywhere a restore looks:
-   - `mattermost/mattermost-db` in `scripts/restored-databases.yaml`, with the archive
-     `mattermost-db` and the variable `mattermost_db_archive`
-   - `mattermost/mattermost-db-*` in `scripts/restored-volumes-left-out.yaml`
-   - the lists in `scripts/check-database-archives/archives_test.go` and
-     `scripts/tests/test-restored-databases-list.sh`
-   - the table of databases in [the recovery runbook](../dr/runbook.md)
-
-   Those checks refuse a name without a manifest in production, so the names can't come earlier.
+1. **The server, still private.** Done with the pull request that added `mattermost/` to
+   `k8s/providers/hetzner/apps/kustomization.yaml`. A restore brings its database back from its own
+   archive (`scripts/restored-databases.yaml`).
 2. **The first administrator, the team and the portal's bot,** as resources
    ([#9245](https://github.com/devantler-tech/platform/issues/9245)). The server gives administrator
    rights to the first account anyone makes. That is why this comes before the route.

@@ -9,6 +9,7 @@
 - claims:
     - business-site/business-site-portal-db-*
     - customer-identity/customer-identity-db-*
+    - mattermost/mattermost-db-*
     - observability/coroot-db-*
     - wedding-app/wedding-db-*
   reason: These databases start from their own archives (scripts/restored-databases.yaml).

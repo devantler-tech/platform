@@ -546,7 +546,7 @@ Choose the credential by bucket before editing it:
   steps below.
 
 They are independent identities. Wedding archives through its dedicated token;
-the Umami, Coroot, business site portal and customer identity databases use the
+the Umami, Coroot, business site portal, customer identity and Mattermost databases use the
 shared platform token. No Velero backup location uses it: Velero's backups go
 to `platform-recovery`, with that bucket's own credential (the note after the steps). Wedding's access to
 the shared token is retired (#3253): a dedicated-only isolated restore and the
@@ -650,7 +650,7 @@ gh run view "$run_id" --repo devantler-tech/platform --log |
 # leaves alone. Wedding no longer uses this credential.
 consumers=(velero/velero-r2-credentials umami/umami-db-backup-r2
   observability/coroot-db-backup-r2 business-site/business-site-portal-db-backup-r2
-  customer-identity/customer-identity-db-backup-r2)
+  customer-identity/customer-identity-db-backup-r2 mattermost/mattermost-db-backup-r2)
 sync_state() { # <namespace> <resource> <name>: "<hash> <Ready>"
   kubectl -n "$1" get "$2" "$3" \
     -o jsonpath='{.status.syncedResourceVersion} {.status.conditions[?(@.type=="Ready")].status}'
