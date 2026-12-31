@@ -127,7 +127,7 @@ tagged="$(index publish 'Point the main tag at the signed image')"
     "run": "scripts/kagent-harness/smoke-preflight.sh \"kagent-${BUILD_TARGET}:pr\" \"${BUILD_TARGET}\""}'
   sign="$(yq -o=json ".jobs.publish.steps[${signed}]" "${publisher}")"
   jq -e '(keys == ["env", "name", "run"]) and .env == {"DIGEST": "${{ steps.build.outputs.digest }}"}
-    and ([.run | split("\n")[] | select(test("cosign +sign"))] == ["cosign sign --yes \"${IMAGE}@${DIGEST}\""])' \
+    and ([.run | split("\n")[] | select(test("cosign +sign"))] == [".github/scripts/retry-signing.sh cosign sign --yes \"${IMAGE}@${DIGEST}\""])' \
     <<<"${sign}" >/dev/null || fail 'the signing step can run without the scan, or signs something else'
 }
 # Signing happens in that one step, and no job or earlier step ignores a failure.
