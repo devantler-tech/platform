@@ -160,7 +160,8 @@ look() {
 # also at a server that is finished already. Everything it looks at is checked below. Only this
 # run's checkout changes, so a deploy keeps the wait.
 yq -i 'del(.spec.cluster.talos.storageHealthTimeout)' ksail.prod.yaml
-yq -e '.spec.cluster.talos | has("extensions") and (has("storageHealthTimeout") or has("requireStorageHealth") | not)' ksail.prod.yaml >/dev/null ||
+yq -o=json '.spec.cluster.talos' ksail.prod.yaml |
+  jq -e 'has("extensions") and (has("storageHealthTimeout") or has("requireStorageHealth") | not)' >/dev/null ||
   stop "KSail's own wait for storage could not be turned off, so no server restarts."
 
 was_read=false
