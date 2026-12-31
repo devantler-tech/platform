@@ -6,6 +6,7 @@ name: Publish Email Bootstrap
     branches: [main]
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
+      - .github/scripts/build-and-push-image.sh
       - scripts/private-mail-config/**
       - internal/maildrift/**
       - internal/mailreplies/**
@@ -18,6 +19,7 @@ name: Publish Email Bootstrap
     branches: [main]
     paths:
       - .github/workflows/publish-private-mail-bootstrap.yaml
+      - .github/scripts/build-and-push-image.sh
       - scripts/private-mail-config/**
       - internal/maildrift/**
       - internal/mailreplies/**
@@ -189,19 +191,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push bootstrap image
         id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ${{ runner.temp }}/private-mail-build
-          file: ${{ runner.temp }}/private-mail-build/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
-          provenance: mode=max
-          sbom: true
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.IMAGE_TAG }}
+        run: bash .github/scripts/build-and-push-image.sh "${RUNNER_TEMP}/private-mail-build"
       - name: Install checksum-verified supply-chain tools
         run: bash .github/scripts/setup-supply-chain-tools.sh
       - name: Sign and verify published digest
