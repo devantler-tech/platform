@@ -711,8 +711,8 @@
                       "defaultMode": 288,
                       "items": [
                         {
-                          "key": "token",
-                          "path": "token"
+                          "key": "request-header",
+                          "path": "request-header"
                         }
                       ],
                       "secretName": "website-visits"
@@ -1398,7 +1398,13 @@
         },
         "target": {
           "creationPolicy": "Owner",
-          "name": "website-visits"
+          "name": "website-visits",
+          "template": {
+            "data": {
+              "request-header": "{{- $token := trimSuffix \"\\n\" .token -}}\n{{- if not (regexMatch \"^[A-Za-z0-9_-]+$\" $token) -}}\n{{- fail \"invalid Cloudflare authentication value\" -}}\n{{- end -}}\nAuthorization: Bearer {{ $token }}"
+            },
+            "engineVersion": "v2"
+          }
         }
       }
     },

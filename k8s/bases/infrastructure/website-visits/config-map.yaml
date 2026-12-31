@@ -11,7 +11,7 @@ data:
   collect-website-visits.sh: |
     #!/bin/sh
     # Collect the last 14 completed UTC days for the website visits report.
-    # ROW_LIMIT is the query limit. CLOUDFLARE_TOKEN_FILE defaults to /credentials/token.
+    # ROW_LIMIT is the query limit. CLOUDFLARE_HEADER_FILE defaults to /credentials/request-header.
     set +ax
     set -eu
     export LC_ALL=C
@@ -28,11 +28,12 @@ data:
     esac
     [ "$ROW_LIMIT" -le 10000 ] || fail 'ROW_LIMIT must be an integer from 1 to 10000'
 
-    # Only a single bearer token is allowed, with or without a final newline.
-    unset token zone_id
-    token_file="${CLOUDFLARE_TOKEN_FILE:-/credentials/token}"
-    token=$(jq -erRs 'select(test("\\A[A-Za-z0-9_-]+\\n?\\z")) | sub("\\n\\z"; "")' \
-      2>/dev/null <"$token_file") || fail 'the Cloudflare token is missing or invalid'
+    unset zone_id
+    # The Secret contains one validated request header. Read no credential
+    # into the environment or command arguments.
+    header_file="${CLOUDFLARE_HEADER_FILE:-/credentials/request-header}"
+    jq -eRs 'test("\\A[ -~]+\\n?\\z") and (test("\\A *\\n?\\z") | not)' \
+      >/dev/null 2>&1 <"$header_file" || fail 'the Cloudflare request header is missing or invalid'
 
     now=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || fail 'the UTC clock could not be read'
     days=$(jq -nr --arg now "$now" '
@@ -52,12 +53,11 @@ data:
     fetch() {
       : >"$response" || fail 'the Cloudflare response could not be collected'
       status=$(
-        printf 'Authorization: Bearer %s\n' "$token" |
-          curl --disable --silent --fail --proto '=https' --noproxy '*' \
-            --connect-timeout 5 --max-time 10 --max-filesize 2097152 \
-            --header @- --header 'Content-Type: application/json' --data-binary "@$request" \
-            --output "$response" --write-out '%{http_code}' \
-            https://api.cloudflare.com/client/v4/graphql 2>/dev/null
+        curl --disable --silent --fail --proto '=https' --noproxy '*' \
+          --connect-timeout 5 --max-time 10 --max-filesize 2097152 \
+          --header "@$header_file" --header 'Content-Type: application/json' --data-binary "@$request" \
+          --output "$response" --write-out '%{http_code}' \
+          https://api.cloudflare.com/client/v4/graphql 2>/dev/null
       ) || return 1
       [ "$status" = 200 ]
     }

@@ -14,7 +14,7 @@ done
 shellcheck "$work/collect-website-visits.sh" "$work/report-website-visits.sh"
 readonly token=synthetic-bearer_test-token
 readonly zone=0123456789abcdef0123456789abcdef
-printf '%s\n' "$token" >"$work/token"
+printf 'Authorization: Bearer %s' "$token" >"$work/request-header"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -34,15 +34,17 @@ EOF
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+: >"$TEST_WORK/curl-invoked"
 
 violation() {
   printf '%s\n' "$1" >>"$TEST_WORK/violations"
   exit 1
 }
 
-[[ "$*" != *"$TEST_TOKEN"* && "$*" != *"$TEST_ZONE"* && ! -v token && ! -v zone_id ]] || violation 'credential exposed to curl'
+[[ "$*" != *"$TEST_TOKEN"* && "$*" != *"$TEST_ZONE"* ]] || violation 'credential exposed in curl arguments'
+[[ ! -v token && ! -v zone_id ]] || violation 'credential exported to curl'
 expected=(--disable --silent --fail --proto '=https' --noproxy '*' --connect-timeout 5 --max-time 10
-  --max-filesize 2097152 --header @- --header 'Content-Type: application/json' --data-binary)
+  --max-filesize 2097152 --header "@$CLOUDFLARE_HEADER_FILE" --header 'Content-Type: application/json' --data-binary)
 [[ "${*:1:${#expected[@]}}" == "${expected[*]}" ]] || violation 'incorrect curl safety options'
 shift "${#expected[@]}"
 [[ $# == 6 && $1 == @* && $2 == --output && $4 == --write-out && $5 == '%{http_code}' &&
@@ -51,7 +53,7 @@ request="${1#@}"
 response="$3"
 [[ "$request" == "$TEST_WORK"/tmp/website-visits.*/request.json &&
   "$response" == "${request%/*}/response.json" ]] || violation 'request or response outside private temp directory'
-[[ $(cat) == "Authorization: Bearer $TEST_TOKEN" ]] || violation 'incorrect authorization header'
+[[ $(cat -- "$CLOUDFLARE_HEADER_FILE") == "Authorization: Bearer $TEST_TOKEN" ]] || violation 'incorrect authorization header file'
 
 printf '%s\n' 'raw-curl-error' >&2
 if jq -e '. == {query: "query { viewer { zones(limit: 2) { zoneTag } } }"}' "$request" >/dev/null; then
@@ -114,10 +116,11 @@ run() {
   : >"$work/calls"
   : >"$work/clock"
   : >"$work/violations"
+  rm -f "$work/curl-invoked"
   status=0
   env -i PATH="$work/bin:$PATH" TZ=Pacific/Kiritimati TMPDIR="$work/tmp" \
     TEST_WORK="$work" TEST_TOKEN="$token" TEST_ZONE="$zone" TEST_MODE="$1" \
-    token=exported-input zone_id=exported-input ROW_LIMIT=3 CLOUDFLARE_TOKEN_FILE="$work/token" \
+    zone_id=exported-input ROW_LIMIT=3 CLOUDFLARE_HEADER_FILE="$work/request-header" \
     "${@:2}" sh "$work/collect-website-visits.sh" >"$work/stdout" 2>"$work/stderr" || status=$?
   [[ ! -s "$work/violations" ]] || fail "$(cat "$work/violations")"
   [[ -z $(ls -A "$work/tmp") ]] || fail 'collector left a temporary directory'
@@ -174,15 +177,21 @@ printf '%s\n' 'ok: zone discovery requires exactly one valid zone and no API err
 
 refused() {
   run mixed "$@"
-  [[ "$status" != 0 && ! -s "$work/stdout" && ! -s "$work/calls" ]] || fail 'bad input reached the API'
+  [[ "$status" != 0 && ! -s "$work/stdout" && ! -e "$work/curl-invoked" ]] || fail 'bad input did not fail before curl'
 }
 refused ROW_LIMIT=
 refused ROW_LIMIT=0
 refused ROW_LIMIT=10001
 refused ROW_LIMIT='3}) { forged'
-refused CLOUDFLARE_TOKEN_FILE="$work/missing"
-printf '%s\n' "$token" 'X-Injected: synthetic-value' >"$work/bad-token"
-refused CLOUDFLARE_TOKEN_FILE="$work/bad-token"
-printf '%s\0\n' "$token" >"$work/bad-token"
-refused CLOUDFLARE_TOKEN_FILE="$work/bad-token"
-printf '%s\n' 'ok: bad limits and tokens fail before the API call'
+refused CLOUDFLARE_HEADER_FILE="$work/missing"
+: >"$work/bad-header"
+refused CLOUDFLARE_HEADER_FILE="$work/bad-header"
+printf ' \t\n' >"$work/bad-header"
+refused CLOUDFLARE_HEADER_FILE="$work/bad-header"
+printf 'Authorization: Bearer %s\nX-Injected: raw-injected-header\n' "$token" >"$work/bad-header"
+refused CLOUDFLARE_HEADER_FILE="$work/bad-header"
+printf 'Authorization: Bearer %s\n\n' "$token" >"$work/bad-header"
+refused CLOUDFLARE_HEADER_FILE="$work/bad-header"
+printf 'Authorization: Bearer %s\r\n' "$token" >"$work/bad-header"
+refused CLOUDFLARE_HEADER_FILE="$work/bad-header"
+printf '%s\n' 'ok: bad limits and header files fail before curl'

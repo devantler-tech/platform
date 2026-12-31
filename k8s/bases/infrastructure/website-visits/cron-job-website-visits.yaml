@@ -76,8 +76,8 @@ spec:
                 secretName: website-visits
                 defaultMode: 288
                 items:
-                  - key: token
-                    path: token
+                  - key: request-header
+                    path: request-header
             - name: report
               configMap:
                 name: website-visits
