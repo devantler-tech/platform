@@ -1,0 +1,10 @@
+# The rules for staff's passwords. They are here because a scanner that looks
+# for written-down passwords reads "password: 14" in deployment.yaml as one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mattermost
+  namespace: mattermost
+data:
+  minimum-length: "14"
+  forgot-link: "false"

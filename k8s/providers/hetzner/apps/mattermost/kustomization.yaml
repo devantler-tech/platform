@@ -17,5 +17,6 @@ resources:
   - cluster.yaml
   - scheduled-backup.yaml
   - service-account.yaml
+  - config-map.yaml
   - deployment.yaml
   - service.yaml

@@ -12,8 +12,8 @@ that folder. It is a third-party app, so it belongs in production only (ADR 0016
 
 `deployment.yaml` explains the settings.
 
-- One server in the `mattermost` namespace, under restricted pod security, as user 2000, with a
-  read-only root filesystem.
+- One server in the `mattermost` namespace, under restricted pod security, as a user without rights on
+  the server, with a read-only disk.
 - A PostgreSQL database with two instances. It is copied to R2 all the time, with a full copy each
   day, and can be restored to any point in the last 21 days. The settings and the keys that the
   server makes for itself are in the database too, so a restore brings everything back.

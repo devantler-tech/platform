@@ -14,6 +14,8 @@ metadata:
   labels:
     app.kubernetes.io/name: mattermost
     platform.devantler.tech/replica-floor: exempt
+  annotations:
+    checkov.io/skip1: "CKV_K8S_35=Mattermost takes the address of its settings store only from MM_CONFIG or the command line, and that address holds the password"
 spec:
   replicas: 1
   # Two versions must not write to the database at the same time.
@@ -29,12 +31,14 @@ spec:
     spec:
       serviceAccountName: mattermost
       automountServiceAccountToken: false
-      # The image's own user.
+      # Not the image's own user 2000, but a high one like our other apps. The program
+      # only reads its files, and everybody may read them except config.json, which
+      # MM_CONFIG replaces.
       securityContext:
         runAsNonRoot: true
-        runAsUser: 2000
-        runAsGroup: 2000
-        fsGroup: 2000
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -88,9 +92,15 @@ spec:
             - name: MM_SERVICESETTINGS_MAXIMUMLOGINATTEMPTS
               value: "10"
             - name: MM_PASSWORDSETTINGS_MINIMUMLENGTH
-              value: "14"
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: minimum-length
             - name: MM_PASSWORDSETTINGS_ENABLEFORGOTLINK
-              value: "false"
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: forgot-link
             # The portal's own account signs in with a token.
             - name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS
               value: "true"
@@ -173,8 +183,8 @@ spec:
               memory: 768Mi
           securityContext:
             runAsNonRoot: true
-            runAsUser: 2000
-            runAsGroup: 2000
+            runAsUser: 65532
+            runAsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
             privileged: false
