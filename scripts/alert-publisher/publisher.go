@@ -46,13 +46,15 @@ var routes = map[string]string{
 // of the daily write budget, so one blocked or flapping route cannot use up
 // what the other routes need. One write a day is also held for every route
 // that has not attempted one yet, so several flapping routes together cannot
-// silence a route that fires for the first time that day.
+// silence a route that fires for the first time that day. One extra write
+// lets a route fire again after its recovery was confirmed.
 const (
-	maxRoutes        = 18
-	maxDailyAttempts = 32
-	maxRouteAttempts = maxDailyAttempts / 4
-	maxPending       = 64
-	maxRoutePending  = maxPending / maxRoutes
+	maxRoutes             = 18
+	ordinaryDailyAttempts = 32
+	maxDailyAttempts      = ordinaryDailyAttempts + 1
+	maxRouteAttempts      = ordinaryDailyAttempts / 4
+	maxPending            = 64
+	maxRoutePending       = maxPending / maxRoutes
 	// Receipts are kept for a rolling eight days, which touch nine UTC days of
 	// the write budget. Each route can also confirm one write it sent before
 	// that window began.
@@ -93,13 +95,18 @@ const (
 type retryError struct {
 	after  time.Time
 	reason retryReason
+	route  string
 }
 
 func (e *retryError) Error() string {
 	if e.reason == "" {
 		return "alert publication deferred"
 	}
-	return "alert publication deferred: " + string(e.reason)
+	message := "alert publication deferred: " + string(e.reason)
+	if _, known := routes[e.route]; e.reason == retryAllowance && known {
+		message += ": " + e.route
+	}
+	return message
 }
 
 // refusal names the routes whose observations an invocation did not record.
@@ -411,16 +418,13 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	return errors.Join(append(all, err)...)
 }
 
-// budgetAllows reports whether a route may attempt a write today. Only a route
-// that has not attempted one yet may use the write held for it; repeats share
-// what is left. The caller has already reset the counts for the current day.
-func budgetAllows(s *journal, name string) bool {
-	attempts := s.Routes[name].Attempts
-	if s.AttemptCount >= maxDailyAttempts || attempts >= maxRouteAttempts {
+// budgetAllows preserves one write for every untouched route. When those
+// reservations fill the ordinary budget, only firing after a confirmed
+// recovery can use the extra write. Counts already reflect the current day.
+func budgetAllows(s *journal, op operation) bool {
+	route := s.Routes[op.Route]
+	if s.AttemptCount >= maxDailyAttempts || route.Attempts >= maxRouteAttempts {
 		return false
-	}
-	if attempts == 0 {
-		return true
 	}
 	held := 0
 	for route := range routes {
@@ -428,7 +432,16 @@ func budgetAllows(s *journal, name string) bool {
 			held++
 		}
 	}
-	return s.AttemptCount+held < maxDailyAttempts
+	if route.Attempts == 0 {
+		// At the ordinary cap, a first write can use its reservation only
+		// when the extra attempt was already spent and this is the last one held.
+		return s.AttemptCount < ordinaryDailyAttempts || s.AttemptCount+held == maxDailyAttempts
+	}
+	limit := ordinaryDailyAttempts
+	if op.State == "firing" && route.Shown == "healthy" {
+		limit = maxDailyAttempts
+	}
+	return s.AttemptCount+held < limit
 }
 
 // shareUsed reports whether a route's own share leaves no write for a state
@@ -660,8 +673,8 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			skip(&held)
 			continue
 		}
-		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op.Route) {
-			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour), reason: retryAllowance})
+		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op) {
+			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour), reason: retryAllowance, route: op.Route})
 			continue
 		}
 		if !p.canStartWrite(ctx) {
