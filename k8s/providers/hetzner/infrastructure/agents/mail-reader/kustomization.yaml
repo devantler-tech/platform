@@ -1,0 +1,13 @@
+# The agent that reads one mail at a time and says what to do with it (#9178). It has no
+# role, memory, plugin or tool, and no schedule starts it. ../claude-subscription/ gives it
+# its sign-in and takes the built-in tools away, and kagent's own network policy lets only
+# the mail program call it (k8s/bases/infrastructure/kagent/cilium-network-policy.yaml).
+# docs/operations/mail-replies.md has the whole design.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - agent-template.yaml
+  - agent.yaml
+  - cron-job-forget-mail.yaml
+  - service-account-forget-mail.yaml
