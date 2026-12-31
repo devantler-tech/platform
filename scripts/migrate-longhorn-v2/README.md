@@ -490,7 +490,10 @@ that roster to the declared manifests, so a change that adds a database or moves
 its member count updates this profile in the same pull request. Every cluster
 must recover before a reboot. Version-1 to version-5 journals remain readable
 with their original scopes. Versions 4 and 5 still require the retired database
-identity in the record. Only active databases enter the live comparison.
+identity in the record. While the protected practice Cluster remains, it must
+appear only once and pass the same checks as a healthy singleton. Its identity
+must still match any journal that recorded it. Its absence is allowed. No other
+extra Cluster is accepted. Version 6 records only the eight active identities.
 A record that has yet to request a reboot must freshly bind the current roster
 before moving the worker, preserving each active identity. Post-request
 recovery retains the original receipt's identities, but every read still requires

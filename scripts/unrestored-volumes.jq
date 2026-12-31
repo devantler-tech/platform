@@ -38,6 +38,12 @@ if .items | filled | not then error("the backup lists no volumes") else . end
     | if $reason != null then ["left-out", $claim, $reason + (if $complete then "" else " Its backup is not complete." end)]
       elif length != 1 then ["missing", $claim, "the backup holds more than one volume for this claim"]
       elif $complete | not then ["missing", $claim, "the backup of this volume is not complete"]
+      # Backups taken before retirement can still hold the fictional database.
+      # Never exempt a live claim or an attempted restore.
+      elif $claim == "business-site-dev/portal-preview-db-1" and ($claimed | has($claim) | not) and $copies == []
+        and any($record[0][]; .pvcNamespace == "business-site-dev" and .pvcName == "portal-preview-db-1"
+          and .backupMethod == "PodVolumeBackup" and (.skipped | not))
+      then ["left-out", $claim, "Retired practice database. Only the backup contains this claim."]
       elif any($copies[]; .status.phase | IN("Completed", "Failed", "Canceled") | not) then ["missing", $claim, "a copy into it is still running"]
       elif $newest == [] or any($newest[]; .status.phase != "Completed" or .spec.snapshotID != $saved.snapshot)
       then ["missing", $claim, "its newest copy is not a completed copy of the backup"]

@@ -110,6 +110,134 @@ func hostMaintenanceDatabaseFixtures() []object {
 	return databases
 }
 
+func retiredDatabaseFixture() object {
+	db := resource("portal-preview-db")
+	valueObject(db, "metadata")["namespace"] = "business-site-dev"
+	db["spec"] = object{"instances": float64(1)}
+	db["status"] = object{"readyInstances": float64(1), "systemID": "12345678", "phase": "Cluster in healthy state"}
+	return db
+}
+
+func TestHostRebootOptionalDatabase(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want error
+	}{
+		{"absent", nil}, {"present", nil},
+		{"duplicate", errHostDatabaseRoster}, {"wrong namespace", errHostDatabaseRoster},
+		{"unknown", errHostDatabaseRoster}, {"missing active", errHostDatabaseRoster},
+		{"wrong size", errHostDatabaseRoster}, {"terminating", errHostDatabaseRoster},
+		{"invalid system", errHostDatabaseRoster}, {"no primary ready", errHostDatabasesRecovering},
+		{"unhealthy phase", errHostDatabasesRecovering}, {"active recovering", errHostDatabasesRecovering},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, h := hostRebootAPI(t)
+			db := retiredDatabaseFixture()
+			if test.name != "absent" {
+				f.databases = append(f.databases, db)
+			}
+			switch test.name {
+			case "duplicate":
+				other := retiredDatabaseFixture()
+				valueObject(other, "metadata")["uid"] = "other"
+				f.databases = append(f.databases, other)
+			case "wrong namespace":
+				valueObject(db, "metadata")["namespace"] = "business-site"
+			case "unknown":
+				valueObject(db, "metadata")["name"] = "unknown"
+			case "missing active":
+				f.databases = f.databases[1:]
+			case "wrong size":
+				valueObject(db, "spec")["instances"] = float64(2)
+				valueObject(db, "status")["readyInstances"] = float64(2)
+			case "terminating":
+				valueObject(db, "metadata")["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+			case "invalid system":
+				valueObject(db, "status")["systemID"] = "invalid"
+			case "no primary ready":
+				delete(valueObject(db, "status"), "readyInstances")
+			case "unhealthy phase":
+				valueObject(db, "status")["phase"] = "Failing over"
+			case "active recovering":
+				valueObject(f.databases[0], "status")["readyInstances"] = float64(2)
+			}
+			got, err := h.databases(t.Context(), nil)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("got %v, want %v", err, test.want)
+			}
+			if err == nil && (len(got) != len(hostDatabases) || got[retiredHostDatabase].UID != "") {
+				t.Fatal("only active identities belong in a new journal")
+			}
+		})
+	}
+}
+
+func TestHostRebootAcrossDatabaseRetirement(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		before, after bool
+	}{
+		{"appears", false, true},
+		{"disappears", true, false},
+		{"remains", true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, h := hostRebootAPI(t)
+			if test.before {
+				f.databases = append(f.databases, retiredDatabaseFixture())
+			}
+			f.afterReboot = func() {
+				f.databases = hostMaintenanceDatabaseFixtures()
+				if test.after {
+					f.databases = append(f.databases, retiredDatabaseFixture())
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := h.run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			_, r, err := h.read(t.Context())
+			if err != nil || r.Phase != "recovered" || r.Version != 6 || len(r.Databases) != 8 || f.reboots != 1 {
+				t.Fatal("reboot did not recover with the active roster", err)
+			}
+		})
+	}
+}
+
+func TestHostRebootNineDatabaseJournal(t *testing.T) {
+	f, h := hostRebootAPI(t)
+	r, err := h.initialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Version = 5
+	r.Databases[retiredHostDatabase] = hostDatabaseIdentity{UID: "uid-portal-preview-db", SystemID: "12345678"}
+	if err := h.write(t.Context(), f.base.cm, r); err != nil {
+		t.Fatal(err)
+	}
+	db := retiredDatabaseFixture()
+	f.databases = append(f.databases, db)
+	for _, field := range []string{"uid", "systemID", "active uid"} {
+		switch field {
+		case "uid":
+			valueObject(db, "metadata")["uid"] = "replacement"
+		case "systemID":
+			valueObject(db, "status")["systemID"] = "98765432"
+		case "active uid":
+			valueObject(f.databases[0], "metadata")["uid"] = "replacement"
+		}
+		if err := h.run(t.Context()); !errors.Is(err, errHostDatabaseRoster) || f.drains != 0 {
+			t.Fatal("changed identity cleared a historical journal", field, err)
+		}
+		db = retiredDatabaseFixture()
+		f.databases = append(hostMaintenanceDatabaseFixtures(), db)
+	}
+	if err := h.run(t.Context()); err != nil || f.reboots != 1 {
+		t.Fatal("the nine-database journal could not resume", err)
+	}
+}
+
 // TestHostRebootRecordsEveryDeclaredDatabase checks that a fresh journal binds
 // all active clusters and refuses a recovering or replaced cluster.
 func TestHostRebootRecordsEveryDeclaredDatabase(t *testing.T) {

@@ -268,7 +268,7 @@ func (h hostMemoryReboot) owned(ctx context.Context, expected hostRebootRecord) 
 // preserves its cluster and system identities across the maintenance operation.
 func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hostDatabaseIdentity) (map[string]hostDatabaseIdentity, error) {
 	items, err := h.c.list(ctx, "clusters.postgresql.cnpg.io", "*")
-	if err != nil || len(items) != len(hostDatabases) {
+	if err != nil {
 		return nil, errHostDatabaseRoster
 	}
 	result := map[string]hostDatabaseIdentity{}
@@ -276,6 +276,10 @@ func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hos
 	for _, db := range items {
 		key := text(db, "metadata", "namespace") + "/" + text(db, "metadata", "name")
 		profile, known := hostDatabases[key]
+		if key == retiredHostDatabase {
+			// Its only primary can still be drained, so keep the same health and volume checks until it is gone.
+			profile.instances, known = 1, true
+		}
 		instances := reviewedMembers(db, key, profile.instances)
 		if !known || result[key].UID != "" ||
 			text(db, "metadata", "uid") == "" || text(db, "metadata", "resourceVersion") == "" || value(db, "metadata", "deletionTimestamp") != nil ||
@@ -295,10 +299,17 @@ func (h hostMemoryReboot) databases(ctx context.Context, expected map[string]hos
 		recovering = recovering || ready != instances || phase != "Cluster in healthy state"
 	}
 	for key, identity := range expected {
-		// Old journals keep the retired identity. The exact live roster above excludes it.
-		if key != retiredHostDatabase && result[key] != identity {
+		if key == retiredHostDatabase && result[key].UID == "" {
+			continue
+		}
+		if result[key] != identity {
 			return nil, errHostDatabaseRoster
 		}
+	}
+	// Version 6 binds only active owners. The optional Cluster cannot replace one.
+	delete(result, retiredHostDatabase)
+	if len(result) != len(hostDatabases) {
+		return nil, errHostDatabaseRoster
 	}
 	if recovering {
 		return nil, errHostDatabasesRecovering
