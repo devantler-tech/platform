@@ -1,0 +1,229 @@
+# Mattermost Team Edition, the free edition (#9246). See docs/operations/mattermost.md.
+#
+# Each MM_ variable is one setting. It wins over the same setting in the
+# database and locks it in the system console, so a reviewed commit is the only
+# way to change it. The names are from server/public/model/config.go of the
+# pinned release.
+#
+# One replica: Team Edition can't share live connections between two servers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mattermost
+  namespace: mattermost
+  labels:
+    app.kubernetes.io/name: mattermost
+    platform.devantler.tech/replica-floor: exempt
+  annotations:
+    checkov.io/skip1: "CKV_K8S_35=Mattermost takes the address of its settings store only from MM_CONFIG or the command line, and that address holds the password"
+spec:
+  replicas: 1
+  # Two versions must not write to the database at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mattermost
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mattermost
+    spec:
+      serviceAccountName: mattermost
+      automountServiceAccountToken: false
+      # Not the image's own user 2000, but a high one like our other apps. The program
+      # only reads its files, and everybody may read them except config.json, which
+      # MM_CONFIG replaces.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mattermost
+          image: docker.io/mattermost/mattermost-team-edition:11.7.18@sha256:04b62e4b9160bd087935a0e0c9072134fc63c522547c3f86696422d5c4914846
+          imagePullPolicy: IfNotPresent
+          env:
+            # Settings, and the keys the server makes for itself, are kept in
+            # the database. They survive a restart and are in the backup.
+            - name: MM_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: mattermost-db-owner
+                  key: address
+            - name: MM_SQLSETTINGS_DRIVERNAME
+              value: postgres
+            - name: MM_SQLSETTINGS_DATASOURCE
+              valueFrom:
+                secretKeyRef:
+                  name: mattermost-db-owner
+                  key: address
+            # Half of what the database allows, so that monitoring and an
+            # operator can still connect.
+            - name: MM_SQLSETTINGS_MAXOPENCONNS
+              value: "50"
+            - name: MM_SERVICESETTINGS_SITEURL
+              value: https://chat.${domain}
+            - name: MM_SERVICESETTINGS_LISTENADDRESS
+              value: ":8065"
+            # The administrator's way in: a socket that only this pod has.
+            - name: MM_SERVICESETTINGS_ENABLELOCALMODE
+              value: "true"
+            - name: MM_SERVICESETTINGS_LOCALMODESOCKETLOCATION
+              value: /run/mattermost/local.socket
+            # Accounts: only the ones an administrator makes.
+            - name: MM_TEAMSETTINGS_ENABLEUSERCREATION
+              value: "false"
+            - name: MM_TEAMSETTINGS_ENABLEOPENSERVER
+              value: "false"
+            - name: MM_EMAILSETTINGS_ENABLESIGNUPWITHEMAIL
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEEMAILINVITATIONS
+              value: "false"
+            - name: MM_GUESTACCOUNTSSETTINGS_ENABLE
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION
+              value: "false"
+            # Sign-in. The forgotten-password link needs mail, which is off.
+            - name: MM_SERVICESETTINGS_ENABLEMULTIFACTORAUTHENTICATION
+              value: "true"
+            - name: MM_SERVICESETTINGS_MAXIMUMLOGINATTEMPTS
+              value: "10"
+            - name: MM_PASSWORDSETTINGS_MINIMUMLENGTH
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: minimum-length
+            - name: MM_PASSWORDSETTINGS_ENABLEFORGOTLINK
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: forgot-link
+            # The portal's own account signs in with a token.
+            - name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS
+              valueFrom:
+                configMapKeyRef:
+                  name: mattermost
+                  key: signed-api-access
+            - name: MM_RATELIMITSETTINGS_ENABLE
+              value: "true"
+            - name: MM_PRIVACYSETTINGS_SHOWEMAILADDRESS
+              value: "false"
+            # No integrations, plugins or files.
+            - name: MM_PLUGINSETTINGS_ENABLE
+              value: "false"
+            - name: MM_PLUGINSETTINGS_ENABLEMARKETPLACE
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEINCOMINGWEBHOOKS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEOUTGOINGWEBHOOKS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLECOMMANDS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEOAUTHSERVICEPROVIDER
+              value: "false"
+            - name: MM_FILESETTINGS_ENABLEFILEATTACHMENTS
+              value: "false"
+            - name: MM_FILESETTINGS_ENABLEPUBLICLINK
+              value: "false"
+            # Nothing leaves the server: mail, push, previews, notices, telemetry.
+            - name: MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS
+              value: "false"
+            - name: MM_EMAILSETTINGS_SENDPUSHNOTIFICATIONS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLELINKPREVIEWS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEGIFPICKER
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLESECURITYFIXALERT
+              value: "false"
+            - name: MM_ANNOUNCEMENTSETTINGS_ADMINNOTICESENABLED
+              value: "false"
+            - name: MM_ANNOUNCEMENTSETTINGS_USERNOTICESENABLED
+              value: "false"
+            - name: MM_LOGSETTINGS_ENABLEDIAGNOSTICS
+              value: "false"
+            - name: MM_LOGSETTINGS_ENABLESENTRY
+              value: "false"
+            - name: MM_LOGSETTINGS_ENABLEFILE
+              value: "false"
+            - name: MM_LOGSETTINGS_CONSOLEJSON
+              value: "true"
+            - name: MM_LOGSETTINGS_CONSOLELEVEL
+              value: INFO
+          ports:
+            - name: http
+              containerPort: 8065
+              protocol: TCP
+          # The first start creates the tables, and an upgrade changes them.
+          startupProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            periodSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 768Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: db-ca
+              mountPath: /db-ca
+              readOnly: true
+            - name: socket
+              mountPath: /run/mattermost
+            # Scratch space only. Files are off, and the server draws profile
+            # pictures again when they are missing.
+            - name: data
+              mountPath: /mattermost/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Only the CA certificate: the Secret also holds the CA's private key.
+        - name: db-ca
+          secret:
+            secretName: mattermost-db-ca
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
