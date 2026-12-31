@@ -1,0 +1,22 @@
+apiVersion: vault.vault.m.upbound.io/v1alpha1
+kind: Policy
+metadata:
+  name: website-visits-readonly
+  namespace: openbao
+  annotations:
+    crossplane.io/external-name: website-visits-readonly
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+    - LateInitialize
+  forProvider:
+    name: website-visits-readonly
+    policy: |
+      path "secret/data/infrastructure/umami/website-visits" {
+        capabilities = ["read"]
+      }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

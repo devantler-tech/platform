@@ -1323,8 +1323,9 @@ jobs:
         # Runs the report on made-up Cloudflare answers, without a network call or a key: unknown days
         # are never zero, no other website or visitor comes out, and it fits the status of a pod (#8849).
         run: |
-          shellcheck scripts/report-website-visits.sh scripts/tests/test-report-website-visits.sh
+          shellcheck scripts/tests/test-{collect,report}-website-visits.sh
           bash scripts/tests/test-report-website-visits.sh
+          bash scripts/tests/test-collect-website-visits.sh
 
       - name: 🧱 Validate the KSail deployment pins
         run: |
