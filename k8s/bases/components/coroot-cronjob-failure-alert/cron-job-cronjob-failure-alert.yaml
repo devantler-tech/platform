@@ -24,6 +24,8 @@
 # on its first failed run and allows 26 hours, like the Kubescape cleanup.
 # The daily website-usage report (umami/umami-usage-report) alerts on its first
 # failed run and allows 26 hours.
+# The production voucher collector alerts on suspension or after 48 hours
+# without a success, even when Kubernetes has removed its completed Jobs.
 #
 # FAILURE THRESHOLDS ARE PER TARGET. Umami absorbs a single failed tick (the
 # weekly database-credential rotation produces exactly that); the daily
@@ -105,7 +107,7 @@ spec:
                 # Space-separated namespace/name:failure-threshold:stale-seconds
                 # entries.
                 - name: WATCH
-                  value: "umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600"
+                  value: "umami/umami-provision-tenants:2:3600 umami/umami-retention:1:93600 umami/umami-usage-report:1:93600 kubescape/kubescape-hostdata-cleanup:1:93600 observability/stranded-autoscaler-node-alerter:2:3600 private-mail/private-mail-drift-check:1:9000 customer-identity/customer-identity-setup:2:3600 business-site/bookkeeper:1:172800"
                 - name: FAILURE_THRESHOLD
                   # Default for a WATCH entry without target-specific tuning.
                   value: "2"
@@ -222,6 +224,22 @@ spec:
                     if [ "$code" != "200" ]; then
                       echo "ERROR: kube API returned HTTP $code reading CronJob ${target}" >&2
                       findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot read this CronJob (HTTP ${code}); check the cronjob-failure-alert ClusterRole and ClusterRoleBinding"
+                      continue
+                    fi
+                    if [ "$target" = "business-site/bookkeeper" ]; then
+                      checked=$((checked + 1))
+                      if jq -e '.spec.suspend == true' /tmp/cronjob.json >/dev/null; then
+                        findings="${findings}${findings:+$nl}• \`${target}\` — the CronJob is suspended"
+                      elif ! last_success_or_created=$(jq -er '
+                        (.status.lastSuccessfulTime // .metadata.creationTimestamp)
+                        | sub("\\.[0-9]+Z$"; "Z") | fromdate
+                      ' /tmp/cronjob.json 2>/dev/null); then
+                        findings="${findings}${findings:+$nl}• \`${target}\` — the detector cannot read its success or creation time"
+                      elif [ $((NOW_EPOCH - last_success_or_created)) -ge "$target_stale_seconds" ]; then
+                        findings="${findings}${findings:+$nl}• \`${target}\` — no successful run for at least ${target_stale_seconds}s"
+                      else
+                        echo "${target}: healthy (success within ${target_stale_seconds}s or within its first ${target_stale_seconds}s)."
+                      fi
                       continue
                     fi
                     # A streak longer than the failed runs Kubernetes keeps can
