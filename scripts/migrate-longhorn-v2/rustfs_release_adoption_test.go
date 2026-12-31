@@ -19,8 +19,8 @@ func TestRustFSAdoptionOnlyReleasesItsHoldWithTheReviewedV2Patch(t *testing.T) {
 	desired := readRustFSAdoptionFixture(t)
 	renderers := value(desired, "spec", "postRenderers").([]any)
 	patches := value(renderers[0].(object), "kustomize", "patches").([]any)
-	if len(patches) != 4 {
-		t.Fatal("the current manifest must include the three existing patches and the V2 patch")
+	if len(patches) != 7 {
+		t.Fatal("the current manifest must include the six existing patches and the V2 patch")
 	}
 	valueObject(release, "spec")["postRenderers"] = []any{
 		object{"kustomize": object{"patches": slices.Delete(slices.Clone(patches), 2, 3)}},

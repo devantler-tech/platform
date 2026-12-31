@@ -1,0 +1,35 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-hosted-domains
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-hosted-domains.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-tenant-route-hostnames.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: restrict-hosted-domains
+    resources: [corner-bakery/hosted-domain]
+    kind: ListenerSet
+    result: pass
+  - policy: restrict-hosted-domains
+    resources: [harbour-gym/hosted-domain]
+    kind: ListenerSet
+    result: fail
+  # Only the approved pair skips the existing hostname allow-list.
+  - policy: restrict-tenant-route-hostnames
+    resources: [harbour-gym/both, corner-bakery/apex, corner-bakery/www]
+    kind: HTTPRoute
+    result: skip
+  - policy: restrict-tenant-route-hostnames
+    resources:
+      - corner-bakery/mixed
+      - corner-bakery/platform
+      - corner-bakery/foreign
+      - corner-bakery/missing
+      - corner-bakery/empty
+      - unlisted/not-enrolled
+    kind: HTTPRoute
+    result: fail

@@ -232,6 +232,10 @@ yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-contex
     .metadata.namespace == "agentic-engineer" and
     .metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"] == "disabled" and
     (.data | keys) == ["system-prompt"] and (.data["system-prompt"] | contains("kagent-credential-injected"))'
+# A run that goes over its memory is lost, and it may not have read the guide by then.
+yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "agent-context")' "${work}/catalog.yaml" |
+  holds 'the shared agent context does not name the memory limit and the runner that keeps to it' '
+    .data["system-prompt"] | contains("4 GiB of memory") and contains("small-go-test-go")'
 yq -o=json -I=0 '[select(.kind == "EgressPolicy").spec.destinations[].origin]' "${work}/rendered.yaml" |
   jq -se --arg sign_in "${store}" '(add | sort) == ([$sign_in, "http://lane-switch.kagent-credentials.svc.cluster.local:8082"] | sort)' >/dev/null ||
   fail 'the subscription lane names another origin than its sign-in store and its switch'
@@ -505,7 +509,7 @@ store_image="$(yq '.spec.template.spec.containers[] | select(.name == "webdav") 
   "${root}/k8s/bases/infrastructure/lane-store/deployment-lane-store.yaml")"
 [[ "${store_image}" =~ ^docker\.io/rclone/rclone:[^@]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "the role store does not run a digest-pinned rclone: ${store_image}"
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 # The harness takes these tables as they are: one mistake in a table stops every Agent it names.
 for table in "${bindings}" "${api_bindings}"; do
   while IFS=$'\t' read -r agent want; do

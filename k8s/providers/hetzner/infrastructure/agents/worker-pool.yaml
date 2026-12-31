@@ -1,8 +1,7 @@
 # The gVisor workers of every provider's scheduled runs. One worker holds one
 # run, so seven let the five Engineers on a subscription and an Improver work at
 # the same time and still leave room for the golden actor a deploy needs for each
-# Agent template it changes (platform#7663). By what a worker requests, the two
-# servers they may use have room for eight.
+# Agent template it changes (platform#7663).
 # kagent starts a run for every due firing, so a run that outlasts its role's
 # next firing makes that firing take another worker and wait for the role's
 # lease. It waits ten minutes at most and then gives the worker back, so a
@@ -43,23 +42,16 @@ spec:
     # no run is open to divide them evenly again.
     annotations:
       coroot.com/slo-latency-threshold: 2.5s
-      platform.devantler.tech/spread-again: "2026-12-29"
+      platform.devantler.tech/spread-again: "2026-12-31"
     serviceAccountName: agentic-engineer-worker
-    # Leave the memory of prod-worker-2 and -3 to the storage programs, as in
-    # infrastructure/controllers/kustomization.yaml. A long run can fill several
-    # gigabytes, far more than a worker requests, so no server should get most of
-    # them. The storage pools have a fixed size, so the autoscaler takes none of
-    # their servers away.
+    # A long run can fill several gigabytes of memory, far more than a worker requests,
+    # so no server should get most of them. The preference below lets the
+    # scheduler divide them. The number of permanent workers is fixed, so the
+    # autoscaler takes none of them away.
     #
-    # Keep them off prod-worker-1 as well, as long as a run can leave many gigabytes
-    # behind. When a run ends, the agent service first writes a copy of the run's files
-    # next to the originals, and that server needs its disk for other services
-    # (platform#8966).
-    #
-    # Keep workers off the V2 storage server too. Most of its disk belongs to
-    # Longhorn, and a run writes its checkouts and build files to what is left. One
-    # long run filled it, and the server then evicted that run together with other
-    # services (platform#8267). Drop this rule when that server pool goes.
+    # Any change to this template replaces every worker, and so does a new
+    # spread-again value. kagent stops a run 20 minutes after its worker is told to go,
+    # long before the hour the pod gets (platform#9115). A higher count stops nothing.
     #
     # The preference below fits every server on purpose, and must stay. The
     # prefer-baseline-nodes policy put its own preference into the Deployment when
@@ -75,19 +67,10 @@ spec:
               - key: kubernetes.io/os
                 operator: In
                 values: [linux]
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - key: kubernetes.io/hostname
-                operator: NotIn
-                values: [prod-worker-1, prod-worker-2, prod-worker-3]
-              - key: storage.platform.devantler.tech/migration-pool
-                operator: NotIn
-                values: [v2]
     # The CPU request decides a worker's share when its server is busy. With 250m a
     # run waited behind the other services, and checks that start many small programs
-    # took so long that they were cut off (monorepo#5721). With 350m all workers and
-    # one more still fit on the two servers.
+    # took so long that they were cut off (monorepo#5721). With 350m all workers fit on two
+    # servers, also while the third restarts.
     resources:
       requests:
         cpu: 350m

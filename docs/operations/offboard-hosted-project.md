@@ -17,7 +17,7 @@ It happens in three stages, and each one is guarded:
 
 | Stage | When | What it does | What stops a mistake |
 | --- | --- | --- | --- |
-| End (step 1) | the day after the last day | takes the project offline, keeps all data | CI checks the record and that nothing else goes |
+| End (step 1) | the day after the last day | takes the project offline and withdraws its hosted domain | CI checks the record, removal of domain approval and retention of project data |
 | Remove from Git (step 3) | from `E + 31 days` | removes the declaration; for some projects this deletes the data | CI refuses it before that, or without the record |
 | Delete (step 4) | after stage 2 | deletes exactly the list that was shown | the tool refuses without the record, the days and the code of that list |
 
@@ -53,7 +53,7 @@ Record in the ticket (no secrets):
 - Every CloudNativePG database: its Cluster name and the `destinationPath` of its ObjectStore. The
   path is the exact backup location, for example `s3://<project>-db-backups/<database>`
   ([TENANTS.md, section 10](../TENANTS.md#10-backups-of-a-hosted-projects-database)).
-- Every public hostname the tenant served.
+- Whether the project uses `spec.hostedDomain` or `hosted-domain.yaml`. Keep a private list of its public hostnames for the DNS checks.
 - Whether the tenant declared its own `external-dns` and its own OpenBao policy and role.
 
 Go through [everything that belongs to a project](#everything-that-belongs-to-a-project) as well, and
@@ -62,7 +62,7 @@ write down which parts this project has.
 ## 1. End the hosting
 
 On the day after `E`, run `scripts/end-hosted-project.sh <tenant> <E>`. It writes two things, and you merge
-them as one pull request that removes nothing:
+them as one pull request that keeps all project data:
 
 - A policy that closes the project to visitors and stops it from reaching the internet and the other
   services in the cluster, so it also sends no more emails or reminders. The database keeps running and keeps its backups.
@@ -73,6 +73,38 @@ Do not change the project's own repository until step 3: its package can remove 
 does not see that.
 
 A preview (`<tenant>-dev`) with its own data needs an entry of its own. Write it by hand.
+
+### Remove a hosted domain
+
+If the project uses a hosted domain, remove it **in that same change** from
+`k8s/bases/apps/tenants/<tenant>/`. Remove the `hosted-domain` base and the
+`hosted-domain/project` transformer from `kustomization.yaml`.
+
+- For a KRO Tenant, remove only the `spec.hostedDomain` block from `tenant.yaml`. Review
+  the change and update that Tenant's digests in `scripts/rgd-template-static-scan-baseline.tsv`
+  and `scripts/validate-eks-ci-role-policy/approved-surface.txt`.
+- For a hand-written namespace, delete `hosted-domain.yaml` and its resource entry in
+  `kustomization.yaml`.
+
+This withdraws approval for both names and stops renewal and monitoring.
+CI refuses to leave an approval or a generated object for an ended
+or absent project. Ask the customer to remove or replace just the two website records,
+including any website IPv6 record. Leave mail and the registration alone.
+
+After Flux applies the change, check that the namespace's `platform.devantler.tech/hosted-domain`
+label is absent or empty. Check both names for any remaining routes,
+including temporary solver routes. Set `project` to the namespace being retired.
+The following list must be empty.
+
+```sh
+kubectl get listenersets,httproutes,referencegrants,certificates,issuers,cronjobs,ciliumnetworkpolicies,pods \
+  -A -l "platform.devantler.tech/hosted-project=${project:?}" -o name
+```
+
+**The certificate goes in step 4.** cert-manager keeps the Secret `kube-system/hosted-<tenant>` when its
+Certificate goes. The workflow in step 4 lists it and deletes it with the rest. It refuses a Secret
+that belongs to another certificate, and it refuses to start while any other part of the domain is
+left. The shared ACME account key stays. Check that the other projects still work before continuing.
 
 ## 2. Export for the customer (optional, on request)
 
@@ -267,6 +299,7 @@ an assumption.
 | No secrets | OpenBao `apps/<tenant>/` path listing | empty |
 | Everything else is settled | [the list](#everything-that-belongs-to-a-project) | each line is deleted, handed over or kept with a reason |
 | No DNS | each hostname, on public DNS | no record to the platform |
+| No hosted domain | step 1 and **check** in step 4 | no approval, listeners, routes, grant, certificate, issuer, solver policies, monitor or TLS Secret copies remain |
 | Database backups expire | step 5 | the backups are in the project's own bucket, no Cluster writes to it, the rule is in effect and the key is revoked |
 | Orphan alert (partial) | the optional Job in step 3.7 | Succeeded, tenant not named; it cannot see a leftover kro namespace, so it proves nothing alone |
 | Velero | step 6 | `kopia/<tenant>/` is empty or its removal is dated, `V` is set |

@@ -683,7 +683,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NEVER_STARTED originalClaims=UNCHANGED\n", prior.run)
+		fmt.Printf("CNPG_STREAM_UNSTARTED=RETIRED originalRun=%s copy=NOT_FINISHED scratchVolume=RETAINED_IF_MADE originalClaims=UNCHANGED\n", prior.run)
 		return
 	}
 	if operation == observeCorootKeeperOperation {
@@ -1489,7 +1489,7 @@ func main() {
 	if operation == observeCNPGV1StandbyOperation || operation == replaceCNPGV1StandbyOperation || operation == resumeCNPGV1StandbyOperation ||
 		operation == recoverCNPGV1StandbyOperation || operation == switchCNPGPrimaryOperation ||
 		operation == returnCNPGPrimaryOperation {
-		cutoverContext, stop := context.WithTimeout(ctx, 40*time.Minute)
+		cutoverContext, stop := context.WithTimeout(ctx, 95*time.Minute)
 		defer stop()
 		c := client{run: execute, context: "admin@prod", inventoryPools: pools}
 		if err := runCNPGStreamingCutover(cutoverContext, c, os.Getenv, operation); err != nil {

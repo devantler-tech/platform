@@ -60,6 +60,8 @@ func TestStreamingRecoverySeparatesCredentialedCopyFromIsolatedReplay(t *testing
 		t.Fatal("the initial network and release assets are not bound to the exact copy and standby")
 	}
 	if !reflect.DeepEqual(value(assets.CopyPolicy, "spec", "ingressDeny"), []any{object{"fromEntities": []any{"all"}}}) ||
+		!reflect.DeepEqual(value(assets.CopyPolicy, "spec", "egressDeny"), []any{object{"toEndpoints": []any{object{"matchLabels": object{
+			"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}}}}) ||
 		value(assets.CopyPolicy, "spec", "enableDefaultDeny", "ingress") != true ||
 		value(assets.CopyPolicy, "spec", "enableDefaultDeny", "egress") != true ||
 		value(assets.SourcePolicy, "spec", "ingressDeny") != nil {

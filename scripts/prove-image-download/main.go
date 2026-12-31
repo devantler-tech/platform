@@ -38,6 +38,9 @@ var workers = map[string]string{
 	"prove-image-download-worker-1": "prod-worker-1",
 	"prove-image-download-worker-2": "prod-worker-2",
 	"prove-image-download-worker-3": "prod-worker-3",
+	"prove-image-download-worker-4": "prod-worker-4",
+	"prove-image-download-worker-5": "prod-worker-5",
+	"prove-image-download-worker-6": "prod-worker-6",
 }
 
 // errLeft means that the test pod may still be there.

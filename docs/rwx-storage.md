@@ -1,8 +1,8 @@
 # RWX Storage with Longhorn
 
-Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). It stores replicas on each storage worker's root filesystem under `/var/lib/longhorn`, and its `longhorn-wffc` StorageClass is the cluster default.
+Longhorn provides ReadWriteMany (RWX) storage on Hetzner clusters (prod). Its volumes run on Longhorn's V2 engine, which keeps the copies on a disk partition of its own on each storage worker. The `longhorn-v2` StorageClass is the cluster default.
 
-> **Local Docker clusters do not support Longhorn** — the iSCSI kernel modules required by Longhorn are not available in Docker-based Talos containers.
+> **Local Docker clusters do not support Longhorn.** It needs kernel modules and a disk partition of its own, and a Talos container has neither.
 
 ## Architecture
 
@@ -39,10 +39,11 @@ filter cannot change real data. This network proof is separate from observing
 sign-in and the dashboard in a browser.
 
 ```text
-Worker root filesystem: /var/lib/longhorn (bind-mounted into the kubelet by Talos)
-  └── Longhorn engine
-        ├── longhorn-wffc StorageClass (default — RWO + RWX, WaitForFirstConsumer)
-        └── longhorn StorageClass (non-default — RWO + RWX, Immediate)
+Encrypted disk partition for Longhorn on each storage worker
+  └── Longhorn V2 engine
+        ├── longhorn-v2 StorageClass (default — RWO + RWX, WaitForFirstConsumer)
+        ├── email-encrypted-v2 StorageClass (the mail store — RWO, encrypted per volume)
+        └── longhorn-backup-v2 StorageClass (throwaway copies — one copy, deleted with the claim)
 hcloud StorageClass (non-default — Hetzner block only)
 ```
 
@@ -66,11 +67,12 @@ there is no hand-maintained installer-image patch. Nodes boot from the standard
 Hetzner Talos ISO but install the custom image (with extensions) to disk during
 first boot or upgrade.
 
-To **change the extension set** (or bump the Talos version), edit
-`spec.cluster.talos.extensions` (or `spec.cluster.talos.version`) in
-`ksail.prod.yaml` and re-run `ksail cluster update`; KSail recomputes the
-schematic and rolls the new installer image to the nodes. You never derive or
-paste a schematic ID by hand.
+The **extension set** comes from `spec.cluster.talos.extensions` in
+`ksail.prod.yaml`. Changing it, or the Talos version, gives every node a new boot
+image, so it waits for now: see
+[runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade)
+first. Once possible, the deployment rolls the image out and KSail recomputes the
+schematic. You never derive or paste a schematic ID by hand.
 
 To **apply the image to a single node manually** (e.g. recovering a node that
 fell behind a roll), read the derived installer image off a healthy node and
@@ -83,19 +85,20 @@ IMAGE=$(talosctl --nodes <healthy-IP> get machineconfig -o jsonpath='{.spec.mach
 talosctl upgrade --nodes <IP> --image "$IMAGE" --preserve
 ```
 
-### 2. Longhorn data directory on workers
+### 2. Longhorn disk on workers
 
-Longhorn needs no extra disk. The Talos patch `talos/workers/mount-longhorn-data.yaml`
-bind-mounts `/var/lib/longhorn` from the worker's root filesystem into the kubelet so the CSI
-driver can reach it. Do not partition `/dev/sdb` for Longhorn: hcloud-csi attaches its Cloud
-Volumes at `/dev/sdb`, `/dev/sdc` and so on, and partitioning would destroy them.
+Longhorn needs no extra disk. Talos sets aside an encrypted partition of the worker's own disk for it
+(`talos/workers/reserve-longhorn-data.yaml`), and Longhorn uses that partition as a raw block device
+(`talos/workers/label-nodes.yaml`). `/var/lib/longhorn` on the root filesystem is only for Longhorn's own
+files. `talos/workers/mount-longhorn-data.yaml` makes it reachable for the CSI driver. Do not partition
+`/dev/sdb` for Longhorn: hcloud-csi attaches its Cloud Volumes at `/dev/sdb`, `/dev/sdc` and so on, and
+partitioning would destroy them.
 
 ## Storage consumers on compute-only workers
 
 Compute-only workers run the Longhorn volume client, so a pod can mount a Longhorn
 volume there, but they hold no replicas: replica storage stays on the storage
-workers. Autoscaled servers are compute-only except those in the
-`autoscale-longhorn-*` pools, which are storage workers. A volume consumer such as Kubescape's result store can
+workers. Autoscaled servers are compute-only. A volume consumer such as Kubescape's result store can
 therefore run on any Linux worker. Kyverno gives the store the soft
 `prefer-baseline-nodes` preference at admission, so it lands on a baseline worker
 whenever one has room.
@@ -111,8 +114,8 @@ settings and health probes.
 
 | StorageClass | Default | Access Modes | Backing |
 | --- | --- | --- | --- |
-| `longhorn-wffc` | ✅ Yes | RWO, RWX | Longhorn on worker root filesystems; binds when the consuming pod is scheduled (WaitForFirstConsumer) |
-| `longhorn` | ❌ No | RWO, RWX | Same Longhorn backing, binds immediately; kept for existing claims that name it |
+| `longhorn-v2` | ✅ Yes | RWO, RWX | Longhorn's V2 engine with three copies; binds when the consuming pod is scheduled (WaitForFirstConsumer), and keeps the volume when its claim is deleted |
+| `longhorn-backup-v2` | ❌ No | RWO | The same engine with one copy, for throwaway data; deletes the volume with its claim |
 | `hcloud` | ❌ No | RWO only | Hetzner Cloud Block Storage |
 
 ### Using RWX volumes
@@ -128,7 +131,7 @@ spec:
   resources:
     requests:
       storage: 5Gi
-  # storageClassName: longhorn-wffc  # optional — it's the default
+  # storageClassName: longhorn-v2  # optional — it's the default
 ```
 
 ### Using Hetzner block storage explicitly
@@ -172,6 +175,6 @@ See [Longhorn Talos Linux Support](https://longhorn.io/docs/1.13.0/advanced-reso
 
 ## Scaling
 
-Longhorn's capacity on each storage worker is the free space on that worker's root filesystem.
-There is no separate volume to resize; capacity follows the worker's disk and the number of
-storage workers.
+Longhorn's capacity on a storage worker is the size of its Longhorn partition, not the free space on the
+root filesystem. Talos creates the partition when it installs the worker and does not grow it later. More
+capacity therefore comes from another storage worker, or from replacing one with a larger type.

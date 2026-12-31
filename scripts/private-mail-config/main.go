@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/devantler-tech/platform/internal/mailreplies"
 )
 
 // privateInput reads a bounded input without including its contents in errors.
@@ -233,6 +235,9 @@ func maintainerAliasesInput(dir, domain, maintainer string) ([]string, bool, err
 func command(args []string, log io.Writer) int {
 	if len(args) > 0 && args[0] == "bootstrap" {
 		return bootstrapCommand(args[1:], log)
+	}
+	if len(args) > 0 && args[0] == "answer" {
+		return mailreplies.Command(args[1:], log)
 	}
 	if len(args) > 0 && args[0] == "spam-rules" {
 		return spamRulesCommand(args[1:], log)
