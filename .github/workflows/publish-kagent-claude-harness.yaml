@@ -12,6 +12,8 @@ name: Publish kagent harnesses and plugins
       # An accepted vulnerability is scanned here; merging it publishes nothing.
       - .trivyignore.yaml
       - .github/workflows/publish-kagent-claude-harness.yaml
+      - .github/scripts/build-and-push-image.sh
+      - scripts/tests/test-build-and-push-image.sh
       # A model that the image's Codex does not know must fail here.
       - k8s/providers/hetzner/infrastructure/agents/openai-*/model-config.yaml
       - scripts/kagent-harness/**
@@ -19,6 +21,7 @@ name: Publish kagent harnesses and plugins
     branches: [main]
     paths:
       - .github/workflows/publish-kagent-claude-harness.yaml
+      - .github/scripts/build-and-push-image.sh
       - scripts/kagent-harness/**
   workflow_dispatch:
 
@@ -53,6 +56,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Test upload retry behavior
+        if: matrix.target == 'claude'
+        run: bash scripts/tests/test-build-and-push-image.sh
 
       - name: Build image
         run: >-
@@ -368,19 +375,9 @@ jobs:
 
       - name: Build and push image
         id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ./${{ env.CONTEXT }}
-          platforms: linux/amd64
-          target: ${{ matrix.target }}
-          push: true
-          tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
-          provenance: mode=max
-          sbom: true
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.IMAGE_TAG }}
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: bash .github/scripts/build-and-push-image.sh "./${CONTEXT}" --target "${BUILD_TARGET}"
 
       - name: Install Trivy
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
