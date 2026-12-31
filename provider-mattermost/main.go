@@ -175,26 +175,25 @@ func (k endpoint) actuate(ctx context.Context, mm endpoint, now time.Time) error
 	if cm.Metadata.ResourceVersion == "" || json.Unmarshal([]byte(issued), &p) != nil || !p.validAt(now) {
 		return errInvalidState
 	}
-	ctx, cancel := context.WithDeadline(ctx, p.ValidUntil)
-	defer cancel()
 	current := func(ctx context.Context) error {
 		var latest configMap
 		if err := k.call(ctx, "GET", config, nil, &latest); err != nil {
 			return err
 		}
-		if latest.Metadata.ResourceVersion == "" || latest.Data["plan"] != issued {
+		if !time.Now().Before(p.ValidUntil) || latest.Metadata.ResourceVersion == "" || latest.Data["plan"] != issued {
 			return status(409)
 		}
 		return nil
 	}
-	err := k.install(ctx, mm, p.Desired, current)
+	err := k.install(ctx, mm, p, current)
 	data, _ := json.Marshal(observation{p.UID, p.Generation, now, err == nil})
 	// The plan can be superseded mid-pass. Report only against its original version.
 	report := k.call(ctx, "PATCH", config, patch(cm.Metadata.ResourceVersion, "data", map[string]string{"observed": string(data)}), nil)
 	return errors.Join(err, report)
 }
 
-func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current func(context.Context) error) error {
+func (k endpoint) install(ctx context.Context, mm endpoint, p plan, current func(context.Context) error) error {
+	d := p.Desired
 	var out, initial secret
 	if err := k.call(ctx, "GET", credentials, nil, &out); err != nil {
 		return err
@@ -226,17 +225,20 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 	// Each Mattermost mutation rechecks the plan at dispatch. A supersession
 	// can still race the single call already in flight.
 	mm.beforeWrite = current
-	c, verified, reconcileErr := mm.reconcile(ctx, d, passwords, old, previous)
-	if err := current(ctx); err != nil {
-		return errors.Join(reconcileErr, err)
-	}
-	// Retain verified additions and the old IDs until retirement succeeds.
+	mutationCtx, cancel := context.WithDeadline(ctx, p.ValidUntil)
+	defer cancel()
+	c, verified, reconcileErr := mm.reconcile(mutationCtx, d, passwords, old, previous)
+	// Retain verified additions even if the plan changed or expired during
+	// reconciliation. The original pass and Secret version still bound the write.
 	managed := maps.Clone(previous)
 	maps.Copy(managed, verified)
 	if !maps.Equal(managed, previous) {
 		if err := k.saveManagedStaff(ctx, version, managed); err != nil {
 			return errors.Join(reconcileErr, err)
 		}
+	}
+	if err := current(ctx); err != nil {
+		return errors.Join(reconcileErr, err)
 	}
 	if reconcileErr != nil {
 		return reconcileErr
@@ -255,7 +257,7 @@ func (k endpoint) install(ctx context.Context, mm endpoint, d desired, current f
 	}
 	for name, accountID := range managed {
 		if _, active := verified[name]; !active && name != ownerCustody && name != bridgeCustody {
-			if err := mm.retire(ctx, name, accountID); err != nil {
+			if err := mm.retire(mutationCtx, name, accountID); err != nil {
 				return err
 			}
 		}

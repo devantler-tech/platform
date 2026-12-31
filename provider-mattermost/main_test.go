@@ -256,6 +256,66 @@ func TestSupersededPlanCannotStartLocalChanges(t *testing.T) {
 	}
 }
 
+func TestSupersededPlanPreservesVerifiedAccountCustody(t *testing.T) {
+	now := time.Now().UTC()
+	d := example()
+	d.Employees = nil
+	issued, err := json.Marshal(plan{"instance", 1, now.Add(time.Minute), d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerID := strings.Repeat("o", 26)
+	superseded := false
+	saved := false
+	k := api(func(r *http.Request) (int, any) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + config:
+			if superseded {
+				return http.StatusOK, configMap{Metadata: metadata{ResourceVersion: "2"}}
+			}
+			return http.StatusOK, configMap{Metadata: metadata{ResourceVersion: "1"}, Data: map[string]string{"plan": string(issued)}}
+		case "GET " + credentials:
+			return http.StatusOK, secret{Metadata: metadata{ResourceVersion: "3"}}
+		case "GET " + staff:
+			return http.StatusOK, secret{Metadata: metadata{ResourceVersion: "4"}, Data: map[string][]byte{d.Owner: []byte("fictional-initial-password")}}
+		case "PATCH " + staff:
+			var change secret
+			var ids map[string]string
+			if !superseded || json.NewDecoder(r.Body).Decode(&change) != nil || change.Metadata.ResourceVersion != "4" ||
+				json.Unmarshal(change.Data[staffIDs], &ids) != nil || len(ids) != 1 || ids[ownerCustody] != ownerID {
+				t.Fatal("the obsolete pass did not save exactly its verified account")
+			}
+			saved = true
+			return http.StatusOK, nil
+		case "PATCH " + config:
+			return http.StatusConflict, nil
+		default:
+			t.Fatal("the obsolete pass tried to publish a connection")
+			return http.StatusBadRequest, nil
+		}
+	})
+	mm := api(func(r *http.Request) (int, any) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /users/username/owner":
+			return http.StatusNotFound, nil
+		case "POST /users":
+			if superseded {
+				t.Fatal("the obsolete pass tried to create another user")
+			}
+			superseded = true
+			return http.StatusCreated, record{ID: ownerID, Username: d.Owner, Email: d.Owner + "\x40staff.invalid", Roles: "system_user system_admin"}
+		case "GET /users/username/bridge":
+			return http.StatusNotFound, nil
+		default:
+			t.Fatal("the obsolete pass kept reconciling Mattermost")
+			return http.StatusBadRequest, nil
+		}
+	})
+	if err := k.actuate(t.Context(), mm, now); !errors.Is(err, status(http.StatusConflict)) || !saved {
+		t.Fatalf("supersession lost the account that was already created: %v", err)
+	}
+}
+
 func TestStaffCustodyRequiresRecordedIDs(t *testing.T) {
 	d := example()
 	account := strings.Repeat("a", 26)
