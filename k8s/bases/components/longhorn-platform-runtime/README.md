@@ -2,7 +2,7 @@
 
 These components select the signed Platform manager and chart for the staged
 transition to an iSCSI-free V2 installation. The production controllers
-composition selects `longhorn-v2-engine-settings/`: V1 is off, and the chart owns no class.
+composition selects `longhorn-v2-only/`, the last stage.
 The chart and manager are pinned to the verified publication of
 `1.13.1-platform.50`. Flux accepts only the dedicated main-branch publisher.
 They use public artifacts and require no additional registry credential.
