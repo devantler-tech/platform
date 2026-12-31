@@ -1,0 +1,8 @@
+# The template owns an Atespace here. Keep privileged worker pods out of it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: client-work
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

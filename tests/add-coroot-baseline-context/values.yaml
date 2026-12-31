@@ -1,0 +1,19 @@
+---
+# The CLI does not read namespace labels from Namespace objects. Without them it
+# reports every fixture as "Excluded", and the ones that must stay untouched
+# would pass without proving anything.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - name: observability
+    labels:
+      pod-security.devantler.tech/baseline-context: enabled
+      pod-security.devantler.tech/baseline-context-coroot: enabled
+  - name: flux-system
+    labels: {}
+  # Only the label of the pod rules in add-security-context.
+  - name: kubescape
+    labels:
+      pod-security.devantler.tech/baseline-context: enabled

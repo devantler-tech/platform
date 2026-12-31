@@ -67,7 +67,7 @@ func TestProbeSelectsTheExplicitProductionContext(t *testing.T) {
 }
 
 func TestProbeUsesOnlyOwnedResources(t *testing.T) {
-	for _, provider := range []string{"google", "icloud", iCloudAcceptanceProvider, "stalwart", "company-stripe-test"} {
+	for _, provider := range []string{"google", "icloud", iCloudAcceptanceProvider, "stalwart", "company-stripe-test", "company-stripe-pace", "company-stripe-checkout"} {
 		t.Run(provider, func(t *testing.T) {
 			testProbeResources(t, provider)
 		})
@@ -96,10 +96,21 @@ func testProbeResources(t *testing.T, provider string) {
 		operation = provider
 		detail = "test tax rate unavailable or unsuitable"
 		diagnostic = "could not verify company Stripe Test mode: " + detail
+	case "company-stripe-pace":
+		operation = "company-stripe-test"
+		detail = "second renewal"
+		diagnostic = "could not verify Pace renewals in company Stripe Test mode: second renewal: renewal amount unexpected"
+	case "company-stripe-checkout":
+		operation = "company-stripe-test"
+		detail = "private payment: create: the key is not permitted (HTTP 403)"
+		diagnostic = "could not verify payment pages in company Stripe Test mode: " + detail
 	}
 	command := operation
-	if provider == iCloudAcceptanceProvider {
+	switch provider {
+	case iCloudAcceptanceProvider:
 		command = "icloud-calendar-acceptance"
+	case "company-stripe-pace", "company-stripe-checkout":
+		command = provider
 	}
 	fixtureName := operation + "-check-108"
 	policyName := "business-site-" + operation + "-verifier"
@@ -246,7 +257,7 @@ func testProbeResources(t *testing.T, provider string) {
 					}
 					_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":%q,"namespace":"business-site","ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","name":%q,"uid":%q,"controller":true}]}}]}`, podName, fixtureName, ownerUID)
 				case req.Method == http.MethodGet && path == logURL && observedJob && !deleted:
-					if req.URL.Query().Get("container") != "verify" || req.URL.Query().Get("limitBytes") != "1024" {
+					if req.URL.Query().Get("container") != "verify" || req.URL.Query().Get("limitBytes") != "4096" {
 						t.Error("log read did not bound the verifier container and size")
 					}
 					if req.Header.Get("Accept") != "application/json" {
@@ -399,6 +410,7 @@ func TestICloudFailureReportsOnlyExactProviderVerdicts(t *testing.T) {
 		"calendar listing empty or invalid",
 		"entry status unexpected",
 		"entry address unexpected",
+		"entry host unexpected",
 		"entry version unexpected",
 		"event set mismatch",
 		"event recurrence not expanded",

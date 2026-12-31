@@ -1,5 +1,5 @@
-// Package namespaceinventory observes metadata under one receipted temporary
-// benchmark namespace. A complete observation is not deletion authorization.
+// Package namespaceinventory observes metadata under one temporary Email recovery
+// namespace. A complete observation is not deletion authorization.
 package namespaceinventory
 
 import (
@@ -22,7 +22,6 @@ const totalLimit = 16 * 1024 * 1024
 // 312 namespaced collections, and four namespace and APIService reads.
 const requestLimit = 1024
 
-var namespacePattern = regexp.MustCompile(`^longhorn-benchmark-(v1|v2)-[1-9][0-9]{0,18}$`)
 var namePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 var groupPattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 var versionPattern = regexp.MustCompile(`^v[1-9][0-9]*((alpha|beta)[1-9][0-9]*)?$`)
@@ -32,8 +31,6 @@ type reader struct {
 	endpoint        *url.URL
 	namespace, uid  string
 	requests, bytes int
-	// scanRecords admits Kubescape's storage registration and its records.
-	scanRecords bool
 }
 
 func observationActive(ctx context.Context) error {

@@ -105,7 +105,7 @@ func laneFor(j *journal, h *fakeHold, harness *fakeHarness) *executor {
 		inner:  harness,
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		turns:  make(chan struct{}, 1),
-		open: func(context.Context) (hold, error) {
+		open: func(context.Context, string) (hold, error) {
 			j.add("take")
 			return h, nil
 		},
@@ -207,7 +207,7 @@ func TestATurnWhoseMemoryWasNotSavedDoesNotReportCompletion(t *testing.T) {
 func TestATurnThatCannotTakeTheMemoryDoesNotRun(t *testing.T) {
 	j, _, harness := newTurn(t, scripted(status(a2a.TaskStateCompleted)))
 	e := laneFor(j, nil, harness)
-	e.open = func(context.Context) (hold, error) { return nil, errors.New("store unreachable") }
+	e.open = func(context.Context, string) (hold, error) { return nil, errors.New("store unreachable") }
 	events := drain(j, e)
 	if got, want := j.list(), []string{"server gets error"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)

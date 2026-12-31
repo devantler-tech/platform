@@ -340,9 +340,8 @@ k8s` with Helm v4.3.1 and the signed helm-controller 1.7.1 image and CRD overrid
 release's chart, renders it with the release's own values as an install and an upgrade, and applies its
 post-renderers, failing where one cannot apply (#3581). The audited offline profile refuses unsupported
 historical or SDK capability inputs. CI runs the same check in the `validate-helm-post-renderers` job. A failure
-that only appears on the cluster, in an upgrade triggered by nothing but a post-renderer or common-metadata
-change, is reported once and then hidden behind `Ready=True`; [the
-runbook](operations/helm-release-ready-after-failed-upgrade.md) has the check for it (#4376). Every release with
+that only appears on the cluster keeps the release at `Ready=False` until the upgrade works, since helm-controller
+1.7.1 (#4376). Every release with
 `postRenderers` explicitly selects `postRenderStrategy: nohooks` for ordinary manifests or `combined` for
 ordinary manifests and hooks together. The guard evaluates the selected stream for both install and upgrade; an
 omitted strategy, `separate`, or any other unsupported value remains unknown.
@@ -370,3 +369,13 @@ version, or the Talos version in `ksail.prod.yaml`) no longer equals the verifie
 merge until the labels are verified again. A stale row fails. A budget it cannot decide is exit 2, never clean,
 and each such entry leads with the cause; a chart pull is tried three times before it counts as failed. CI runs
 it on pull requests in the `validate-pdb-selectors` job.
+
+## Public link availability
+
+The **Check Public Link Availability** workflow reads public HTTP links at 03:07 and 03:52 UTC.
+The first reading keeps only hashes of unavailable links. The second reports links that are still
+unavailable at least 30 minutes later. A rate-limit response counts as an answer. Missing or
+incomplete evidence makes the run fail with an unknown result.
+
+The pull-request link check still handles dead links, local references and headings. Run the
+availability report's offline checks with `bash scripts/tests/test-public-link-availability.sh`.

@@ -346,6 +346,7 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	const rotationIsolation = "agent-mail-rotation-isolated"
 	const mailboxPublisher = "bookkeeper-sandbox-mail-seed"
 	const mailboxPublisherPolicy = "allow-" + mailboxPublisher
+	const mailReplies = "mail-replies"
 	objects := render(t, productionInfrastructure)
 	policies := map[string]map[string]any{}
 	for _, item := range objects {
@@ -354,9 +355,9 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 			policies[stringField(t, metadata, "name")] = mapping(t, item["spec"])
 		}
 	}
-	if len(policies) != 6 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
-		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil || policies[mailboxPublisherPolicy] == nil {
-		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay, rotation isolation and sandbox publisher policies, got %d", len(policies))
+	if len(policies) != 7 || policies["private-mail"] == nil || policies[driftCheck] == nil ||
+		policies[oidcEgress] == nil || policies["private-mail-dex-relay"] == nil || policies[rotationIsolation] == nil || policies[mailboxPublisherPolicy] == nil || policies[mailReplies] == nil {
+		t.Fatalf("the mail namespace needs the server, drift check, Dex egress, Dex relay, rotation isolation, sandbox publisher and mail replies policies, got %d", len(policies))
 	}
 	if want := map[string]any{
 		"endpointSelector": map[string]any{"matchLabels": map[string]any{"platform.devantler.tech/agent-mail-rotation-job": "true"}},
@@ -385,6 +386,36 @@ func TestDriftCheckNetworkIsExactInBothDirections(t *testing.T) {
 	}
 	notPods := []any{"world", "host", "remote-node", "kube-apiserver", "ingress", "health", "init", "unmanaged"}
 	otherNamespaces := map[string]any{"matchExpressions": notIn("k8s:io.kubernetes.pod.namespace", "private-mail")}
+	// The program that answers mail holds a mailbox sign-in and reads what strangers wrote.
+	names := []any{map[string]any{"matchName": "stalwart.${domain}"}}
+	if want := map[string]any{
+		"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": mailReplies}},
+		// One empty rule names no peer, so nothing gets in.
+		"ingress": []any{map[string]any{}},
+		"egress": []any{
+			map[string]any{"toFQDNs": names, "toPorts": tcp("443")},
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "kagent", "app.kubernetes.io/component": "controller",
+				}}},
+				"toPorts": []any{map[string]any{
+					"ports": []any{map[string]any{"port": "8083", "protocol": "TCP"}},
+					"rules": map[string]any{"http": []any{map[string]any{"method": "^POST$", "path": "^/agents/agentic-engineer/mail-reader$"}}},
+				}},
+			},
+			map[string]any{
+				"toEndpoints": []any{map[string]any{"matchLabels": map[string]any{
+					"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns",
+				}}},
+				"toPorts": []any{map[string]any{
+					"ports": []any{map[string]any{"port": "53", "protocol": "UDP"}, map[string]any{"port": "53", "protocol": "TCP"}},
+					"rules": map[string]any{"dns": append(names, map[string]any{"matchPattern": "*.cluster.local"})},
+				}},
+			},
+		},
+	}; !reflect.DeepEqual(policies[mailReplies], want) {
+		t.Fatalf("the mail program must reach only the mail server, its one agent and their names, got %v", policies[mailReplies])
+	}
 	// The server admits one more namespace than the check may reach: Crossplane's,
 	// for the settings provider alone.
 	const settingsProvider = "devantler-tech-provider-stalwart"
@@ -530,12 +561,12 @@ func TestDriftCheckIsWatched(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("the detector must watch the check once, got %d entries", found)
 	}
-	objects := render(t, productionInfrastructure)
-	for _, kind := range []string{"Role", "RoleBinding"} {
+	objects := render(t, "k8s/providers/hetzner/infrastructure/controllers")
+	for _, kind := range []string{"ClusterRole", "ClusterRoleBinding"} {
 		grants := 0
 		for _, item := range objects {
 			metadata, _ := item["metadata"].(map[string]any)
-			if item["kind"] == kind && metadata["namespace"] == "private-mail" && metadata["name"] == "cronjob-failure-alert" {
+			if item["kind"] == kind && metadata["name"] == "cronjob-failure-alert" {
 				grants++
 			}
 		}

@@ -9,5 +9,3 @@ resources:
 components:
   - ../../../../bases/components/helmrelease-drift-detection
   - ../../../../bases/components/helmrelease-flux-defaults
-  # Remove after the temporary migration placement retires (#6432).
-  - ../../../../bases/components/longhorn-v2-client-probe-headroom

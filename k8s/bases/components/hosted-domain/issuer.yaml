@@ -1,0 +1,33 @@
+# Keep the solver in the namespace allowed on the Gateway's HTTP listener.
+# Each Issuer covers one project. They share only the ACME account key.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: hosted-unconfigured
+  namespace: kube-system
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  acme:
+    email: ${admin_email}
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: acme-hosted-http01-account
+    solvers:
+      - selector:
+          dnsNames:
+            - invalid
+            - www.invalid
+        http01:
+          gatewayHTTPRoute:
+            serviceType: ClusterIP
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: platform
+                namespace: kube-system
+                sectionName: http
+            podTemplate:
+              metadata:
+                labels:
+                  platform.devantler.tech/hosted-project: unconfigured

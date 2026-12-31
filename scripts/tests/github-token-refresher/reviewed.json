@@ -1858,12 +1858,6 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
-            "name": "portal-preview-db",
-            "namespace": "business-site-dev"
-          },
-          {
-            "apiVersion": "postgresql.cnpg.io/v1",
-            "kind": "Cluster",
             "name": "substrate-db",
             "namespace": "ate-system"
           },

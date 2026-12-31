@@ -12,6 +12,7 @@ spec:
   provider:
     hetzner:
       controlPlaneServerType: cpx42
+      workerServerType: cpx62
       location: fsn1
       fallbackLocations: [nbg1, hel1]
 YAML
@@ -31,10 +32,10 @@ list() {
   printf '%s\n' "$@" | jq -s '{server_types: ., meta: {pagination: {next_page: null}}}' >"$work/types.json"
 }
 
-# expect <description> <exit code> <output>
+# expect <description> <exit code> <output> [workers]
 expect() {
   local status=0 output
-  output=$(bash scripts/find-cheaper-control-plane-types.sh "$work/types.json" "$work/ksail.yaml" \
+  output=$(bash scripts/find-cheaper-control-plane-types.sh "$work/types.json" "$work/ksail.yaml" ${4:+"$4"} \
     2>"$work/stderr") || status=$?
   if [[ $status == "$2" && $output == "$3" ]]; then
     printf 'ok - %s\n' "$1"
@@ -103,14 +104,22 @@ list "$current"
 sed -i.bak '/controlPlaneServerType/d' "$work/ksail.yaml"
 expect 'refuses a configuration without a server type' 2 ''
 
+list "$(type cpx62 x86 16 32 640 130.00 true fsn1)" "$(type cx53 x86 16 32 320 30.00 true nbg1)" \
+  "$(type cx43 x86 8 16 160 16.00 true)" "$current"
+expect 'lists only types large enough for the workers' 0 'cx53 nbg1 30 130' workers
+
+expect 'refuses unknown servers' 2 '' runners
+
 # The real configuration must stay readable, or the daily check fails.
-list "$(type "$(yq -er '.spec.provider.hetzner.controlPlaneServerType' ksail.prod.yaml)" x86 8 16 320 60.00 true \
-  "$(yq -er '.spec.provider.hetzner.location' ksail.prod.yaml)")"
-if bash scripts/find-cheaper-control-plane-types.sh "$work/types.json" ksail.prod.yaml >/dev/null; then
-  echo 'ok - reads the production configuration'
-else
-  echo 'not ok - cannot read the production configuration'
-  failures=$((failures + 1))
-fi
+for servers in control-planes:controlPlaneServerType workers:workerServerType; do
+  list "$(type "$(yq -er ".spec.provider.hetzner.${servers#*:}" ksail.prod.yaml)" x86 16 32 640 60.00 true \
+    "$(yq -er '.spec.provider.hetzner.location' ksail.prod.yaml)")"
+  if bash scripts/find-cheaper-control-plane-types.sh "$work/types.json" ksail.prod.yaml "${servers%%:*}" >/dev/null; then
+    printf 'ok - reads the production configuration for the %s\n' "${servers%%:*}"
+  else
+    printf 'not ok - cannot read the production configuration for the %s\n' "${servers%%:*}"
+    failures=$((failures + 1))
+  fi
+done
 
 ((failures == 0))

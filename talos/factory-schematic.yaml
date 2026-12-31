@@ -4,6 +4,5 @@ customization:
         - lsm=yama,apparmor,selinux,loadpin,safesetid,integrity,bpf,lockdown,landlock
     systemExtensions:
         officialExtensions:
-            - siderolabs/iscsi-tools
             - siderolabs/qemu-guest-agent
             - siderolabs/util-linux-tools

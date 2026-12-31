@@ -1,0 +1,13 @@
+# A made-up project with a mail sender like a customer's. Every evening it sends one mail the way a
+# contact form does, and tries what somebody who took the project over would try. So we hear about it
+# when customers' forms can't send, or when Amazon stops refusing what it must refuse (platform#8949).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - service-account.yaml
+  - cron-job.yaml
+  - mail-sender.yaml
+  - ../../../../../bases/components/mail-sender
+transformers:
+  - ../../../../../bases/components/mail-sender/project

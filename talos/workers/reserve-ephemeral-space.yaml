@@ -1,6 +1,6 @@
 ---
-# Existing partitions are not shrunk by configuration. The reviewed migration
-# first evacuates replicas and drains the worker, then resets only EPHEMERAL.
+# Leave 70 % of the system disk to the Longhorn partition of a new worker.
+# Existing partitions are not shrunk by configuration.
 apiVersion: v1alpha1
 kind: VolumeConfig
 name: EPHEMERAL
@@ -8,5 +8,5 @@ provisioning:
   diskSelector:
     match: system_disk
   minSize: 40GiB
-  maxSize: -104GiB
+  maxSize: -70%
   grow: false

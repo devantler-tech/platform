@@ -1,0 +1,9 @@
+---
+# A second member lets the first one move off its server (#8632).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: testkube-db
+  namespace: testkube
+spec:
+  instances: 2

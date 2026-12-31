@@ -1,0 +1,231 @@
+---
+# Lets the agents read public web pages, and nothing else (platform#8776).
+#
+# An agent asks for `/<host>/<path>`, and Envoy gets that page over HTTPS. How to use it, and
+# what it refuses: docs/operations/page-reader.md.
+#
+# Two things could go wrong with a service like this, so each has its own limits:
+#   - Reaching something internal. Envoy checks the address it connects to, after the name is
+#     looked up. The network policy next to this file refuses the same addresses once more.
+#   - Carrying our data out. An address is the only thing an agent can send, so it is short, few
+#     are allowed a minute, and every one is logged with the run that opened it.
+#
+# Do not use braced shell variables here: Flux substitutes them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: page-reader
+  namespace: kagent-credentials
+data:
+  envoy.yaml: |
+    static_resources:
+      listeners:
+        - name: page-reader
+          address:
+            socket_address: {address: 0.0.0.0, port_value: 8080}
+          # The largest page that is returned. Lua reads the whole page before any of it is sent.
+          per_connection_buffer_limit_bytes: 3145728
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: page_reader
+                    # Dot segments are resolved first, so the host that is checked is the one that is read.
+                    normalize_path: true
+                    generate_request_id: false
+                    request_timeout: 10s
+                    max_request_headers_kb: 8
+                    access_log:
+                      - name: envoy.access_loggers.stdout
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                          log_format:
+                            json_format:
+                              time: "%START_TIME%"
+                              run: "%DYNAMIC_METADATA(page_reader:run)%"
+                              address: "%DYNAMIC_METADATA(page_reader:address)%"
+                              status: "%RESPONSE_CODE%"
+                              reason: "%RESPONSE_CODE_DETAILS%"
+                              bytes: "%BYTES_SENT%"
+                              upstream: "%UPSTREAM_HOST%"
+                    route_config:
+                      virtual_hosts:
+                        - name: public-pages
+                          domains: ["*"]
+                          # Envoy finds no route without this header, so it goes last.
+                          request_headers_to_remove: [x-forwarded-proto]
+                          response_headers_to_remove: [set-cookie, alt-svc, x-envoy-upstream-service-time]
+                          routes:
+                            - match: {prefix: "/"}
+                              route: {cluster: public-pages, timeout: 30s}
+                    http_filters:
+                      - name: envoy.filters.http.local_ratelimit
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                          stat_prefix: page_reader
+                          token_bucket: {max_tokens: 60, tokens_per_fill: 60, fill_interval: 60s}
+                          filter_enabled: {default_value: {numerator: 100}}
+                          filter_enforced: {default_value: {numerator: 100}}
+                      - name: envoy.filters.http.lua
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                          default_source_code:
+                            inline_string: |
+                              local longest_address = 200
+                              local note = "page_reader"
+
+                              local function refuse(handle, status, reason)
+                                handle:respond({[":status"] = status, ["content-type"] = "text/plain"}, reason .. "\n")
+                              end
+
+                              -- A public name has a dot and a last part with letters, so an IP address is not one.
+                              local function public_name(host)
+                                if #host > 253 or string.find(host, "..", 1, true) or not string.match(host, "^[a-z0-9][a-z0-9.-]*[a-z0-9]$") then
+                                  return false
+                                end
+                                local last = string.match(host, "%.([a-z][a-z0-9-]*)$")
+                                return last ~= nil and last ~= "local" and last ~= "internal" and last ~= "svc" and last ~= "lan" and last ~= "arpa"
+                              end
+
+                              function envoy_on_request(handle)
+                                local headers = handle:headers()
+                                local address = headers:get(":path") or ""
+                                local run = headers:get("x-run") or ""
+                                local metadata = handle:streamInfo():dynamicMetadata()
+                                metadata:set(note, "address", string.sub(address, 1, longest_address))
+                                metadata:set(note, "run", string.sub(run, 1, 120))
+                                if headers:get(":method") ~= "GET" or headers:get("transfer-encoding") or (headers:get("content-length") or "0") ~= "0" then
+                                  return refuse(handle, "405", "only GET without a body is allowed")
+                                end
+                                if #run < 8 or #run > 120 or string.find(run, "[^%w/:._-]") then
+                                  return refuse(handle, "400", "say which run is reading in the header X-Run")
+                                end
+                                if #address > longest_address then
+                                  return refuse(handle, "414", "the address is longer than " .. longest_address .. " characters")
+                                end
+                                local host, path = string.match(address, "^/([^/?]+)(.*)$")
+                                if not host or not public_name(host) then
+                                  return refuse(handle, "403", "ask for /<public host name>/<path>")
+                                end
+                                if string.sub(path, 1, 1) ~= "/" then path = "/" .. path end
+
+                                -- Nothing the agent sent goes on, except the address. Envoy itself sets x-forwarded-proto.
+                                local sent = {}
+                                for name, _ in pairs(headers) do
+                                  if string.sub(name, 1, 1) ~= ":" and name ~= "x-forwarded-proto" then sent[#sent + 1] = name end
+                                end
+                                for _, name in ipairs(sent) do headers:remove(name) end
+                                headers:replace(":authority", host)
+                                headers:replace(":path", path)
+                                headers:replace("accept", "text/html, text/*, application/json, application/xml;q=0.9")
+                                headers:replace("user-agent", "devantler-tech-page-reader (+https://devantler.tech)")
+                                metadata:set(note, "host", host)
+                              end
+
+                              local function readable(kind)
+                                return string.match(kind, "^text/") or string.match(kind, "^application/[%w.+-]*json") or string.match(kind, "^application/[%w.+-]*xml") or string.match(kind, "^application/[%w.+-]*yaml")
+                              end
+
+                              function envoy_on_response(handle)
+                                local page = handle:streamInfo():dynamicMetadata():get(note)
+                                -- No host means that this file refused the request itself.
+                                if not page or not page["host"] then return end
+                                local headers = handle:headers()
+                                local target = headers:get("location")
+                                if target then
+                                  -- A redirect comes back as a new question, so the next address is checked too.
+                                  if string.match(target, "^https?://") then
+                                    target = "/" .. string.gsub(target, "^https?://", "", 1)
+                                  elseif string.match(target, "^//") then
+                                    target = string.sub(target, 2)
+                                  elseif string.match(target, "^/") then
+                                    target = "/" .. page["host"] .. target
+                                  else
+                                    -- Counted from the page that was asked for.
+                                    local from = string.match(page["address"], "^[^?]*")
+                                    if from == "/" .. page["host"] then from = from .. "/" end
+                                    if string.sub(target, 1, 1) ~= "?" then from = string.match(from, "^.*/") end
+                                    target = from .. target
+                                  end
+                                  headers:replace("location", target)
+                                end
+                                -- Waits for the whole page. Envoy answers 500 when it is larger than the buffer.
+                                local text = readable(string.lower(headers:get("content-type") or ""))
+                                local body = handle:body(true)
+                                if not text and body:length() > 0 then
+                                  headers = handle:headers()
+                                  headers:replace(":status", "415")
+                                  headers:remove("content-encoding")
+                                  headers:replace("content-type", "text/plain")
+                                  headers:replace("content-length", body:setBytes("only text can be read here\n"))
+                                end
+                              end
+                      # Looks the name up, and keeps the result for the check below.
+                      - name: envoy.filters.http.dynamic_forward_proxy
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+                          save_upstream_address: true
+                          dns_cache_config: &names
+                            name: public-pages
+                            dns_lookup_family: V4_ONLY
+                            max_hosts: 512
+                            host_ttl: 300s
+                            dns_query_timeout: 5s
+                      # Without a known address nothing is allowed, so a failed lookup is refused as well.
+                      # The host note is the last thing the script above writes. Envoy goes on when a script
+                      # fails, so without that note nothing is allowed either.
+                      - name: envoy.filters.http.rbac
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                          rules:
+                            action: ALLOW
+                            policies:
+                              public-address:
+                                principals: [{any: true}]
+                                permissions:
+                                  - and_rules:
+                                      rules:
+                                        # The scanner takes the bare word before "host" for a secret, so it is in quotes.
+                                        - metadata: {filter: page_reader, path: [{"key": host}], value: {present_match: true}}
+                                        - {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 0.0.0.0, prefix_len: 0}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 0.0.0.0, prefix_len: 8}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 10.0.0.0, prefix_len: 8}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 100.64.0.0, prefix_len: 10}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 127.0.0.0, prefix_len: 8}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 169.254.0.0, prefix_len: 16}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 172.16.0.0, prefix_len: 12}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 192.0.0.0, prefix_len: 24}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 192.168.0.0, prefix_len: 16}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 198.18.0.0, prefix_len: 15}}}}
+                                        - not_rule: {matcher: {name: address, typed_config: {"@type": type.googleapis.com/envoy.extensions.rbac.matchers.upstream_ip_port.v3.UpstreamIpPortMatcher, upstream_ip: {address_prefix: 224.0.0.0, prefix_len: 3}}}}
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                          suppress_envoy_headers: true
+      clusters:
+        - name: public-pages
+          lb_policy: CLUSTER_PROVIDED
+          connect_timeout: 10s
+          per_connection_buffer_limit_bytes: 1048576
+          circuit_breakers:
+            thresholds: [{max_requests: 8, max_connections: 32, max_pending_requests: 16}]
+          cluster_type:
+            name: envoy.clusters.dynamic_forward_proxy
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+              dns_cache_config: *names
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              # The certificate has to belong to the name in the address.
+              upstream_http_protocol_options: {auto_sni: true, auto_san_validation: true}
+              explicit_http_config: {http_protocol_options: {}}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              common_tls_context:
+                tls_params: {tls_maximum_protocol_version: TLSv1_3}
+                validation_context:
+                  trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}

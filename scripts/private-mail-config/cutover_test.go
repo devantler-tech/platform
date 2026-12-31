@@ -259,7 +259,7 @@ func TestRetirementMarksTheOldStoreFirst(t *testing.T) {
 
 // Both servers' setups refuse a retired store, whatever else asks for them.
 func TestARetiredStoreStartsNoServer(t *testing.T) {
-	for _, version := range []string{"", "0.16.27", "1.2.1"} {
+	for _, version := range []string{"", "0.16.27", "1.2.1", "1.3.2"} {
 		r, started := runtimeFixture(t, matchedTools(t, version))
 		if err := os.WriteFile(filepath.Join(r.dataDir, storeGenerationMarker), []byte(retiredMark("claim-a")), 0600); err != nil {
 			t.Fatal(err)
@@ -327,11 +327,11 @@ func TestCutoverCommandsRefuseOtherArguments(t *testing.T) {
 func TestOnly1xRegistersTheWebmail(t *testing.T) {
 	want := `{"@type":"upsert","matchOn":["clientId"],"object":"OAuthClient","value":{"webmail":{"clientId":"bulwark","description":"Webmail","expiresAt":null,"grantTypes":{"authorizationCode":true,"refreshToken":true},"postLogoutRedirectUris":{},"redirectUris":{REDIRECTS},"scopes":{"calendars":true,"contacts":true,"files":true,"mail":true},"secret":null}}}`
 	var redirects []string
-	for _, language := range strings.Fields("ar ca cs da de el en es et fa fr he hu it ja ko lv mn nb nl nn pl pt ro ru sk sv th tr uk vi zh-TW zh") {
+	for _, language := range strings.Fields("ar ca cs da de el en es et fa fr he hu it ja ko lv mn nb nl nn pl pt ro ru sk sl sv th tr uk vi zh-TW zh") {
 		redirects = append(redirects, `"https://webmail.DOMAIN/`+language+`/auth/callback":true`)
 	}
 	want = strings.Replace(want, "REDIRECTS", strings.Join(redirects, ","), 1)
-	for _, version := range []string{"", "0.16.27", "1.2.1"} {
+	for _, version := range []string{"", "0.16.27", "1.2.1", "1.3.2"} {
 		for _, host := range []string{"", "webmail." + fixture().Domain} {
 			v := fixture()
 			v.RuntimeVersion, v.webmailHostname = version, host
@@ -340,7 +340,7 @@ func TestOnly1xRegistersTheWebmail(t *testing.T) {
 				t.Fatal(err)
 			}
 			registered := strings.Contains(string(plan), strings.ReplaceAll(want, "DOMAIN", fixture().Domain))
-			if registered != (version == "1.2.1" && host != "") || registered != strings.Contains(string(plan), "OAuthClient") {
+			if registered != (version >= "1" && host != "") || registered != strings.Contains(string(plan), "OAuthClient") {
 				t.Errorf("%q with host %q: registered = %v", version, host, registered)
 			}
 		}
@@ -422,7 +422,7 @@ func TestALaterRetirementSyncsTheEarlierMarkFirst(t *testing.T) {
 // Another version of the webmail can send another callback.
 func TestTheRegisteredLanguagesAreTheDeployedWebmails(t *testing.T) {
 	manifest, err := os.ReadFile("../../k8s/providers/hetzner/apps/bulwark/deployment.yaml")
-	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.22.2@sha256:707097284fdb66163c6fc4a6349fb0b82029054097063eb257b017eee2832e83") {
+	if err != nil || !strings.Contains(string(manifest), "image: ghcr.io/bulwarkmail/webmail:1.26.3@sha256:2c6407a40c4a0413a7d1007978382c4076c4dba6f43d32a9a3f8b37b5eaeaf59") {
 		t.Fatal("compare webmailLanguages with i18n/routing.ts of the deployed version")
 	}
 	for _, build := range []string{"NEXT_PUBLIC_BASE_PATH", "POST_LOGOUT"} {

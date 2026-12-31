@@ -1,6 +1,66 @@
 # Production lane
 
-How to diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
+How to choose the next change, diagnose merge-queue evictions, cancel a deploy safely, hold production, and retire stateful resources and Crossplane providers. [AGENTS.md](../AGENTS.md#maintenance) keeps a one-line version of each rule.
+
+## Choosing and queueing the next change
+
+Nobody keeps this queue. Any run that is about to queue a change follows these steps.
+
+1. **Check that production is free and healthy.** [The switch #9008](https://github.com/devantler-tech/platform/issues/9008) is closed: while it is open, production is reserved and nothing is queued without its owner. The merge queue is empty or holds only changes that may go together (step 3), no deploy or heal is running, and the monorepo's `.claude/scripts/platform-live-health.sh` exits `0`.
+2. **Leave the website its gap.** A release of `business-site` rolls out to the same cluster. If one is running or announced, wait until it is verified. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
+3. **Queue one change at a time if it restarts a program, changes a database or touches the servers.** Changes that do none of these and don't affect each other may be queued together. For changes to the same workflow or Go package, first run that package's tests on the combined tree: a clean merge does not prove that they work together.
+4. **Give a change that cannot be undone its own deploy, and follow it until it is live.** Examples are growing a disk, a storage or database upgrade and removing a provider.
+5. **Take the first ready change, at any hour.** Repairs go first, then changes that must be live before a fixed date, then alerting, backup and recovery, then everything else. If the next one is not ready, the first ready one behind it goes. Nobody holds a place.
+6. **Check production after each deploy, before queueing the next change.** All servers are ready, Flux is ready, every database has all its copies, and no pod waits for an image or for memory. If one of these fails, queue nothing except the repair.
+
+Three more rules hold for every change that deploys:
+
+- **Work goes on during the nightly backup.** Its start is `schedules.daily-full.schedule` in
+  `k8s/bases/infrastructure/controllers/velero/helm-release.yaml` (UTC). It copies each volume by itself,
+  most of them in less than half a minute and the largest in about seven minutes. A pod that restarts in just that
+  moment costs only its own volume's copy for that night. So queue changes as at any other hour. Two kinds wait until
+  the newest `velero-daily-full-*` backup is `Completed`: a change to stored data that cannot be undone (step 4),
+  because that backup is its way back, and a change that restarts Velero, because that ends the whole backup.
+  If you cannot read Backup objects directly, dispatch
+  [Verify Nightly Backup Read Only](../.github/workflows/verify-nightly-backup.yaml) from `main` with confirmation
+  `observe-runtime-health`. Its success verifies that the latest scheduled backup is complete.
+  After a deploy during the backup, read its result too. If a volume's copy failed, find out why the same day, as for
+  [the alert](dr/alerting.md).
+- **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
+  Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
+  `storageScheduled` plus the new size must stay below
+  `(storageMaximum - storageReserved) x storage-over-provisioning-percentage / 100`. Without that room the change
+  deploys, but its volume never attaches and its pod stays `Pending`.
+- **Do not lower a database's `instances` while one of its copies is not ready.** The operator can remove a healthy
+  copy and keep the broken one. Make the broken copy start first.
+
+When changes are stacked, queue only the last one if it contains the others, and close those once it has merged.
+
+**A change waits for a condition, not for a day.** Write the condition in the hold, for example "after #8626 is live" or "after the launch".
+
+A change that must wait keeps the `blocked` label and one note that names the open issue it waits for, as the [merge policy](https://github.com/devantler-tech/monorepo/blob/main/.claude/guides/merge-policy.md) describes. Only a date that somebody else sets, such as a customer, a provider or the law, is a real date; use a `Wait for:` issue for it.
+
+A finished change without a hold may be queued by any agent at any hour.
+
+## Measuring queue timing
+
+Read completed merge-group CI jobs over a UTC window that covers the backlog you want to examine.
+
+```bash
+./scripts/production-queue-timing.sh 2026-12-21T06:00:00Z 2026-12-21T08:00:00Z
+```
+
+The report shows the median and 90th percentile for successful deployment and final-check runner waits,
+successful deployment duration, and the gap from one successful deployment ending to the next starting.
+Runner wait uses the job timestamps from GitHub Actions. A gap can also contain time spent on a failed
+deployment, recovery, or an empty queue. The report counts unsuccessful deployment jobs separately.
+
+The command exits `0` when the observed 90th percentile deployment gap is under five minutes, `1` when
+it meets or exceeds five minutes, and `2` when evidence is unavailable or there are too few timings.
+The window selects runs by creation time, includes retries and excludes the ending timestamp. If GitHub
+cannot return the full window, use a smaller one. The command only reads Actions metadata.
+
+## When a change leaves the queue or a deploy fails
 
 **Merge queue — `main` IS gated by a GitHub merge queue** (`Require merge queue` ruleset). Use the monorepo
 [merge policy's author-specific commands and queue
@@ -48,6 +108,21 @@ GitHub's force-cancel endpoint bypasses conditions such as `always()` and can st
 artifact. If a legacy/cancelled run did not execute `🩹 Heal Prod`, dispatch `CD` on `main` and
 verify that deployment before treating the production lane as clean.
 
+**Some runs are never cancelled:** a running heal, and a deploy that changes storage or a database. Let it finish, then
+repair forward.
+
+**Leaving the queue does not stop a deploy that has passed its last queue check.** A run whose pull
+request leaves the queue earlier ends by itself: at the next read of its turn wait, or at the check
+`deploy-prod` makes under the lock before it deploys. After that check it finishes its deploy and
+keeps the lock, so the next change waits for it. The wait for Flux is usually the longest step, and
+`connection.timeout` in `ksail.prod.yaml` limits each attempt. When a deploy looks stuck, read which
+step of `deploy-prod` is running before you call it a stale turn. After a deploy that failed or was cancelled,
+the heal queues for the same lock, behind any deploy already waiting. After one that succeeded, it first
+waits until the merge queue is empty. It refuses if `main` moves after it checked `main` out. If
+production still runs an artifact that `main` does not contain, the hourly
+`restore-stranded-prod.yaml` starts `CD` on `main` once the queue is empty. Production is restored
+when that `CD` run has finished, not when it was started.
+
 On a first attempt, the heal stays idle when the deploy reports that the queue preflight refused
 the entry before the shared composite started. For a cancelled first attempt, a separate read-only
 job can prove the same by finding the exact deployment in GitHub's complete job list for that run
@@ -55,6 +130,18 @@ and attempt. The record must show a cancelled job with no steps and consistent e
 neither a runner nor a runner group was assigned. The read uses no production lock. Missing or
 conflicting evidence leaves recovery eligible. A rerun also stays
 eligible because its first attempt may have changed production.
+
+The heal also stops, without touching production, when the change that is first in the queue has already
+deployed but not merged yet. That change replaced the failed artifact, and its own run restores `main`
+if it leaves the queue. The heal stops as well when GitHub gives no complete answer about the queue.
+The job then fails with **Heal not needed** or **Heal stopped**. After **Heal stopped**, the hourly
+`restore-stranded-prod.yaml` restores `main` once the queue is empty. To restore it sooner, first check that
+the merge queue is empty, then dispatch `CD` on `main`.
+
+**A deploy does not start during server maintenance.** It stops before its first change while a permanent
+server is not ready, closed for new programs or missing, and no heal starts (#8689). Finish the maintenance and
+queue the change again. A heal still restores the manifests of `main` but leaves out the cluster update. See
+[deploys during server maintenance](deploys-during-server-maintenance.md) for the one reviewed exception.
 
 **Never hold production with an approval on the `prod` environment.** Every production job takes the
 `prod-deploy` lock before it waits for approval, so one unapproved job wedges the whole lane: stale

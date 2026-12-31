@@ -5,7 +5,7 @@ metadata:
   namespace: wedding-app
 spec:
   patches:
-    # wedding-app is Hetzner-only, so its storageClass (longhorn-wffc) is hardcoded
+    # wedding-app is Hetzner-only, so its storageClass is hardcoded
     # in the source artifact rather than overridden here; this overlay patches only
     # operational protections, replication and the archive identity. The tenant
     # source selects its backup ObjectStore.
@@ -58,7 +58,7 @@ spec:
       patch: |
         - op: add
           path: /spec/plugins/0/parameters/serverName
-          value: wedding-db-20260909
+          value: ${wedding_db_archive:=wedding-db-20260909}
     # NOTE: the tenant's public hostnames (wedding.platform.devantler.tech + the
     # wedding.platform.lan dev host) and its gethomepage.dev/* dashboard
     # annotations are NOT patched here — they are tenant self-presentation and

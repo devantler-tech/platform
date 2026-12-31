@@ -567,7 +567,7 @@ spec:
               echo "Unseal phase complete."
         # --- 2. Persist credentials in K8s Secret (only on fresh init) ---
         - name: store-keys
-          image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+          image: docker.io/alpine/k8s:1.38.0@sha256:458c9a0c7d1d2b41405b932f03a55d0564b303d29ef65b6e7fbfdd0c989b47a9
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -1023,20 +1023,15 @@ spec:
               path "secret/data/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              # Exact entries for the practice database generators and CA publisher.
-              path "secret/data/apps/business-site-dev/portal-migrator" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/business-site-dev/portal-web" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/data/apps/business-site-dev/portal-db-ca" {
-                capabilities = ["create", "update", "read"]
-              }
               # The portal service account's ZITADEL token, which the
               # customer-identity setup CronJob issues and a PushSecret copies
               # here for the business-site runtime Secret. Exact key only.
               path "secret/data/apps/business-site/portal-zitadel" {
+                capabilities = ["create", "update", "read"]
+              }
+              # The read-only logins of the website's daily check of closed customer
+              # sign-ins, copied here for that check's own Secret. Exact key only.
+              path "secret/data/apps/business-site/customer-retention" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/data/apps/actual-budget/*" {
@@ -1096,16 +1091,10 @@ spec:
               path "secret/metadata/apps/business-site/portal-db-ca" {
                 capabilities = ["create", "update", "read"]
               }
-              path "secret/metadata/apps/business-site-dev/portal-migrator" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/business-site-dev/portal-web" {
-                capabilities = ["create", "update", "read"]
-              }
-              path "secret/metadata/apps/business-site-dev/portal-db-ca" {
-                capabilities = ["create", "update", "read"]
-              }
               path "secret/metadata/apps/business-site/portal-zitadel" {
+                capabilities = ["create", "update", "read"]
+              }
+              path "secret/metadata/apps/business-site/customer-retention" {
                 capabilities = ["create", "update", "read"]
               }
               path "secret/metadata/apps/actual-budget/*" {
@@ -1358,6 +1347,12 @@ spec:
               path "sys/policies/acl/infra-email-drift-readonly" {
                 capabilities = ["create", "read", "update"]
               }
+              path "sys/policy/infra-email-replies-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "sys/policies/acl/infra-email-replies-readonly" {
+                capabilities = ["create", "read", "update"]
+              }
               path "sys/policy/infra-email-storage-readonly" {
                 capabilities = ["create", "read", "update"]
               }
@@ -1464,6 +1459,9 @@ spec:
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-drift-check" {
+                capabilities = ["create", "read", "update"]
+              }
+              path "auth/kubernetes/role/email-replies" {
                 capabilities = ["create", "read", "update"]
               }
               path "auth/kubernetes/role/email-storage" {

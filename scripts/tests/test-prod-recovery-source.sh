@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the real promotion command with an advancing recovery baseline.
+# Exercise the real promotion command with registry failures and an advancing recovery baseline.
 set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work_dir="$(mktemp -d)"
@@ -32,6 +32,7 @@ case "${FIXTURE_API_MODE:-normal}" in
   wrong-type) printf '{"ref":"refs/heads/main","object":{"type":"tag","sha":"%s"}}\n' "$sha"; exit 0 ;;
   duplicate) printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\n' "$sha" ;;
   change-checkout) git -C "$GITHUB_WORKSPACE" checkout -q --detach "$FIXTURE_NEWER" ;;
+  advance-after-put) if [[ -s "$FIXTURE_DIR/puts" ]]; then sha="$FIXTURE_NEWER"; fi ;;
 esac
 printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\n' "$sha"
 exit "${FIXTURE_API_EXIT:-0}"
@@ -45,13 +46,29 @@ GIT
 cat >"$work_dir/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
+blob_unknown() {
+  printf 'ERROR: failed to push manifest: blob unknown to registry\n' >&2
+  exit 42
+}
 case "$3" in
-  create) printf 'promoted\n' >> "$FIXTURE_DIR/promotions" ;;
+  create)
+    printf 'put\n' >> "$FIXTURE_DIR/puts"
+    case "${FIXTURE_DOCKER_MODE:-normal}" in
+      transient-once) if [[ "$(cat "$FIXTURE_DIR/puts")" == put ]]; then blob_unknown; fi ;;
+      transient) blob_unknown ;;
+      forbidden)
+        printf 'ERROR: failed to push manifest: 403 Forbidden: missing package write permission\n' >&2
+        exit 43
+        ;;
+    esac
+    printf 'promoted\n' >> "$FIXTURE_DIR/promotions"
+    ;;
   inspect) printf '%s\n' "$STAGING_DIGEST" ;;
   *) exit 42 ;;
 esac
 DOCKER
-chmod +x "$work_dir/bin/gh" "$work_dir/bin/docker" "$work_dir/bin/git"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$work_dir/bin/sleep"
+chmod +x "$work_dir/bin/gh" "$work_dir/bin/docker" "$work_dir/bin/git" "$work_dir/bin/sleep"
 export FIXTURE_NEWER="$newer"
 export FIXTURE_DIR="$work_dir"
 export PATH="$work_dir/bin:$PATH"
@@ -110,8 +127,8 @@ FIXTURE_API_EXIT=42 check_handoff_source 2 UNKNOWN
 
 printf '%s\n' "$baseline" >"$work_dir/main-sha"
 check_promotion() {
-  local want="$1" label="$2" status=0
-  rm -f "$work_dir/promotions" "$work_dir/output"
+  local want="$1" label="$2" expected_puts="${3:-}" status=0
+  rm -f "$work_dir/promotions" "$work_dir/output" "$work_dir/puts"
   bash "$work_dir/promote.sh" >"$work_dir/log" 2>&1 || status=$?
   [[ "$status" == "$want" ]] || {
     echo "FAIL: $label returned $status, wanted $want" >&2
@@ -123,11 +140,28 @@ check_promotion() {
       echo "FAIL: $label never promoted" >&2
       exit 1
     }
+    [[ "$(cat "$work_dir/output")" == "digest=$STAGING_DIGEST" ]] || {
+      echo "FAIL: $label did not publish the staging digest" >&2
+      exit 1
+    }
   else
     [[ ! -e "$work_dir/promotions" ]] || {
       echo "FAIL: $label promoted rejected bytes" >&2
       exit 1
     }
+    [[ ! -e "$work_dir/output" ]] || {
+      echo "FAIL: $label published a digest after a failed promotion" >&2
+      exit 1
+    }
+  fi
+  if [[ -n "$expected_puts" ]]; then
+    local puts=0
+    if [[ -e "$work_dir/puts" ]]; then puts="$(wc -l <"$work_dir/puts")"; fi
+    if ((puts != expected_puts)); then
+      echo "FAIL: $label made $puts PUT attempts, wanted $expected_puts" >&2
+      cat "$work_dir/log" >&2
+      exit 1
+    fi
   fi
   printf 'PASS: %s\n' "$label"
 }
@@ -179,3 +213,16 @@ check_promotion 0 'speculative publication retains its existing path'
   exit 1
 }
 printf 'PASS: complete recovery freshness behavior\n'
+
+FIXTURE_DOCKER_MODE=transient-once check_promotion 0 'transient blob error recovers on the second PUT' 2
+FIXTURE_DOCKER_MODE=transient check_promotion 42 'persistent blob error stops after four PUTs' 4
+FIXTURE_DOCKER_MODE=forbidden check_promotion 43 'missing package write permission stops after one PUT' 1
+
+export GH_TOKEN=fixture-token RECOVERY_SOURCE_SHA="$baseline"
+FIXTURE_API_MODE=advance-after-put FIXTURE_DOCKER_MODE=transient-once \
+  check_promotion 1 'main advancing during backoff stops before the second PUT' 1
+grep -Fq 'PROD_RECOVERY_SOURCE=STALE' "$work_dir/log" || {
+  echo 'FAIL: retry did not reject the now-stale recovery source' >&2
+  cat "$work_dir/log" >&2
+  exit 1
+}
