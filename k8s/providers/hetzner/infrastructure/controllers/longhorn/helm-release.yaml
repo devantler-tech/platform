@@ -111,8 +111,10 @@ spec:
       # replica-data is the only type that reclaims disk; orphaned instances are
       # runtime processes and are deliberately not swept here.
       orphanResourceAutoDeletion: replica-data
-      # Reclaim space from deleted volumes automatically.
+      # Let workload controllers recreate their pods after an unexpected detach.
+      # A deleted Velero data mover cancels its backup or restore transfer.
       autoDeletePodWhenVolumeDetachedUnexpectedly: true
+      blacklistForAutoDeletePodWhenVolumeDetachedUnexpectedly: "velero.io/DataUpload;velero.io/DataDownload"
       # Only create default disks on nodes explicitly labeled for storage.
       # This prevents control plane nodes (which lack dedicated volumes)
       # from hosting replicas and running out of memory.
