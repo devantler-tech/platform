@@ -127,6 +127,12 @@ if [ "${lane_prompt}" = 1 ] && [ "${LANE_MEMORY_STORE_BINDINGS+x}" = x ]; then
         exit 1
       fi
       lane_plain=1
+      # kagent stamps the Agent on the run as namespace%2Fname. A list that is set needs that name.
+      lane_agent="$(printf '%s' "${OTEL_RESOURCE_ATTRIBUTES:-}" | tr ',' '\n' | sed -n 's/^gen_ai\.main_agent\.id=//p' | sed 's,%2F,/,')"
+      if [ -n "${LANE_AGENTS_WITHOUT_TOOLS:-}" ] && [ -z "${lane_agent}" ]; then
+        echo "claude: the Agent of this run is unknown; nothing was run" >&2
+        exit 1
+      fi
       LANE_SWITCH_URL="${LANE_SWITCH_URL_WITHOUT_ROLE:-}"
       # Such a run is asked for one model by name, so it fails rather than move to another.
       unset GH_TOKEN GITHUB_TOKEN KUBECONFIG LANE_AGENT_ROLE LANE_FALLBACK_MODEL LANE_HELPERS LANE_HELPERS_AGENT LANE_MEMORY_DIR LANE_MEMORY_SAVE_MODE \
@@ -673,6 +679,11 @@ if [ "${lane_plain}" = 0 ]; then
 else
   # The provider runs a web search, so the network rules do not stop it.
   set -- "$@" --disallowedTools WebSearch,WebFetch
+  # An Agent that reads what strangers wrote gets no built-in tool at all: no shell means no way to
+  # the sign-in, which is a variable of the run.
+  case ",${LANE_AGENTS_WITHOUT_TOOLS:-}," in
+    *",${lane_agent:-none},"*) set -- "$@" --tools "" ;;
+  esac
 fi
 set -- /usr/local/libexec/claude-code/claude "$@" \
   --strict-mcp-config --setting-sources "${lane_sources}" ${lane_settings:+--settings "${lane_settings}"}

@@ -1286,6 +1286,17 @@ clean_env plain
 grep -qx "CLAUDE_CODE_OAUTH_TOKEN=${sign_in}" "${work}/plain/env" || fail 'the sign-in did not reach a run without a role'
 STUB_SWITCH='{"state":"closed"}' STUB_BINDING="- - ${address%/token}" plain plain-off -p
 [[ "${status}" != 0 && ! -e "${work}/plain-off/env" ]] || fail 'a run without a role started in a lane that is switched off'
+# One that is named has no built-in tool. The others keep theirs, and without a name nothing starts.
+for lane_named in "agentic-engineer/mail-reader yes" "agentic-engineer/mail-reader-2 no"; do
+  OTEL_RESOURCE_ATTRIBUTES="a=b,gen_ai.main_agent.id=${lane_named%% *},c=d" LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/other,agentic-engineer/mail-reader \
+    STUB_BINDING="- - ${address%/token}" plain "tools-${lane_named##* }" -p
+  [[ "${status}" == 0 ]] || fail "a run of ${lane_named%% *} failed: $(cat "${work}/tools-${lane_named##* }/err")"
+done
+[[ "$(args tools-yes)" == "-p|--disallowedTools|WebSearch,WebFetch|--tools||--strict-mcp-config|--setting-sources||" ]] ||
+  fail "an Agent without tools got other arguments: $(args tools-yes)"
+[[ "$(args tools-no)" != *--tools* ]] || fail "an Agent that is not named lost its tools"
+OTEL_RESOURCE_ATTRIBUTES=a=b LANE_AGENTS_WITHOUT_TOOLS=agentic-engineer/mail-reader STUB_BINDING="- - ${address%/token}" plain tools-unknown -p
+[[ "${status}" != 0 && ! -e "${work}/tools-unknown/env" ]] || fail 'a run of an unknown Agent started although some Agents may have no tools'
 STUB_BINDING='- - http://other.test' plain plain-other -p
 [[ "${status}" != 0 && ! -e "${work}/plain-other/curl" && ! -e "${work}/plain-other/env" ]] ||
   fail "a run without a role took a sign-in its entry does not name"
