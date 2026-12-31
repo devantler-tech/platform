@@ -11,6 +11,10 @@
 //
 // The operator's own alpha.cnpg.io/unrecoverable mark is not enough here: it is
 // ignored once the first copy has failed and restarted.
+//
+// When the portal database is not stuck, the program looks at kagent's database for a
+// former primary that cannot follow the new one, see lagging.go. One run ends at most
+// one of the two states, and observing says which.
 package main
 
 import (
@@ -72,8 +76,10 @@ type waits struct{ confirm, poll, recover time.Duration }
 
 type releaser struct {
 	client dynamic.Interface
-	out    io.Writer
-	waits  waits
+	// log reads the last minute of a container's log.
+	log   func(ctx context.Context, namespace, pod, container string) (string, error)
+	out   io.Writer
+	waits waits
 }
 
 // stuck identifies the state that was checked. Two equal values mean that the
@@ -91,6 +97,9 @@ type stuck struct {
 // exit code tells it apart from a refusal, because the output is encrypted. A
 // cancelled run ends with the runner's own code: treat that like this one.
 var errAfterWrite = errors.New("production may have changed; observe before anything else")
+
+// errNotStuck marks that the portal database is not in the state this program ends.
+var errNotStuck = errors.New("not the stuck state, nothing changed")
 
 func main() {
 	err := run()
@@ -131,10 +140,23 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	r := releaser{client: client, out: os.Stdout, waits: waits{
+	r := releaser{client: client, log: logReader(httpClient, config.Host), out: os.Stdout, waits: waits{
 		confirm: time.Minute, poll: 5 * time.Second, recover: 15 * time.Minute,
 	}}
-	return r.operate(ctx, operation == releaseName)
+	return r.operateFirst(ctx, operation == releaseName)
+}
+
+// operateFirst ends the first of the two states that holds.
+func (r releaser) operateFirst(ctx context.Context, release bool) error {
+	err := r.operate(ctx, release)
+	if !errors.Is(err, errNotStuck) {
+		return err
+	}
+	laggingErr := r.operateLagging(ctx, release)
+	if laggingErr == nil {
+		return nil
+	}
+	return fmt.Errorf("%w; %w", err, laggingErr)
 }
 
 // operate confirms the stuck state twice, and with release set removes the
@@ -142,7 +164,7 @@ func run() error {
 func (r releaser) operate(ctx context.Context, release bool) error {
 	first, err := r.diagnose(ctx)
 	if err != nil {
-		return fmt.Errorf("not the stuck state, nothing changed: %w", err)
+		return fmt.Errorf("%w: %w", errNotStuck, err)
 	}
 	// A healthy operator recreates a missing primary within seconds, so a state
 	// that is unchanged after this pause does not resolve by itself.

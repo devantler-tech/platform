@@ -147,6 +147,10 @@ These steps are only for one failed permanent worker, which carries the label
    - If the waiting pod is on a server that is down, bring that server back or
      finish replacing it first. Otherwise the pod stays `Terminating` and the
      operator keeps waiting.
+   - If the portal database is not stuck, the same workflow looks at kagent's
+     database: a former primary that asks for a log which the new primary has removed
+     never catches up. Observing names it. Releasing marks it for the operator, which
+     copies a new member from the primary. The old volume is kept.
 9. Release the merge queue.
 
 Do not change the worker count, pass `--yes` to `cluster update`, or run the full
