@@ -90,9 +90,9 @@ exercise() {
     response=$1 change=$2
     shift 2
     case "$change" in
-      unreadable) printf '%s\n' "$response" >"$fixture/unreadable" ;;
-      malformed) printf '%s\n' 'not JSON' >"$fixture/responses/$response.json" ;;
-      *) jq "$change" "$fixture/baseline/$response.json" >"$fixture/responses/$response.json" ;;
+    unreadable) printf '%s\n' "$response" >"$fixture/unreadable" ;;
+    malformed) printf '%s\n' 'not JSON' >"$fixture/responses/$response.json" ;;
+    *) jq "$change" "$fixture/baseline/$response.json" >"$fixture/responses/$response.json" ;;
     esac
   done
   output=$(PATH="$fixture/bin:$PATH" bash "$script_dir/website-release-wait.sh" 2>"$fixture/stderr") || status=$?
@@ -101,7 +101,7 @@ exercise() {
     cat "$fixture/unexpected" >&2
     exit 1
   fi
-  if [[ $status != "$expected_status" || ( $output != "$expected" && $output != "$expected "* ) ]]; then
+  if [[ $status != "$expected_status" || ($output != "$expected" && $output != "$expected "*) ]]; then
     printf 'FAIL %s (expected %s and exit %s, got exit %s)\n%s\n' "$scenario" "$expected" "$expected_status" "$status" "$output" >&2
     cat "$fixture/stderr" >&2
     exit 1

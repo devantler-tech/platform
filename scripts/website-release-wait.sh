@@ -81,8 +81,8 @@ observed="$(api "actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" |
 [[ -n "$observed" ]] || clear 'the current run recorded no website wait'
 now="$(date -u +%s)" || unknown 'clock is unreadable'
 [[ "$observed" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] || unknown 'wait time is invalid'
-(( observed <= now )) || unknown 'wait time is in the future'
-(( now - observed < lifetime_seconds )) || clear 'the website wait expired'
+((observed <= now)) || unknown 'wait time is in the future'
+((now - observed < lifetime_seconds)) || clear 'the website wait expired'
 
 ci="$(latest_run ci.yaml push)" || unknown 'website main CI is unreadable'
 jq -e '.[0] | .status == "completed" and .conclusion == "success"' <<<"$ci" >/dev/null ||
