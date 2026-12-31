@@ -11,6 +11,7 @@ cp "${repo_root}/scripts/move-servers-to-image.sh" "${repo_root}/scripts/move-se
 policy=k8s/providers/hetzner/infrastructure/controllers/velero/config-maps/config-map-daily-volumes.yaml
 mkdir -p "${tmp_dir}/${policy%/*}"
 cp "${repo_root}/${policy}" "${tmp_dir}/${policy}"
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
 export STATE="${tmp_dir}/state" PATH="${tmp_dir}/bin:${PATH}"
 
 old=93f5f26de33d6534dcd3444c2b244d125f8e72eac7d6b9eddd17e11046cf50d1
@@ -46,7 +47,8 @@ jq -n --arg old "${old}" '
     volumes: [volume("pvc-used"; "attached"; "healthy"), volume("pvc-idle"; "detached"; "unknown")],
     replicas: [("pvc-used", "pvc-idle") as $v | $workers[] | {metadata: {name: "\($v)-\(.)"}, spec: {volumeName: $v, engineName: "\($v)-e", active: true, nodeID: ., diskID: "disk-\(.)", healthyAt: "x", failedAt: ""}}],
     claims: [range(1; 4) | {metadata: {name: "db-\(.)", uid: "claim-\(.)", namespace: "app", labels: {kind: "database"}}, spec: {storageClassName: "longhorn-v2"}}],
-    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes, diskStatus: {main: {diskUUID: "disk-\(.)", conditions: yes}}}}],
+    engines: [("pvc-used", "pvc-idle") | {metadata: {name: "\(.)-e"}, spec: {volumeName: ., active: true}, status: {purgeStatus: null}}],
+    snapshots: [{metadata: {name: "s"}, spec: {volume: "pvc-used"}, status: {markRemoved: false}}], storageNodes: [$workers[] | {metadata: {name: .}, status: {conditions: yes, diskStatus: {main: {diskUUID: "disk-\(.)", conditions: yes}}}}],
     managers: [{spec: {template: {spec: {containers: [{command: ["longhorn-manager", "--data-engine-mode", "v2-only"]}]}}},
       status: {desiredNumberScheduled: 3, updatedNumberScheduled: 3, numberAvailable: 3}}],
     databases: [{metadata: {name: "db", namespace: "app"}, spec: {instances: 3},
@@ -102,6 +104,10 @@ says sick 'fewer than three' 'a detached volume lacks a copy' '.replicas[5].spec
 says sick 'fewer than three' 'a copy was never complete' '.replicas[5].spec.healthyAt = ""'
 says sick 'fewer than three' 'the disk of a copy does not work' '.storageNodes[0].status.diskStatus.main.conditions[0].status = "False"'
 says sick 'fewer than three' 'a copy is on a disk that was replaced' '.storageNodes[0].status.diskStatus.main.diskUUID = "disk-new"'
+says sick 'snapshot removed' 'a snapshot is marked for removal' '.snapshots[0].status.markRemoved = true'
+says sick 'snapshot removed' 'a snapshot is being deleted' '.snapshots[0].metadata.deletionTimestamp = "2026-12-31T00:00:00Z"'
+says sick 'snapshot removed' 'an engine still removes a snapshot' '.engines[0].status.purgeStatus = {"tcp://a": {isPurging: true}}'
+clear 'the removal of a snapshot has ended' '.engines[0].status.purgeStatus = {"tcp://a": {isPurging: false}}'
 says sick 'fewer than three' 'a copy is not in use any more' '.replicas[3].spec.active = false'
 says sick 'fewer than three' 'a copy of an earlier engine' '.replicas[3].spec.engineName = "pvc-idle-e-old"'
 says sick 'fewer than three' 'no engine is current' '.engines[1].spec.active = false'
@@ -204,7 +210,7 @@ fi
 [[ "$1 $2 $3 $4" == "--context admin@prod --request-timeout=30s get" ]] || exit 91
 case " $* " in
   *" nodes.longhorn.io "*) list=storageNodes ;; *" nodes "*) list=nodes ;; *" pods -A "*) list=pods ;; *" -A persistentvolumeclaims "*) list=claims ;; *" volumes.longhorn.io "*) list=volumes ;;
-  *" replicas.longhorn.io "*) list=replicas ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
+  *" replicas.longhorn.io "*) list=replicas ;; *" snapshots.longhorn.io "*) list=snapshots ;; *" engines.longhorn.io "*) list=engines ;; *" daemonsets.apps -l app=longhorn-manager "*) list=managers ;;
   *" clusters.postgresql.cnpg.io "*) list=databases ;; *" backups.postgresql.cnpg.io "*) list=databaseBackups ;; *" backups.velero.io "*) list=backups ;;
   *" restores.velero.io "*) list=restores ;; *" podvolumebackups.velero.io "*) list=fileCopies ;; *" podvolumerestores.velero.io "*) list=fileRestores ;;
   *" datauploads.velero.io "*) list=dataUploads ;; *" datadownloads.velero.io "*) list=dataDownloads ;; *) exit 93 ;;
@@ -228,6 +234,7 @@ printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' >"${tmp_dir}/bin/timeout"
 cat >"${tmp_dir}/bin/ksail" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == '--config ksail.prod.yaml cluster update --yes' ]] || exit 95
+if grep -Eq '^ *storageHealthTimeout:' ksail.prod.yaml; then exit 96; fi
 change() { jq "$@" "${STATE}/all.json" >"${STATE}/next.json" && mv "${STATE}/next.json" "${STATE}/all.json"; }
 echo start >>"${STATE}/calls"
 echo '⏳ Load config...'
@@ -369,6 +376,10 @@ done <"${STATE}/forwards"
 PLAN_EXIT=1 run
 [[ "${code}" != 0 ]] || fail 'went on after the plan check stopped'
 calls plan 'KSail started although its plan was refused'
+yq -i '.spec.cluster.talos.requireStorageHealth = true' "${tmp_dir}/ksail.prod.yaml"
+run
+cp "${repo_root}/ksail.prod.yaml" "${tmp_dir}/"
+[[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail "started although KSail's own wait for storage was still on"
 LAST_START=0 run
 [[ "${code}" != 0 && ! -s "${STATE}/calls" ]] || fail 'started a server without enough time left'
 FAIL_AT=prod-worker-4 run
