@@ -3,17 +3,19 @@
 #
 # Starts a disposable PostgreSQL, creates the tables of the pinned kagent release from its own
 # migrations, adds fictional conversations and runs the manifest's real script against them under
-# POSIX sh, with a stand-in for kagent's API. KAGENT_SOURCE may name a checkout of that release.
+# POSIX sh, with a stand-in for kagent's API.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 manifest="${root}/k8s/providers/hetzner/infrastructure/agents/mail-reader/cron-job-forget-mail.yaml"
+# shellcheck source=scripts/tests/lib/pinned-download.shlib
+source "${root}/scripts/tests/lib/pinned-download.shlib"
 # Print one failure reason and stop.
 fail() {
   printf 'FAIL: kagent forget mail: %s\n' "$1" >&2
   exit 1
 }
-for tool in curl tar yq; do command -v "${tool}" >/dev/null || fail "${tool} is required"; done
+for tool in curl yq; do command -v "${tool}" >/dev/null || fail "${tool} is required"; done
 for candidate in /usr/lib/postgresql/*/bin /opt/homebrew/opt/postgresql@*/bin; do
   [[ -x "${candidate}/initdb" ]] && export PATH="${candidate}:${PATH}"
 done
@@ -34,17 +36,21 @@ trap cleanup EXIT
 chmod 755 "${work}"
 
 # ---- The tables of the release the platform runs -----------------------------
-source="${KAGENT_SOURCE:-}"
-if [[ -z "${source}" ]]; then
-  revision="$(sed -n 's/^ARG KAGENT_SOURCE_REVISION=//p' "${root}/scripts/kagent-harness/Dockerfile")"
-  [[ "${revision}" =~ ^[0-9a-f]{40}$ ]] || fail 'the pinned kagent revision could not be read'
-  mkdir "${work}/kagent"
-  curl -fsSL --retry 3 --max-time 120 "https://codeload.github.com/kagent-dev/kagent/tar.gz/${revision}" -o "${work}/kagent.tar.gz"
-  tar -xzf "${work}/kagent.tar.gz" -C "${work}/kagent" --strip-components=1
-  source="${work}/kagent"
-fi
-migrations=("${source}"/go/core/pkg/migrations/core/*.sql)
-[[ -f "${migrations[0]}" ]] || fail 'the release has no migrations where they are expected'
+revision=1728858c3b60e94f5c637b3cd3227310f859ba94
+# Every migration of that release, in order. A newer release can add one, so look at its list and at the
+# job's query before changing the revision here.
+migrations='
+  e1ca447115d84d9b5d062d33776a86f079e5c37b993a972245a9e4dcdb2aa0a5 000001_initial.sql
+  4ecf39605c5a0b6d2541c249b25ce129bd38c7cfc1606ce3351e016b390f5779 000002_runtime_bootstrap.sql
+  d475ec6d1005ba9cfc163625379c352ead582164da909ce92b58967b01c83479 000003_session_revert_operation.sql
+  1e9be1b9043d8855bfdcacec779400ee40121dd2f9ded279449487feda2433ba 000004_push_signing_state.sql
+  e47c0f939d71be935225561d390e86a61a27455b84e1b62d87ce5132086ee8f4 000005_session_quiescence_request.sql
+  b4bcdb8cfd1152cef2e8b4cc453a2c259327134e96fbe16c13bb22924167fbe1 000006_session_upgrade_operation.sql
+  1f40dedd51d54c81d989eb89839c338cfc315bf132caac1619992ee2ccec5e4b 000007_session_task_pending_artifacts.sql
+'
+grep -Fxq "ARG KAGENT_SOURCE_REVISION=${revision}" "${root}/scripts/kagent-harness/Dockerfile" ||
+  fail "the platform runs another kagent release than ${revision}: check the job's query against its tables"
+mkdir "${work}/migrations"
 
 mkdir "${work}/data" "${work}/sock"
 [[ "$(id -u)" != 0 ]] || chown postgres:postgres "${work}/data" "${work}/sock"
@@ -64,10 +70,14 @@ CREATE SCHEMA kagent AUTHORIZATION kagent_owner;
 GRANT USAGE ON SCHEMA kagent TO kagent_readwrite;
 ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kagent_readwrite;
 SQL
-# Each file ends with the way back, which is left out.
-for migration in "${migrations[@]}"; do
-  { printf 'SET ROLE kagent_owner; SET search_path = kagent;\n' && sed "/^-- +goose Down/,\$d" "${migration}"; } | admin || fail "$(basename "${migration}") did not apply"
-done
+while read -r digest file; do
+  [[ -n "${digest}" ]] || continue
+  pinned_download "https://raw.githubusercontent.com/kagent-dev/kagent/${revision}/go/core/pkg/migrations/core/${file}" \
+    "${digest}" "${work}/migrations/${file}"
+  # Each file ends with the way back, which is left out.
+  { printf 'SET ROLE kagent_owner; SET search_path = kagent;\n' && sed "/^-- +goose Down/,\$d" "${work}/migrations/${file}"; } | admin ||
+    fail "${file} did not apply"
+done <<<"${migrations}"
 
 # ---- Fictional conversations ------------------------------------------------
 # add <n> <agent> <runtime state> <task state> <age>: one conversation whose text is kept in a task and an event.
