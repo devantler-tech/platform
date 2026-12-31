@@ -93,21 +93,19 @@ spec:
 
                   pods="$(kc -n kube-system get pods -l io.cilium/app=operator \
                     --field-selector=status.phase=Running \
-                    -o 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.metadata.uid}{"\n"}{end}')"
+                    -o 'jsonpath={range .items[*]}{.metadata.name}{":"}{.metadata.uid}{"\n"}{end}')"
                   if [ -z "$pods" ]; then
                     echo "ERROR: no running Cilium operator"
                     exit 1
                   fi
 
                   result=0
-                  tab="$(printf '\t')"
-                  while IFS= read -r identity; do
-                    pod="${identity%%"$tab"*}"
-                    pod_uid="${identity#*"$tab"}"
+                  # A non-whitespace separator preserves an empty UID field.
+                  while IFS=: read -r pod pod_uid extra; do
                     case "$pod_uid" in
                       *[!a-zA-Z0-9-]*) pod_uid='' ;;
                     esac
-                    if [ "$pod" = "$identity" ] || [ -z "$pod" ] || [ -z "$pod_uid" ]; then
+                    if [ -z "$pod" ] || [ -z "$pod_uid" ] || [ -n "$extra" ]; then
                       echo "ERROR: incomplete Cilium operator identity"
                       result=1
                       continue

@@ -27,7 +27,7 @@ set -euo pipefail
 [[ "$*" != *--request-timeout* ]] || { printf 'kubectl would look for the API server on localhost\n' >&2; exit 93; }
 case "$*" in
   "-n kube-system get pods -l io.cilium/app=operator --field-selector=status.phase=Running -o jsonpath="*)
-    [[ "${9}" == 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.metadata.uid}{"\n"}{end}' ]] ||
+    [[ "${9}" == 'jsonpath={range .items[*]}{.metadata.name}{":"}{.metadata.uid}{"\n"}{end}' ]] ||
       { printf 'pod list must return a name and UID for each pod\n' >&2; exit 95; }
     [[ "${FAIL_PODS:-}" != true ]] || exit 1
     cat "${CASE_DIR}/pods"
@@ -42,7 +42,7 @@ case "$*" in
     name="${3#/api/v1/namespaces/kube-system/pods/}"
     name="${name%/eviction}"
     printf '%s\n' "${name}" >>"${CASE_DIR}/eviction-requests"
-    uid="$(awk -F '\t' -v name="${name}" '$1 == name {print $2}' "${CASE_DIR}/pods")"
+    uid="$(awk -F ':' -v name="${name}" '$1 == name {print $2}' "${CASE_DIR}/pods")"
     [[ -n "${uid}" ]]
     jq -e --arg name "${name}" --arg uid "${uid}" \
       '. == {apiVersion: "policy/v1", kind: "Eviction", metadata: {name: $name, namespace: "kube-system"},
@@ -87,7 +87,7 @@ CASE_DIR="${tmp_dir}/case"
 mkdir "${CASE_DIR}"
 readonly operator_a_uid='7d7a132c-ad79-4ead-8756-d45ec3500ff7'
 readonly operator_b_uid='d76d14d5-f981-4065-8e37-8947258a7b5e'
-printf 'operator-a\t%s\noperator-b\t%s\n' "${operator_a_uid}" "${operator_b_uid}" >"${CASE_DIR}/pods"
+printf 'operator-a:%s\noperator-b:%s\n' "${operator_a_uid}" "${operator_b_uid}" >"${CASE_DIR}/pods"
 printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-a.log"
 printf 'level=info msg="Waiting for leader election"\n' >"${CASE_DIR}/operator-b.log"
 check 'healthy operators stay' 0 ''
@@ -125,13 +125,13 @@ printf '%s\n' "${broken}" >"${CASE_DIR}/operator-a.log"
 rm "${CASE_DIR}/operator-b.log"
 check 'an unreadable log fails the job and does not hide the other pod' 1 'operator-a'
 
-printf 'operator-a\t\n' >"${CASE_DIR}/pods"
+printf 'operator-a:\n' >"${CASE_DIR}/pods"
 check 'a broken operator without a UID is never sent for eviction' 1 ''
 
-printf 'operator-a\t%s\textra\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
+printf 'operator-a:%s:extra\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
 check 'a broken operator with a malformed identity is never sent for eviction' 1 ''
 
-printf 'operator-a\t\t%s\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
+printf 'operator-a::%s\n' "${operator_a_uid}" >"${CASE_DIR}/pods"
 check 'an extra field cannot fill an empty UID column' 1 ''
 
 : >"${CASE_DIR}/pods"
