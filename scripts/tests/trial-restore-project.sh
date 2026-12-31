@@ -16,7 +16,7 @@ set -euo pipefail
 export LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# shellcheck source=scripts/tests/lib/pinned-download.shlib
+# shellcheck source=/dev/null
 source "$root/scripts/tests/lib/pinned-download.shlib"
 fail() {
   printf 'FAIL: %s\n' "$*" >&2

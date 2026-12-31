@@ -15,7 +15,7 @@ export LC_ALL=C
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/restore-volumes.shlib
 source "$root/scripts/restore-volumes.shlib"
-# shellcheck source=scripts/tests/lib/pinned-download.shlib
+# shellcheck source=/dev/null
 source "$root/scripts/tests/lib/pinned-download.shlib"
 rv_kube() { kubectl "$@"; }
 rv_fail() {

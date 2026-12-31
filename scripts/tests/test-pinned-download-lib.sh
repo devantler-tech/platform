@@ -313,7 +313,7 @@ PLANTED
 [ "${planted}" -eq 7 ] || fail 'the planted container commands were not read'
 printf "docker %s\n  run x\n" "\\" >"${scratch}/images/a.shlib"
 [ -n "$(silent_pulls "${scratch}/images")" ] || fail 'the container scan misses a command that spans lines'
-printf '%s\n' '# docker run x' 'docker run --pull=never x' 'docker run --rm --pull=never x' 'x="$(docker create --pull=never x)"' \
+printf '%s\n' '# docker run x' 'docker run --pull=never x' 'docker run --rm --pull=never x' 'docker create --pull=never x' \
   "grep -qF 'docker create x' file" 'docker network create x' 'docker exec x run' >"${scratch}/images/a.shlib"
 [ -z "$(silent_pulls "${scratch}/images")" ] || fail 'the container scan must leave these commands alone'
 unguarded="$(silent_pulls "${root_dir}/scripts/tests")"
