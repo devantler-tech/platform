@@ -32,3 +32,12 @@ spec:
   allowScheduling: false
   evictionRequested: true
   disks: {}
+---
+apiVersion: longhorn.io/v1beta2
+kind: Node
+metadata:
+  name: autoscale-cx43-no-spec
+  namespace: longhorn-system
+spec:
+  allowScheduling: false
+  evictionRequested: true

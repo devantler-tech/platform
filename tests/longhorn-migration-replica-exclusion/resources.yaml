@@ -52,3 +52,52 @@ spec:
   allowScheduling: true
   evictionRequested: false
   disks: {}
+---
+apiVersion: longhorn.io/v1beta2
+kind: Node
+metadata:
+  name: autoscale-cx43-already-fenced
+  namespace: longhorn-system
+spec:
+  allowScheduling: false
+  evictionRequested: true
+  disks:
+    default-disk:
+      allowScheduling: true
+      path: /var/lib/longhorn
+---
+apiVersion: longhorn.io/v1beta2
+kind: Node
+metadata:
+  name: autoscale-cx43-no-spec
+  namespace: longhorn-system
+---
+apiVersion: longhorn.io/v1beta2
+kind: Node
+metadata:
+  name: autoscale-cx43-0123456789abcdef
+  namespace: tenant-control
+spec:
+  allowScheduling: true
+  evictionRequested: false
+  disks: {}
+---
+apiVersion: longhorn.io/v1beta1
+kind: Node
+metadata:
+  name: autoscale-cx43-other-api-version
+  namespace: longhorn-system
+spec:
+  allowScheduling: true
+  evictionRequested: false
+  disks: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: autoscale-unrelated
+  namespace: longhorn-system
+spec:
+  containers:
+    - name: app
+      image: example.invalid/app:v1

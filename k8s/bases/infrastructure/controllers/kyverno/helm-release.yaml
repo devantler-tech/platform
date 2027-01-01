@@ -106,13 +106,11 @@ spec:
       # Subtractive (chart drops these entries from its default resourceFilters).
       # Resource filters match on the KIND STRING alone -- no API group -- so the
       # default `[Node,*,*]` entry also swallowed Longhorn's nodes.longhorn.io
-      # "Node" CRs and silently disabled BOTH halves of the autoscale-node
-      # storage drain (restrict-storage-to-baseline-workers admission rule +
-      # drain-autoscale-node-storage retrofit): the background controller
-      # enumerated the autoscale Node CRs and tried to create retrofit URs, but
-      # rejected every one at engine/internal/match.go with "configuration
-      # resource filters doesn't match resource" (observed live 2026-07-02 at
-      # -v=4; #2392). Dropping the entry also lets policies match core v1 Nodes:
+      # "Node" CRs and silently disabled both admission and existing-node
+      # storage placement rules, now in restrict-storage-to-baseline-workers.
+      # The background controller rejected retrofit UpdateRequests for those
+      # Node CRs with "configuration resource filters doesn't match resource"
+      # (observed live 2026-07-02; #2392). Dropping the entry also lets policies match core v1 Nodes:
       # the prod-only label-baseline-workers policy matches
       # `v1/Node` named prod-worker-* (with failurePolicy Ignore,
       # so a Kyverno outage never blocks Node registration). Node traffic stays

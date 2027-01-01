@@ -951,13 +951,13 @@ done
 # Each must be accepted as committed and refused after any single change below.
 for reviewed_path in \
   bases/infrastructure/cluster-policies/best-practices/{add-recommended-labels,add-resource-defaults,add-security-context,disable-default-sa-automount,propagate-reloader-to-flagger-primary} \
-  providers/hetzner/infrastructure/cluster-policies/{label-baseline-workers,prefer-baseline-nodes,prioritise-coroot-pods,prioritise-database-pods,prioritise-hcloud-volume-pods,remove-longhorn-registrar-prestop}; do
+  providers/hetzner/infrastructure/cluster-policies/{label-baseline-workers,prefer-baseline-nodes,prioritise-coroot-pods,prioritise-database-pods,prioritise-hcloud-volume-pods,remove-longhorn-registrar-prestop,restrict-storage-to-baseline-workers}; do
   reviewed_policy="${reviewed_path##*/}"
   reviewed_fixture="$(cat "${root_dir}/k8s/${reviewed_path}.yaml")"
   assert_helm_rules_accept \
     "${reviewed_policy}" "${reviewed_fixture}" \
     "the complete reviewed ${reviewed_policy} policy must be accepted"
-  for target in network-policy-kind extra-kind missing-condition condition-side-effect other-path patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
+  for target in network-policy-kind extra-kind missing-condition namespace-selector condition-side-effect other-path patch-side-effect second-mutation background mutate-existing target-constraints variables beta-version; do
     reviewed_candidate="${test_temp_root}/${reviewed_policy}-${target}.yaml"
     printf '%s\n' "${reviewed_fixture}" >"${reviewed_candidate}"
     case "${target}" in
@@ -965,6 +965,7 @@ for reviewed_path in \
       extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["configmaps"]' "${reviewed_candidate}" ;;
       # The registrar policy is scoped by a namespace selector instead of a condition.
       missing-condition) yq -i 'del(.spec.matchConditions[0], .spec.matchConstraints.namespaceSelector)' "${reviewed_candidate}" ;;
+      namespace-selector) yq -i '.spec.matchConstraints.namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "unreviewed"' "${reviewed_candidate}" ;;
       condition-side-effect) yq -i '.spec.matchConditions[0].name |= (. // "effect") | .spec.matchConditions[0].expression |= ((. // "true") + " && http.Get(\"https://example.test\") != null")' "${reviewed_candidate}" ;;
       other-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("path: [^,}]+"; "path: \"/spec/template/metadata/labels\"")' "${reviewed_candidate}" ;;
       patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${reviewed_candidate}" ;;
