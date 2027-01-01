@@ -327,10 +327,10 @@ func TestRuntimeTokenAndOrganizationUseTheApprovedExactRecord(t *testing.T) {
 func TestIdentityPushPublishesTheMatchingOrganization(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/customer-identity/push-secret-portal-zitadel-token.yaml")
 	items := field(t, doc, "spec", "data").([]any)
-	if len(items) != 2 {
-		t.Fatal("the exact record must contain its token and proved organization")
+	if len(items) != 3 {
+		t.Fatal("the exact record must contain its token, proved organization and GitHub sign-in")
 	}
-	want := map[string]bool{"token": true, "org-id": true}
+	want := map[string]bool{"token": true, "org-id": true, "github-sign-in": true}
 	for _, item := range items {
 		match := field(t, item.(map[string]any), "match").(map[string]any)
 		key, _ := match["secretKey"].(string)
