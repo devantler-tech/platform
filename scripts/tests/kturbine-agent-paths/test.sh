@@ -49,7 +49,7 @@ kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure" | yq '
 printf -- '---\n' >>"${work}/policies.yaml"
 # test-namespace-defaults.sh proves that the policies generate exactly what this file holds.
 yq 'select(.kind == "CiliumNetworkPolicy" and (.metadata.name == "default-deny" or .metadata.name == "allow-dns")) |
-  .metadata = {"name": .metadata.name, "namespace": "kturbine-checks"}' \
+  .metadata = {"name": .metadata.name, "namespace": "kturbine-checks"} | ... comments=""' \
   "${root}/scripts/tests/namespace-defaults/expected.yaml" >>"${work}/policies.yaml"
 found="$(yq -r '.kind + " " + .metadata.namespace + "/" + .metadata.name' "${work}/policies.yaml" | grep -v '^---$' | sort)"
 [[ "${found}" == 'CiliumNetworkPolicy kagent/allow-kagent
