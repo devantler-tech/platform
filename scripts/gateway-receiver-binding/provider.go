@@ -130,9 +130,33 @@ func providerJSON(raw []byte, target any) error {
 	return nil
 }
 
-// observeProvider performs two bounded GETs to a fixed API origin. Discovery is
-// scoped by Service UID, then re-read by the returned resource ID. It makes no
-// provider changes and returns only categorical errors, never response bodies.
+// readProviderDocument reports whether a failed read can be retried.
+func readProviderDocument(ctx context.Context, client *http.Client, token, endpoint string, target any) (bool, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, errors.New("provider-request")
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := client.Do(request)
+	if err != nil {
+		return true, errors.New("provider-transport")
+	}
+	if status := response.StatusCode; status != http.StatusOK {
+		_ = response.Body.Close()
+		retry := status == http.StatusTooManyRequests || (status >= 500 && status < 600)
+		return retry, errors.New("provider-response")
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(response.Body, (512<<10)+1))
+	closeErr := response.Body.Close()
+	if readErr != nil || closeErr != nil || providerJSON(raw, target) != nil {
+		return false, errors.New("provider-document")
+	}
+	return false, nil
+}
+
+// observeProvider makes two reads from a fixed API origin within one deadline.
+// Discovery is scoped by Service UID, then re-read by the returned resource ID.
+// It returns only categorical errors.
 func observeProvider(ctx context.Context, client *http.Client, token string, b binding, wantProxy bool) (providerIdentity, error) {
 	if token == "" || strings.ContainsAny(token, " \r\n\t") || client == nil || !uuid.MatchString(b.ServiceUID) || b.HTTPNodePort < 30000 || b.HTTPNodePort > 32767 || b.HTTPSNodePort < 30000 || b.HTTPSNodePort > 32767 || b.HTTPNodePort == b.HTTPSNodePort {
 		return providerIdentity{}, errors.New("provider-input")
@@ -146,24 +170,21 @@ func observeProvider(ctx context.Context, client *http.Client, token string, b b
 	defer cancel()
 	get := func(path string, query url.Values, target any) error {
 		u := url.URL{Scheme: "https", Host: "api.hetzner.cloud", Path: path, RawQuery: query.Encode()}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return errors.New("provider-request")
+		const maxAttempts = 3
+		for attempt := 1; ; attempt++ {
+			retry, err := readProviderDocument(ctx, &bounded, token, u.String(), target)
+			if !retry || attempt == maxAttempts {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+				if ctx.Err() != nil {
+					return err
+				}
+			}
 		}
-		request.Header.Set("Authorization", "Bearer "+token)
-		response, err := bounded.Do(request)
-		if err != nil {
-			return errors.New("provider-transport")
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(response.Body, (512<<10)+1))
-		closeErr := response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return errors.New("provider-response")
-		}
-		if readErr != nil || closeErr != nil || providerJSON(raw, target) != nil {
-			return errors.New("provider-document")
-		}
-		return nil
 	}
 	var response struct {
 		Balancers []providerBalancer `json:"load_balancers"`

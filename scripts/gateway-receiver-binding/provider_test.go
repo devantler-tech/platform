@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // Fixtures use documentation addresses and a disposable bearer value only.
@@ -76,6 +80,103 @@ func TestProviderObservationRequiresEffectiveModeAndBoundIdentity(t *testing.T) 
 	if err != nil || got.ID != 7 {
 		t.Fatal("known active state cannot be inspected for recovery")
 	}
+}
+
+func TestProviderObservationRetriesOnlyTransientFailures(t *testing.T) {
+	const listPath, detailPath = "/v1/load_balancers", "/v1/load_balancers/7"
+	endpoints := []struct{ name, path string }{
+		{"list", listPath},
+		{"detail", detailPath},
+	}
+	cases := []struct {
+		name               string
+		status             int
+		failures, attempts int
+		wantErr            string
+	}{
+		{name: "transport", failures: 1, attempts: 2},
+		{name: "unavailable", status: http.StatusServiceUnavailable, failures: 2, attempts: 3},
+		{name: "rate-limited", status: http.StatusTooManyRequests, failures: 1, attempts: 2},
+		{name: "unauthorized", status: http.StatusUnauthorized, failures: 1, attempts: 1, wantErr: "provider-response"},
+		{name: "malformed-success", status: http.StatusOK, failures: 1, attempts: 1, wantErr: "provider-document"},
+		{name: "exhausted", failures: 3, attempts: 3, wantErr: "provider-transport"},
+	}
+	for _, endpoint := range endpoints {
+		for _, tc := range cases {
+			t.Run(endpoint.name+"/"+tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					lb, b := providerFixture()
+					client, _ := providerHTTP(t, lb)
+					base := client.Transport
+					failures := 0
+					var paths []string
+					client.Transport = providerTransport(func(r *http.Request) (*http.Response, error) {
+						paths = append(paths, r.URL.Path)
+						resp, err := base.RoundTrip(r)
+						if err != nil || r.URL.Path != endpoint.path || failures == tc.failures {
+							return resp, err
+						}
+						failures++
+						_ = resp.Body.Close()
+						if tc.status == 0 {
+							return nil, errors.New("synthetic transport error")
+						}
+						resp.StatusCode = tc.status
+						resp.Body = io.NopCloser(strings.NewReader("incomplete document"))
+						return resp, nil
+					})
+
+					got, err := observeProvider(context.Background(), client, "disposable-test-token", b, false)
+					wantIdentity := providerIdentity{}
+					var wantPaths []string
+					if endpoint.path == detailPath {
+						wantPaths = append(wantPaths, listPath)
+					}
+					for range tc.attempts {
+						wantPaths = append(wantPaths, endpoint.path)
+					}
+					if tc.wantErr == "" {
+						wantIdentity = providerIdentity{ID: 7, NetworkID: 9}
+						if endpoint.path == listPath {
+							wantPaths = append(wantPaths, detailPath)
+						}
+					}
+					var gotErr string
+					if err != nil {
+						gotErr = err.Error()
+					}
+					if got != wantIdentity || gotErr != tc.wantErr || !slices.Equal(paths, wantPaths) {
+						t.Fatalf("got identity %+v, error %q, paths %v; want %+v, %q, %v",
+							got, gotErr, paths, wantIdentity, tc.wantErr, wantPaths)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestProviderObservationStopsBackoffWhenContextIsCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const cancelAfter = 100 * time.Millisecond
+		_, b := providerFixture()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		timer := time.AfterFunc(cancelAfter, cancel)
+		defer timer.Stop()
+		calls := 0
+		client := &http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("synthetic transport error")
+		})}
+
+		start := time.Now()
+		_, err := observeProvider(ctx, client, "disposable-test-token", b, false)
+		elapsed := time.Since(start)
+		if err == nil || err.Error() != "provider-transport" || calls != 1 || elapsed != cancelAfter {
+			t.Fatalf("got error %v and %d requests after %v; want provider-transport and one request after %v",
+				err, calls, elapsed, cancelAfter)
+		}
+	})
 }
 
 func TestProviderObservationRefusesMissingOrConflictingFacts(t *testing.T) {
