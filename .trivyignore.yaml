@@ -660,19 +660,14 @@ misconfigurations:
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 
-  # The three Longhorn retrofit roles have the same shape: each is a
-  # namespaced Role in longhorn-system, bound to the Kyverno background controller, whose one rule is
-  # pinned by resourceNames to the workloads its mutate-existing policy names, with verbs get, patch
-  # and update. No create, no delete, and no other Deployment or DaemonSet in the namespace.
+  # test-longhorn-registrar-prestop-policy.sh checks the Role and its binding.
   - id: KSV-0048
     paths:
-      - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml
       - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml
-      - k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml
     statement: >-
-      Namespaced longhorn-system Roles for the Kyverno background controller, each pinned by
-      resourceNames to the workloads one mutate-existing policy retrofits, with get, patch and update
-      only; they can neither create nor delete a workload nor reach any other.
+      The Kyverno background controller needs get, patch and update on the longhorn-csi-plugin
+      DaemonSet in longhorn-system to remove the broken registrar pre-stop hook. The namespaced Role
+      pins that DaemonSet by resourceNames.
 
   # The prune-protected orphan alert's only write: get and patch on its own first-seen record, one
   # ConfigMap by resourceNames. `create` is deliberately absent because Flux creates the object.

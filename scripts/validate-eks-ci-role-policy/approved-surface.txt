@@ -354,11 +354,7 @@ rbac.authorization.k8s.io/v1|RoleBinding|kyverno|agentic-engineer-log-reader 504
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|agentic-engineer-log-reader e2012c6d258cc2da1b656fc0e25e534c4552b25962123ab5cba81dddb6a956df
 
-rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-controller:mutate-csi-sidecars e30d75a4de4b5865f3ac2e9f3b1293eea1c2d7862a81ec158b4c5499389a7c3c
-
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-controller:mutate-longhorn-csi-plugin dc6208d8e1058109ee23b65e193eb6db1b1ad2ad6f54efdb054eb5c4023ed592
-
-rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|kyverno:background-controller:mutate-longhorn-engine-image dfffd941a06bb3a535509b83fadfdebd27302b41ed7f016fdf4c0784f8470059
 
 rbac.authorization.k8s.io/v1|RoleBinding|longhorn-system|longhorn-stale-node-cleanup 6d6ad82930cb721509e0037351170ef336a48e69d0ff906a46acb20c57d38cc4
 
@@ -434,11 +430,7 @@ rbac.authorization.k8s.io/v1|Role|kubelet-serving-cert-approver|leader-election:
 
 rbac.authorization.k8s.io/v1|Role|kubescape|kubescape-scheduler 179e0e76d6d6b57b8c282f404dffe28a5a4a720de62498c4834adf6be71a6c73
 
-rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:mutate-csi-sidecars f8685a33eea79a4c46d21c025a1bb357ee7a8e7ac51720a7e250d33ff235cb87
-
 rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:mutate-longhorn-csi-plugin 38547e6f4cfca0394b9c054ebf7530341f3cb5bb097c8a2dfe6ebc02bcba3376
-
-rbac.authorization.k8s.io/v1|Role|longhorn-system|kyverno:background-controller:mutate-longhorn-engine-image dab5a88232dd127b5761d33ed9d2a5cfa62e500784f8eecf54cf150d1d394f93
 
 rbac.authorization.k8s.io/v1|Role|longhorn-system|longhorn-stale-node-cleanup 2ae219faa19d19f529df6ca93c2d3e1d84c4e2ac0f96f432d3184fa3a077aa7f
 
