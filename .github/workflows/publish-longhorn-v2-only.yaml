@@ -168,11 +168,11 @@ jobs:
             '{sourceRevision:$revision,workflowRunId:$run,release:$release,binarySha256:$binary,chartSha256:$chart}' >"$output/build-receipt.json"
           syft "docker:$image_tag" --output "cyclonedx-json=$output/sbom.json"
           for artifact in "$image_ref" "$chart_ref"; do
-            cosign sign --yes "$artifact"
-            cosign attest --yes --predicate "$output/build-receipt.json" --type "$predicate" "$artifact"
+            .github/scripts/retry-signing.sh cosign sign --yes "$artifact"
+            .github/scripts/retry-signing.sh cosign attest --yes --predicate "$output/build-receipt.json" --type "$predicate" "$artifact"
             cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$artifact"
             cosign verify-attestation --type "$predicate" --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$artifact" >/dev/null
           done
-          cosign attest --yes --predicate "$output/sbom.json" --type cyclonedx "$image_ref"
+          .github/scripts/retry-signing.sh cosign attest --yes --predicate "$output/sbom.json" --type cyclonedx "$image_ref"
           cosign verify-attestation --type cyclonedx --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$image_ref" >/dev/null
           printf 'Published and verified manager %s and chart %s\n' "$image_ref" "$chart_ref"
