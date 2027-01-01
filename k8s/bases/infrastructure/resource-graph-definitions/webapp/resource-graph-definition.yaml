@@ -82,7 +82,7 @@ spec:
       SecretProjection:
         secretName: 'string | required=true minLength=1 maxLength=253 pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"'
         items: >-
-          []ProjectionItem | required=true minItems=1 maxItems=13 listType=atomic
+          []ProjectionItem | required=true minItems=1 maxItems=14 listType=atomic
           validation="self.all(x, self.filter(y, y.key == x.key).size() == 1 && self.filter(y, y.path == x.path).size() == 1)"
     spec:
       # App name — used verbatim as the Deployment/Service/HTTPRoute name AND as
@@ -119,7 +119,8 @@ spec:
       # One same-namespace directory projection; no generic paths or modes.
       # Only business-site-runtime may add the company Stripe test files, then
       # the portal's Numina invoice key as an eleventh item, and with it the two
-      # live Stripe files as items twelve and thirteen. It takes a live Stripe
+      # live Stripe files as items twelve and thirteen, and after them the file of
+      # our GitHub App as item fourteen. It takes a live Stripe file or the App's
       # file only in that complete form.
       # Keep the rule's lines at one indentation: a deeper line keeps its line break, and
       # Kubernetes refuses such a rule without a message, which KRO no longer writes.
@@ -127,15 +128,17 @@ spec:
       # description.
       secretProjections: >-
         []SecretProjection | default=[] maxItems=1 listType=atomic
-        description="Selected keys of one Secret in the same namespace, mounted read-only."
+        description="Selected keys of one Secret of the same namespace, mounted read-only."
         validation="self.all(p, (size(p.items) <= 8 ||
-        (p.secretName == 'business-site-runtime' && (size(p.items) == 10 || size(p.items) == 11 || size(p.items) == 13) &&
+        (p.secretName == 'business-site-runtime' && (size(p.items) == 10 || size(p.items) == 11 || size(p.items) == 13 || size(p.items) == 14) &&
         p.items.exists(i, i.key == 'portal-company-stripe-key' && i.path == 'portal-company-stripe-key') &&
         p.items.exists(i, i.key == 'portal-company-stripe-webhook-secret' && i.path == 'portal-company-stripe-webhook-secret') &&
         (size(p.items) == 10 || p.items.exists(i, i.key == 'numina-api-key' && i.path == 'numina-api-key')) &&
         (size(p.items) < 13 || (p.items.exists(i, i.key == 'stripe-api-key' && i.path == 'stripe-api-key') &&
-        p.items.exists(i, i.key == 'stripe-webhook-secret' && i.path == 'stripe-webhook-secret'))))) &&
-        (p.secretName != 'business-site-runtime' || size(p.items) == 13 ||
+        p.items.exists(i, i.key == 'stripe-webhook-secret' && i.path == 'stripe-webhook-secret'))) &&
+        (size(p.items) < 14 || p.items.exists(i, i.key == 'portal-github-app' && i.path == 'portal-github-app')))) &&
+        (p.secretName != 'business-site-runtime' || size(p.items) == 14 || !p.items.exists(i, i.key == 'portal-github-app')) &&
+        (p.secretName != 'business-site-runtime' || size(p.items) >= 13 ||
         !p.items.exists(i, i.key == 'stripe-api-key' || i.key == 'stripe-webhook-secret')))"
   resources:
     - id: deployment

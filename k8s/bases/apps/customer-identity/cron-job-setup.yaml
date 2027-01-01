@@ -479,6 +479,21 @@ spec:
                     [[ $kept_org == "$customers_org_id" ]] || fail "the portal organization was not kept"
                     changes+=("recorded the portal service account's organization")
                   }
+                  # Export the ID of the GitHub sign-in that customers use, once it is in force. The
+                  # portal looks for that link when a customer connects a repository.
+                  keep_portal_github_sign_in() {
+                    local id=$1 kept
+                    [[ $id =~ ^[0-9]{1,20}$ ]] || fail "cannot record an unknown GitHub sign-in"
+                    kept=$(secret_json "$portal_token_secret" | jq -r '.data["github-sign-in"] // "" | @base64d') ||
+                      fail "cannot read the recorded GitHub sign-in"
+                    [[ $kept != "$id" ]] || return 0
+                    patch_secret "$(jq -nc --arg id "$id" '{data: {"github-sign-in": ($id | @base64)}}')" \
+                      "$portal_token_secret"
+                    kept=$(secret_json "$portal_token_secret" | jq -r '.data["github-sign-in"] // "" | @base64d') ||
+                      fail "cannot verify the recorded GitHub sign-in"
+                    [[ $kept == "$id" ]] || fail "the GitHub sign-in was not kept"
+                    changes+=("recorded the GitHub sign-in that customers use")
+                  }
                   # Publish only a proved token, with the organization from the same setup.
                   # PushSecret must never observe a renewed token beside an old organization.
                   publish_portal_token() {
@@ -1501,6 +1516,7 @@ spec:
                     if [[ $shared_portal_setup == on ]]; then
                       reconcile_customer_login_provider "$legacy_customer_idp" "$shared_customer_idp" IDP_OWNER_TYPE_SYSTEM
                       reconcile_shared_instance_login on "$shared_customer_idp"
+                      keep_portal_github_sign_in "$shared_customer_idp"
                     else
                       if [[ $migration == null ]]; then
                         # The normal legacy repair must work before checking the future operator.
@@ -1514,6 +1530,7 @@ spec:
                         ensure_portal_shared_github
                       fi
                       prepare_portal_operator "$shared_customer_idp"
+                      keep_portal_github_sign_in "$legacy_customer_idp"
                     fi
                   }
 
