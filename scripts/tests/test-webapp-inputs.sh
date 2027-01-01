@@ -61,6 +61,15 @@ expect_mutation invalid '.spec.secretProjections[0].items |= .[11:13]' "$cards"
 expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-api-key",path:"stripe-api-key"}' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-webhook-secret",path:"p0"}' "$invoicing"
 expect_mutation valid '.spec.secretProjections[0].secretName = "another-secret" | .spec.secretProjections[0].items |= .[11:13]' "$cards"
+# The file of our GitHub App is the fourteenth, and only beside all the others.
+repositories="$(jq '.spec.secretProjections[0].items += [{key:"portal-github-app",path:"portal-github-app"}]' <<<"$cards")"
+expect valid "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].items[13].path = "another-path"' "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].items[12] = {key:"another-key",path:"another-key"}' "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].items |= del(.[12])' "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].items |= .[13:14]' "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$repositories"
+expect_mutation invalid '.spec.secretProjections[0].items += [{key:"k8",path:"p8"}]' "$repositories"
 for mutation in \
   '.spec.args = null' \
   '.spec.args = [true]' \
