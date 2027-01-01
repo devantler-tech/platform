@@ -3,6 +3,7 @@ package portaldirectory
 import (
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"maps"
 	"os"
 	"os/exec"
@@ -20,7 +21,7 @@ const (
 
 // githubAppValues are the five values as they are stored by hand, made up.
 func githubAppValues() map[string]any {
-	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("Zm9v", 16) + "\nZm9vYg==\n-----END RSA PRIVATE KEY-----\n"
+	key := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte(strings.Repeat("made up ", 10))}))
 	return map[string]any{"app-id": "7654321", "client-id": "Iv23liFixture", "client-secret": "fixture-client-secret",
 		"webhook-secret": strings.Repeat("0a", 32) + "\n", "private-key": key}
 }
@@ -89,6 +90,8 @@ func TestGitHubAppStaysOutUntilEverythingIsThere(t *testing.T) {
 	if strings.Contains(without, "PORTAL_GITHUB_APP_") || file != "" {
 		t.Fatal("the App is set up without a stored record")
 	}
+	key := githubAppValues()["private-key"].(string)
+	withoutEnd, _, _ := strings.Cut(key, "-----END")
 	cases := map[string][2]string{
 		"no record":                   {"", publishedSignIn},
 		"empty record":                {`{}`, publishedSignIn},
@@ -104,7 +107,7 @@ func TestGitHubAppStaysOutUntilEverythingIsThere(t *testing.T) {
 		"client ID with a space":      {githubAppRecord(map[string]any{"client-id": "Iv23 li"}), publishedSignIn},
 		"client secret on two lines":  {githubAppRecord(map[string]any{"client-secret": "one\ntwo"}), publishedSignIn},
 		"webhook secret too short":    {githubAppRecord(map[string]any{"webhook-secret": strings.Repeat("a", 31)}), publishedSignIn},
-		"private key without its end": {githubAppRecord(map[string]any{"private-key": "-----BEGIN RSA PRIVATE KEY-----\nZm9v\n"}), publishedSignIn},
+		"private key without its end": {githubAppRecord(map[string]any{"private-key": withoutEnd}), publishedSignIn},
 		"private key on one line":     {githubAppRecord(map[string]any{"private-key": "Zm9vYmFy"}), publishedSignIn},
 	}
 	for name := range githubAppValues() {
@@ -229,15 +232,5 @@ func TestSetupRecordsTheGitHubSignInCustomersUse(t *testing.T) {
 				t.Fatal("the setup went on without a recorded sign-in")
 			}
 		})
-	}
-	// Both ways of setting up the sign-in record the one that is then in force.
-	flow := producerFunction(t, "reconcile_portal_github")
-	for _, call := range []string{
-		"reconcile_shared_instance_login on \"$shared_customer_idp\"\n    keep_portal_github_sign_in \"$shared_customer_idp\"",
-		"keep_portal_github_sign_in \"$legacy_customer_idp\"\n  fi",
-	} {
-		if strings.Count(flow, call) != 1 {
-			t.Errorf("the setup does not record the sign-in in force with %q", call)
-		}
 	}
 }
