@@ -164,7 +164,7 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           [[ "$GITHUB_SERVER_URL" == 'https://github.com' ]]
           [[ "$GITHUB_WORKFLOW_REF" == 'devantler-tech/platform/.github/workflows/publish-fleet-valkey-rotation.yaml@refs/heads/main' ]]
-          cosign sign --yes "${IMAGE}@${DIGEST}"
+          .github/scripts/retry-signing.sh cosign sign --yes "${IMAGE}@${DIGEST}"
           cosign verify \
             --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \

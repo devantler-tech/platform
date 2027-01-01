@@ -155,8 +155,8 @@ jobs:
             jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')"
           identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/publish-zitadel-ses-relay.yaml@refs/heads/main"
           issuer='https://token.actions.githubusercontent.com'
-          cosign sign --yes "$digest_ref"
+          .github/scripts/retry-signing.sh cosign sign --yes "$digest_ref"
           cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null
-          cosign attest --yes --type cyclonedx --predicate "${RUNNER_TEMP}/relay-sbom.json" "$digest_ref"
+          .github/scripts/retry-signing.sh cosign attest --yes --type cyclonedx --predicate "${RUNNER_TEMP}/relay-sbom.json" "$digest_ref"
           cosign verify-attestation --type cyclonedx --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$digest_ref" >/dev/null
           printf 'Published and verified: %s\n' "$digest_ref"

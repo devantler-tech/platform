@@ -167,7 +167,7 @@ jobs:
           docker push "${IMAGE}:${IMAGE_TAG}"
           ref="$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE}:${IMAGE_TAG}" |
             jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')"
-          cosign sign --yes "${ref}"
+          .github/scripts/retry-signing.sh cosign sign --yes "${ref}"
           identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/publish-kagent-controller.yaml@refs/heads/main"
           cosign verify --certificate-identity "${identity}" \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' "${ref}"
