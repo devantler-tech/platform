@@ -480,11 +480,19 @@ answer. It has no access to the API server.
 
 When Healthchecks opens an issue for `customer-services`:
 
-1. Read the logs of the last runs. They name each part that did not answer:
-   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --prefix --tail=10`
-   Coroot keeps older runs. "The ping failed" means that customers are fine and
-   the way to Healthchecks is not. "No ping URL" means that the Secret from the
-   Check is missing.
+1. Read the recent pod termination messages.
+
+   ```bash
+   kubectl -n healthchecks get pods -l app=customer-services-heartbeat \
+     --sort-by=.metadata.creationTimestamp \
+     -o jsonpath='{.items[*].status.containerStatuses[*].state.terminated.message}'
+   ```
+
+   `pinged` means every service answered and the report reached Healthchecks. `ping-failed` means the
+   service checks passed but the report failed. `not-configured` means the check has no ping URL yet.
+   For `service-check-failed`, use
+   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --prefix --tail=10` to see which part
+   did not answer. Coroot keeps older runs.
 2. No Job, or no log: the job itself has stopped. Look at the CronJob and its
    events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
 3. All four parts named: suspect what they share, such as DNS, Cloudflare, the

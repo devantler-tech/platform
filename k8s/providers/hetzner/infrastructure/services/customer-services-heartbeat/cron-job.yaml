@@ -65,8 +65,16 @@ spec:
                 - |
                   set -eu
 
+                  report_outcome() {
+                    # The pod status carries a fixed category for readers without log access.
+                    if ! { printf '%s\n' "$1" > /dev/termination-log; } 2>/dev/null; then
+                      echo "Could not record the heartbeat outcome." >&2
+                    fi
+                  }
+
                   if [ ! -s /etc/customer-services-heartbeat/url ]; then
                     echo "No ping URL: the customer-services check is not declared yet."
+                    report_outcome not-configured
                     exit 0
                   fi
                   url=$(cat /etc/customer-services-heartbeat/url)
@@ -101,6 +109,7 @@ spec:
                   check "The accounts service" https://accounts.devantler.tech/debug/ready ""
                   if [ "$failed" -ne 0 ]; then
                     echo "No ping."
+                    report_outcome service-check-failed
                     exit 0
                   fi
 
@@ -108,8 +117,13 @@ spec:
                   printf 'url = %s\n' "$url" |
                     curl --silent --fail --max-time 10 --output /dev/null \
                       --retry 3 --retry-delay 2 --retry-all-errors --retry-connrefused \
-                      --config - || { echo "All four answered, but the ping failed."; exit 0; }
+                      --config - || {
+                        echo "All four answered, but the ping failed."
+                        report_outcome ping-failed
+                        exit 0
+                      }
                   echo "All four answered: pinged."
+                  report_outcome pinged
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

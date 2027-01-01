@@ -89,6 +89,8 @@ type world struct {
 	refused string
 	// silent marks a world where one host never answers, so curl waits less long.
 	silent bool
+	// An existing directory at the log path rejects writes even when tests run as root.
+	terminationLogBlocked bool
 }
 
 func (o *world) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -123,8 +125,8 @@ func (o *world) count(request string) int {
 
 func (o *world) pings() int { return o.count("GET " + pingHost + "/fixture") }
 
-// run runs the script and returns its log and exit code.
-func (o *world) run(t *testing.T, pingURL string) (string, int) {
+// run runs the script, checks the termination log when wantOutcome is set, and returns its log and exit code.
+func (o *world) run(t *testing.T, pingURL, wantOutcome string) (string, int) {
 	t.Helper()
 	server := httptest.NewTLSServer(o)
 	defer server.Close()
@@ -135,6 +137,12 @@ func (o *world) run(t *testing.T, pingURL string) (string, int) {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
+	terminationLog := filepath.Join(tmp, "termination-log")
+	if o.terminationLogBlocked {
+		if err := os.Mkdir(terminationLog, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// The stand-in only sends the connections to this test and trusts its
 	// certificate. The last --max-time counts.
 	curl := fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\" --insecure", curlPath)
@@ -162,12 +170,24 @@ func (o *world) run(t *testing.T, pingURL string) (string, int) {
 	}
 	var job cronJob
 	load(t, "cron-job.yaml", &job)
-	script := strings.ReplaceAll(job.script(), "/etc/customer-services-heartbeat/", tmp+"/")
+	script := strings.NewReplacer(
+		"/etc/customer-services-heartbeat/", tmp+"/",
+		"/dev/termination-log", terminationLog,
+	).Replace(job.script())
 	command := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
 	command.Env = append(os.Environ(), "PATH="+tmp+":"+os.Getenv("PATH"))
 	log, err := command.CombinedOutput()
 	if _, failed := err.(*exec.ExitError); err != nil && !failed {
 		t.Fatal(err)
+	}
+	if wantOutcome != "" {
+		outcome, err := os.ReadFile(terminationLog)
+		if err != nil {
+			t.Fatalf("read termination log: %v (exit %d, log %q)", err, command.ProcessState.ExitCode(), log)
+		}
+		if want := wantOutcome + "\n"; string(outcome) != want {
+			t.Fatalf("termination log %q, want %q", outcome, want)
+		}
 	}
 	return string(log), command.ProcessState.ExitCode()
 }
@@ -186,7 +206,15 @@ const ping = "https://" + pingHost + "/fixture"
 func TestPingsOnceWhenEverythingAnswers(t *testing.T) {
 	t.Parallel()
 	o := &world{}
-	if log, code := o.run(t, ping); code != 0 || o.pings() != 1 || len(o.requests) != 5 {
+	if log, code := o.run(t, ping, "pinged"); code != 0 || o.pings() != 1 || len(o.requests) != 5 {
+		t.Fatalf("exit %d, requests %v, log %s", code, o.requests, log)
+	}
+}
+
+func TestTerminationLogFailureDoesNotPreventPing(t *testing.T) {
+	t.Parallel()
+	o := &world{terminationLogBlocked: true}
+	if log, code := o.run(t, ping, ""); code != 0 || o.pings() != 1 || len(o.requests) != 5 {
 		t.Fatalf("exit %d, requests %v, log %s", code, o.requests, log)
 	}
 }
@@ -211,7 +239,7 @@ func TestDoesNotPingWhenOneAddressFails(t *testing.T) {
 				if how == nil {
 					o.refused = host
 				}
-				log, code := o.run(t, ping)
+				log, code := o.run(t, ping, "service-check-failed")
 				if code != 0 || o.pings() != 0 {
 					t.Fatalf("exit %d, %d pings, log %s", code, o.pings(), log)
 				}
@@ -236,7 +264,7 @@ func TestSecondTryCounts(t *testing.T) {
 				}
 				_, _ = w.Write([]byte("ok"))
 			}}
-			if log, code := o.run(t, ping); code != 0 || o.pings() != 1 {
+			if log, code := o.run(t, ping, "pinged"); code != 0 || o.pings() != 1 {
 				t.Fatalf("exit %d, %d pings, log %s", code, o.pings(), log)
 			}
 		})
@@ -251,7 +279,7 @@ func TestPortalMustSayExactlyOK(t *testing.T) {
 			o := &world{answer: map[string]func(http.ResponseWriter, *http.Request, int){
 				"portal.devantler.tech": func(w http.ResponseWriter, _ *http.Request, _ int) { _, _ = w.Write([]byte(body)) },
 			}}
-			if log, code := o.run(t, ping); code != 0 || o.pings() != 0 || !strings.HasPrefix(log, "The portal ") {
+			if log, code := o.run(t, ping, "service-check-failed"); code != 0 || o.pings() != 0 || !strings.HasPrefix(log, "The portal ") {
 				t.Fatalf("exit %d, %d pings, log %s", code, o.pings(), log)
 			}
 		})
@@ -261,15 +289,15 @@ func TestPortalMustSayExactlyOK(t *testing.T) {
 func TestPingURL(t *testing.T) {
 	t.Parallel()
 	o := &world{}
-	if log, code := o.run(t, ""); code != 0 || len(o.requests) != 0 {
+	if log, code := o.run(t, "", "not-configured"); code != 0 || len(o.requests) != 0 {
 		t.Errorf("without a ping URL: exit %d, requests %v, log %s", code, o.requests, log)
 	}
 	o = &world{}
-	if log, code := o.run(t, ping+"\noutput = /tmp/canary"); code != 1 || len(o.requests) != 0 {
+	if log, code := o.run(t, ping+"\noutput = /tmp/canary", ""); code != 1 || len(o.requests) != 0 {
 		t.Errorf("with a second line: exit %d, requests %v, log %s", code, o.requests, log)
 	}
 	o = &world{refused: pingHost}
-	if log, code := o.run(t, ping); code != 0 || !strings.HasSuffix(log, "but the ping failed.\n") {
+	if log, code := o.run(t, ping, "ping-failed"); code != 0 || !strings.HasSuffix(log, "but the ping failed.\n") {
 		t.Errorf("with a ping that fails: exit %d, log %s", code, log)
 	}
 }
