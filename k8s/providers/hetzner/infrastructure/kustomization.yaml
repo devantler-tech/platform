@@ -85,18 +85,6 @@ resources:
   # Keep the existing root identity for the exact temporary V1 benchmark runtime.
   - cluster-policies/mutating-admission-policy-longhorn-v1-benchmark-runtime.yaml
   - cluster-policies/mutating-admission-policy-binding-longhorn-v1-benchmark-runtime.yaml
-  # Prod-only: retrofit the two non-privilege C-0211 fields onto the four
-  # Longhorn CSI sidecar Deployments that predate the longhorn-system
-  # baseline-context opt-in. mutate-existing only -- nothing writes those
-  # stored specs, so the CREATE/UPDATE opt-in rules never reach them (#3946).
-  - cluster-policies/add-existing-csi-sidecar-baseline-context.yaml
-  # Prod-only: the same retrofit for the longhorn-csi-plugin DaemonSet, reusing
-  # its existing resourceNames-pinned background-controller grant (#3918).
-  - cluster-policies/add-existing-longhorn-csi-plugin-baseline-context.yaml
-  # Prod-only: the same retrofit for the default engine-image DaemonSet, the
-  # last Longhorn controller missing both fields, with its own pinned grant
-  # (#3918).
-  - cluster-policies/add-existing-longhorn-engine-image-baseline-context.yaml
   # Prod-only: a POSITIVE platform.devantler.tech/baseline-worker label on the
   # static workers, so workloads that must never ride an autoscaler node can
   # require it and fail closed (#3287). One policy handles registration and

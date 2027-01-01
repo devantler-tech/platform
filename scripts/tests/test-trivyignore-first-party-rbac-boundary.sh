@@ -102,9 +102,7 @@ readonly reviewed_pairs=(
   "KSV-0113:k8s/bases/apps/customer-identity/role.yaml"
   "KSV-0113:k8s/providers/hetzner/infrastructure/agents/shared/github-token/role.yaml"
   "KSV-0113:k8s/bases/infrastructure/github-credentials/crossplane/role.yaml"
-  "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-csi-sidecars.yaml"
   "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-csi-plugin.yaml"
-  "KSV-0048:k8s/providers/hetzner/infrastructure/controllers/longhorn/role-kyverno-mutate-longhorn-engine-image.yaml"
   "KSV-0049:k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml"
   "KSV-0053:k8s/bases/apps/tenants/world-at-ruin/role-operator.yaml"
   # Premise asserted by scripts/tests/kturbine-place.
@@ -286,7 +284,7 @@ while IFS= read -r rule; do
   set +f
 done < <(yq -N '.rules[] | ((.resourceNames // []) | join(",")) + "|" + ((.verbs // []) | join(","))' "$repo_root/$vault_config_role")
 
-# 5. The single-rule namespaced Roles dispositioned after #2990 (Longhorn retrofit, orphan alert,
+# 5. The single-rule namespaced Roles dispositioned after #2990 (Longhorn registrar, orphan alert,
 #    World at Ruin trial). Each disposition rests on the same three
 #    facts: a namespaced Role, exactly one rule over the reviewed group/resources, pinned to the
 #    reviewed resourceNames, with verbs drawn only from the reviewed set. A whitelist under
@@ -326,12 +324,8 @@ assert_single_rule_role() {
 }
 
 readonly longhorn_dir='k8s/providers/hetzner/infrastructure/controllers/longhorn'
-assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-csi-sidecars.yaml" longhorn-system \
-  'apps/deployments' 'csi-attacher,csi-provisioner,csi-resizer,csi-snapshotter' 'get patch update'
 assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-longhorn-csi-plugin.yaml" longhorn-system \
   'apps/daemonsets' 'longhorn-csi-plugin' 'get patch update'
-assert_single_rule_role KSV-0048 "$longhorn_dir/role-kyverno-mutate-longhorn-engine-image.yaml" longhorn-system \
-  'apps/daemonsets' 'engine-image-ei-493e04e7' 'get patch update'
 assert_single_rule_role KSV-0049 'k8s/bases/infrastructure/controllers/prune-protected-orphan-alert/role.yaml' observability \
   '/configmaps' 'prune-protected-orphan-alert-state' 'get patch'
 assert_single_rule_role KSV-0113 'k8s/bases/infrastructure/substrate/role.yaml' ate-system '/secrets' \

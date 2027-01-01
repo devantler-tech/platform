@@ -21,11 +21,8 @@ fail() {
 # admission request, which needs no write grant (#4997). Kubernetes RBAC cannot
 # limit patch/update on a Deployment to metadata, so ANY Deployment write lets a
 # compromised background-controller token rewrite workload pod templates. Assert no
-# Role or ClusterRole grants it, except the one for the CSI sidecars, which
-# test-csi-sidecar-baseline-context.sh covers. It counts whether or not the rule
-# pins resourceNames -- a blanket rule (the shape that
-# shipped before #2721) carries no resourceNames at all, so a resourceNames-only
-# check cannot see the broadest, most dangerous form.
+# Role or ClusterRole grants it. Check rules with and without resourceNames so a
+# blanket write grant is caught too.
 #
 # Comparisons use anchored test() rather than ==: in yq, `. == "*"` is a GLOB and
 # matches every string, which would silently match rules that hold no wildcard.
@@ -36,8 +33,6 @@ assert_no_deployment_write() {
 
   offenders="$(yq -r '
     select(.kind == "ClusterRole" or .kind == "Role")
-    | select((.kind == "Role" and .metadata.namespace == "longhorn-system" and
-        .metadata.name == "kyverno:background-controller:mutate-csi-sidecars") | not)
     | select([ .rules[]?
         | select([.apiGroups[]? | select(test("^(apps|\*)$"))] | length > 0)
         | select([.resources[]? | select(test("^(deployments|\*)$"))] | length > 0)
@@ -103,4 +98,4 @@ hetzner_umami_namespace="$(extract_resource Namespace umami <"${hetzner_controll
 [[ "$(yq -r '.metadata.labels."pod-security.devantler.tech/user-namespaces"' <<<"${hetzner_umami_namespace}")" == 'enabled' ]] ||
   fail 'the Hetzner infrastructure-controllers layer must preserve Umami user-namespace opt-in'
 
-echo 'Kyverno has no write access to any Deployment but the CSI sidecars.'
+echo 'Kyverno has no write access to Deployments.'
