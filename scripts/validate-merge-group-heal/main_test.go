@@ -46,6 +46,7 @@ jobs:
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
     permissions:
       pull-requests: read # read the PR's merge-queue state
+      checks: read # prove a newer commit on the target branch deployed
     outputs:
       evicted: ${{ steps.membership.outputs.evicted }}
     steps:
@@ -55,6 +56,7 @@ jobs:
         id: membership
         env:
           EVICTED_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          EVICTED_GROUP_SHA: ${{ github.event.merge_group.head_sha }}
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
@@ -392,6 +394,18 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 			old:         "          EVICTED_HEAD_REF: ${{ github.event.merge_group.head_ref }}",
 			replacement: "          EVICTED_HEAD_REF: ${{ github.ref }}",
 			wantError:   "membership step is missing merge-group head ref input",
+		},
+		{
+			name:        "queue-membership job reads the PR head instead of the deployment commit",
+			old:         "          EVICTED_GROUP_SHA: ${{ github.event.merge_group.head_sha }}",
+			replacement: "          EVICTED_GROUP_SHA: ${{ github.event.pull_request.head.sha }}",
+			wantError:   "membership step is missing merge-group deployment commit input",
+		},
+		{
+			name:        "queue-membership job cannot read deployment checks",
+			old:         "      checks: read # prove a newer commit on the target branch deployed",
+			replacement: "      checks: none",
+			wantError:   "queue-membership job is missing deployment check read permission",
 		},
 		{
 			// Without the group's creation time a re-enqueued PR's replacement entry

@@ -327,6 +327,7 @@ func validateMembershipJob(workflow string) error {
 				"needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'",
 			description: "successful-deploy condition",
 		},
+		{line: "      checks: read # prove a newer commit on the target branch deployed", description: "deployment check read permission"},
 		{line: "      pull-requests: read # read the PR's merge-queue state", description: "pull-request read permission"},
 		{line: "      evicted: ${{ steps.membership.outputs.evicted }}", description: "evicted output"},
 	}
@@ -363,6 +364,10 @@ func validateMembershipJob(workflow string) error {
 		{
 			line:        "          EVICTED_HEAD_REF: ${{ github.event.merge_group.head_ref }}",
 			description: "merge-group head ref input",
+		},
+		{
+			line:        "          EVICTED_GROUP_SHA: ${{ github.event.merge_group.head_sha }}",
+			description: "merge-group deployment commit input",
 		},
 		{
 			line:        "          EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}",
