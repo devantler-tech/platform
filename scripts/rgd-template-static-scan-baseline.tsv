@@ -30,7 +30,7 @@
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/ociRepository.yaml	KSV-0039	LOW	CAUSE-SHA256:2cd7a6b76d590e4bdd3d192a134e1cd560eed42fa0bd1e6cba22b2c2cc86adbb
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/ociRepository.yaml	KSV-0040	LOW	CAUSE-SHA256:2cd7a6b76d590e4bdd3d192a134e1cd560eed42fa0bd1e6cba22b2c2cc86adbb
 1	k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml.resources/resourceQuota.yaml	KSV-0039	LOW	CAUSE-SHA256:6c734e7055af24d7df7253ea2132440b043ba4d16d969ea187f684ae1722b82c
-1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml	RGD-CONTENT	SHA256	9ab2a3d9584f71efc13cda1e10ffaf1849ed7a608adafcdddc3ba5a7ab4da1b3
+1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml	RGD-CONTENT	SHA256	9e8961afcc60b0a6069318534818b8d8a1bfe9504bd3370010876b5527936b6f
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0013	MEDIUM	CAUSE-SHA256:d826f6887d093632e4a3504f6b7c3976af232fe75240ff2ab7767fafbd584664
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0014	HIGH	CAUSE-SHA256:d826f6887d093632e4a3504f6b7c3976af232fe75240ff2ab7767fafbd584664
 1	k8s/bases/infrastructure/resource-graph-definitions/webapp/resource-graph-definition.yaml.resources/deployment.yaml	KSV-0039	LOW	CAUSE-SHA256:1be76f3427181e3fdaa5a9c90371ac1ee820e2981b5bee0c9fdd075d65c94990

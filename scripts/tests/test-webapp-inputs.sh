@@ -61,17 +61,6 @@ expect_mutation invalid '.spec.secretProjections[0].items |= .[11:13]' "$cards"
 expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-api-key",path:"stripe-api-key"}' "$company"
 expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"stripe-webhook-secret",path:"p0"}' "$invoicing"
 expect_mutation valid '.spec.secretProjections[0].secretName = "another-secret" | .spec.secretProjections[0].items |= .[11:13]' "$cards"
-removal="$(jq '.spec.secretProjections[0].items += (["portal-removal-guard","portal-removal-writer","portal-removal-journal"] | map({key:.,path:.}))' <<<"$cards")"
-expect valid "$removal"
-expect_mutation invalid '.spec.secretProjections[0].secretName = "another-secret"' "$removal"
-expect_mutation invalid '.spec.secretProjections[0].items[0] = {key:"portal-removal-writer",path:"p0"}' "$cards"
-expect_mutation invalid '.spec.secretProjections[0].items |= .[13:16]' "$removal"
-expect_mutation invalid '.spec.secretProjections[0].items[11] = {key:"other",path:"other"}' "$removal"
-for index in 13 14 15; do
-  expect_mutation invalid "del(.spec.secretProjections[0].items[$index])" "$removal"
-  expect_mutation invalid ".spec.secretProjections[0].items[$index].path = \"another-path\"" "$removal"
-  expect_mutation invalid ".spec.secretProjections[0].items[$index].key = \"another-key\"" "$removal"
-done
 for mutation in \
   '.spec.args = null' \
   '.spec.args = [true]' \

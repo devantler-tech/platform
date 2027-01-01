@@ -377,21 +377,6 @@ func TestCommittedWebApp(t *testing.T) {
 			if err := admit(withProjection("another-secret", []interface{}{cardKey, cardSecret})); err != nil {
 				t.Fatal(err)
 			}
-			removal := slices.Clone(cards)
-			for _, key := range []string{"portal-removal-guard", "portal-removal-writer", "portal-removal-journal"} {
-				removal = append(removal, map[string]interface{}{"key": key, "path": key})
-			}
-			if err := admit(withProjection("business-site-runtime", removal)); err != nil {
-				t.Fatal(err)
-			}
-			refused(t, withProjection("another-secret", removal))
-			refused(t, withProjection("business-site-runtime", removal[len(cards):]))
-			for i := len(cards); i < len(removal); i++ {
-				refused(t, withProjection("business-site-runtime", slices.Delete(slices.Clone(removal), i, i+1)))
-				wrong := slices.Clone(removal)
-				wrong[i] = map[string]interface{}{"key": removal[i].(map[string]interface{})["key"], "path": "another-path"}
-				refused(t, withProjection("business-site-runtime", wrong))
-			}
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})
