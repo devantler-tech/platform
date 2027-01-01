@@ -700,6 +700,26 @@ walk_kustomization() {
   return 1
 }
 
+# The files behind a transformer entry that names a folder. Kustomize builds that folder and runs what
+# comes out, so only a folder that lists its own files and changes nothing can be read from its source.
+# Prints nothing for every other folder.
+transformer_folder_files() {
+  local folder="$1" names name
+  local -a files=()
+  names="$(yq -o=json -I=0 '.' "${folder}/kustomization.yaml" 2>/dev/null | jq -ers '
+    select(length == 1) | .[0]
+    | select((keys - ["apiVersion", "kind", "resources"]) == [] and .kind == "Kustomization")
+    | .resources
+    | select(length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$")))
+    | .[]
+  ')" || return 0
+  while IFS= read -r name; do
+    [ -f "${folder}/${name}" ] || return 0
+    files+=("${folder}/${name}")
+  done <<<"$names"
+  printf '%s\n' "${files[@]}"
+}
+
 PROTECTED_KUSTOMIZATION_PATHS=()
 kustomization_has_protected_context() {
   local candidate="$1" protected_kustomization
@@ -941,7 +961,16 @@ while IFS= read -r kustomization_file; do
     [ -n "$transformer_path" ] || continue
     transformer_file="${kustomization_file%/*}/${transformer_path}"
     [ -r "$transformer_file" ] || fail "Kustomization transformer is not readable: $transformer_file"
-    transformer_documents="$(yq -o=json -I=0 '.' "$transformer_file" | jq -cs '.')"
+    transformer_sources=("$transformer_file")
+    if [ -d "$transformer_file" ]; then
+      transformer_sources=()
+      while IFS= read -r transformer_source; do
+        transformer_sources+=("$transformer_source")
+      done < <(transformer_folder_files "$transformer_file")
+      [ "${#transformer_sources[@]}" -gt 0 ] || fail \
+        "Kustomization transformer folder may only list plain files next to its kustomization.yaml: $transformer_file"
+    fi
+    transformer_documents="$(yq -o=json -I=0 '.' "${transformer_sources[@]}" | jq -cs '.')"
     jq -e 'length > 0 and all(.[]; type == "object")' <<<"$transformer_documents" >/dev/null ||
       fail "Kustomization transformer does not contain only mapping documents: $transformer_file"
 

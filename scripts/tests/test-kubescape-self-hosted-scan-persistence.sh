@@ -16,6 +16,7 @@ fail() {
 
 command -v yq >/dev/null 2>&1 || fail 'yq v4 is required to inspect the Kubescape HelmRelease'
 command -v helm >/dev/null 2>&1 || fail 'helm is required to render the pinned Kubescape chart'
+command -v jq >/dev/null 2>&1 || fail 'jq is required to read the rendered scanner configuration'
 command -v kubectl >/dev/null 2>&1 || fail 'kubectl is required to exercise the Flux Helm post-renderer'
 
 # Compare decimal strings because Bash arithmetic can overflow on a version
@@ -45,11 +46,11 @@ scanner_predates() {
 # kubevuln v0.3.159 swallows an exhausted conflict retry while updating a
 # VulnerabilityManifestSummary: it logs the original AlreadyExists result and
 # returns success. kubescape/kubevuln#745 fixed both error reporting and
-# propagation, first released in v0.3.404. Chart 1.42.0 selects v0.3.578,
-# which lacks published dependency advisory fixes, so the HelmRelease pins the
-# audited, signed v0.3.585 digest (#5553). Verify the rendered images below so
-# neither a later chart nor a dropped override can regress silently.
-readonly kubevuln_tag='v0.3.585@sha256:3b8cc0dcff9e4ee09e5a93b339e76e3751ec923f082c1764b3ec3c1e452137ee'
+# propagation, first released in v0.3.404. The HelmRelease pins the audited,
+# signed digest of the chart's own default release (#5553). Verify the rendered
+# images below so neither a later chart nor a dropped override can regress
+# silently.
+readonly kubevuln_tag='v0.3.615@sha256:97c9d75060586255ceb3bb447cdf72199a884c87490f5eb1cfb634e4e38232da'
 
 keep_local="$(yq -er '
   .spec.values.kubescapeScheduler.requestBody.commands[] |
@@ -135,9 +136,9 @@ readonly kubevuln_cpu_limit
 # instant. Both scans are high-volume writers to one SQLite-backed storage API;
 # keep their authored windows separated so detailed posture writes do not lose
 # the single-writer lock to vulnerability results. These value paths and their
-# CronJob mapping were verified against immutable chart 1.42.0; fail on a chart
+# CronJob mapping were verified against immutable chart 1.43.0; fail on a chart
 # bump so the new chart must be rendered and this contract deliberately renewed.
-# Chart 1.42.0 keeps both value paths and CronJob names; its schedulers run
+# Charts 1.42.0 and 1.43.0 render the same two CronJobs; their schedulers run
 # kubescape-ops-tool create-operator-command (kubectl until 1.41.0) to create
 # OperatorCommand objects from the same request body (kubescape/helm-charts#964).
 chart_version="$(yq -er '
@@ -145,7 +146,7 @@ chart_version="$(yq -er '
   select(tag == "!!str" and length > 0)
 ' "${helm_release}")" || fail 'the Kubescape chart version must be an exact string'
 readonly chart_version
-[[ "${chart_version}" == "1.42.0" ]] ||
+[[ "${chart_version}" == "1.43.0" ]] ||
   fail 'the Kubescape chart changed; revalidate both rendered scheduler CronJobs before updating this guard'
 
 posture_schedule="$(yq -er '
@@ -172,7 +173,7 @@ readonly vulnerability_schedule
 # render additionally proves that the reviewed chart maps each authored value to
 # the intended CronJob. Pin the archive bytes so a republished tag fails closed.
 readonly chart_repository='https://kubescape.github.io/helm-charts/'
-readonly chart_archive_sha256='be45f83398f28db8f2ff395e5d8ab411328041e9e2165a42e5fb92a4ba369079'
+readonly chart_archive_sha256='2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23'
 chart_dir="$(mktemp -d "${TMPDIR:-/tmp}/kubescape-chart.XXXXXX")" ||
   fail 'could not create a temporary directory for the Kubescape chart'
 readonly chart_dir
@@ -410,6 +411,42 @@ rendered_kubevuln_image="$(yq ea -er '
 readonly rendered_kubevuln_image
 [[ "${rendered_kubevuln_image}" == "quay.io/kubescape/kubevuln:${kubevuln_tag}" ]] ||
   fail 'the rendered kubevuln Deployment does not use the conflict-safe image'
+
+# One program lists the packages in an image. If the node agent did it too, the
+# two would replace each other's lists (#6947).
+node_agent_lists="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "node-agent") |
+  .data["config.json"] | from_json | .sbomGenerationEnabled | tostring
+' "${rendered_chart}")" || fail 'the rendered node-agent configuration has no package-list setting'
+[[ "${node_agent_lists}" == 'false' ]] ||
+  fail 'the node agent must leave package lists to kubevuln'
+kubevuln_defers="$(yq -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | from_json | has("nodeSbomGeneration") | tostring
+' "${rendered_chart}")" || fail 'the rendered cluster configuration is missing'
+[[ "${kubevuln_defers}" == 'false' ]] || fail 'kubevuln must keep listing packages itself'
+
+# A digest pin does not move with the chart, so both must name the same release
+# (#5553).
+chart_kubevuln_tag="$(helm show values "${chart_archive}" | yq -er '.kubevuln.image.tag | select(tag == "!!str")')" ||
+  fail 'the default kubevuln release of the chart is missing'
+readonly chart_kubevuln_tag
+[[ "${kubevuln_tag%%@*}" == "${chart_kubevuln_tag}" ]] ||
+  fail "the pinned kubevuln ${kubevuln_tag%%@*} is not the chart's default ${chart_kubevuln_tag}: verify and audit that release, then move the pin"
+
+# From v0.3.615 kubevuln by default leaves out matches that kernel-header packages
+# get through the kernel source package, and matches fewer packages by name in
+# Red Hat-family images. Both settings have to reach the mounted configuration.
+scanner_config="$(yq ea -er '
+  select(.kind == "ConfigMap" and .metadata.name == "ks-cloud-config") |
+  .data.clusterData | select(tag == "!!str")
+' "${rendered_chart}")" || fail 'the rendered scanner configuration is missing'
+readonly scanner_config
+jq -e '.matchUpstreamKernelHeaders == true' <<<"${scanner_config}" >/dev/null ||
+  fail 'the rendered scanner configuration does not keep kernel-header findings'
+jq -e '.cveMatchingMode == "adaptive" and
+  .trustedVendors == ["echo", "chainguard", "wolfi", "minimos"]' <<<"${scanner_config}" >/dev/null ||
+  fail 'the rendered scanner configuration does not keep name matching for Red Hat-family images'
 
 # Registry blob pulls can redirect from their API hosts to separate CDN hosts.
 # If a redirect host is blocked, kubevuln retries timeouts for hours and keeps

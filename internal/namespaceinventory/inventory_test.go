@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const testNamespace = "longhorn-benchmark-v1-1234"
+const testNamespace = "email-data-recovery-45123456789"
 
 type transportFunc func(*http.Request) (*http.Response, error)
 
@@ -43,7 +43,7 @@ func TestOpaqueRootAndUnsignalledExpiredContextCannotStartRequests(t *testing.T)
 				expires.Store(time.Now().Add(-time.Second).UnixNano())
 				ctx = unsignalledDeadline{context.Background(), expires}
 			}
-			result, err := Observe(ctx, client, endpoint, testNamespace, "namespace-uid")
+			result, err := ObserveEmailRecovery(ctx, client, endpoint, testNamespace, "namespace-uid")
 			if err == nil || calls != 0 || len(result.Bindings()) != 0 {
 				t.Fatalf("invalid boundary started requests: count=%d error=%v", calls, err)
 			}
@@ -70,137 +70,13 @@ func TestNativeEmptyMetadataListMayContainNullItems(t *testing.T) {
 	}
 }
 
-func TestInventoryRejectsTheLonghornSystemNamespace(t *testing.T) {
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("an out-of-scope namespace started an API request")
-		return nil, errors.New("outside the reviewed namespaces")
-	})}
-	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	if _, err := observeNamespace(t.Context(), client, endpoint, "longhorn-system", "namespace-uid"); err == nil {
-		t.Fatal("the Longhorn system namespace was accepted")
-	}
-}
-
-const testEmailNamespace = "email-data-recovery-45123456789"
-const testAuditRun = "71234567890"
-const testAuditNamespace = openBaoAuditRestoreNamespacePrefix + testAuditRun
-const testKubescapeReplayNamespace = KubescapeReplayNamespacePrefix + testAuditRun
-const testRustFSReplayNamespace = RustFSReplayNamespacePrefix + testAuditRun
-const testPrometheusReplayNamespace = CorootPrometheusReplayNamespacePrefix + testAuditRun
-const testHistoricalRootReplayNamespace = HistoricalRootReplayNamespacePrefix + testAuditRun
-
-func TestAuditReplayInventoryEnforcesItsOwnNamespaceAndNativeCoverage(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testAuditNamespace)
-	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
-		t.Fatalf("the exact audit namespace inventory is incomplete: %v", err)
-	}
-	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
-		result, err := observeFixtureInNamespace(t, failure, testAuditNamespace)
-		if err == nil || len(result.Bindings()) != 0 {
-			t.Fatalf("an incomplete audit namespace inventory was admitted: %s", failure)
-		}
-	}
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("an out-of-scope namespace started an API request")
-		return nil, errors.New("outside the audit replay invocation")
-	})}
-	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace} {
-		if _, err := ObserveOpenBaoAuditReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
-			t.Fatal("a foreign audit replay invocation was accepted")
-		}
-	}
-}
-
-func TestRustFSReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testRustFSReplayNamespace)
-	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
-		t.Fatalf("the exact RustFS replay namespace inventory is incomplete: %v", err)
-	}
-	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
-		result, err := observeFixtureInNamespace(t, failure, testRustFSReplayNamespace)
-		if err == nil || len(result.Bindings()) != 0 {
-			t.Fatalf("an incomplete RustFS namespace inventory was admitted: %s", failure)
-		}
-	}
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("an out-of-scope RustFS namespace started an API request")
-		return nil, errors.New("outside the RustFS replay invocation")
-	})}
-	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	for _, run := range []string{"", "01234567890", "../production", testEmailNamespace, testAuditNamespace, testRustFSReplayNamespace} {
-		if _, err := ObserveRustFSReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
-			t.Fatal("a foreign RustFS replay invocation was accepted")
-		}
-	}
-}
-
-func TestPrometheusReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testPrometheusReplayNamespace)
-	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
-		t.Fatalf("the exact Prometheus replay namespace inventory is incomplete: %v", err)
-	}
-	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
-		result, err := observeFixtureInNamespace(t, failure, testPrometheusReplayNamespace)
-		if err == nil || len(result.Bindings()) != 0 {
-			t.Fatalf("an incomplete Prometheus namespace inventory was admitted: %s", failure)
-		}
-	}
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("an out-of-scope Prometheus namespace started an API request")
-		return nil, errors.New("outside the Prometheus replay invocation")
-	})}
-	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	for _, run := range []string{"", "01234567890", "../production", testRustFSReplayNamespace, testPrometheusReplayNamespace} {
-		if _, err := ObserveCorootPrometheusReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
-			t.Fatal("a foreign Prometheus replay invocation was accepted")
-		}
-	}
-}
-
-func TestKubescapeReplayInventoryUsesOnlyItsExactNamespace(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testKubescapeReplayNamespace)
-	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
-		t.Fatalf("the exact Kubescape namespace inventory is incomplete: %v", err)
-	}
-	for _, failure := range []string{"namespace replaced", "full Secret response", "scan records from another service"} {
-		result, err := observeFixtureInNamespace(t, failure, testKubescapeReplayNamespace)
-		if err == nil || len(result.Bindings()) != 0 {
-			t.Fatalf("an incomplete Kubescape inventory was admitted: %s", failure)
-		}
-	}
-}
-
-func TestHistoricalRootReplayInventoryRequiresItsOwnNamespaceAndCompleteReads(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testHistoricalRootReplayNamespace)
-	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
-		t.Fatalf("the exact historical restore namespace inventory is incomplete: %v", err)
-	}
-	for _, failure := range []string{"namespace replaced", "full Secret response", "remote deletable API", "scan records from another service"} {
-		result, err := observeFixtureInNamespace(t, failure, testHistoricalRootReplayNamespace)
-		if err == nil || len(result.Bindings()) != 0 {
-			t.Fatalf("an incomplete historical restore namespace inventory was admitted: %s", failure)
-		}
-	}
-	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
-		t.Fatal("an out-of-scope historical restore namespace started an API request")
-		return nil, errors.New("outside the historical restore invocation")
-	})}
-	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	for _, run := range []string{"", "01234567890", "../production", testPrometheusReplayNamespace, testHistoricalRootReplayNamespace} {
-		if _, err := ObserveHistoricalRootReplay(t.Context(), client, endpoint, run, "uid"); err == nil {
-			t.Fatal("a foreign historical restore invocation was accepted")
-		}
-	}
-}
-
 func TestEmailInventoryCoversAllServedKinds(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "", testEmailNamespace)
+	result, err := observeFixture(t, "")
 	if err != nil || len(result.Bindings()) != 2 {
 		t.Fatalf("Email inventory failed: %v", err)
 	}
 	for _, failure := range []string{"continued list", "changed discovery", "namespace replaced", "full Secret response", "duplicate UID", "remote deletable API"} {
-		result, err = observeFixtureInNamespace(t, failure, testEmailNamespace)
+		result, err = observeFixture(t, failure)
 		if err == nil || len(result.Bindings()) != 0 {
 			t.Fatalf("incomplete Email inventory accepted: %s", failure)
 		}
@@ -211,37 +87,28 @@ func TestEmailInventoryCoversAllServedKinds(t *testing.T) {
 		return nil, errors.New("unexpected request")
 	})}
 	endpoint := &url.URL{Scheme: "https", Host: "reviewed.invalid"}
-	for _, namespace := range []string{"email-data-recovery-123456", "email-data-recovery-0123456789", "email-data-recovery-1234567x", "longhorn-system", testNamespace} {
+	for _, namespace := range []string{"email-data-recovery-123456", "email-data-recovery-0123456789", "email-data-recovery-1234567x", "longhorn-system", "email-data-recovery-45123456789-two"} {
 		if result, err = ObserveEmailRecovery(context.Background(), client, endpoint, namespace, "uid"); err == nil || requests != 0 || len(result.Bindings()) != 0 {
 			t.Fatalf("a namespace outside the Email recovery grammar was admitted: %s", namespace)
 		}
 	}
-	if namespacePattern.MatchString(testEmailNamespace) {
-		t.Fatal("Email recovery namespace overlaps the benchmark namespace grammar")
-	}
-	if result, err = Observe(context.Background(), client, endpoint, testEmailNamespace, "uid"); err == nil || requests != 0 || len(result.Bindings()) != 0 {
-		t.Fatal("Email namespace admitted by the benchmark API")
-	}
 }
 
-// Kubescape's storage is a remote API backend. Only an Email recovery
-// inventory accepts its exact registration and record kinds; its profile
+// Kubescape's storage is a remote API backend. The inventory
+// accepts only its exact registration and record kinds; its profile
 // records carry no UID and its computed views no version.
 func TestEmailInventoryAcceptsOnlyKubescapeScanRecords(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "scan records", testEmailNamespace)
+	result, err := observeFixture(t, "scan records")
 	if err != nil || len(result.Bindings()) != 2 || len(result.scanRecords) != 3 {
 		t.Fatalf("Kubescape scan records prevented a complete Email inventory: bindings=%d records=%d error=%v", len(result.Bindings()), len(result.scanRecords), err)
 	}
 	for _, failure := range []string{"scan records from another service", "scan records under another version", "scan missing service", "scan local registration", "scan image record", "scan record of a mislabelled kind", "scan continued list", "scan foreign namespace", "scan record without version", "scan duplicate record", "scan view without source"} {
 		t.Run(failure, func(t *testing.T) {
-			result, err := observeFixtureInNamespace(t, failure, testEmailNamespace)
+			result, err := observeFixture(t, failure)
 			if err == nil || len(result.Bindings()) != 0 || len(result.scanRecords) != 0 {
 				t.Fatal("an unaccepted scan record or registration was admitted")
 			}
 		})
-	}
-	if result, err = observeFixture(t, "scan records"); err == nil || len(result.Bindings()) != 0 {
-		t.Fatal("the benchmark inventory admitted a remote API backend")
 	}
 }
 
@@ -250,7 +117,7 @@ func TestEmailInventoryAcceptsOnlyKubescapeScanRecords(t *testing.T) {
 const productionCollections = 600
 
 func TestInventoryCompletesOnAProductionSizedAPI(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "production-sized discovery", testEmailNamespace)
+	result, err := observeFixture(t, "production-sized discovery")
 	if err != nil || len(result.Bindings()) != 2 {
 		t.Fatalf("a production-sized API exceeded the inventory bounds: %v", err)
 	}
@@ -259,7 +126,7 @@ func TestInventoryCompletesOnAProductionSizedAPI(t *testing.T) {
 // One stored Event is served by core v1 and events.k8s.io under the same UID.
 // That alias is one object; any other identity difference stays a conflict.
 func TestEventAliasesAreOneObject(t *testing.T) {
-	result, err := observeFixtureInNamespace(t, "event alias", testEmailNamespace)
+	result, err := observeFixture(t, "event alias")
 	if err != nil {
 		t.Fatalf("Event aliases were read as conflicting identities: %v", err)
 	}
@@ -272,7 +139,7 @@ func TestEventAliasesAreOneObject(t *testing.T) {
 	if len(result.Bindings()) != 3 || events != 1 {
 		t.Fatalf("want secret, widget and one Event, got %d bindings with %d Events", len(result.Bindings()), events)
 	}
-	if result, err = observeFixtureInNamespace(t, "event alias renamed", testEmailNamespace); err == nil || len(result.Bindings()) != 0 {
+	if result, err = observeFixture(t, "event alias renamed"); err == nil || len(result.Bindings()) != 0 {
 		t.Fatal("two different Events with one UID were accepted")
 	}
 }
@@ -289,12 +156,7 @@ func TestIncompleteOrUnboundObservationDiscardsEverything(t *testing.T) {
 }
 
 func observeFixture(t *testing.T, failure string) (Inventory, error) {
-	return observeFixtureInNamespace(t, failure, testNamespace)
-}
-
-func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Inventory, error) {
 	t.Helper()
-	testNamespace := namespace
 	discoveries, namespaces := 0, 0
 	expires := &atomic.Int64{}
 	expires.Store(time.Now().Add(time.Minute).UnixNano())
@@ -562,36 +424,7 @@ func observeFixtureInNamespace(t *testing.T, failure, namespace string) (Invento
 	if failure == "deadline on final read" {
 		ctx = unsignalledDeadline{context.Background(), expires}
 	}
-	var result Inventory
-	var err error
-	switch namespace {
-	case testEmailNamespace:
-		result, err = ObserveEmailRecovery(ctx, server.Client(), endpoint, namespace, "namespace-uid")
-	case testAuditNamespace:
-		result, err = ObserveOpenBaoAuditReplay(ctx, server.Client(), endpoint, testAuditRun, "namespace-uid")
-	case testKubescapeReplayNamespace:
-		client := *server.Client()
-		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
-			createScope: directCreateScope(kubescapeReplayScopePrefix + testAuditRun)}
-		result, err = ObserveKubescapeReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
-	case testRustFSReplayNamespace:
-		client := *server.Client()
-		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
-			createScope: directCreateScope(rustFSReplayRecoveryScopePrefix + testAuditRun)}
-		result, err = ObserveRustFSReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
-	case testPrometheusReplayNamespace:
-		client := *server.Client()
-		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
-			createScope: directCreateScope(corootPrometheusRecoveryScopePrefix + testAuditRun)}
-		result, err = ObserveCorootPrometheusReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
-	case testHistoricalRootReplayNamespace:
-		client := *server.Client()
-		client.Transport = directAPIPeer{host: endpoint.Host, transport: client.Transport,
-			createScope: directCreateScope(historicalRootReplayScopePrefix + testAuditRun)}
-		result, err = ObserveHistoricalRootReplay(ctx, &client, endpoint, testAuditRun, "namespace-uid")
-	default:
-		result, err = Observe(ctx, server.Client(), endpoint, testNamespace, "namespace-uid")
-	}
+	result, err := ObserveEmailRecovery(ctx, server.Client(), endpoint, testNamespace, "namespace-uid")
 	server.Close()
 	if failure == "" && (seen["/apis/example.io/v1/namespaces/"+testNamespace+"/widgets"] != 1 || seen["/apis/example.io/v2/namespaces/"+testNamespace+"/widgets"] != 1) {
 		t.Error("a served version was omitted")

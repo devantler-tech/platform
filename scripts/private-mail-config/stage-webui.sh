@@ -18,9 +18,12 @@ for name in webui.zip webui.LICENSE webui.SOURCE; do
   fi
 done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$root/../tests/lib/pinned-download.shlib"
 case "${2:-0.16.27}" in
   0.16.27) pins="$root/webui-pins.json" ;;
   1.2.1) pins="$root/webui-v1-pins.json" ;;
+  1.3.2) pins="$root/webui-v1.3-pins.json" ;;
   *)
     echo 'Unsupported Email runtime version.' >&2
     exit 2
@@ -36,10 +39,9 @@ license_digest="$(jq -er '.license_sha256 | select(type == "string" and test("^[
 }
 work="$(mktemp -d "$destination/.webui-stage.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-curl --disable --fail --silent --show-error --location --max-time 60 --max-filesize 1048576 --proto '=https' --proto-redir '=https' \
-  --output "$work/webui.zip" "$url"
-curl --disable --fail --silent --show-error --location --max-time 60 --max-filesize 65536 --proto '=https' --proto-redir '=https' \
-  --output "$work/webui.LICENSE" "https://raw.githubusercontent.com/stalwartlabs/webui/v${version}/LICENSES/AGPL-3.0-only.txt"
+pinned_download "$url" "$digest" "$work/webui.zip" --max-filesize 2097152
+pinned_download "https://raw.githubusercontent.com/stalwartlabs/webui/v${version}/LICENSES/AGPL-3.0-only.txt" \
+  "$license_digest" "$work/webui.LICENSE" --max-filesize 65536
 if ! printf '%s  %s\n%s  %s\n' "$digest" "$work/webui.zip" "$license_digest" "$work/webui.LICENSE" | shasum -a 256 --check >/dev/null 2>&1; then
   echo 'Administration asset integrity verification failed.' >&2
   exit 2

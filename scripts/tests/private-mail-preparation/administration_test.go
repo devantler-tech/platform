@@ -63,9 +63,23 @@ func TestAdministrationSeparatesInitializationAuthority(t *testing.T) {
 		if v["projected"] != nil || m["mountPath"] == "/etc/private-mail" {
 			t.Fatal("normal serving must not receive bootstrap passwords or settings")
 		}
+		if m["name"] == "relay" {
+			if m["mountPath"] != "/etc/private-mail-relay" || m["readOnly"] != true {
+				t.Fatal("the relay's password must be a read-only file where the server's settings name it")
+			}
+			continue
+		}
 		if v["secret"] != nil && mapping(t, v["secret"])["secretName"] != "private-mail-tls" {
 			t.Fatal("normal serving must not receive account credentials through a direct Secret mount")
 		}
+	}
+	// The server signs in to the relay itself, so it gets that one password. A
+	// missing one must stop the pod: the server would send unauthenticated.
+	if !serverMounts["relay"] || initMounts["relay"] || !reflect.DeepEqual(volumes["relay"]["secret"], map[string]any{
+		"secretName": "private-mail-relay", "defaultMode": 0440,
+		"items": []any{map[string]any{"key": "password", "path": "password"}},
+	}) {
+		t.Fatal("normal serving must require the relay's password, and nothing else of that Secret")
 	}
 	privateInputs := mapping(t, volumes["private-inputs"]["projected"])
 	if privateInputs["defaultMode"] != 0440 || !initMounts["private-inputs"] || serverMounts["private-inputs"] {

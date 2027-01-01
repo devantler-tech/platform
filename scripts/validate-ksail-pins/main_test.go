@@ -18,7 +18,7 @@ import (
 var workflowPinFixtures = []string{
 	".github/workflows/ci.yaml", ".github/workflows/cd.yaml", ".github/actions/deploy-prod/action.yml",
 	".github/workflows/validate-main.yaml", ".github/workflows/dr-rebuild.yaml",
-	".github/workflows/resize-control-planes.yaml",
+	".github/workflows/resize-permanent-servers.yaml",
 	".github/workflows/rehearse-stage-infrastructure.yaml",
 	".github/workflows/rehearse-stage-rebuild.yaml",
 }
@@ -170,14 +170,15 @@ func TestCurrentWorkflowPinInventoryIsComplete(t *testing.T) {
 		}
 		delete(seen, testkubeRunner)
 	}
-	data, err = os.ReadFile(filepath.Join(root, storagePoolPreviewWorkflow))
-	if err != nil {
+	// It shows KTurbine's network rules in a throwaway Kind cluster.
+	const agentPaths = ".github/workflows/validate-kturbine-agent-paths.yaml"
+	if data, err = os.ReadFile(filepath.Join(root, agentPaths)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyPins(data); err != nil || !seen[storagePoolPreviewWorkflow] {
-		t.Fatalf("read-only storage preview profile is unqualified: %v", err)
+	if _, err := verifyPins(data); err != nil || !seen[agentPaths] {
+		t.Fatalf("the throwaway cluster for KTurbine is unqualified: %v", err)
 	}
-	delete(seen, storagePoolPreviewWorkflow)
+	delete(seen, agentPaths)
 	if len(seen) != len(workflowPinFixtures) {
 		t.Fatalf("actual caller inventory differs from exercised fixtures: %v", seen)
 	}

@@ -1,0 +1,116 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+  labels:
+    app: web
+    app.kubernetes.io/name: web
+spec:
+  selector:
+    matchLabels:
+      unit: web
+  template:
+    metadata:
+      labels:
+        unit: web
+        app.kubernetes.io/name: web
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: queue
+  namespace: shop
+  labels:
+    app: queue
+    app.kubernetes.io/name: queue
+spec:
+  selector:
+    matchLabels:
+      unit: queue
+  serviceName: queue
+  template:
+    metadata:
+      labels:
+        unit: queue
+        app.kubernetes.io/name: queue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent
+  namespace: shop
+  labels:
+    app: agent
+    app.kubernetes.io/name: agent
+spec:
+  selector:
+    matchLabels:
+      unit: agent
+  template:
+    metadata:
+      labels:
+        unit: agent
+        app.kubernetes.io/name: agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: partly
+  namespace: shop
+  labels:
+    app: partly
+    app.kubernetes.io/name: catalogue
+spec:
+  selector:
+    matchLabels:
+      unit: partly
+  template:
+    metadata:
+      labels:
+        unit: partly
+        app.kubernetes.io/name: partly
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pod-only
+  namespace: shop
+  labels:
+    app: pod-only
+    app.kubernetes.io/name: pod-only
+spec:
+  selector:
+    matchLabels:
+      unit: pod-only
+  template:
+    metadata:
+      labels:
+        unit: pod-only
+        app.kubernetes.io/name: catalogue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

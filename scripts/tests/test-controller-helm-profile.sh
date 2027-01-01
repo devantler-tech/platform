@@ -14,9 +14,22 @@ die() {
 }
 # shellcheck source=scripts/flux-render.shlib
 source "$root/scripts/flux-render.shlib"
-[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.65.0 ]] || fail 'native composition must use the admitted operator version'
-[[ "$("$operator" version --client)" == 'client: 0.65.0' ]] || fail 'released flux-operator 0.65.0 is required'
-artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:033a75c33b911d534e10c58cbcc60dda75027c99054fcd414339c9fd5019f7c3'
+[[ "$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/flux-operator/oci-repository.yaml")" == 0.66.0 ]] || fail 'native composition must use the admitted operator version'
+[[ "$("$operator" version --client)" == 'client: 0.66.0' ]] || fail 'released flux-operator 0.66.0 is required'
+artifact='oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests@sha256:62b8611706bc896394e1651792933e91274f0dbdf9af31c57f0726586e101924'
+# build_instance <instance> <output> <log> reads the distribution from ghcr.io on every call, and
+# one failed read stopped the merge queue. It reads again, except after a refused input test.
+build_instance() {
+  local attempt delay=5
+  for attempt in 1 2 3 4; do
+    if "$operator" build instance --distribution-artifact "$artifact" -f "$1" >"$2" 2>"$3"; then return 0; fi
+    if grep -Fq 'testing value' "$3"; then return 1; fi
+    cat "$3" >&2
+    [ "$attempt" = 4 ] || sleep "$delay"
+    delay=$((delay * 2))
+  done
+  return 1
+}
 for provider in docker hetzner; do
   instance="$work/$provider-instance.yaml"
   cluster=local
@@ -27,7 +40,7 @@ for provider in docker hetzner; do
     yq -N 'select(.kind == "FluxInstance")' >"$instance"
   [[ "$(yq -er '.spec.distribution.version' "$instance")" == 2.9.6 ]] || fail 'the reversible distribution must stay on exact 2.9.6'
   bash "$root/scripts/guard-controller-helm-profile.sh" "$instance"
-  "$operator" build instance --distribution-artifact "$artifact" -f "$instance" >"$work/$provider.yaml"
+  build_instance "$instance" "$work/$provider.yaml" "$work/$provider.log" || fail "$provider instance does not build"
   yq ea -o=json -I=0 'select(.kind != null)' "$work/$provider.yaml" | jq -s . >"$work/$provider.json"
   jq -e --arg provider "$provider" '
     length == 32 and
@@ -47,12 +60,11 @@ for provider in docker hetzner; do
         .spec.template.spec.tolerations ==
           [{key:"node-role.kubernetes.io/control-plane",operator:"Exists",effect:"NoSchedule"}] else true end)) and
     all(.[] | select(.kind == "Deployment" and .metadata.name == "kustomize-controller");
+      (.spec.template.spec.containers[0].args | index("--feature-gates=CancelHealthCheckOnNewRevision=true") != null) and
       (if $provider == "hetzner" then .spec.minReadySeconds == 30 and
         .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
           [{labelSelector:{matchLabels:{app:"kustomize-controller"}},topologyKey:"kubernetes.io/hostname"}] and
-        .spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms ==
-          [{matchExpressions:[{key:"kubernetes.io/hostname",operator:"In",values:["prod-worker-1"]}]},
-           {matchExpressions:[{key:"storage.platform.devantler.tech/migration-pool",operator:"In",values:["v1","v2"]}]}] else true end)) and
+        .spec.template.spec.affinity.nodeAffinity == null else true end)) and
     ([.[] | select(.kind == "ClusterRole" or .kind == "Role") | .rules[]?.resources[]? | select(. == "serviceaccounts/token")] | length == 0)
   ' "$work/$provider.json" >/dev/null || fail "$provider native image, HA, placement or identity boundary changed"
   actual="$(jq -cS '.[] | select(.kind == "CustomResourceDefinition" and .metadata.name == "helmreleases.helm.toolkit.fluxcd.io") | .spec' "$work/$provider.json" | shasum -a 256 | cut -d ' ' -f 1)"
@@ -93,7 +105,7 @@ for field in image crd; do
     refusal='testing value /spec/versions/0/name failed'
   fi
   yq "$mutation" "$instance" >"$work/native-refusal.yaml"
-  if "$operator" build instance --distribution-artifact "$artifact" -f "$work/native-refusal.yaml" >"$work/native-refusal.out" 2>"$work/native-refusal.log"; then fail 'native operator ignored an input test'; fi
+  if build_instance "$work/native-refusal.yaml" "$work/native-refusal.out" "$work/native-refusal.log"; then fail 'native operator ignored an input test'; fi
   grep -Fq "$refusal" "$work/native-refusal.log" || fail 'native refusal was not the expected input guard failure'
 done
 node - "$root" <<'NODE'

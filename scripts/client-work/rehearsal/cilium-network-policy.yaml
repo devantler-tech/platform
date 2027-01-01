@@ -1,0 +1,14 @@
+# The router initiates guest calls. No worker-initiated network connection,
+# including the namespace's shared allowances and Substrate's unrestricted
+# DNS allowance. A second allow policy cannot override this deny.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  namespace: agentic-engineer
+  name: isolate-client-turn
+spec:
+  endpointSelector:
+    matchLabels:
+      ate.dev/worker-pool: client-turn
+  egressDeny:
+    - toEntities: [all]

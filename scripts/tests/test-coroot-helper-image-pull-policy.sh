@@ -64,6 +64,7 @@ for manifest in "${manifests[@]}"; do
   case "${kind}:${manifest#"${root_dir}"/}" in
     *:k8s/bases/apps/* | *:k8s/providers/*/apps/* | *:k8s/providers/*/github-tokens/* | \
       Deployment:k8s/bases/infrastructure/github-credentials/runtime/tokens/refresher/deployment.yaml | \
+      Job:k8s/bases/infrastructure/website-visits/job.yaml | \
       Job:k8s/providers/*/infrastructure/agents/* | Deployment:k8s/providers/*/infrastructure/agents/* | \
       Job:k8s/providers/*/infrastructure/services/agent-schedules/job-schedule-agents.yaml | \
       Job:k8s/providers/*/infrastructure/controllers/*)
@@ -120,14 +121,16 @@ render_helpers "${root_dir}/k8s/bases/infrastructure/coroot" "${scratch_dir}/bas
   fail 'the reusable Coroot base must not activate security dashboards'
 
 # Each production layer is reconciled on its own, so each is rendered on its own.
-# The services layer may hold none.
-for layer in infrastructure controllers services; do
+# Services and operations can render without any helper Jobs.
+for layer in infrastructure controllers services operations; do
   overlay="${production_overlay}"
   [ "${layer}" = infrastructure ] || overlay="${overlay}/${layer}"
   render_helpers "${overlay}" "${scratch_dir}/${layer}"
-  [ "${layer}" = services ] || [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}"
+  case "${layer}" in
+    infrastructure | controllers) [ -s "${scratch_dir}/${layer}" ] || fail "no Coroot helper Jobs rendered from ${overlay}" ;;
+  esac
 done
-cat "${scratch_dir}/infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/production"
+cat "${scratch_dir}/"{infrastructure,controllers,services,operations} >"${scratch_dir}/production"
 same_consumers "${scratch_dir}/production-sources" "${scratch_dir}/production" ||
   fail 'every explicitly activated source consumer must render exactly once in production'
 
@@ -138,7 +141,7 @@ if ! "${security_enabled}"; then
   printf 'components:\n  - %s\n' '../../k8s/bases/infrastructure/coroot/components/security-progress' >>"${scratch_dir}/enabled/kustomization.yaml"
 fi
 render_helpers "${scratch_dir}/enabled" "${scratch_dir}/enabled-infrastructure"
-cat "${scratch_dir}/enabled-infrastructure" "${scratch_dir}/controllers" "${scratch_dir}/services" >"${scratch_dir}/enabled-all"
+cat "${scratch_dir}/"{enabled-infrastructure,controllers,services,operations} >"${scratch_dir}/enabled-all"
 same_consumers "${scratch_dir}/all-sources" "${scratch_dir}/enabled-all" ||
   fail 'every authored source consumer must render exactly once when security dashboards are enabled'
 

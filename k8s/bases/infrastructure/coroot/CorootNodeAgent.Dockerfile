@@ -1,4 +1,4 @@
-FROM ghcr.io/coroot/coroot-node-agent:1.38.1@sha256:a1488ca3e541703fe4b4cdefeff2dae992cc9f45affd18f9f41e5b12a8016cae
+FROM ghcr.io/coroot/coroot-node-agent:1.38.6@sha256:3c95f37e0323e2bb183dd8db69aeec1c179e8cf36a1ed85cd371c5bf77337f01
 
 COPY --chmod=0755 coroot-node-agent /usr/bin/coroot-node-agent
 # The node agent loads eBPF programs and reads every host process, so it keeps the upstream image's

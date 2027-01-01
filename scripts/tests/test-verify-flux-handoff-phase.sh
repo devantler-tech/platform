@@ -104,35 +104,3 @@ if FAIL_GROUP=testkube deploy_handoff; then
   exit 1
 fi
 test ! -e "${work}/outputs"
-
-# The compile runs beside later steps, and neither its failure nor its time can
-# fail the deploy.
-mkdir "${work}/bin"
-cat >"${work}/bin/go" <<'STUB'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "$*" == 'build -o /dev/null ./scripts/migrate-longhorn-v2' ]]
-touch "${RUNNER_TEMP}/publication-build.started"
-for ((attempt = 0; attempt < 200; attempt++)); do
-  [[ -f "${RUNNER_TEMP}/publication-build.release" ]] && break
-  sleep 0.02
-done
-touch "${RUNNER_TEMP}/publication-build.finished"
-exit 19
-STUB
-chmod +x "${work}/bin/go"
-step_run publication_build >"${work}/start-build.sh"
-step_run '🔥 Wait for the publication check to compile' >"${work}/wait-build.sh"
-(
-  export PATH="${work}/bin:${PATH}" GITHUB_OUTPUT="${work}/outputs"
-  cd "${work}"
-  bash -euo pipefail ./start-build.sh
-  test ! -e "${RUNNER_TEMP}/publication-build.finished"
-  touch "${RUNNER_TEMP}/publication-build.release"
-  PUBLICATION_BUILD_PID="$(sed -n 's/^pid=//p' "${work}/outputs")"
-  [[ "${PUBLICATION_BUILD_PID}" =~ ^[0-9]+$ ]]
-  export PUBLICATION_BUILD_PID
-  bash -euo pipefail ./wait-build.sh
-)
-test -f "${RUNNER_TEMP}/publication-build.finished"
-printf 'The publication check compiles beside the setup steps and cannot fail them.\n'

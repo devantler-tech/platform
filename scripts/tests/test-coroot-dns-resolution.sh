@@ -21,7 +21,10 @@ kyverno apply "${policy}" \
 ndots="$(yq -er '.spec.dnsConfig.options[] | select(.name == "ndots") | .value' "${scratch}/mutated.yaml")"
 CGO_ENABLED=0 GOOS=linux go build -o "${scratch}/probe" \
   "${root_dir}/scripts/tests/fixtures/coroot-dns-probe/main.go"
-docker run --rm --network none --read-only --cap-drop ALL \
+# shellcheck source=/dev/null
+source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet golang:1.26.6 >/dev/null
+docker run --pull=never --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --dns 127.0.0.1 --dns-search observability.svc.cluster.local \
   --dns-search svc.cluster.local --dns-search cluster.local \

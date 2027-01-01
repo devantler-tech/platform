@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,9 +38,21 @@ const (
 // administrator with the given file.
 func TestMigrationQueueServer(t *testing.T) {
 	admin := os.Getenv("STALWART_RECOVERY_ADMIN")
-	if os.Getenv("STALWART_RECOVERY_MODE") != "1" || len(os.Args) < 4 || os.Args[len(os.Args)-3] != "queue-server" {
+	if os.Getenv("STALWART_RECOVERY_MODE") != "1" || len(os.Args) < 3 || os.Args[len(os.Args)-2] != "queue-server" {
 		t.Skip("runs as a migration's server")
 	}
+	// exec.Cmd passes the reserved socket as its first extra file.
+	const socket = 3
+	file := os.NewFile(socket, "migration preview socket")
+	defer func() { _ = file.Close() }()
+	if err := syscall.Listen(socket, 16); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.FileListener(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
 	answers := map[string][]byte{}
 	for _, object := range []string{"QueuedMessage", "Account"} {
 		answer, err := os.ReadFile(os.Args[len(os.Args)-1] + object)
@@ -48,7 +61,7 @@ func TestMigrationQueueServer(t *testing.T) {
 		}
 		answers[object] = answer
 	}
-	server := &http.Server{Addr: os.Args[len(os.Args)-2], ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, password, _ := r.BasicAuth()
 		if user+":"+password != admin || len(password) < 16 {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -71,7 +84,7 @@ func TestMigrationQueueServer(t *testing.T) {
 		}
 		_ = server.Close()
 	}()
-	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+	if err := server.Serve(listener); err != http.ErrServerClosed {
 		t.Fatal(err)
 	}
 }
@@ -147,6 +160,35 @@ func (f migrationFixture) log() string {
 // during runs commands while the tool copies the store.
 func (f migrationFixture) during(t *testing.T, commands string) { f.put(t, "during", commands) }
 
+// Reserve the port without listening. The readiness probe must still get a
+// connection refusal until the recovery process starts serving.
+func reserveMigrationPort(t *testing.T) (string, *os.File) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := os.NewFile(uintptr(fd), "migration preview socket")
+	t.Cleanup(func() { _ = file.Close() })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	local, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, ok := local.(*syscall.SockaddrInet4)
+	if !ok {
+		t.Fatalf("unexpected address %T", local)
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(addr.Port)), file
+}
+
 func migratable(t *testing.T) migrationFixture {
 	t.Helper()
 	dir := t.TempDir()
@@ -157,18 +199,16 @@ func migratable(t *testing.T) migrationFixture {
 			t.Fatal(err)
 		}
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	_ = listener.Close()
+	address, socket := reserveMigrationPort(t)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, cli := matchedTools(t, "1.2.1").write(t, "printf '%s' \"$*\" > '"+dir+"/served'\nexec '"+executable+"' '-test.run=^TestMigrationQueueServer$' queue-server '"+address+"' '"+dir+"/answer-'")
-	f.runtime = bootstrapRuntime{server: server, cli: cli, url: "http://" + address, startup: 10 * time.Second, shutdown: 5 * time.Second}
+	server, cli := matchedTools(t, "1.2.1").write(t, "printf '%s' \"$*\" > '"+dir+"/served'\nexec '"+executable+"' '-test.run=^TestMigrationQueueServer$' queue-server '"+dir+"/answer-'")
+	f.runtime = bootstrapRuntime{
+		server: server, cli: cli, url: "http://" + address, serverFiles: []*os.File{socket},
+		startup: 10 * time.Second, shutdown: 5 * time.Second,
+	}
 	f.put(t, "source/data/LOCK", "")
 	f.put(t, "answer-QueuedMessage", nothingQueued)
 	f.put(t, "answer-Account", threeAccounts)
@@ -760,5 +800,26 @@ func TestStoreGenerationTellsThatItCreatedTheMarker(t *testing.T) {
 	// The child leaves this file: it did run this test.
 	if _, err := os.Stat(path + ".new.refused"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMigrationPreviewKeepsItsPortReserved(t *testing.T) {
+	f := migratable(t)
+	address := strings.TrimPrefix(f.runtime.url, "http://")
+	other, err := net.Listen("tcp", address)
+	if err == nil {
+		_ = other.Close()
+		t.Fatal("another server took the migration preview port before startup")
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("check migration preview port: %v", err)
+	}
+	connection, err := net.DialTimeout("tcp", address, time.Second)
+	if err == nil {
+		_ = connection.Close()
+		t.Fatal("the migration preview accepted a connection before startup")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("check migration preview readiness: %v", err)
 	}
 }

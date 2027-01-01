@@ -12,9 +12,9 @@
 # hostname on the listener.
 #
 # Coverage: every namespace bound to the tenant-edit ClusterRole gets a validation.
-# Three namespaces reconcile tenant-controlled routes today — wedding-app,
-# ascoachingogvaner and business-site — and each has its own allow-list below,
-# because tenant hostnames are not derivable from the namespace name
+# Four namespaces reconcile tenant-controlled routes today — wedding-app,
+# ascoachingogvaner, business-site and eksempelby-cykler — and each has its own
+# allow-list below, because tenant hostnames are not derivable from the namespace name
 # (wedding-app serves wedding.*, ascoachingogvaner serves an apex customer
 # domain). Each list is that tenant's own declared set from its
 # deploy/httproute.yaml, covering the production hostname and the *.platform.lan
@@ -31,6 +31,10 @@
 # tenant policies (restrict-tenant-issuer-refs, restrict-tenant-secret-stores),
 # and it is why a tenant added without an allow-list fails loudly at admission instead of
 # silently inheriting the wildcard.
+#
+# Customer domains: a route may instead use only the pair that the project's
+# reviewed registration approves (spec.hostedDomain, platform#9125): the domain and
+# its www name. A route that mixes the pair with other names faces the lists below.
 #
 # Platform carve-out: the policy targets only resources applied by a TENANT — i.e.
 # by the impersonated tenant ServiceAccount (each tenant's deploy Kustomization
@@ -61,7 +65,8 @@ metadata:
       approved hostnames, so tenant-controlled manifests cannot claim arbitrary
       platform wildcard subdomains — or another tenant's hostname — on the shared
       Gateway. A ksail tenant namespace with no allow-list is denied every
-      hostname rather than inheriting the wildcard.
+      hostname rather than inheriting the wildcard. A route only for the external
+      domain in the project's reviewed registration, and its www name, is allowed.
 spec:
   failurePolicy: Fail
   validationActions:
@@ -88,6 +93,16 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["httproutes"]
   matchConditions:
+    # Only a whole route for the approved external pair bypasses the allow-list.
+    - name: outside-hosted-pair
+      expression: >-
+        !namespaceObject.metadata.labels[?'platform.devantler.tech/hosted-domain'].optMap(d,
+          d != '' && !d.contains('*') &&
+          d != 'devantler.tech' && !d.endsWith('.devantler.tech') &&
+          d != 'platform.lan' && !d.endsWith('.platform.lan') &&
+          size(object.spec.?hostnames.orValue([])) > 0 &&
+          object.spec.hostnames.all(h, h == d || h == 'www.' + d)
+        ).orValue(false)
     - name: not-platform-applied
       expression: >-
         request.userInfo.username != 'system:serviceaccount:flux-system:kustomize-controller'
@@ -127,11 +142,20 @@ spec:
         business-site.platform.devantler.tech, devantler.tech,
         www.devantler.tech or portal.devantler.tech. Omitting hostnames claims
         every hostname on the shared platform Gateway listener.
+    - expression: >-
+        object.metadata.namespace != 'eksempelby-cykler' ||
+        (size(variables.hostnames) > 0 &&
+        variables.hostnames.all(h, h in ['eksempelby-cykler.platform.devantler.tech', 'eksempelby-cykler.platform.lan']))
+      message: >-
+        eksempelby-cykler HTTPRoutes must set spec.hostnames and may only use
+        eksempelby-cykler.platform.devantler.tech or eksempelby-cykler.platform.lan.
+        Omitting hostnames claims every hostname on the shared platform Gateway
+        listener.
     # Catch-all: any ksail tenant namespace without an allow-list above. This is
     # what makes onboarding fail loudly instead of silently unrestricted, the
     # exact gap that once left this policy covering only wedding-app while other
     # tenants shared the same wildcard Gateway.
-    - expression: "object.metadata.namespace in ['wedding-app', 'ascoachingogvaner', 'business-site']"
+    - expression: "object.metadata.namespace in ['wedding-app', 'ascoachingogvaner', 'business-site', 'eksempelby-cykler']"
       message: >-
         This tenant namespace has no approved hostnames. Add an allow-list
         validation for it to the restrict-tenant-route-hostnames ValidatingPolicy

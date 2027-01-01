@@ -5,56 +5,63 @@
 #                                         labels[app.kubernetes.io/name]
 #
 # The value is the workload's own name (a meaningful identifier, not a
-# placeholder) and `+(key)` conditional anchors never overwrite a label a chart
-# already sets. The pod-template label lives under /spec/template, which the
+# placeholder), and a label a chart already sets is never overwritten. The
+# pod-template label lives under /spec/template, which the
 # helmrelease-drift-detection component already ignores; the workload's own
-# metadata labels are added to that component's ignore list in the same change
-# so Flux does not revert them.
+# metadata labels are in that component's ignore list too, so Flux does not
+# revert them.
 #
 # Scoped to the three workload kinds the drift-detection component manages
-# (Deployment/StatefulSet/DaemonSet). It does NOT activate the insert-pod-
-# antiaffinity / spread-pods policies (which key off app.kubernetes.io/name):
-# those evaluate their preconditions against the original admission object, not
-# this policy's mutation — verified with `kyverno apply` (no topologySpread /
-# affinity is injected when both run together).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# (Deployment/StatefulSet/DaemonSet).
+#
+# insert-pod-antiaffinity and spread-pods act on app.kubernetes.io/name, so this
+# policy has to run first. It does: Kyverno sorts its webhooks by name, and this
+# policy's webhook sorts before theirs.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: add-recommended-labels
   annotations:
     policies.kyverno.io/title: Recommended Labels
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/subject: Workload
-    policies.kyverno.io/minversion: 1.6.0
     policies.kyverno.io/description: >-
       Adds the recommended `app` and `app.kubernetes.io/name` labels (valued by
-      the workload name) to workloads and their pod templates using conditional
-      anchors, so explicit chart labels are never overwritten.
+      the workload name) to workloads and their pod templates, and never
+      overwrites a label that is already there.
 spec:
-  rules:
-    - name: add-workload-labels
-      match:
-        any:
-          - resources:
-              kinds:
-                - Deployment
-                - StatefulSet
-                - DaemonSet
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            labels:
-              +(app): "{{ request.object.metadata.name }}"
-              +(app.kubernetes.io/name): "{{ request.object.metadata.name }}"
-          spec:
-            template:
-              metadata:
-                labels:
-                  +(app.kubernetes.io/name): "{{ request.object.metadata.name }}"
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
+  # Written without `variables`: Kyverno can then hand these conditions to the
+  # API server, which sends it only the workloads this policy still has to change.
+  matchConditions:
+    - name: outside-system-namespaces
+      expression: "!(object.metadata.?namespace.orValue('') in ['kube-system', 'kube-public', 'kube-node-lease'])"
+    - name: a-label-is-missing
+      expression: >-
+        !object.metadata.?labels[?'app'].hasValue() ||
+        !object.metadata.?labels[?'app.kubernetes.io/name'].hasValue() ||
+        !object.spec.template.?metadata.?labels[?'app.kubernetes.io/name'].hasValue()
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        # One folded line: the reviewed copy in
+        # scripts/tests/crossplane-egress-policy-rules.yaml has to equal it.
+        expression: >-
+          (has(object.metadata.labels) ? [] : [JSONPatch{op: "add", path: "/metadata/labels", value: {}}]) +
+          (object.metadata.?labels[?"app"].hasValue() ? [] :
+          [JSONPatch{op: "add", path: "/metadata/labels/app", value: object.metadata.name}]) +
+          (object.metadata.?labels[?"app.kubernetes.io/name"].hasValue() ? [] :
+          [JSONPatch{op: "add", path: "/metadata/labels/app.kubernetes.io~1name", value: object.metadata.name}]) +
+          (has(object.spec.template.metadata) ? [] : [JSONPatch{op: "add", path: "/spec/template/metadata", value: {}}]) +
+          (object.spec.template.?metadata.?labels.hasValue() ? [] :
+          [JSONPatch{op: "add", path: "/spec/template/metadata/labels", value: {}}]) +
+          (object.spec.template.?metadata.?labels[?"app.kubernetes.io/name"].hasValue() ? [] :
+          [JSONPatch{op: "add", path: "/spec/template/metadata/labels/app.kubernetes.io~1name", value: object.metadata.name}])

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 )
@@ -109,6 +110,9 @@ func validRelayPassword(password string) bool {
 // SES derives the SMTP password per region, so the host and the credential's
 // region must change together.
 const relayHost = "email-smtp.eu-central-1.amazonaws.com"
+
+// relayPasswordPath is the serving container's file with the relay's password.
+const relayPasswordPath = "/etc/private-mail-relay/password"
 
 // render builds staged settings and account changes from validated private inputs.
 func render(v inputs) ([]byte, error) {
@@ -390,6 +394,11 @@ func render(v inputs) ([]byte, error) {
 	if v.domainID != "" {
 		operations = append(operations, signingKeyRemoval(v.domainID))
 	}
+	relayRoute := map[string]any{
+		"@type": "Relay", "name": "ses", profile.relayHostField: relayHost, "port": 587, "protocol": "smtp",
+		"implicitTls": false, "allowInvalidCerts": false,
+	}
+	maps.Copy(relayRoute, profile.relaySignIn(v.relayUsername))
 	webAdmin := map[string]any{
 		"description": "Stalwart Web Interface", profile.applicationEnabled: true,
 		"resourceUrl": "file://" + applicationAssetPath(applicationDigest), profile.applicationInterval: int64(30 * 24 * 60 * 60 * 1000),
@@ -490,13 +499,7 @@ func render(v inputs) ([]byte, error) {
 		upsert("MtaTlsStrategy", []string{"name"}, map[string]any{"ses-tls": map[string]any{
 			"name": "ses-tls", "startTls": "require", "allowInvalidCerts": false, "dane": "disable", "mtaSts": "disable",
 		}}),
-		upsert("MtaRoute", []string{"name"}, map[string]any{"ses": map[string]any{
-			"@type": "Relay", "name": "ses", profile.relayHostField: relayHost, "port": 587, "protocol": "smtp",
-			"implicitTls": false, "allowInvalidCerts": false, "authUsername": v.relayUsername,
-			// A stored value, never a file path: the server silently drops AUTH
-			// when a secret file is missing or empty.
-			"authSecret": map[string]any{"@type": "Value", "secret": v.relayPassword},
-		}}),
+		upsert("MtaRoute", []string{"name"}, map[string]any{"ses": relayRoute}),
 		update("MtaOutboundStrategy", map[string]any{
 			"route": map[string]any{"match": map[string]any{"0": map[string]any{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'ses'"},
 			"tls":   expression("'ses-tls'"),
@@ -513,6 +516,11 @@ func render(v inputs) ([]byte, error) {
 			// looks up their certificates, and shows every account when the others are busy.
 			update("Encryption", map[string]any{"gatewayEnable": false, "harvestKeys": expression("false")}),
 			update("Calendar", map[string]any{"shareFreeBusy": false}),
+			// The server looks up the network and country of each address in lists it
+			// downloads, and egress blocks the download. Nothing here uses them. "Disabled"
+			// is the default, which an empty store does not keep: the server then adds its
+			// own sources at its first start. A lookup that names no source is kept.
+			update("Asn", map[string]any{"@type": "Resource", "asnUrls": map[string]any{}, "geoUrls": map[string]any{}}),
 		)
 		if v.oidcIssuer == "" {
 			operations = append(operations, webmailRegistration(v.webmailHostname)...)

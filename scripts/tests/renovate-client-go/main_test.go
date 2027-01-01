@@ -153,3 +153,38 @@ func TestCheckRejectsUnsafeRules(t *testing.T) {
 		})
 	}
 }
+
+// overriddenHolds lists the version holds on k8s.io modules that come before the
+// client-go rule. Renovate keeps only the last matching allowedVersions, so the
+// client-go rule would replace such a hold and move client-go without the
+// Kubernetes modules it builds with.
+func overriddenHolds(rules []packageRule) []string {
+	index := slices.IndexFunc(rules, func(rule packageRule) bool {
+		return slices.Contains(rule.MatchPackageNames, clientGo)
+	})
+	var out []string
+	for i, rule := range rules {
+		holds := rule.AllowedVersions != "" && slices.Contains(rule.MatchPackageNames, "k8s.io/**")
+		if holds && i < index {
+			out = append(out, fmt.Sprintf("the client-go rule must come before the hold %s on %v, or it replaces that hold", rule.AllowedVersions, rule.MatchFileNames))
+		}
+	}
+	return out
+}
+
+func TestClientGoRuleKeepsKubernetesHolds(t *testing.T) {
+	for _, problem := range overriddenHolds(readRules(t)) {
+		t.Error(problem)
+	}
+}
+
+func TestCheckRejectsAnOverriddenHold(t *testing.T) {
+	hold := packageRule{MatchPackageNames: []string{"k8s.io/**"}, MatchFileNames: []string{"held/go.mod"}, AllowedVersions: "<0.38.0"}
+	rule := packageRule{MatchPackageNames: []string{clientGo}, AllowedVersions: "/^v?0\\./"}
+	if got := overriddenHolds([]packageRule{hold, rule}); len(got) != 1 {
+		t.Fatalf("a hold before the client-go rule must be reported once, got %v", got)
+	}
+	if got := overriddenHolds([]packageRule{rule, hold}); len(got) != 0 {
+		t.Fatalf("a hold after the client-go rule is safe, got %v", got)
+	}
+}

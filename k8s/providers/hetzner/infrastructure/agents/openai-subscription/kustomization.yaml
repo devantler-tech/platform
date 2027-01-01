@@ -1,5 +1,5 @@
-# The OpenAI subscription: Agentic Engineer and Agent Improver on the provider's
-# template and the OpenAI providers' shared harness (../harness-openai.yaml),
+# The OpenAI subscription: three Agentic Engineers and one Agent Improver on the provider's
+# template and the OpenAI providers' shared harness (../harness-openai/harness.yaml),
 # signed in with a ChatGPT plan. The sign-in, its store and the plan's addresses
 # are the subscription's own; each role's memory store (../role-stores/),
 # GitHub, the read-only cluster view and the shared context are the roles'.
@@ -10,6 +10,8 @@ resources:
   - model-config.yaml
   - agent-template.yaml
   - agent-agentic-engineer.yaml
+  - agent-agentic-engineer-2.yaml
+  - agent-agentic-engineer-3.yaml
   - agent-agent-improver.yaml
   - egress-policy-sign-in.yaml
   - persistent-volume-claim.yaml

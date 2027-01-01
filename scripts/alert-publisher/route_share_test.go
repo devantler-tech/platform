@@ -66,6 +66,7 @@ func TestNineUTCDaysOfWritesNeverOverflowReceipts(t *testing.T) {
 	api := &fakeGitHub{}
 	p := &publisher{api: api, store: store, now: func() time.Time { return clock }}
 	all := slices.Sorted(maps.Keys(routes))
+	recurring := all[0]
 	const days = 10
 	for day := range days {
 		clock = start.AddDate(0, 0, day)
@@ -76,12 +77,22 @@ func TestNineUTCDaysOfWritesNeverOverflowReceipts(t *testing.T) {
 		if err := p.runAll(context.Background(), flap.next(clock, all...)); err != nil {
 			t.Fatalf("day %d first writes: %v", day, err)
 		}
-		for left := maxDailyAttempts - len(all); left > 0; {
-			names := all[:min(left, 5)]
+		left := ordinaryDailyAttempts - len(all)
+		if journalOf(t, store).Routes[recurring].Shown != "healthy" {
+			if err := p.runAll(context.Background(), flap.next(clock, recurring)); err != nil {
+				t.Fatalf("day %d recovery: %v", day, err)
+			}
+			left--
+		}
+		for left > 0 {
+			names := all[1 : 1+min(left, 5)]
 			if err := p.runAll(context.Background(), flap.next(clock, names...)); err != nil {
 				t.Fatalf("day %d repeats: %v", day, err)
 			}
 			left -= len(names)
+		}
+		if err := p.runAll(context.Background(), flap.next(clock, recurring)); err != nil {
+			t.Fatalf("day %d recurrence: %v", day, err)
 		}
 	}
 	s := journalOf(t, store)
@@ -171,20 +182,22 @@ func TestFlappingRoutesCannotSilenceARouteThatFiresLater(t *testing.T) {
 // An unconfirmed write used the route's held write: it is never handed back,
 // and the writes held for the other routes stay held.
 func TestAnUnconfirmedWriteUsesTheHeldWrite(t *testing.T) {
-	s := &journal{Routes: map[string]routeState{"cnpg-backup": {Attempts: 1}}, AttemptCount: maxDailyAttempts - maxRoutes + 1}
-	if budgetAllows(s, "cnpg-backup") {
+	s := &journal{Routes: map[string]routeState{"cnpg-backup": {Attempts: 1}}, AttemptCount: ordinaryDailyAttempts - maxRoutes + 1}
+	repeat := operation{Route: "cnpg-backup", State: "firing"}
+	first := operation{Route: "cnpg-degraded", State: "firing"}
+	if budgetAllows(s, repeat) {
 		t.Fatal("a repeat used a write held for another route")
 	}
-	if !budgetAllows(s, "cnpg-degraded") {
+	if !budgetAllows(s, first) {
 		t.Fatal("a route could not use its own held write")
 	}
 	s.AttemptCount--
-	if !budgetAllows(s, "cnpg-backup") {
+	if !budgetAllows(s, repeat) {
 		t.Fatal("a repeat could not use the shared budget")
 	}
 	// A journal written before routes were counted can already be full.
-	s.AttemptCount = maxDailyAttempts
-	if budgetAllows(s, "cnpg-degraded") {
+	s.AttemptCount = ordinaryDailyAttempts
+	if budgetAllows(s, first) {
 		t.Fatal("a held write exceeded the daily budget")
 	}
 }
@@ -284,8 +297,9 @@ func TestRunNearItsDeadlineLeavesWorkForTheNextRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), operationReserve-time.Second)
 	defer cancel()
 	err := p.run(ctx, ptr(eventAt("firing", 0)))
-	if !errors.As(err, new(*retryError)) || errors.Is(err, errStore) || api.writes != 0 {
-		t.Fatal("a run without time for a whole operation started one", err)
+	if !errors.As(err, new(*retryError)) || err.Error() != "alert publication deferred: publication time budget" ||
+		errors.Is(err, errStore) || api.writes != 0 {
+		t.Fatal("a run without time for a whole operation must report its deferral before any write", err)
 	}
 	s, err := readJournal(p.dir)
 	if err != nil {
@@ -540,8 +554,9 @@ func TestAUsedShareWithoutAShownConditionFailsTheRun(t *testing.T) {
 			api := &fakeGitHub{}
 			p := &publisher{api: api, store: store, now: func() time.Time { return fixtureTime }}
 			err := p.runAll(context.Background(), []observation{{Route: "cnpg-degraded", State: "firing", ObservedAt: fixtureTime, Complete: true}})
-			if errors.As(err, new(*heldError)) || !errors.As(err, new(*retryError)) || api.writes != 0 {
-				t.Fatal("an unseen condition was reported as shown", err)
+			if errors.As(err, new(*heldError)) || !errors.As(err, new(*retryError)) ||
+				err.Error() != "alert publication deferred: local publication quota: cnpg-degraded" || api.writes != 0 {
+				t.Fatal("an unseen condition must wait and report the local quota", err)
 			}
 		})
 	}

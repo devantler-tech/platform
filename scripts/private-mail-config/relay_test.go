@@ -75,6 +75,9 @@ func TestRelayCredentialIsRequiredAndNeverEchoed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if bytes.Contains(plan, []byte(testRelayPassword)) {
+		t.Fatal("the plan holds the relay's password")
+	}
 	if !bytes.Contains(plan, []byte(`"object":"MtaRoute"`)) || !bytes.Contains(plan, []byte(`"object":"MtaOutboundStrategy"`)) {
 		t.Fatal("plan does not route remote mail through the relay")
 	}
@@ -105,14 +108,39 @@ func TestRelayCredentialIsRequiredAndNeverEchoed(t *testing.T) {
 	}
 }
 
-// TestRelayPasswordIsNeverReadBack keeps verification from requesting or
-// comparing the stored secret, which the server masks on read.
-func TestRelayPasswordIsNeverReadBack(t *testing.T) {
+// TestRelayPasswordSourceIsReadBack keeps verification comparing where the
+// server takes the relay's password from. The server shows the file's path,
+// and masks a password someone stored in its place.
+func TestRelayPasswordSourceIsReadBack(t *testing.T) {
 	fields := publicPolicyFields(map[string]any{
-		"name": "ses", "authUsername": "AKIAEXAMPLE000000000",
-		"authSecret": map[string]any{"@type": "Value", "secret": testRelayPassword},
+		"name": "ses", "authSecret": map[string]any{"@type": "File", "filePath": relayPasswordPath},
 	})
-	if _, present := fields["authSecret"]; present || fields["authUsername"] != "AKIAEXAMPLE000000000" || fields["name"] != "ses" || len(fields) != 2 {
-		t.Fatal("relay secret is read back, or public relay fields are skipped")
+	declared := map[string]any{"name": "ses", "authSecret": map[string]any{"@type": "File", "filePath": "/etc/private-mail-relay/password"}}
+	stored := map[string]any{"name": "ses", "authSecret": map[string]any{"@type": "Value", "secret": "****"}}
+	if !policyMatches(fields, declared, "") || policyMatches(fields, stored, "") {
+		t.Fatal("a changed source of the relay's password goes unnoticed")
+	}
+	// 1.3 holds the user and the password in one property.
+	schema, err := schemaFor("1.3.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields = publicPolicyFields(schema.relaySignIn("user"))
+	auth := func(kind, user string, secret map[string]any) map[string]any {
+		return map[string]any{"auth": map[string]any{"@type": kind, "username": user, "secret": secret}}
+	}
+	file := declared["authSecret"].(map[string]any)
+	if !policyMatches(fields, auth("Basic", "user", file), "") {
+		t.Fatal("the declared sign-in of 1.3 does not match itself")
+	}
+	for name, stored := range map[string]map[string]any{
+		"another user":     auth("Basic", "other", file),
+		"a typed password": auth("Basic", "user", stored["authSecret"].(map[string]any)),
+		"no sign-in":       {"auth": map[string]any{"@type": "None"}},
+		"the old names":    {"authUsername": "user", "authSecret": file},
+	} {
+		if policyMatches(fields, stored, "") {
+			t.Errorf("%s goes unnoticed in 1.3", name)
+		}
 	}
 }

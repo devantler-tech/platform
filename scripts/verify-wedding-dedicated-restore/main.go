@@ -36,6 +36,11 @@ type inventory struct {
 var errRefused = errors.New("safety check failed")
 var digits = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// restoreStorageClass is for throwaway data: one copy, and the volume goes with its claim.
+// The class of the live database keeps the volume, and the clean-up refuses that.
+const restoreStorageClass = "longhorn-backup-v2"
+
 var endpoint = regexp.MustCompile(`^https://([0-9a-f]{32}\.r2\.cloudflarestorage\.com)$`)
 
 const credential = "wedding-db-backup-r2-dedicated"
@@ -72,7 +77,7 @@ func validateSource(c, s, b object) (source, error) {
 		return source{}, errRefused
 	}
 	image, size := restoreproof.String(c, "spec", "imageName"), restoreproof.String(c, "spec", "storage", "size")
-	if !regexp.MustCompile(`^ghcr\.io/cloudnative-pg/postgresql:18\.[0-9]+-[a-z0-9-]+$`).MatchString(image) || !regexp.MustCompile(`^[1-9][0-9]*(Mi|Gi)$`).MatchString(size) || restoreproof.String(c, "spec", "storage", "storageClass") != "longhorn-wffc" {
+	if !regexp.MustCompile(`^ghcr\.io/cloudnative-pg/postgresql:18\.[0-9]+-[a-z0-9-]+$`).MatchString(image) || !regexp.MustCompile(`^[1-9][0-9]*(Mi|Gi)$`).MatchString(size) || restoreproof.String(c, "spec", "storage", "storageClass") != "longhorn-v2" {
 		return source{}, errRefused
 	}
 	return source{uid, restoreproof.String(s, "metadata", "uid"), image, size, host[1], restoreproof.String(b, "status", "backupId"), restoreproof.Number(c, "metadata", "generation"), restoreproof.Number(s, "metadata", "generation")}, nil
@@ -105,7 +110,7 @@ func resources(run string, s source) []object {
 		{"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore", "metadata": metadata("dedicated-restore", ns, run), "spec": object{"configuration": object{"destinationPath": "s3://wedding-db-backups/cnpg/wedding-db", "endpointURL": "https://" + s.Host, "s3Credentials": refs, "wal": object{"compression": "gzip"}, "data": object{"compression": "gzip"}}}},
 		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": metadata("restore", ns, run), "spec": object{
 			"instances": 1, "imageName": s.Image, "enableSuperuserAccess": false, "enablePDB": false,
-			"storage":          object{"size": s.Size, "storageClass": "longhorn-wffc"},
+			"storage":          object{"size": s.Size, "storageClass": restoreStorageClass},
 			"resources":        object{"requests": object{"cpu": "50m", "memory": "256Mi"}, "limits": object{"cpu": "1", "memory": "1Gi"}},
 			"bootstrap":        object{"recovery": object{"source": "dedicated", "recoveryTarget": object{"backupID": s.BackupID}}},
 			"externalClusters": []any{object{"name": "dedicated", "plugin": object{"name": "barman-cloud.cloudnative-pg.io", "parameters": object{"barmanObjectName": "dedicated-restore", "serverName": "wedding-db-20260909"}}}},

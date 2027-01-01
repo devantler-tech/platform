@@ -10,6 +10,7 @@ on:
       - go.mod
       - go.sum
       - .github/scripts/setup-supply-chain-tools.sh
+      - .github/scripts/retry-signing.sh
       - .github/scripts/release-asset-download.shlib
   push:
     branches: [main]
@@ -41,7 +42,7 @@ jobs:
       verification_run: ${{ steps.artifact.outputs.verification_run }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed platform source
@@ -96,7 +97,7 @@ jobs:
       id-token: write # Sign as this main-only publisher using keyless Cosign.
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: Check out reviewed platform source
@@ -142,8 +143,8 @@ jobs:
           docker push "${IMAGE}:${IMAGE_TAG}"
           digest_ref="$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE}:${IMAGE_TAG}" | jq -er --arg prefix "${IMAGE}@sha256:" 'map(select(startswith($prefix))) | if length == 1 then .[0] else error("ambiguous digest") end')"
           identity="https://github.com/devantler-tech/platform/.github/workflows/publish-alert-publisher.yaml@refs/heads/main"
-          cosign sign --yes "${digest_ref}"
-          cosign verify --certificate-identity "${identity}" \
+          .github/scripts/retry-signing.sh cosign sign --yes "${digest_ref}"
+          .github/scripts/retry-signing.sh cosign verify --certificate-identity "${identity}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com "${digest_ref}" > /dev/null
           jq -n --arg source "${GITHUB_SHA}" --arg archive "${ARCHIVE_SHA}" \
             --arg image "${IMAGE_ID}" --arg binary "${BINARY_SHA}" \

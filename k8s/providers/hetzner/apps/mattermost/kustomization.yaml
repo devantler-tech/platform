@@ -1,0 +1,23 @@
+# Mattermost, the chat server behind the customer portal's chat (#9246). A
+# third-party app, so production only (ADR 0016). Nothing can reach it yet:
+# docs/operations/mattermost.md says what comes next.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - network-policy.yaml
+  - cilium-network-policy.yaml
+  - cilium-network-policy-db.yaml
+  - cilium-network-policy-db-coroot.yaml
+  - password-db-owner.yaml
+  - external-secret-db-owner.yaml
+  - password-db-coroot-monitor.yaml
+  - external-secret-db-coroot-monitor.yaml
+  - external-secret-db-backup.yaml
+  - object-store.yaml
+  - cluster.yaml
+  - scheduled-backup.yaml
+  - service-account.yaml
+  - config-map.yaml
+  - deployment.yaml
+  - service.yaml

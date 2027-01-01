@@ -46,6 +46,7 @@ metadata:
 spec:
   interval: 10m0s
   timeout: 10m
+  postRenderStrategy: nohooks
   chart:
     spec:
       chart: zitadel
@@ -62,7 +63,7 @@ spec:
       reloader.stakater.com/auto: "true"
     image:
       repository: ghcr.io/zitadel/zitadel
-      tag: v4.20.8@sha256:0e7230f53b34ae65a846ab77eddf7c9ec804715de44076f133a09933b7b2659d
+      tag: v4.23.2@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323
     login:
       enabled: false
     # Only the `zitadel` phase of `zitadel init` (its schemas and tables),

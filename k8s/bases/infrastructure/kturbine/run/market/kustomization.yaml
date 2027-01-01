@@ -1,0 +1,15 @@
+# A daily look at the public list of models on models.dev: what is new, what costs less, and what ends
+# (devantler-tech/kturbine#54). It has no key, starts no agent and changes no setting. The result is in its log:
+#
+#     kubectl -n kturbine logs job/<the newest kturbine-market-…>
+#
+# An empty, broken or suddenly very different list changes nothing. The run fails instead, which raises an alert.
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - service-account.yaml
+  - cilium-network-policy.yaml
+  - persistent-volume-claim.yaml
+  - config-map.yaml
+  - cron-job.yaml

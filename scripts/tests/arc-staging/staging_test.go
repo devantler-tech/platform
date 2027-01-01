@@ -58,12 +58,29 @@ func TestRecoveryControllerReconcilesWhileOrganizationPoolStaysSuspended(t *test
 			equal(t, field(t, release, "spec", "suspend"), filepath.Base(component) == "actions-runners")
 			equal(t, field(t, release, "spec", "chartRef", "kind"), "OCIRepository")
 			source := readYAML(t, component+"/oci-repository.yaml")
-			equal(t, field(t, source, "spec", "ref", "tag"), "0.15.0")
 			digest, ok := field(t, source, "spec", "ref", "digest").(string)
 			if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) != 71 {
 				t.Fatalf("missing immutable chart digest: %#v", digest)
 			}
 		})
+	}
+}
+
+// The controller deletes a runner set of another version than its own, so every
+// runner chart moves together with the controller chart.
+func TestRunnerChartsMatchTheControllerVersion(t *testing.T) {
+	tag := func(component string) any {
+		return field(t, readYAML(t, component+"/oci-repository.yaml"), "spec", "ref", "tag")
+	}
+	controller, ok := tag("k8s/bases/infrastructure/controllers/actions-runner-controller").(string)
+	if !ok || !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(controller) {
+		t.Fatalf("the controller chart names no exact version: %#v", controller)
+	}
+	for _, component := range []string{
+		"k8s/bases/infrastructure/actions-runners",
+		"k8s/providers/hetzner/infrastructure/retained-ksail-analysis",
+	} {
+		equal(t, tag(component), controller)
 	}
 }
 

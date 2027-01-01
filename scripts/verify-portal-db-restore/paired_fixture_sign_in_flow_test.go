@@ -23,8 +23,12 @@ func TestRestoredSignInRequiresDeletedUserRejectionAndWorkingControl(t *testing.
 	}
 	password := rand.Text()
 	const (
-		workspaceCSRF = `<input type="hidden" name="csrf_token" value="portal-form-token">`
-		shared        = `<form method="post" action="/workspaces/open?lang=en">` + workspaceCSRF + `<input type="hidden" name="workspace" value="fictional-shared"></form>`
+		// The list as business-site v3.133.6 renders it for this customer.
+		sharedRow     = `<li class="operator-access-row" aria-current="true"><div class="workspace-choice-name"><strong>Fictional Shared</strong> <span>Current workspace</span></div><a class="operator-secondary" href="/?lang=en">Return to workspace<span class="workspace-action-context"> Fictional Shared</span></a></li>`
+		openForm      = `<form method="post" action="/workspaces/open?lang=en"><input type="hidden" name="csrf_token" value="token"><input type="hidden" name="workspace" value="fictional-private"></form>`
+		otherRow      = `<li class="operator-access-row" aria-current="false"><div class="workspace-choice-name"><strong>Fictional Private</strong></div>` + openForm + "</li>"
+		listStart     = `<ul class="operator-workspace-index client-workspace-list" role="list">`
+		shared        = listStart + sharedRow + "</ul>"
 		sharedHome    = `<div class="client-home"><h1>Your client portal</h1><p class="client-workspace">Workspace <strong>Fictional Shared</strong></p></div>`
 		unknownUser   = `<div class="lgn-error" title="QUERY-Dgqd2"><p class="lgn-error-message">User could not be found</p></div>`
 		providerToken = `<input type="hidden" name="authRequestID" value="request-id"><input type="hidden" name="gorilla.csrf.Token" value="form-token">`
@@ -33,17 +37,19 @@ func TestRestoredSignInRequiresDeletedUserRejectionAndWorkingControl(t *testing.
 	)
 	for _, scenario := range []struct {
 		name, removed, workspaces, workspaceHome string
-		openStatus, operatorStatus               int
+		operatorStatus                           int
 		want                                     bool
 	}{
-		{"both expected results", nameForm + unknownUser + "</form>", shared, sharedHome, 303, 403, true},
-		{"removed account still reaches password", passwordForm, shared, sharedHome, 303, 403, false},
-		{"control sees private workspace", nameForm + unknownUser + "</form>", shared + strings.Replace(shared, "fictional-shared", "fictional-private", 1), sharedHome, 303, 403, false},
-		{"workspace cannot be opened", nameForm + unknownUser + "</form>", shared, sharedHome, 403, 403, false},
-		{"workspace form has no CSRF token", nameForm + unknownUser + "</form>", strings.Replace(shared, workspaceCSRF, "", 1), sharedHome, 303, 403, false},
-		{"workspace form has ambiguous CSRF tokens", nameForm + unknownUser + "</form>", strings.Replace(shared, workspaceCSRF, workspaceCSRF+workspaceCSRF, 1), sharedHome, 303, 403, false},
-		{"wrong workspace opens", nameForm + unknownUser + "</form>", shared, strings.Replace(sharedHome, "Fictional Shared", "Fictional Private", 1), 303, 403, false},
-		{"control reaches an operator page", nameForm + unknownUser + "</form>", shared, sharedHome, 303, 200, false},
+		{"both expected results", nameForm + unknownUser + "</form>", shared, sharedHome, 403, true},
+		{"removed account still reaches password", passwordForm, shared, sharedHome, 403, false},
+		{"control sees a second workspace", nameForm + unknownUser + "</form>", listStart + sharedRow + otherRow + "</ul>", sharedHome, 403, false},
+		{"control can open a workspace outside the list", nameForm + unknownUser + "</form>", shared + openForm, sharedHome, 403, false},
+		{"control has no workspace", nameForm + unknownUser + "</form>", listStart + "</ul>", sharedHome, 403, false},
+		{"another workspace is current", nameForm + unknownUser + "</form>", strings.ReplaceAll(shared, "Fictional Shared", "Fictional Private"), sharedHome, 403, false},
+		{"workspace is not current", nameForm + unknownUser + "</form>", strings.Replace(shared, `aria-current="true"`, `aria-current="false"`, 1), sharedHome, 403, false},
+		{"workspace links elsewhere", nameForm + unknownUser + "</form>", strings.Replace(shared, "/?lang=en", "/other", 1), sharedHome, 403, false},
+		{"wrong workspace opens", nameForm + unknownUser + "</form>", shared, strings.Replace(sharedHome, "Fictional Shared", "Fictional Private", 1), 403, false},
+		{"control reaches an operator page", nameForm + unknownUser + "</form>", shared, sharedHome, 200, false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			workspaceWasOpened := false
@@ -90,7 +96,8 @@ func TestRestoredSignInRequiresDeletedUserRejectionAndWorkingControl(t *testing.
 					resp.Header.Set("Location", flow.portal+"/")
 				case strings.TrimPrefix(flow.portal, "https://") + "/":
 					document = "<h1>Your client portal</h1>"
-					if workspaceWasOpened {
+					if req.URL.RawQuery == "lang=en" {
+						workspaceWasOpened = true
 						document = scenario.workspaceHome
 					}
 				case strings.TrimPrefix(flow.portal, "https://") + "/workspaces":
@@ -98,17 +105,6 @@ func TestRestoredSignInRequiresDeletedUserRejectionAndWorkingControl(t *testing.
 						t.Error("workspace check had no authenticated portal session")
 					}
 					document = scenario.workspaces
-				case strings.TrimPrefix(flow.portal, "https://") + "/workspaces/open":
-					if _, err := req.Cookie("portal-session"); err != nil || req.Method != http.MethodPost || req.GetBody != nil ||
-						req.Header.Get("Origin") != flow.portal || req.URL.RawQuery != "lang=en" ||
-						req.FormValue("csrf_token") != "portal-form-token" || req.FormValue("workspace") != "fictional-shared" {
-						t.Error("workspace was not opened with its authenticated portal form")
-					}
-					resp.StatusCode = scenario.openStatus
-					if resp.StatusCode == http.StatusSeeOther {
-						workspaceWasOpened = true
-						resp.Header.Set("Location", flow.portal+"/?lang=en")
-					}
 				case strings.TrimPrefix(flow.portal, "https://") + "/operator/customers":
 					resp.StatusCode = scenario.operatorStatus
 				default:

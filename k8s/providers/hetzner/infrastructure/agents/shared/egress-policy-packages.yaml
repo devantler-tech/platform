@@ -1,0 +1,58 @@
+# What a run downloads to build and test our repositories: Go modules, npm packages, images'
+# metadata, and every Helm chart our manifests take from an HTTPS repository. The list starts from
+# the runners' reviewed one (k8s/bases/infrastructure/actions-runners/cilium-network-policy-runner.yaml).
+#
+# No origin here gets a credential. An EgressPolicy grants a whole origin and can't tell reading from
+# writing, so what a run may send stays with the rest of the lane: it never runs an untrusted author's
+# code, Go checks every module against its public checksum database, and npm runs no install scripts
+# unless a command asks for them (scripts/kagent-harness/install-tools.sh).
+#
+# Left out on purpose, because nothing needs them: the Go toolchain's download hosts (a run uses the
+# image's Go) and nodejs.org.
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: packages
+  namespace: agentic-engineer
+spec:
+  destinations:
+    # Go: the module proxy, the checksum database, and the storage the proxy sends large modules from.
+    - origin: https://proxy.golang.org
+    - origin: https://storage.googleapis.com
+    - origin: https://sum.golang.org
+    # npm
+    - origin: https://registry.npmjs.org
+    # Public images and OCI charts
+    - origin: https://ghcr.io
+    - origin: https://pkg-containers.githubusercontent.com
+    # Helm charts. scripts/tests/test-agentic-engineer-schedule.sh compares this part with the manifests.
+    - origin: https://charts.crossplane.io
+    - origin: https://charts.dexidp.io
+    - origin: https://charts.external-secrets.io
+    - origin: https://charts.fairwinds.com
+    - origin: https://charts.hetzner.cloud
+    - origin: https://charts.jetstack.io
+    - origin: https://charts.longhorn.io
+    - origin: https://charts.zitadel.com
+    - origin: https://cloudnative-pg.github.io
+    - origin: https://community-charts.github.io
+    - origin: https://coroot.github.io
+    - origin: https://cowboysysop.github.io
+    - origin: https://flagger.app
+    - origin: https://fleetdm.github.io
+    - origin: https://helm.cilium.io
+    - origin: https://kedacore.github.io
+    - origin: https://kubernetes-sigs.github.io
+    - origin: https://kubescape.github.io
+    - origin: https://kyverno.github.io
+    - origin: https://oauth2-proxy.github.io
+    - origin: https://open-feature.github.io
+    - origin: https://open-telemetry.github.io
+    - origin: https://openbao.github.io
+    - origin: https://piraeus.io
+    - origin: https://prometheus-community.github.io
+    - origin: https://repo.helmforge.dev
+    - origin: https://runnerm.github.io
+    - origin: https://stakater.github.io
+    - origin: https://velero-io.github.io

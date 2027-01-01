@@ -26,7 +26,6 @@ readonly cluster_role="${coroot_dir}/cluster-role-cnpg-backup-alert.yaml"
 readonly binding="${coroot_dir}/cluster-role-binding-cnpg-backup-alert.yaml"
 readonly kustomization="${coroot_dir}/kustomization.yaml"
 readonly failure_alert="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml"
-readonly failure_alert_role="${root_dir}/k8s/bases/components/coroot-cronjob-failure-alert/role-cronjob-failure-alert-observability.yaml"
 readonly alerting_doc="${root_dir}/docs/dr/alerting.md"
 readonly publisher_dir="${root_dir}/k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher"
 readonly publisher="${publisher_dir}/cron-job.yaml"
@@ -36,7 +35,7 @@ readonly stale_seconds=93600
 require_alert_contract_tools
 
 for file in "$manifest" "$cluster_role" "$binding" "$kustomization" \
-  "$failure_alert" "$failure_alert_role" "$alerting_doc" "$publisher" "$publisher_role"; do
+  "$failure_alert" "$alerting_doc" "$publisher" "$publisher_role"; do
   [ -f "$file" ] || fail "file not found: $file"
 done
 
@@ -77,10 +76,9 @@ watch="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | sel
 if grep -Eq "(^| )observability/cnpg-backup-alert(:| |$)" <<<"$watch"; then
   fail 'cronjob-failure-alert must not watch this check: the publisher already reads its last run'
 fi
-if grep -Fxq cnpg-backup-alert \
-  <<<"$(yq eval '[.rules[] | select(.resources[] == "cronjobs") | .resourceNames[]] | .[]' "$failure_alert_role")"; then
-  fail 'cronjob-failure-alert must not be granted this CronJob it no longer watches'
-fi
+elsewhere="$(yq eval '.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "REPORTED_ELSEWHERE") | .value' "$failure_alert")"
+grep -Eq "(^| )observability/cnpg-backup-alert( |$)" <<<"$elsewhere" ||
+  fail 'cronjob-failure-alert must leave this check out of its general rule'
 pass 'the publisher reports a failed or stalled check, and cronjob-failure-alert leaves it alone'
 
 [ "$(yq eval '.metadata.annotations["kustomize.toolkit.fluxcd.io/substitute"]' "$manifest")" = disabled ] ||

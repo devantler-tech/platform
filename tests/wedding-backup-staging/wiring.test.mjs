@@ -32,7 +32,7 @@ for(const store of ['wedding-db-dedicated','tenant-selected-archive'])test('prod
  await writeFile(path.join(dir,'cluster.yaml'),JSON.stringify(cluster));
  await writeFile(path.join(dir,'kustomization.yaml'),JSON.stringify({apiVersion:'kustomize.config.k8s.io/v1beta1',kind:'Kustomization',resources:['cluster.yaml'],patches:overlay.spec.patches}));
  const rendered=JSON.parse(execFileSync('yq',['-o=json','.'],{input:execFileSync('kubectl',['kustomize',dir],{encoding:'utf8'}),encoding:'utf8'}));
- assert.deepEqual(rendered.spec.plugins,[{name:'barman-cloud.cloudnative-pg.io',enabled:true,isWALArchiver:true,parameters:{barmanObjectName:store,serverName:'wedding-db-20260909'}}]);
+ assert.deepEqual(rendered.spec.plugins,[{name:'barman-cloud.cloudnative-pg.io',enabled:true,isWALArchiver:true,parameters:{barmanObjectName:store,serverName:'${wedding_db_archive:=wedding-db-20260909}'}}]);
  assert.equal(rendered.spec.instances,3);
  assert.deepEqual(rendered.spec.postgresql.synchronous,{method:'any',number:1,dataDurability:'preferred'});
  assert.equal(rendered.metadata.annotations['kustomize.toolkit.fluxcd.io/prune'],'disabled');

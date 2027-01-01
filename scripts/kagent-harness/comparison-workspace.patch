@@ -1,0 +1,91 @@
+diff --git a/go/harness/claude/internal/driver/process.go b/go/harness/claude/internal/driver/process.go
+index 7ec7a51..b2bc81d 100644
+--- a/go/harness/claude/internal/driver/process.go
++++ b/go/harness/claude/internal/driver/process.go
+@@ -23,0 +24 @@ import (
++	"github.com/kagent-dev/kagent/go/harness/claude/internal/driver/workspace"
+@@ -184,0 +186,16 @@ func (d *ProcessDriver) run(ctx context.Context, turn runtime.Turn, sink runtime
++	if workspace.ForComparison(environment) {
++		// This defer runs after stopSession and before the outcome can
++		// end the task and let kagent snapshot its workspace.
++		defer func() {
++			if outcome.Pending != nil || (!started && seed != nil) {
++				return // A parked turn still needs its files for replay.
++			}
++			if err := workspace.Clean(d.config.Workspace); err != nil {
++				logging.FromContext(ctx).ErrorContext(ctx, "clean comparison task workspace", "error", err)
++			}
++		}()
++		environment, err = workspace.Prepare(d.config.Workspace, environment)
++		if err != nil {
++			return runtime.Outcome{}, fmt.Errorf("prepare comparison task workspace: %w", err)
++		}
++	}
+diff --git a/go/harness/claude/internal/driver/process_test.go b/go/harness/claude/internal/driver/process_test.go
+index 26a7cb1..286bb03 100644
+--- a/go/harness/claude/internal/driver/process_test.go
++++ b/go/harness/claude/internal/driver/process_test.go
+@@ -382,0 +383,63 @@ func TestToolCallSplitsTheMCPName(t *testing.T) {
++
++func TestComparisonWorkspaceEndsWithTheProcess(t *testing.T) {
++	const setup = `#!/bin/sh
++set -eu
++IFS= read -r line
++mkdir -p task/code task/modules
++printf 'checkout\n' >task/code/source
++printf 'download\n' >task/modules/dependency
++printf 'build\n' >"$GOCACHE/object"
++printf 'scratch\n' >"$TMPDIR/build"
++printf 'report\n' >report
++printf '%s\n' '{"type":"system","subtype":"init","session_id":"11111111-1111-4111-8111-111111111111"}'
++printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"patch"}}}'
++`
++	const success = `printf '%s\n' '{"type":"result","subtype":"success","session_id":"11111111-1111-4111-8111-111111111111"}'`
++	for _, tc := range []struct {
++		name   string
++		finish string
++	}{
++		{"finished", success},
++		{"failed", "exit 17"},
++		{"stopped", "exec sleep 30"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			dir, executable := writeFakeClaude(t, setup+tc.finish+"\n")
++			driver := NewProcessDriver(ProcessConfig{
++				Executable: executable, Workspace: dir,
++				Environment:   []string{"OTEL_RESOURCE_ATTRIBUTES=gen_ai.main_agent.id=agentic-engineer%2Fkturbine-claude-closed-low", "PATH=/bin:/usr/bin"},
++				MaxEventBytes: 4096, MaxStderrBytes: 1024, InterruptGrace: 50 * time.Millisecond,
++			})
++			ctx, cancel := context.WithCancel(t.Context())
++			defer cancel()
++			sink := &recordingSink{}
++			if tc.name == "stopped" {
++				sink.onText = cancel
++			}
++			outcome, err := driver.Run(ctx, runtime.Turn{Prompt: "hello"}, sink)
++			switch tc.name {
++			case "finished":
++				if err != nil || outcome.Failure != nil {
++					t.Fatalf("finished run: %#v, %v", outcome, err)
++				}
++			case "failed":
++				if err == nil {
++					t.Fatal("process failure disappeared")
++				}
++			case "stopped":
++				if err != context.Canceled {
++					t.Fatalf("stopped run: %v", err)
++				}
++			}
++			if got := sink.text.String(); got != "patch" {
++				t.Errorf("the streamed result changed: %q", got)
++			}
++			if _, err := os.Lstat(filepath.Join(dir, "task")); !os.IsNotExist(err) {
++				t.Errorf("task workspace is still present or unreadable: %v", err)
++			}
++			if got, err := os.ReadFile(filepath.Join(dir, "report")); err != nil || string(got) != "report\n" {
++				t.Errorf("report changed: %q, %v", got, err)
++			}
++		})
++	}
++}

@@ -1,8 +1,8 @@
 ---
 # Reserve local block storage without claiming any CSI-attached disk (#5582).
-# Existing EPHEMERAL partitions are not shrunk by configuration. The protected
-# node-preparation workflow first evacuates all replicas and drains the worker,
-# then wipes only EPHEMERAL, retaining STATE and its encryption salt.
+# It takes the rest of the system disk after EPHEMERAL, on every server type:
+# at least 96 GiB, and about 70 % of the disk. Talos finds an existing partition
+# by its label and never resizes it here, so a running worker keeps its layout.
 # Larger compute workers keep the additional disk capacity in EPHEMERAL;
 # their raw partition is never eligible for Longhorn replicas.
 apiVersion: v1alpha1
@@ -12,7 +12,6 @@ provisioning:
   diskSelector:
     match: system_disk
   minSize: 96GiB
-  maxSize: 96GiB
   grow: false
 encryption:
   provider: luks2

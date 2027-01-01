@@ -13,20 +13,20 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 catalog_revision=6ec4c804fcb9b0a90fec9dd468aa57b984be150a
 catalog_sha256=cb9df542316730cf11399ec9fdbc91993bc07215343a0511926447637b6bfcb6
-chart_version=1.42.0
-chart_sha256=be45f83398f28db8f2ff395e5d8ab411328041e9e2165a42e5fb92a4ba369079
+chart_version=1.43.0
+chart_sha256=2cf108f7ebcf71b1ec47942762314ad396123876ff358d977e61371f7fcfba23
 [[ "$(yq -er '.spec.chart.spec.version' "$root/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml")" == "$chart_version" ]] || {
   printf 'FAIL: audit and regenerate the Rules schema for the changed chart pin\n' >&2
   exit 1
 }
-curl --fail --silent --show-error --location --retry 3 \
+# shellcheck source=scripts/tests/lib/pinned-download.shlib
+source "$root/scripts/tests/lib/pinned-download.shlib"
+pinned_download \
   "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$catalog_revision/kubescape.io/rules_v1.json" \
-  --output "$scratch/catalog.json"
-curl --fail --silent --show-error --location --retry 3 \
+  "$catalog_sha256" "$scratch/catalog.json"
+pinned_download \
   "https://github.com/kubescape/helm-charts/releases/download/kubescape-operator-$chart_version/kubescape-operator-$chart_version.tgz" \
-  --output "$scratch/chart.tgz"
-printf '%s  %s\n' "$catalog_sha256" "$scratch/catalog.json" "$chart_sha256" "$scratch/chart.tgz" |
-  shasum -a 256 --check --status
+  "$chart_sha256" "$scratch/chart.tgz"
 tar -xOf "$scratch/chart.tgz" kubescape-operator/crds/rules.crd.yaml |
   yq -o=json '.spec.versions[] | select(.name == "v1") |
     .schema.openAPIV3Schema.properties.spec.properties.rules.items.properties.profileDataRequired' - \

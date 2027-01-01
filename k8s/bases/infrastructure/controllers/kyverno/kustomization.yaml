@@ -8,11 +8,9 @@ resources:
   - helm-release.yaml
   - helm-repository.yaml
   - cilium-network-policy.yaml
-  # Umami's namespace and narrow background-controller grant must exist before
-  # the dependent infrastructure layer admits its mutateExisting policy.
+  # This layer owns Umami's namespace. The apps layer must not co-own it, and
+  # moving it would let Flux prune the namespace with everything in it.
   - namespace-umami.yaml
-  - role.yaml
-  - role-binding.yaml
   - cluster-role-reports-controller-read-keda.yaml
   - cluster-role-reports-controller-read-network-routes.yaml
   - cluster-role-reports-controller-read-pod-ephemeral-containers.yaml

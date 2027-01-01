@@ -15,6 +15,6 @@ kind: Provider
 metadata:
   name: upbound-provider-vault
 spec:
-  package: xpkg.upbound.io/upbound/provider-vault:v4.1.1
+  package: xpkg.upbound.io/upbound/provider-vault:v4.1.2
   runtimeConfigRef:
     name: provider-vault

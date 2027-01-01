@@ -1,0 +1,12 @@
+# Three sign-in settings. They are here because a scanner that looks for
+# written-down passwords and tokens reads "password: 14" and "tokens: true" in
+# deployment.yaml as such.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mattermost
+  namespace: mattermost
+data:
+  minimum-length: "14"
+  forgot-link: "false"
+  signed-api-access: "true"

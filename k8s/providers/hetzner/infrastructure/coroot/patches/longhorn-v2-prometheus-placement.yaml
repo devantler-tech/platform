@@ -6,8 +6,10 @@ metadata:
   namespace: observability
 spec:
   prometheus:
-    # Keep the provider-backed collector on baseline compute. The separate
-    # security exporter placement opens space on the preferred worker.
+    # Recreate the collector once, so that it moves to its preferred worker (#8282).
+    podAnnotations:
+      platform.devantler.tech/placement-rollout: "2026-12-26-preferred-worker"
+    # Its volume has its copies on the permanent workers, so it runs on one.
     affinity:
       nodeAffinity:
         requiredDuringSchedulingIgnoredDuringExecution:
@@ -16,13 +18,3 @@ spec:
                 - key: platform.devantler.tech/baseline-worker
                   operator: In
                   values: ["true"]
-                - key: kubernetes.io/hostname
-                  operator: NotIn
-                  values: [prod-worker-2]
-        preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            preference:
-              matchExpressions:
-                - key: kubernetes.io/hostname
-                  operator: In
-                  values: [prod-worker-1]

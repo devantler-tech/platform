@@ -17,9 +17,9 @@ set -euo pipefail
 # yet. OpenBao is checked separately below: it must require the static workers
 # by hostname.
 #
-# Coroot is checked generically: every object in the Coroot CR spec whose
-# `storage.className` is hcloud must carry the rule in its sibling `affinity`,
-# so a component that gains hcloud storage later fails here until it is
+# Coroot is checked generically: every object in the Coroot CR spec with a
+# `storage.className` must be on longhorn-v2 and carry the rule in its sibling
+# `affinity`, so a component that gains storage later fails here until it is
 # guarded. The base's clickhouse/keeper podAntiAffinity must survive the merge.
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,7 +91,7 @@ extract "${work}/infra.yaml" '.kind == "Job" and .metadata.name == "vault-snapsh
   '.spec.template.spec.affinity' "${work}/init.yaml"
 check_affinity "vault-snapshot-init Job" "${work}/init.yaml"
 
-# Coroot: every spec object with hcloud storage, found by walking the CR.
+# Coroot: every spec object with storage, found by walking the CR.
 yq ea 'select(.kind == "Coroot" and .metadata.name == "coroot") | .spec' "${work}/infra.yaml" >"${work}/coroot.yaml"
 [ -s "${work}/coroot.yaml" ] || {
   echo "::error::Coroot CR did not render"
@@ -101,10 +101,11 @@ coroot_paths=()
 # The root spec itself has no path segment; yq prints an empty line for it.
 while IFS= read -r p; do
   coroot_paths+=("${p}")
-done < <(yq '[.. | select(tag == "!!map" and .storage.className == "hcloud") | path | join(".")] | .[]' "${work}/coroot.yaml")
-if ! yq -e '.storage.className == "hcloud" and .prometheus.storage.className == "hcloud" and .clickhouse.storage.className == "hcloud"' \
+done < <(yq '[.. | select(tag == "!!map" and has("storage")) | path | join(".")] | .[]' "${work}/coroot.yaml")
+if ! yq -e '.storage.className == "longhorn-v2" and .prometheus.storage.className == "longhorn-v2" and
+  .clickhouse.storage.className == "longhorn-v2" and .clickhouse.keeper.storage.className == "longhorn-v2"' \
   "${work}/coroot.yaml" >/dev/null; then
-  echo "::error::expected the Coroot server, Prometheus and ClickHouse to retain their hcloud storage"
+  echo "::error::expected the Coroot server, Prometheus, ClickHouse and Keeper on longhorn-v2 storage"
   fail=1
 fi
 for p in "${coroot_paths[@]}"; do
@@ -131,8 +132,10 @@ done
 # requirement would deadlock a rebuilt cluster. The kubelet sets
 # kubernetes.io/hostname at registration, so this rule holds from the first
 # reconcile. The single required term must name exactly
-# ${cluster_name}-worker-1..N, where N is the static worker count in
-# ksail.prod.yaml. The patch is shared by every Hetzner cluster, so the name
+# ${cluster_name}-worker-1..2N, where N is the static worker count in
+# ksail.prod.yaml. Twice N, because a replacement worker joins before the old
+# one leaves and takes the lowest free number, so N old and N new workers never
+# need a higher one. The patch is shared by every Hetzner cluster, so the name
 # prefix is the Flux substitution variable, never a literal; prod's value of it
 # must equal ksail.prod.yaml's metadata.name, which is what KSail names nodes by.
 controllers="${repo_root}/k8s/providers/hetzner/infrastructure/controllers"
@@ -164,7 +167,7 @@ if ! openbao_terms="$(yq -o=json -I=0 '.nodeAffinity.requiredDuringSchedulingIgn
   fail=1
 else
   want="$(jq -cn --argjson n "${workers}" \
-    '[{"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": [range(1; $n + 1) | "${cluster_name}-worker-\(.)"]}]}]')"
+    '[{"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": [range(1; 2 * $n + 1) | "${cluster_name}-worker-\(.)"]}]}]')"
   got="$(jq -c . <<<"${openbao_terms}")"
   if [ "${got}" != "${want}" ]; then
     echo "::error::OpenBao must require exactly one nodeSelectorTerm ${want}, got ${got}"
@@ -182,4 +185,4 @@ fi
 if [ "${fail}" -ne 0 ]; then
   exit 1
 fi
-echo "hcloud-baseline-worker-affinity: ${checked} hcloud consumers require ${label}=true in every term"
+echo "hcloud-baseline-worker-affinity: ${checked} consumers of a volume require ${label}=true in every term"

@@ -1,7 +1,7 @@
 # The native executable is compiled, scanned and exercised before this step.
 # Preserve SQLite support with a static CGO build; omit the unused gomplate
 # launcher. Helm's existing [dex, serve, ...] arguments execute directly.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --chmod=0755 dist/dex /usr/local/bin/dex
 COPY web /srv/dex/web
 COPY dist/licenses /usr/share/licenses/dex

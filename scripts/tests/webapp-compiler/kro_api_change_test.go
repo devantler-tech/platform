@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,23 @@ import (
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 )
+
+// refusedAPIChanges lists what KRO refuses to install: a breaking change to a
+// version, or the removal of one, since KRO still stores objects under it
+// (CRDWrapper.Ensure in pkg/client/crd.go).
+func refusedAPIChanges(report *crdcompat.VersionsReport) []string {
+	var refused []string
+	for name, version := range report.Versions {
+		if !version.IsCompatible() {
+			refused = append(refused, name+": "+version.String())
+		}
+	}
+	for _, name := range report.Removed {
+		refused = append(refused, name+" was removed")
+	}
+	slices.Sort(refused)
+	return refused
+}
 
 // uninstalledAPIChange refuses a change to a generated API that KRO would
 // never install. KRO rejects incompatible changes and updates an existing
@@ -27,9 +45,9 @@ func uninstalledAPIChange(installed, desired *extv1.CustomResourceDefinition) er
 	if err != nil {
 		return fmt.Errorf("compare the generated API with KRO: %w", err)
 	}
-	if !report.IsCompatible() {
+	if refused := refusedAPIChanges(report); len(refused) > 0 {
 		return fmt.Errorf("KRO refuses the incompatible %s API change: %v",
-			desired.Spec.Names.Kind, report.BreakingChanges)
+			desired.Spec.Names.Kind, refused)
 	}
 	if report.HasChanges() || !equality.Semantic.DeepEqual(installed.Spec.Names, desired.Spec.Names) {
 		return nil
@@ -95,6 +113,14 @@ func TestUninstalledAPIChange(t *testing.T) {
 		err := uninstalledAPIChange(installed, desired)
 		if err == nil || !strings.Contains(err.Error(), "KRO refuses the incompatible") {
 			t.Fatalf("KRO rejects removal of an installed field, but the check accepted it: %v", err)
+		}
+	})
+	t.Run("renamed version", func(t *testing.T) {
+		desired := tenantAPI()
+		desired.Spec.Versions[0].Name = "v1alpha2"
+		err := uninstalledAPIChange(tenantAPI(), desired)
+		if err == nil || !strings.Contains(err.Error(), "v1alpha1 was removed") {
+			t.Fatalf("KRO keeps the version it stores objects under, but the check accepted its removal: %v", err)
 		}
 	})
 	for _, test := range []struct {
