@@ -118,6 +118,23 @@ for publisher in publish-kagent-claude-harness.yaml publish-private-mail-bootstr
   publish "a signature by somebody else" "${publisher}" 99 "no matching signatures: none of the expected identities matched what was in the certificate" 1 10
 done
 
+# The controller publisher runs on a separate runner from image verification.
+# It must fetch the helper before its first registry write.
+if yq -o=json '.jobs.publish' "${root}/.github/workflows/publish-kagent-controller.yaml" | jq -e '
+  .permissions.contents == "read" and
+  (.steps | to_entries as $steps
+    | [$steps[] | select(.value.run // "" | contains(".github/scripts/retry-signing.sh cosign sign")) | .key] as $sign
+    | [$steps[] | select(.value.uses // "" | startswith("actions/checkout@"))
+        | select(.value.with["persist-credentials"] == false and (.value.with.path // ".") == "."
+          and (.value.with | has("repository") | not) and (.value | has("if") | not)) | .key] as $checkout
+    | ($sign | length) == 1 and ($checkout | length) == 1 and $checkout[0] < $sign[0])
+' >/dev/null; then
+  echo "ok the controller publisher checks out the helper before publishing"
+else
+  echo "FAIL the controller publisher cannot read the retry helper before publishing"
+  failures=$((failures + 1))
+fi
+
 # Exercise a publisher that signs an image index before reporting it as published.
 gateway_workflow=publish-inference-gateway.yaml
 gateway_workflow_ref="devantler-tech/platform/.github/workflows/${gateway_workflow}@refs/heads/main"
