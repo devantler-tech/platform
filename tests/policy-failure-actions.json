@@ -1,4 +1,5 @@
 {
+  "bind-gateway-recovery-eviction-owner/require-current-cilium-operator-owner": "Enforce",
   "protect-elastic-longhorn-eviction/require-empty-owned-instance-manager": "Enforce",
   "restrict-explicit-dns-records": "Enforce",
   "restrict-arc-openbao-certificate": "Enforce",
