@@ -154,7 +154,7 @@ doing by hand. A CronJob that keeps failing alerts through `cronjob-failure-aler
 The `umami-usage-report` CronJob (`k8s/bases/infrastructure/umami/cron-job-usage-report.yaml`)
 writes totals for the four full weeks before this one, together and week by week, so an agent can see
 which pages and buttons are used without a login to Umami. The totals change every Monday. The job runs
-daily at 05:00 UTC and writes them again, because the cluster removes a finished run within days.
+every six hours and writes them again, because the cluster removes a finished run within a day.
 
 The log has every line. The status of the finished pod has the most used names, up to 4096 bytes, and
 the agents in the cluster can read it:

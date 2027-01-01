@@ -34,10 +34,10 @@ metadata:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
 spec:
-  # Daily at 05:00 UTC, after the retention job and clear of the base backups. The totals
-  # change once a week. The cluster removes the log of a finished run within days, so each
-  # run prints them again.
-  schedule: "0 5 * * *"
+  # Every six hours from 05:00 UTC, after the retention job and clear of the base backups.
+  # The totals change once a week. The cluster keeps only its newest 100 finished pods, which
+  # can be less than a day's worth (#9280), so each run prints them again.
+  schedule: "0 5,11,17,23 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 1800
