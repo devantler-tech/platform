@@ -22,11 +22,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   reader=${BASH_REMATCH[1]}
   path=${BASH_REMATCH[2]}
   case "/$path/" in
-  *'//'* | *'/./'* | *'/../'*)
-    printf 'Invalid repository path for %s on catalog line %d\n' "$reader" "$line_number" >&2
-    failed=1
-    continue
-    ;;
+    *'//'* | *'/./'* | *'/../'*)
+      printf 'Invalid repository path for %s on catalog line %d\n' "$reader" "$line_number" >&2
+      failed=1
+      continue
+      ;;
   esac
 
   checked=$((checked + 1))
@@ -35,7 +35,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     printf 'Missing tracked path %s, read by devantler-tech/%s\n' "$path" "$reader" >&2
     failed=1
   fi
-done < "$catalog"
+done <"$catalog"
 
 if ((checked == 0)); then
   printf 'No external reader paths to validate\n' >&2
