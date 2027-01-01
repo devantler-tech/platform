@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/devantler-tech/kturbine/notes"
 )
 
 type roleSnapshot struct {
@@ -21,9 +23,13 @@ type snapshotHarness func(context.Context, []string, io.Reader, io.Writer, io.Wr
 
 const stagedSnapshotObject = stateFolder + "next-state.tar"
 
-var errPrivateRetention = errors.New("private archive retention is unconfirmed")
+var errPrivateRetention = notes.ErrPrivateRetention
 
 func (s *stateStore) runWithSnapshot(ctx, processCtx context.Context, harness snapshotHarness, args []string, stdin io.Reader, stdout, stderr io.Writer, record *runRecord, signIn *signInSession, retain func(string) error) (_ []byte, err error) {
+	store, err := notes.New(s.url.String())
+	if err != nil {
+		return nil, fmt.Errorf("open private snapshot store: %w", err)
+	}
 	scratch, err := os.MkdirTemp("", "lane-memory.")
 	if err != nil {
 		return nil, err
@@ -33,16 +39,17 @@ func (s *stateStore) runWithSnapshot(ctx, processCtx context.Context, harness sn
 			err = errors.Join(err, os.RemoveAll(scratch))
 		}
 	}()
-	snapshot, err := s.beginSnapshot(processCtx, scratch, stderr)
+	snapshot, err := store.BeginSnapshot(processCtx, scratch, stderr)
 	if err != nil {
 		return nil, fmt.Errorf("restore private snapshot: %w", err)
 	}
-	restoredPrivate := privateLines(snapshot.working)
+	workspace := snapshot.Workspace()
+	restoredPrivate := privateLines(workspace)
 	record.started = time.Now().UTC()
-	terminal, success, processErr := harness(processCtx, args, stdin, stdout, stderr, snapshot.working, record)
+	terminal, success, processErr := harness(processCtx, args, stdin, stdout, stderr, workspace, record)
 	record.ended = time.Now().UTC()
 	record.turnFailed = !success
-	record.private = append(restoredPrivate, privateLines(snapshot.working)...)
+	record.private = append(restoredPrivate, privateLines(workspace)...)
 	record.secrets = append(signIn.secrets(), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
 	if !success {
 		return terminal, errors.Join(processErr, signIn.close(ctx))
@@ -50,7 +57,7 @@ func (s *stateStore) runWithSnapshot(ctx, processCtx context.Context, harness sn
 	if processErr != nil {
 		return nil, processErr
 	}
-	if err := s.finishSnapshot(processCtx, snapshot, stderr, retain); err != nil {
+	if err := snapshot.Save(processCtx, stderr, retain); err != nil {
 		return nil, err
 	}
 	if err := signIn.close(ctx); err != nil {

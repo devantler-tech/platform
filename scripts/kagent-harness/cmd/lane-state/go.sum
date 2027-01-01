@@ -1,2 +1,4 @@
+github.com/devantler-tech/kturbine v1.1.1-0.20270101015313-7f8e65e27e17 h1:oAwkPokBPpNsOfaXRaLWm9SgOH2ScV01Bi2SlKw3Snw=
+github.com/devantler-tech/kturbine v1.1.1-0.20270101015313-7f8e65e27e17/go.mod h1:D5jf/61JyTUsnsWqyxSrWPQl41jMRy/p9KCFPwGBGZc=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
