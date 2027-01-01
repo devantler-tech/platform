@@ -31,8 +31,8 @@ done < <(jq -r '.[] | [.metadata.name, .spec.path] | @tsv' "$work/stages.json") 
 jq -e '
   [ "ate-system/substrate-db", "business-site/business-site-portal-db",
     "customer-identity/customer-identity-db", "kagent/kagent-db",
-    "observability/coroot-db", "testkube/testkube-db", "umami/umami-db",
-    "wedding-app/wedding-db" ] - [.[].database] == []
+    "mattermost/mattermost-db", "observability/coroot-db", "testkube/testkube-db",
+    "umami/umami-db", "wedding-app/wedding-db" ] - [.[].database] == []
 ' "$work/databases.json" >/dev/null || {
   echo 'FAIL: a production database is missing from the rendered manifests' >&2
   exit 1

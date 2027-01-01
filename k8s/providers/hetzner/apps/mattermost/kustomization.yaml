@@ -1,6 +1,6 @@
 # Mattermost, the chat server behind the customer portal's chat (#9246). A
-# third-party app, so production only (ADR 0016). OFF: no overlay lists this
-# folder yet. docs/operations/mattermost.md says what comes first.
+# third-party app, so production only (ADR 0016). Nothing can reach it yet:
+# docs/operations/mattermost.md says what comes next.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -8,6 +8,7 @@ resources:
   - network-policy.yaml
   - cilium-network-policy.yaml
   - cilium-network-policy-db.yaml
+  - cilium-network-policy-db-coroot.yaml
   - password-db-owner.yaml
   - external-secret-db-owner.yaml
   - password-db-coroot-monitor.yaml

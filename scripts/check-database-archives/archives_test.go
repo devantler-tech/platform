@@ -411,6 +411,7 @@ func TestEveryDatabaseHasAnArchiveOrAReason(t *testing.T) {
 		"business-site/business-site-portal-db",
 		"customer-identity/customer-identity-db",
 		"kagent/kagent-db",
+		"mattermost/mattermost-db",
 		"observability/coroot-db",
 		"testkube/testkube-db",
 		"umami/umami-db",
