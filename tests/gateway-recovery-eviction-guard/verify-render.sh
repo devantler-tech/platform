@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks for the component and the lookup paths mocked by kyverno test.
+# Verify the offline eviction policy and its lookup paths, then check production renders.
 set -euo pipefail
 
 fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
