@@ -47,6 +47,7 @@ resources:
   - cilium-network-policy-project-code-check.yaml
   - practice/
   - bookkeeper-sandbox/
+  - bookkeeper/
   # The WebApp's one projected Secret: disclosure and the portal's inputs.
   - external-secret-runtime.yaml
   - service-account-icloud-calendar.yaml
