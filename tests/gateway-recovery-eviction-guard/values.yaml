@@ -1,0 +1,232 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: gateway-recovery-eviction-guard
+globalValues:
+  request.operation: CREATE
+  request.namespace: kube-system
+policies:
+  - name: bind-gateway-recovery-eviction-owner
+    resources:
+      - name: cilium-operator-abcd1-ready
+        values:
+          request.name: cilium-operator-abcd1-ready
+          replicaSet: &replicaSet
+            apiVersion: apps/v1
+            kind: ReplicaSet
+            metadata:
+              name: cilium-operator-abcd1
+              namespace: kube-system
+              uid: replica-set-uid
+              ownerReferences: &replicaSetOwners
+                - apiVersion: apps/v1
+                  kind: Deployment
+                  name: cilium-operator
+                  uid: deployment-uid
+                  controller: true
+          operatorDeployment: &deployment
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: cilium-operator
+              namespace: kube-system
+              uid: deployment-uid
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-ready
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: &podOwners
+                # Only the controlling reference establishes the link.
+                - apiVersion: v1
+                  kind: ConfigMap
+                  name: cilium-operator-info
+                  uid: info-uid
+                - &replicaSetOwner
+                  apiVersion: apps/v1
+                  kind: ReplicaSet
+                  name: cilium-operator-abcd1
+                  uid: replica-set-uid
+                  controller: true
+      # The request carries the old Pod UID, but the live Pod has a new UID.
+      - name: cilium-operator-abcd1-stale
+        values:
+          request.name: cilium-operator-abcd1-stale
+          replicaSet: *replicaSet
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-stale
+              namespace: kube-system
+              uid: replacement-pod-uid
+              ownerReferences: *podOwners
+      - name: cilium-operator-abcd1-nouid
+        values:
+          request.name: cilium-operator-abcd1-nouid
+          replicaSet: *replicaSet
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-nouid
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+      - name: cilium-operator-abcd1-nopod
+        values:
+          request.name: cilium-operator-abcd1-nopod
+          replicaSet: *replicaSet
+          operatorDeployment: *deployment
+          targetPod: {}
+      # A non-controlling reference alone cannot bind the Pod.
+      - name: cilium-operator-abcd1-noown
+        values:
+          request.name: cilium-operator-abcd1-noown
+          replicaSet: *replicaSet
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-noown
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences:
+                - apiVersion: apps/v1
+                  kind: ReplicaSet
+                  name: cilium-operator-abcd1
+                  uid: replica-set-uid
+                  controller: false
+      # A matching Pod name, label and current UID still need the real owner chain.
+      - name: cilium-operator-abcd1-unrel
+        values:
+          request.name: cilium-operator-abcd1-unrel
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-unrel
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+              labels:
+                io.cilium/app: operator
+          replicaSet:
+            apiVersion: apps/v1
+            kind: ReplicaSet
+            metadata:
+              name: cilium-operator-abcd1
+              namespace: kube-system
+              uid: replica-set-uid
+              ownerReferences:
+                - apiVersion: apps/v1
+                  kind: Deployment
+                  name: another-deployment
+                  uid: another-deployment-uid
+                  controller: true
+      - name: cilium-operator-abcd1-ambig
+        values:
+          request.name: cilium-operator-abcd1-ambig
+          replicaSet: *replicaSet
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-ambig
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences:
+                - *replicaSetOwner
+                - apiVersion: apps/v1
+                  kind: ReplicaSet
+                  name: another-replicaset
+                  uid: another-replicaset-uid
+                  controller: true
+      - name: cilium-operator-abcd1-norpl
+        values:
+          request.name: cilium-operator-abcd1-norpl
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-norpl
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+          replicaSet: {}
+      # The ReplicaSet's name survives a replacement. Its UID changes.
+      - name: cilium-operator-abcd1-newrs
+        values:
+          request.name: cilium-operator-abcd1-newrs
+          operatorDeployment: *deployment
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-newrs
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+          replicaSet:
+            apiVersion: apps/v1
+            kind: ReplicaSet
+            metadata:
+              name: cilium-operator-abcd1
+              namespace: kube-system
+              uid: replacement-replica-set-uid
+              ownerReferences: *replicaSetOwners
+      - name: cilium-operator-abcd1-nodep
+        values:
+          request.name: cilium-operator-abcd1-nodep
+          replicaSet: *replicaSet
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-nodep
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+          operatorDeployment: {}
+      # A same-name Deployment replacement cannot validate a stale owner reference.
+      - name: cilium-operator-abcd1-newdp
+        values:
+          request.name: cilium-operator-abcd1-newdp
+          replicaSet: *replicaSet
+          targetPod:
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: cilium-operator-abcd1-newdp
+              namespace: kube-system
+              uid: pod-uid
+              ownerReferences: *podOwners
+          operatorDeployment:
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: cilium-operator
+              namespace: kube-system
+              uid: replacement-deployment-uid
+subresources:
+  - parentResource:
+      group: ""
+      version: v1
+      kind: Pod
+      name: pods
+      namespaced: true
+    subresource:
+      group: policy
+      version: v1
+      kind: Eviction
+      name: pods/eviction
+      namespaced: true

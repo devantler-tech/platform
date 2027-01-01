@@ -1,0 +1,42 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: gateway-recovery-eviction-guard
+policies:
+  - ../../k8s/bases/components/gateway-recovery-eviction-guard/cluster-policy.yaml
+resources:
+  - evictions.yaml
+variables: values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: bind-gateway-recovery-eviction-owner
+    rule: require-current-cilium-operator-owner
+    resources: [cilium-operator-abcd1-ready]
+    kind: Eviction
+    result: pass
+  - policy: bind-gateway-recovery-eviction-owner
+    rule: require-current-cilium-operator-owner
+    resources:
+      - cilium-operator-abcd1-stale
+      - cilium-operator-abcd1-nouid
+      - cilium-operator-abcd1-nopod
+      - cilium-operator-abcd1-noown
+      - cilium-operator-abcd1-unrel
+      - cilium-operator-abcd1-ambig
+      - cilium-operator-abcd1-norpl
+      - cilium-operator-abcd1-newrs
+      - cilium-operator-abcd1-nodep
+      - cilium-operator-abcd1-newdp
+    kind: Eviction
+    result: fail
+  - policy: bind-gateway-recovery-eviction-owner
+    rule: require-current-cilium-operator-owner
+    resources: [other-namespace/cilium-operator-abcd1-scope]
+    kind: Eviction
+    result: skip
+  - policy: bind-gateway-recovery-eviction-owner
+    rule: require-current-cilium-operator-owner
+    resources: [ordinary-pod]
+    kind: Pod
+    result: skip

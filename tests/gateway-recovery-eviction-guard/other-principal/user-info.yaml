@@ -1,0 +1,8 @@
+---
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: requester
+userInfo:
+  username: system:serviceaccount:kube-system:node-drain
+  groups: [system:serviceaccounts, "system:serviceaccounts:kube-system", system:authenticated]
