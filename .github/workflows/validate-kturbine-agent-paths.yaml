@@ -11,7 +11,7 @@ name: Validate KTurbine Agent Paths
     paths:
       - .github/workflows/validate-kturbine-agent-paths.yaml
       - k8s/bases/infrastructure/kagent/cilium-network-policy.yaml
-      - k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml
+      - scripts/tests/namespace-defaults/expected.yaml
       - k8s/bases/infrastructure/kturbine/checks/**
       - k8s/bases/infrastructure/kturbine/engine/cilium-network-policy.yaml
       - scripts/tests/kturbine-agent-paths/**

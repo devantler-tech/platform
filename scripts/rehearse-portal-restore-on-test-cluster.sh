@@ -161,15 +161,16 @@ YAML
   install_controller kyverno kyverno --values "$work/kyverno.yaml"
   # Every namespace gets the platform's own default network rules. The
   # controllers above bring no rules of their own here, so they are left out.
-  yq '.spec.rules[].exclude.any[0].resources.names += ["cnpg-system", "kyverno", "local-path-storage", "default"]' \
+  yq '.spec.matchConditions[0].expression |= sub("\"kube-public\"", "\"kube-public\", \"cnpg-system\", \"kyverno\", \"local-path-storage\", \"default\"")' \
     k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml >"$work/default-deny.yaml"
+  grep -q '"kube-public", "cnpg-system", "kyverno"' "$work/default-deny.yaml"
   # The policy engine reports ready shortly before its webhook can be reached.
   for attempt in {1..12}; do
     if kubectl apply -f "$work/default-deny.yaml"; then break; fi
     [[ $attempt != 12 ]]
     sleep 5
   done
-  kubectl wait --for=condition=Ready clusterpolicy/add-default-deny --timeout=2m
+  kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true generatingpolicy/add-default-deny --timeout=2m
 }
 
 # Twice as many endless loops as processors, with twenty times the provider's

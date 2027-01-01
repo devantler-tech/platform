@@ -47,11 +47,10 @@ kubectl kustomize "${root}/k8s/providers/hetzner/infrastructure" | yq '
   >"${work}/policies.yaml"
 # Production gives every namespace two more. One of them allows names, and the checks' own rule has to outrank it.
 printf -- '---\n' >>"${work}/policies.yaml"
-yq '.spec.rules[].generate |
-  select(.kind == "CiliumNetworkPolicy" and (.name == "default-deny" or .name == "allow-dns")) |
-  {"apiVersion": .apiVersion, "kind": .kind, "metadata": {"name": .name, "namespace": "kturbine-checks"},
-   "spec": .data.spec} | split_doc' \
-  "${root}/k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml" >>"${work}/policies.yaml"
+# test-namespace-defaults.sh proves that the policies generate exactly what this file holds.
+yq 'select(.kind == "CiliumNetworkPolicy" and (.metadata.name == "default-deny" or .metadata.name == "allow-dns")) |
+  .metadata = {"name": .metadata.name, "namespace": "kturbine-checks"}' \
+  "${root}/scripts/tests/namespace-defaults/expected.yaml" >>"${work}/policies.yaml"
 found="$(yq -r '.kind + " " + .metadata.namespace + "/" + .metadata.name' "${work}/policies.yaml" | grep -v '^---$' | sort)"
 [[ "${found}" == 'CiliumNetworkPolicy kagent/allow-kagent
 CiliumNetworkPolicy kturbine-checks/allow-check
