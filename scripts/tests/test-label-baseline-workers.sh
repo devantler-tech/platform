@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Positive gate for the baseline-worker label policies (#3287).
+# Positive gate for the baseline-worker label policy (#3287).
 #
 # `kyverno test` reports a rule that matches nothing as "skip", so the fixture
 # alone passes vacuously if the match ever stops firing — including the
 # autoscaler-node control, which would then prove nothing. This gate reads the
-# mutated resources and asserts both states, and pins the properties that keep
-# the policies safe:
-#   * failurePolicy Ignore on both policies, so a Kyverno outage never rejects
-#     Node registration;
-#   * the retrofit policy's match and target name the SAME nodes as the
-#     admission policy, so the two halves cannot drift apart;
-#   * both halves set the same label key and value.
+# mutated resources and asserts both states. The policy must keep Node
+# registration available during an outage and use the same match for existing
+# Nodes.
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
 policies="${repo_root}/k8s/providers/hetzner/infrastructure/cluster-policies"
-admission="${policies}/label-baseline-workers.yaml"
-retrofit="${policies}/label-existing-baseline-workers.yaml"
+policy="${policies}/label-baseline-workers.yaml"
 fixtures="${repo_root}/tests/label-baseline-workers/resources.yaml"
 label='platform.devantler.tech/baseline-worker'
 out_dir="$(mktemp -d)"
@@ -33,7 +28,7 @@ expect() {
   fi
 }
 
-if ! kyverno apply "${admission}" \
+if ! kyverno apply "${policy}" \
   --resource "${fixtures}" \
   --output "${out_dir}" \
   --remove-color >"${out_dir}/apply.log" 2>&1; then
@@ -71,22 +66,12 @@ expect "prod-worker-2 (no other labels) label" true "$(value_for prod-worker-2)"
 expect "autoscaler node label" '<unset>' "$(value_for autoscale-cx43-59ee3c84869749a0)"
 expect "control-plane node label" '<unset>' "$(value_for prod-control-plane-2)"
 
-# Safety properties of both policies.
-expect "admission failurePolicy" Ignore "$(yq '.spec.failurePolicy' "${admission}")"
-expect "retrofit failurePolicy" Ignore "$(yq '.spec.failurePolicy' "${retrofit}")"
-expect "retrofit mutateExistingOnPolicyUpdate" true "$(yq '.spec.mutateExistingOnPolicyUpdate' "${retrofit}")"
-
-admission_names="$(yq -o=json -I=0 '.spec.rules[0].match.any[0].resources.names' "${admission}")"
-expect "retrofit match names" "${admission_names}" \
-  "$(yq -o=json -I=0 '.spec.rules[0].match.any[0].resources.names' "${retrofit}")"
-expect "retrofit target name" "$(yq '.spec.rules[0].match.any[0].resources.names[0]' "${admission}")" \
-  "$(yq '.spec.rules[0].mutate.targets[0].name' "${retrofit}")"
-expect "retrofit target kind" "v1/Node" \
-  "$(yq '.spec.rules[0].mutate.targets[0].apiVersion + "/" + .spec.rules[0].mutate.targets[0].kind' "${retrofit}")"
-expect "retrofit label value" true \
-  "$(yq ".spec.rules[0].mutate.patchStrategicMerge.metadata.labels.\"${label}\"" "${retrofit}")"
-expect "admission label value" true \
-  "$(yq ".spec.rules[0].mutate.patchStrategicMerge.metadata.labels.\"${label}\"" "${admission}")"
+# Keep both admission operations and the same scope for existing Nodes.
+expect "policy kind" MutatingPolicy "$(yq '.kind' "${policy}")"
+expect "admission failurePolicy" Ignore "$(yq '.spec.failurePolicy' "${policy}")"
+expect "admission operations" 'CREATE,UPDATE' "$(yq '.spec.matchConstraints.resourceRules[0].operations | join(",")' "${policy}")"
+expect "existing Nodes are selected" true "$(yq '.spec.evaluation.mutateExisting.enabled' "${policy}")"
+expect "existing Nodes use the admission match" null "$(yq '.spec.targetMatchConstraints' "${policy}")"
 
 if [ "${fail}" -ne 0 ]; then
   exit 1

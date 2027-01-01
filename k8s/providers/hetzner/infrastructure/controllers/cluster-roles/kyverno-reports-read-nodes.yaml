@@ -1,8 +1,8 @@
 # Extra permissions for Kyverno's reports controller (prod/hetzner only).
 #
-# The label-baseline-workers / label-existing-baseline-workers ClusterPolicies
-# (hetzner cluster-policies/, the next Flux layer) match core v1 Nodes, so the
-# reports controller needs read access to that kind to build policy reports.
+# The label-baseline-workers policy (hetzner cluster-policies/, the next Flux
+# layer) matches core v1 Nodes. Keep the existing reports read grant for
+# policy reports and rollback to the former ClusterPolicies.
 # Without it the controller hot-loops on the forbidden list/watch — the same
 # missing-RBAC pattern recorded beside the longhorn node grant in
 # controllers/longhorn/cluster-role-kyverno-reports-longhorn-nodes.yaml. It

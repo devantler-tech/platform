@@ -102,10 +102,9 @@ resources:
   - cluster-policies/add-existing-longhorn-engine-image-baseline-context.yaml
   # Prod-only: a POSITIVE platform.devantler.tech/baseline-worker label on the
   # static workers, so workloads that must never ride an autoscaler node can
-  # require it and fail closed (#3287). Admission half + mutate-existing
-  # retrofit half, split for the same Kyverno reason as the pair above.
+  # require it and fail closed (#3287). One policy handles registration and
+  # labels existing Nodes through the background controller.
   - cluster-policies/label-baseline-workers.yaml
-  - cluster-policies/label-existing-baseline-workers.yaml
   # Prod-only: refuse any Pod that mounts an hcloud volume unless it is pinned
   # to the baseline workers, so a new hcloud consumer cannot strand its volume
   # on an autoscaler node unnoticed (#3287). Checks the Pod spec only, so it
