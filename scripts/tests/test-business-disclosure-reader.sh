@@ -331,6 +331,10 @@ printf '%s\n' "${rendered_apps}" |
       [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("numina.app"))))]==[
         {toFQDNs:[{matchName:"api.numina.app"}],
          toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
+      [.egress[]|select(any(.toFQDNs[]?;
+        any(.matchName, .matchPattern; .=="devantler.tech" or .=="eksempelby-cykler.platform.devantler.tech")))]==[
+        {toFQDNs:[{matchName:"devantler.tech"},{matchName:"eksempelby-cykler.platform.devantler.tech"}],
+         toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
       all(.egress[].toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]!="business-site-dev") and
       [.egress[]|select(any(.toPorts[]?.ports[]?;.port=="5432"))]==[
         {toEndpoints:[{matchLabels:{"cnpg.io/cluster":"business-site-portal-db"}}],
