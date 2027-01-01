@@ -9,7 +9,9 @@ import (
 )
 
 func TestReaderReadinessReopensALostForward(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
+	// Nobody listens on port 1, and no test server can be given it. A port that was
+	// just closed could belong to another test by the time it is asked.
+	const lost = "http://127.0.0.1:1"
 	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/healthz/ready" || r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusBadRequest)
@@ -18,12 +20,11 @@ func TestReaderReadinessReopensALostForward(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ready.Close()
-	closed.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var firstClosed, reopened, secondClosed bool
-	endpoint, stop, err := waitReaderReady(ctx, closed.URL, func() { firstClosed = true },
+	endpoint, stop, err := waitReaderReady(ctx, lost, func() { firstClosed = true },
 		func(context.Context) (string, func(), error) {
 			reopened = true
 			return ready.URL, func() { secondClosed = true }, nil
