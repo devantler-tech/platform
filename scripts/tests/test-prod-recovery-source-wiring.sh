@@ -68,6 +68,10 @@ violation() {
     echo publisher-binding
     return
   }
+  [[ "$(yq -r '.outputs.flux_revision_ready.value' "$deploy")" == "\${{ steps.reconcile.outcome == 'success' && steps.wait_flux_revision.outcome == 'success' }}" ]] || {
+    echo flux-revision-proof
+    return
+  }
   [[ "$(yq -r '.jobs.heal-prod-on-failure.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha' "$ci")" == "\${{ steps.recovery-baseline.outputs.sha }}" ]] || {
     echo heal-binding
     return
@@ -180,6 +184,8 @@ ablate handoff-gate .github/actions/deploy-prod/action.yml '(.runs.steps[] | sel
 ablate handoff-before-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "verify_flux_handoff_protection") | .env.RECOVERY_SOURCE_SHA)'
 ablate handoff-after-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.run == "bash scripts/verify-flux-handoff-phase.sh after-reconcile") | .env.RECOVERY_SOURCE_SHA)'
 ablate publisher-binding .github/actions/deploy-prod/action.yml 'del(.runs.steps[] | select(.id == "publish_platform_manifest") | .with.recovery-source-sha)'
+ablate flux-revision-proof .github/actions/deploy-prod/action.yml 'del(.outputs.flux_revision_ready)'
+ablate flux-revision-proof .github/actions/deploy-prod/action.yml '.outputs.flux_revision_ready.value = "true"'
 ablate heal-binding .github/workflows/ci.yaml 'del(.jobs.heal-prod-on-failure.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
 ablate manual-binding .github/workflows/cd.yaml 'del(.jobs.deploy-prod.steps[] | select(.uses == "./.github/actions/deploy-prod") | .with.recovery-source-sha)'
 ablate manual-dispatch-queue .github/workflows/cd.yaml '.concurrency.group = "prod-deploy"'

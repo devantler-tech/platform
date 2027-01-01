@@ -94,10 +94,7 @@ jobs:
       - uses: actions/checkout@example
         with:
           ref: main
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-` + orphanCheckStep + `
+` + recoveryBaselineStep + restoreDeployStep + orphanCheckStep + `
   required-checks:
     runs-on: ubuntu-latest
 `
@@ -134,9 +131,21 @@ const recoveryBaselineStep = `      - name: record the recovery checkout
 
 `
 
+const restoreDeployStep = `      - id: restore-main
+        uses: ./.github/actions/deploy-prod
+        with:
+          sops-age-key: placeholder
+`
+
+const orphanCheckGuard = `        if: >-
+          !cancelled() &&
+          (steps.restore-main.outcome == 'success' ||
+           steps.restore-main.outputs.flux_revision_ready == 'true')
+`
+
 // orphanCheckStep supplies the merge-group boundary and the actual recovery checkout.
 const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
-        shell: bash
+` + orphanCheckGuard + `        shell: bash
         env:
           FLUX_ORPHANS_SINCE: ${{ github.event.merge_group.head_commit.timestamp }}
           FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}
@@ -218,7 +227,7 @@ func TestRecoveryBaselineContract(t *testing.T) {
 		{"capture environment override", "        id: recovery-baseline\n", "        id: recovery-baseline\n        env:\n          GIT_DIR: ${{ runner.temp }}/candidate.git\n", "recorded recovery checkout step"},
 		{"unvalidated commit", "          [[ \"${recovery_sha}\" =~ ^[0-9a-f]{40}$ ]]\n", "", "recorded recovery checkout step"},
 		{"capture before checkout", "          ref: main\n" + recoveryBaselineStep, recoveryBaselineStep + "          ref: main\n", "recorded recovery checkout step"},
-		{"capture after deploy", recoveryBaselineStep + "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n", "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n" + recoveryBaselineStep, "must follow checkout and precede deployment"},
+		{"capture after deploy", recoveryBaselineStep + restoreDeployStep, restoreDeployStep + recoveryBaselineStep, "must follow checkout and precede deployment"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -489,16 +498,10 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		{
 			// Before the re-deploy, the check would read the failed revision's
 			// state rather than the restored one.
-			name: "orphaned-object check runs before the re-deploy",
-			old: `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-` + orphanCheckStep,
-			replacement: orphanCheckStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-`,
-			wantError: "orphaned-object check must run after the heal re-deploys main",
+			name:        "orphaned-object check runs before the re-deploy",
+			old:         restoreDeployStep + orphanCheckStep,
+			replacement: orphanCheckStep + restoreDeployStep,
+			wantError:   "orphaned-object check must run after the heal re-deploys main",
 		},
 		{
 			// Any early exit lets the heal pass without the check having run.
@@ -524,15 +527,69 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 			wantError:   "orphaned-object check is missing the merge-group creation time",
 		},
 		{
+			name:        "orphaned-object check defaults to skipping after a failure",
+			old:         orphanCheckGuard,
+			replacement: "",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
 			name:        "orphaned-object check can be skipped",
-			old:         "      - name: verify nothing outlived the failed deploy\n        shell: bash\n",
-			replacement: "      - name: verify nothing outlived the failed deploy\n        if: ${{ false }}\n        shell: bash\n",
-			wantError:   "orphaned-object check must not carry a condition that can skip it",
+			old:         orphanCheckGuard,
+			replacement: "        if: ${{ false }}\n",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "orphaned-object check can run before Flux confirms a revision",
+			old:         orphanCheckGuard,
+			replacement: "        if: ${{ !cancelled() }}\n",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "orphaned-object check can run during cancellation",
+			old:         "          !cancelled() &&\n",
+			replacement: "          always() &&\n",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "orphaned-object check ignores a confirmed revision after deploy failure",
+			old:         orphanCheckGuard,
+			replacement: "        if: >-\n          !cancelled() && steps.restore-main.outcome == 'success'\n",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "orphaned-object check ignores a successful deploy from an older revision",
+			old:         orphanCheckGuard,
+			replacement: "        if: >-\n          !cancelled() && steps.restore-main.outputs.flux_revision_ready == 'true'\n",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "orphaned-object check reads the wrong step",
+			old:         "steps.restore-main.outputs.flux_revision_ready",
+			replacement: "steps.unrelated.outputs.flux_revision_ready",
+			wantError:   "orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled",
+		},
+		{
+			name:        "heal deploy has the wrong step id",
+			old:         "      - id: restore-main\n",
+			replacement: "      - id: restore-other\n",
+			wantError:   "heal job must run the shared deploy composite unconditionally with id restore-main",
+		},
+		{
+			name:        "restore id moved onto another step",
+			old:         "      - id: restore-main\n        uses: ./.github/actions/deploy-prod\n",
+			replacement: "      - id: restore-main\n        run: read-fixture\n      - uses: ./.github/actions/deploy-prod\n",
+			wantError:   "heal job must run the shared deploy composite unconditionally with id restore-main",
+		},
+		{
+			name:        "heal deploy can skip both restore and orphaned-object check",
+			old:         "      - id: restore-main\n",
+			replacement: "      - id: restore-main\n        if: ${{ false }}\n",
+			wantError:   "heal job must run the shared deploy composite unconditionally with id restore-main",
 		},
 		{
 			name:        "orphaned-object check suppresses failure",
-			old:         "      - name: verify nothing outlived the failed deploy\n        shell: bash\n",
-			replacement: "      - name: verify nothing outlived the failed deploy\n        continue-on-error: true\n        shell: bash\n",
+			old:         orphanCheckGuard,
+			replacement: orphanCheckGuard + "        continue-on-error: true\n",
 			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 		{
