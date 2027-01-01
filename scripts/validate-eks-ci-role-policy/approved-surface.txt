@@ -164,6 +164,12 @@ policies.kyverno.io/v1|MutatingPolicy||insert-pod-antiaffinity ef976cedf339ad263
 
 policies.kyverno.io/v1|MutatingPolicy||prefer-baseline-nodes 31b7a7def889fde3324209e9499273b5d3cb193bd5cc5e4d81951f0c11c4c780
 
+policies.kyverno.io/v1|MutatingPolicy||prioritise-coroot-pods ada0814087ae5639491846c86427c9cf88dedf3d14749834c890cbee84b7aef4
+
+policies.kyverno.io/v1|MutatingPolicy||prioritise-database-pods 48381bc0dbeb6e8b98ab1898f5493d6e79b5a459794daa149f9fc3a8867ac50d
+
+policies.kyverno.io/v1|MutatingPolicy||prioritise-hcloud-volume-pods 51175daa8f1c42b2362a26fe2e7cfe9af2502edee5626f14c73c9b01df0608ac
+
 policies.kyverno.io/v1|MutatingPolicy||propagate-reloader-to-flagger-primary 9bcb9ae4f604fc0d667909f81d4d4556d9becceea92e5064eeed8652102bfb45
 
 policies.kyverno.io/v1|MutatingPolicy||remove-longhorn-registrar-prestop 8b55c621efd5341c864e4aeb6d2a3d0e2c69b828aca9f77b1a0a3dcd9bc29ec3

@@ -10,7 +10,6 @@ resources:
 variables: values.yaml
 results:
   - policy: prioritise-coroot-pods
-    rule: prioritise-coroot-stores
     resources:
       - observability/server
       - observability/clickhouse
@@ -19,7 +18,6 @@ results:
     result: pass
     patchedResources: patched-resources.yaml
   - policy: prioritise-coroot-pods
-    rule: prioritise-coroot-stores
     resources:
       - observability/explicit-priority
       - observability/keeper
