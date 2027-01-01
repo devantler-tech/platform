@@ -47,11 +47,11 @@ spec:
 
 func TestExplicitMatchConditionSkip(t *testing.T) {
 	base, object := skipPolicyControl(t)
-	for _, name := range []string{"explicit skip", "skip is not pass", "skip is not denial", "denial is not skip", "pass is not skip", "nonmatching policy is not skip", "evaluation error is not skip"} {
+	for _, name := range []string{"explicit skip", "skip is not pass", "skip is not denial", "denial is not skip", "pass is not skip", "nonmatching policy is not skip", "evaluation error is not skip", "explicit exclusion", "skip is not exclusion", "pass is not exclusion"} {
 		t.Run(name, func(t *testing.T) {
 			policy := base.DeepCopy()
 			f := fixture{Label: name, Policy: "skip-control", Actor: "synthetic", Object: object.DeepCopy(), Operation: "CREATE", Expected: "skip"}
-			wantError := name != "explicit skip"
+			wantError := name != "explicit skip" && name != "explicit exclusion"
 			switch name {
 			case "skip is not pass":
 				f.Expected = "pass"
@@ -64,6 +64,15 @@ func TestExplicitMatchConditionSkip(t *testing.T) {
 				policy.Spec.Validations[0].Expression = "true"
 			case "nonmatching policy is not skip":
 				policy.Spec.MatchConstraints.ResourceRules[0].Resources = []string{"services"}
+			case "explicit exclusion":
+				f.Expected = "excluded"
+				policy.Spec.MatchConstraints.ResourceRules[0].Resources = []string{"services"}
+			case "skip is not exclusion":
+				f.Expected = "excluded"
+			case "pass is not exclusion":
+				f.Expected = "excluded"
+				policy.Spec.MatchConditions[0].Expression = "true"
+				policy.Spec.Validations[0].Expression = "true"
 			case "evaluation error is not skip":
 				policy.Spec.MatchConditions[0].Expression = "object.missing == 'value'"
 			}
