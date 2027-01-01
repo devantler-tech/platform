@@ -174,41 +174,25 @@ reported the retired prefix empty.
   production runs (Kubernetes before 1.36.5 fails a pod's creation when a
   patch value holds a list of `Object` initializers).
 
-### Backup method: per-StorageClass (prod) vs uniform FSB (local)
+### Backup methods and volume policies
 
-Backups always land in R2 as a Kopia repository, so they are portable for
-cross-provider/cross-distribution restore regardless of how the volume was
-captured. *How* each volume is captured depends on its storage backend:
+Production Velero stores volume copies in a Kopia repository in R2.
+`defaultVolumesToFsBackup: true` uses file-system backup (FSB) for mounted
+volumes unless a volume policy or pod annotation directs Velero otherwise.
 
-| Storage backend | Method | Why |
-| ---------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
-| Longhorn (`longhorn` SC) | CSI snapshot → Kopia data mover → R2 | Crash-consistent; also backs up PVCs of scaled-to-zero apps (no running pod needed). |
-| hcloud + `backup.platform.devantler.tech/volume-data=independently-mirrored` (`openbao/vault-snapshots` only) | Skipped by Velero; the OpenBao CronJob mirrors raft snapshots directly to R2 | The PVC is unmounted during Velero's window, so FSB cannot read it, and Hetzner block storage has no CSI snapshot support. |
-| Coroot ClickHouse data and Keeper claims (any class, matched by the Coroot operator's labels) | Skipped by Velero; the claim objects are still backed up | They hold only logs, traces and profiles, of which Coroot keeps less than a day. A file-level read of these busy disks failed on most nights, so the maintainer chose to leave them out (2026-12-07). After a restore ClickHouse starts empty. |
-| other hcloud claims (OpenBao data/audit, Coroot's Prometheus) | File-system backup (Kopia) → R2 | hcloud-csi has no snapshot support; mounted controller-created claims use the fail-safe FSB path. |
-| Pending (unbound) claims of any class (prod) | Data skipped; the claim object is still backed up | A Pending claim has no volume and holds no data. Without the rule, the CSI action fails on it and the nightly backup ends `PartiallyFailed`. The rule does not match Lost claims; the other rules still apply to them. |
-| anything else / new PVCs | File-system backup (Kopia) → R2 | Fail-safe default. |
-
-The routing is declarative through storage attributes, not per-pod annotations:
-
-- `defaultVolumesToFsBackup: true` everywhere is the **fail-safe default** — any
-  volume not otherwise routed is Kopia-FSB'd, so nothing is ever silently
-  skipped.
-- **prod only:** a Velero **Volume Policy** ConfigMap (`velero-volume-policies`,
-  referenced by the schedule's `spec.resourcePolicy`) routes `storageClass:
-  [longhorn]` to `snapshot`. It skips an hcloud claim only when that PVC also
-  carries `backup.platform.devantler.tech/volume-data=independently-mirrored`.
-  Only `openbao/vault-snapshots` carries the marker; its CronJob mirrors every
-  raft snapshot directly to R2, and no pod mounts it during Velero's window.
-  OpenBao data/audit storage, Coroot's Prometheus, future hcloud claims,
-  and unknown storage classes retain the fail-safe FSB fallback.
-  `snapshotMoveData: true` makes the Longhorn data mover upload CSI snapshots to
-  R2 (so they are not tied to Longhorn at restore time).
-- **prod only — data mover pod recovery.** Longhorn keeps pods owned by Velero
-  `DataUpload` and `DataDownload` controllers during an unexpected detach.
-  Deleting a mover pod can cancel the transfer. Check the phase of each
-  expected transfer as well as the overall backup or restore status.
-  [Longhorn chart settings](https://github.com/longhorn/longhorn/blob/v1.13.1/chart/values.yaml)
+- **Production nightly backup.** `daily-full` selects
+  `velero-daily-volume-policies`. Unmatched mounted claims use FSB, including
+  Longhorn claims. A PVC object can appear in the backup even when no running
+  pod mounted the volume for FSB. The policy skips volume data for Pending
+  claims, independently mirrored hcloud claims carrying
+  `backup.platform.devantler.tech/volume-data=independently-mirrored`, and
+  `emptyDir` volumes. Pending claim objects are still backed up. Lost claims
+  continue through the remaining rules.
+- **Explicit CSI backups in production.** A backup selecting
+  `velero-volume-policies` can take a crash-consistent CSI snapshot of a claim
+  in the `longhorn` storage class, even if the application is scaled to zero.
+  Set `snapshotMoveData: true` to have Velero copy that snapshot to R2 for
+  cross-provider recovery. Velero records the transfer in a `DataUpload`.
 - **prod only: Coroot's ClickHouse telemetry is not backed up.** The nightly
   policy skips the Coroot ClickHouse data and Keeper claims by the labels the
   Coroot operator sets. Kopia stops a volume backup at the first file that
@@ -224,9 +208,53 @@ The routing is declarative through storage attributes, not per-pod annotations:
   data: its replication records without the matching data would stop
   ClickHouse from creating its replicated tables again. Test:
   `scripts/tests/test-velero-data-mover-resources.sh`.
-- **local/CI:** no Volume Policy and no CSI (the docker `local-path` provider
-  cannot snapshot) → every mounted volume uses FSB, so the CI restore drill
-  still regression-tests the production fallback path.
+- **Local.** Velero uses FSB for mounted Docker `local-path` volumes. The
+  [local restore drill](./restore-drill.md#local-manual-run) exercises that path.
+
+The production rebuild leaves the files of `observability/mail-alert-journal`
+out of the restore. The journal tracks which alerts were sent and starts empty
+after a rebuild. The exception is recorded in
+[`scripts/restored-volumes-left-out.yaml`](../../scripts/restored-volumes-left-out.yaml).
+
+### Verify OpenBao snapshot protection
+
+The `openbao/vault-snapshot` CronJob runs at 03:30 UTC. It saves a Raft snapshot
+on the retained Longhorn V2 claim `openbao/vault-snapshots-recovery-v2`, then
+mirrors the snapshots to the recovery bucket's `openbao-snapshots/` prefix.
+Check the `mirror` container log for that day's Job for
+`VAULT_SNAPSHOT_REMOTE=VERIFIED count=N` with a positive count. The verdict
+requires matching SHA-256 checksums after reading the objects back from R2.
+See [OpenBao snapshot storage and verification](./openbao.md#snapshot-storage-and-verification).
+
+The `Completed` phase of a Backup from `velero-daily-full` describes the run as
+a whole. Velero starts at 02:17 UTC, before the OpenBao CronJob's slot, and FSB
+requires a running pod with the volume mounted. To check for an upload, select
+the nightly Backup for the date in question and look up the `PodVolumeBackup`
+using the UIDs of the Backup and the current PVC.
+
+```bash
+kubectl -n velero get backups.velero.io -l velero.io/schedule-name=velero-daily-full
+
+(
+  backup='<nightly-backup-name>'
+  if ! backup_uid=$(kubectl -n velero get backups.velero.io "$backup" -o jsonpath='{.metadata.uid}') ||
+    ! pvc_uid=$(kubectl -n openbao get pvc vault-snapshots-recovery-v2 -o jsonpath='{.metadata.uid}') ||
+    [ -z "$backup_uid" ] || [ -z "$pvc_uid" ]; then
+    printf '%s\n' 'Could not identify the Backup and PVC.' >&2
+    exit 1
+  fi
+  kubectl -n velero get podvolumebackups.velero.io \
+    -l "velero.io/backup-uid=$backup_uid,velero.io/pvc-uid=$pvc_uid" \
+    -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,SNAPSHOT:.status.snapshotID
+)
+```
+
+A matching row with phase `Completed` and a nonempty snapshot ID confirms the
+upload. If the lookup succeeds and returns no matching row, the nightly Backup
+provides no upload evidence for that claim. A failed read leaves the upload
+status unknown. The direct R2 mirror is the recovery source. Enabling an
+additional nightly Velero copy still requires a completed transfer and an
+isolated restore after the Longhorn data mover fix (#9211).
 
 ### CSI snapshot prerequisites (prod/hetzner)
 
@@ -249,6 +277,12 @@ CSI snapshots need cluster-wide plumbing that the hetzner overlay adds:
   established first.
 - Velero `features: EnableCSI` (the CSI plugin is built into Velero 1.18 core,
   so no extra plugin beyond `velero-plugin-for-aws` for the R2 BSL).
+- Longhorn keeps pods owned by Velero `DataUpload` and `DataDownload`
+  controllers during an unexpected detach. Deleting a mover pod can cancel
+  the transfer. For a CSI backup, match the `DataUpload` by the
+  `velero.io/backup-uid` label and its `.spec.sourceNamespace` and
+  `.spec.sourcePVC` fields. Check for phase `Completed` and a nonempty snapshot ID.
+  [Longhorn chart settings](https://github.com/longhorn/longhorn/blob/v1.13.1/chart/values.yaml)
 
 > **Transient disk during the backup window.** For each Longhorn PVC the data
 > mover provisions a short-lived PVC from the snapshot, then a node-agent pod
@@ -344,10 +378,10 @@ inside the local Docker cluster, and is wiped on every
 # List backup storage locations
 kubectl -n velero get backupstoragelocations.velero.io
 
-# Trigger an ad-hoc backup. NOTE: unlike the daily-full schedule, a manual
-# Backup does NOT inherit the volume policy. Add resourcePolicy (prod) if you
-# want Longhorn PVCs captured via CSI snapshot; without it every volume is
-# FSB'd (safe, just not crash-consistent for Longhorn). Omit it on local.
+# Trigger an ad-hoc production backup with CSI snapshots for claims in the
+# longhorn storage class. To use the nightly routing, select
+# velero-daily-volume-policies. Add snapshotMoveData: true when the snapshot
+# needs a separate copy in R2. For local, omit resourcePolicy.
 kubectl -n velero create -f - <<EOF
 apiVersion: velero.io/v1
 kind: Backup
@@ -416,4 +450,4 @@ Velero. See runbook.md Scenario 7.
 
 - [DR runbook](./runbook.md) — restore-from-zero procedure
 - [Alerting](./alerting.md) — alarms on missed backups / failures
-- [CI restore drill](./restore-drill.md) — automated proof
+- [Restore drills](./restore-drill.md)
