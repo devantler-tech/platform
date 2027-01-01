@@ -18,9 +18,14 @@ func fixture(t *testing.T, body string) string {
 	return path
 }
 
+func TestProductionVersionPairing(t *testing.T) {
+	if err := validate(filepath.Join("..", "..", "ksail.prod.yaml")); err != nil {
+		t.Fatalf("validate checked-in ksail.prod.yaml: %v", err)
+	}
+}
+
 func TestVersionPairings(t *testing.T) {
 	for _, tc := range []struct{ name, talos, kubernetes, diagnostic string }{
-		{"current production", "v1.13.12", "v1.36.4", ""},
 		{"in-range patch bump", "v1.13.9", "v1.36.5", ""},
 		{"rejected PR 3534", "v1.13.9", "v1.37.0", "too new"},
 		{"too old", "v1.13.9", "v1.30.0", "too old"},
