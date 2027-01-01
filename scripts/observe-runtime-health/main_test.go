@@ -171,6 +171,7 @@ func TestDispatchBoundary(t *testing.T) {
 	for _, workflow := range []string{
 		"devantler-tech/platform/.github/workflows/observe-runtime-health.yaml@refs/heads/main",
 		"devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main",
+		"devantler-tech/platform/.github/workflows/verify-velero-restore-envelope.yaml@refs/heads/main",
 	} {
 		env["GITHUB_WORKFLOW_REF"] = workflow
 		if !allowedEnvironment(get) {
@@ -194,6 +195,7 @@ func TestDispatchBoundary(t *testing.T) {
 		"devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/proposed",
 		"devantler-tech/platform/.github/workflows/other-verify-nightly-backup.yaml@refs/heads/main",
 		"outside/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main",
+		"devantler-tech/platform/.github/workflows/verify-velero-restore-envelope.yaml@refs/heads/proposed",
 	} {
 		env["GITHUB_WORKFLOW_REF"] = workflow
 		if allowedEnvironment(get) {
