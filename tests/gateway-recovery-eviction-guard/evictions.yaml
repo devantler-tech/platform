@@ -1,0 +1,115 @@
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-ready
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-stale
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-nouid
+  namespace: kube-system
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-nopod
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-noown
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-unrel
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-ambig
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-norpl
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-newrs
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-nodep
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-newdp
+  namespace: kube-system
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: policy/v1
+kind: Eviction
+metadata:
+  name: cilium-operator-abcd1-scope
+  namespace: other-namespace
+deleteOptions:
+  preconditions:
+    uid: pod-uid
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ordinary-pod
+  namespace: kube-system
+spec:
+  containers:
+    - name: example
+      image: example.invalid/example:1.0

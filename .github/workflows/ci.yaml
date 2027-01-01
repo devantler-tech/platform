@@ -2217,6 +2217,8 @@ jobs:
           shellcheck scripts/validate-kyverno-fixture-evaluation.sh scripts/tests/test-validate-kyverno-fixture-evaluation.sh
           bash scripts/tests/test-validate-kyverno-fixture-evaluation.sh
           bash scripts/validate-kyverno-fixture-evaluation.sh tests
+          shellcheck tests/gateway-recovery-eviction-guard/verify-render.sh
+          bash tests/gateway-recovery-eviction-guard/verify-render.sh
           # platform#6270: the CI-identity binding policy over every rendered prod layer.
           shellcheck scripts/guard-ci-identity-bindings.sh scripts/tests/test-guard-ci-identity-bindings.sh
           bash scripts/tests/test-guard-ci-identity-bindings.sh

@@ -1,0 +1,92 @@
+---
+# Isolated admission proof. Platform's Kyverno webhooks exclude kube-system.
+# Keep this component out of deployment overlays until webhook routing and
+# the admission controller's read access are verified in a separate rollout.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: bind-gateway-recovery-eviction-owner
+  annotations:
+    policies.kyverno.io/title: Bind Gateway Recovery Evictions to Their Cilium Operator
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod/eviction
+spec:
+  background: false
+  webhookConfiguration:
+    failurePolicy: Fail
+  rules:
+    - name: require-current-cilium-operator-owner
+      match:
+        any:
+          - resources:
+              kinds: [Pod/eviction]
+              operations: [CREATE]
+              namespaces: [kube-system]
+            subjects:
+              - kind: ServiceAccount
+                name: gateway-controller-recovery
+                namespace: kube-system
+      context:
+        # The URL uses the admission target. Eviction metadata is caller input.
+        # Substitute only valid name characters into lookup paths. The fallback
+        # cannot name a stored Pod or ReplicaSet and yields no evidence.
+        - name: targetPod
+          apiCall:
+            urlPath: >-
+              /api/v1/namespaces/kube-system/pods/{{ regex_match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$', request.name || '') && request.name || '_invalid' }}
+            default: {}
+        - name: podControllers
+          variable:
+            jmesPath: targetPod.metadata.ownerReferences[?controller == `true`] || `[]`
+        - name: replicaSet
+          apiCall:
+            urlPath: >-
+              /apis/apps/v1/namespaces/kube-system/replicasets/{{ regex_match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$', podControllers[0].name || '') && podControllers[0].name || '_invalid' }}
+            default: {}
+        - name: replicaSetControllers
+          variable:
+            jmesPath: replicaSet.metadata.ownerReferences[?controller == `true`] || `[]`
+        - name: operatorDeployment
+          apiCall:
+            urlPath: /apis/apps/v1/namespaces/kube-system/deployments/cilium-operator
+            default: {}
+      validate:
+        failureAction: Enforce
+        allowExistingViolations: false
+        message: Gateway recovery may evict only a current Pod controlled by the cilium-operator Deployment.
+        deny:
+          conditions:
+            any:
+              # The API server also uses the supplied UID precondition when
+              # deleting the Pod, so a replacement after admission is safe.
+              - key: >-
+                  {{ request.object.metadata.name == request.name &&
+                     request.object.metadata.namespace == request.namespace &&
+                     targetPod.apiVersion == 'v1' && targetPod.kind == 'Pod' &&
+                     targetPod.metadata.name == request.name && targetPod.metadata.namespace == request.namespace &&
+                     targetPod.metadata.deletionTimestamp == `null` &&
+                     (targetPod.metadata.uid || '') != '' &&
+                     request.object.deleteOptions.preconditions.uid == targetPod.metadata.uid }}
+                operator: NotEquals
+                value: true
+              - key: >-
+                  {{ length(podControllers) == `1` &&
+                     podControllers[0].apiVersion == 'apps/v1' && podControllers[0].kind == 'ReplicaSet' &&
+                     replicaSet.apiVersion == 'apps/v1' && replicaSet.kind == 'ReplicaSet' &&
+                     replicaSet.metadata.name == podControllers[0].name && replicaSet.metadata.namespace == request.namespace &&
+                     replicaSet.metadata.deletionTimestamp == `null` &&
+                     (replicaSet.metadata.uid || '') != '' && podControllers[0].uid == replicaSet.metadata.uid }}
+                operator: NotEquals
+                value: true
+              - key: >-
+                  {{ length(replicaSetControllers) == `1` &&
+                     replicaSetControllers[0].apiVersion == 'apps/v1' && replicaSetControllers[0].kind == 'Deployment' &&
+                     operatorDeployment.apiVersion == 'apps/v1' && operatorDeployment.kind == 'Deployment' &&
+                     operatorDeployment.metadata.name == 'cilium-operator' && operatorDeployment.metadata.namespace == request.namespace &&
+                     operatorDeployment.metadata.deletionTimestamp == `null` &&
+                     (operatorDeployment.metadata.uid || '') != '' &&
+                     replicaSetControllers[0].name == operatorDeployment.metadata.name &&
+                     replicaSetControllers[0].uid == operatorDeployment.metadata.uid }}
+                operator: NotEquals
+                value: true
