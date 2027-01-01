@@ -15,7 +15,8 @@ const (
 	serverCheckBefore = "./scripts/check-production-servers.sh before-production"
 	serverCheckUpdate = "./scripts/check-production-servers.sh before-cluster-update"
 	// Only a server check that comes before the first change may say production was untouched.
-	serversStoppedOutput = "${{ steps.servers_ready.outputs.stopped || steps.servers_still_ready.outputs.stopped }}"
+	serversStoppedOutput    = "${{ steps.servers_ready.outputs.stopped || steps.servers_still_ready.outputs.stopped }}"
+	fluxRevisionReadyOutput = "${{ steps.reconcile.outcome == 'success' && steps.wait_flux_revision.outcome == 'success' }}"
 )
 
 type actionStep struct {
@@ -60,8 +61,11 @@ func validateServerChecks(action string) error {
 	if parsed.Inputs["server-check-mode"].Default != "deploy" {
 		return errors.New("a caller that says nothing must stop for an unavailable server")
 	}
-	if len(parsed.Outputs) != 1 || parsed.Outputs["stopped_before_production"].Value != serversStoppedOutput {
+	if parsed.Outputs["stopped_before_production"].Value != serversStoppedOutput {
 		return errors.New("only the two checks before the first change may report production untouched")
+	}
+	if len(parsed.Outputs) != 2 || parsed.Outputs["flux_revision_ready"].Value != fluxRevisionReadyOutput {
+		return errors.New("the deploy action may only export the server stop and the confirmed Flux revision")
 	}
 
 	steps := parsed.Runs.Steps
