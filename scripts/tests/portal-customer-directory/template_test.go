@@ -188,6 +188,7 @@ func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 // Project progress is on because the terms say customers can follow their project
 // (business-site#1713). An agent decided it under the maintainer's standing direction.
 // The code download is on because the terms promise customers their code (business-site#901).
+// The website check is on so that we can try it on our own example site before a customer relies on it (business-site#2081).
 // The news page is on because the price list sells a news section that customers update themselves (business-site#1987).
 func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
@@ -202,7 +203,7 @@ func TestRuntimeSettingsSwitchOnOnlyTheDecidedCapabilities(t *testing.T) {
 		"PORTAL_PROPOSALS_FLAG", "PORTAL_PROPOSAL_SHARING_FLAG", "PORTAL_PROPOSAL_ACCEPTANCE_FLAG", "PORTAL_DELIVERY_WINDOW_FLAG", "PORTAL_UPDATE_TERMS_FLAG", "PORTAL_PACE_PURCHASES_FLAG",
 		"PORTAL_REQUEST_CANCELLATION_FLAG", "PORTAL_INTERNAL_ORDERING_FLAG", "PORTAL_INTERNAL_REGISTRATION_FLAG", "PORTAL_PROJECT_PROGRESS_FLAG", "PORTAL_PROJECT_CODE_FLAG", "PORTAL_PROJECT_HANDOVER_FLAG", "PORTAL_PROJECT_SNAPSHOT_FLAG", "PORTAL_PROJECT_CONTENT_INVENTORY_FLAG", "PORTAL_NEWS_FLAG", "PORTAL_OPENING_HOURS_FLAG",
 		"PORTAL_COMPANY_STRIPE_TEST_FLAG", "PORTAL_REVIEW_PREFERENCES_FLAG",
-		"PORTAL_PACE_WORK_FLAG",
+		"PORTAL_PACE_WORK_FLAG", "PORTAL_HOSTED_WEBSITE_CHECK_FLAG",
 	}
 	for _, tc := range []struct {
 		name    string
