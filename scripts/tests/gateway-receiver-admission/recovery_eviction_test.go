@@ -9,6 +9,7 @@ import (
 
 	admissionv1 "k8s.io/api/admission/v1"
 	registration "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -20,6 +21,7 @@ import (
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/cel/environment"
+	"k8s.io/apiserver/pkg/storage"
 	"sigs.k8s.io/yaml"
 )
 
@@ -103,4 +105,21 @@ func TestNativeGatewayRecoveryEviction(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("storage precondition rejects a same-name replacement", func(t *testing.T) {
+		// The Eviction sent after discovery keeps its UID even if the Pod changes.
+		// CEL sees the same request above. Storage compares that UID with the Pod it holds.
+		preconditions := storage.Preconditions{UID: deleteByUID.Preconditions.UID}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "kube-system", UID: uid}}
+		key := "/pods/" + pod.Namespace + "/" + pod.Name
+		if err := preconditions.Check(key, pod); err != nil {
+			t.Fatalf("storage precondition rejected the observed Pod: %v", err)
+		}
+
+		replacement := pod.DeepCopy()
+		replacement.UID = "f8ddfe9f-6bed-4a2d-bc62-2cb3bc8ab477"
+		if err := preconditions.Check(key, replacement); !storage.IsInvalidObj(err) {
+			t.Fatalf("storage precondition for the replacement returned %v, want invalid object", err)
+		}
+	})
 }
