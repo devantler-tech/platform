@@ -39,8 +39,8 @@ policies:
               name: cilium-operator-abcd1-ready
               namespace: kube-system
               uid: pod-uid
-              ownerReferences: &podOwners
-                # Only the controlling reference establishes the link.
+              ownerReferences:
+                &podOwners # Only the controlling reference establishes the link.
                 - apiVersion: v1
                   kind: ConfigMap
                   name: cilium-operator-info

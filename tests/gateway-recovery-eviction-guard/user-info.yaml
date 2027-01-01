@@ -5,4 +5,9 @@ metadata:
   name: requester
 userInfo:
   username: system:serviceaccount:kube-system:gateway-controller-recovery
-  groups: [system:serviceaccounts, "system:serviceaccounts:kube-system", system:authenticated]
+  groups:
+    [
+      system:serviceaccounts,
+      "system:serviceaccounts:kube-system",
+      system:authenticated,
+    ]
