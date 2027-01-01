@@ -122,6 +122,14 @@ spec:
             location: fsn1
             min: 0
             max: 4
+            # Canary for earlier background reclaim after memory-pressure
+            # sandbox restarts (#9011). The kernel default is 10 (0.1%).
+            talosPatches:
+              - |
+                ---
+                machine:
+                  sysctls:
+                    vm.watermark_scale_factor: "50" # 0.5%
           - name: autoscale-cx53
             serverType: cx53
             location: fsn1
