@@ -10,14 +10,12 @@ resources:
 variables: values.yaml
 results:
   - policy: prioritise-database-pods
-    rule: prioritise-database-instances
     resources:
       - observability/database
     kind: Pod
     result: pass
     patchedResources: patched-resources.yaml
   - policy: prioritise-database-pods
-    rule: prioritise-database-instances
     resources:
       - observability/explicit-priority
       - observability/no-claim

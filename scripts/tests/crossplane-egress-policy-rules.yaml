@@ -759,6 +759,8 @@ rules:
   # and their controllers. Its exact expressions write only pod affinity.
   # The Longhorn registrar policy (#9278) removes only the broken hook from
   # the named registrar container in the Longhorn CSI DaemonSet.
+  # Three priority policies (#9295) set only the priority of new Pods: the
+  # Coroot stores, database instances and Pods that mount an hcloud volume.
   - name: reject-cel-policy-producers
     expression: >-
       !has(object.apiVersion) ||
@@ -1191,6 +1193,132 @@ rules:
              'jsonPatch': {
                'expression': """lists.range(size(object.spec.template.spec.containers)) .filter(i, object.spec.template.spec.containers[i].name == 'node-driver-registrar' && object.spec.template.spec.containers[i].?lifecycle.?preStop.hasValue()) .map(i, JSONPatch{op: "remove", path: "/spec/template/spec/containers/" + string(i) +""" +
                ' "/lifecycle/preStop"})'
+             },
+             'patchType': 'JSONPatch'
+           }
+         ]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'failurePolicy': 'Ignore',
+         'matchConditions': [
+           {
+             'name': 'cloudnative-pg-instance',
+             'expression': "object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'cloudnative-pg' && object.metadata.?labels[?'cnpg.io/podRole'].orValue('') == 'instance' && object.metadata.?labels[?'cnpg.io/cluster'].hasValue()"
+           },
+           {
+             'name': 'no-priority-class-of-its-own',
+             'expression': "object.spec.?priorityClassName.orValue('') == ''"
+           },
+           {
+             'name': 'mounts-a-claim',
+             'expression': 'object.spec.?volumes.orValue([]).exists(v, has(v.persistentVolumeClaim))'
+           }
+         ],
+         'matchConstraints': {
+           'resourceRules': [
+             {
+               'apiGroups': [''],
+               'apiVersions': ['v1'],
+               'operations': ['CREATE'],
+               'resources': ['pods']
+             }
+           ]
+         },
+         'mutations': [
+           {
+             'jsonPatch': {
+               'expression': '[JSONPatch{op: "add", path: "/spec/priorityClassName", value: "hcloud-volume-workload"}, JSONPatch{op: "add", path: "/spec/priority", value: 1000}]'
+             },
+             'patchType': 'JSONPatch'
+           }
+         ]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'failurePolicy': 'Ignore',
+         'matchConditions': [
+           {
+             'name': 'no-priority-class-of-its-own',
+             'expression': "object.spec.?priorityClassName.orValue('') == ''"
+           },
+           {
+             'name': 'mounts-a-claim',
+             'expression': 'object.spec.?volumes.orValue([]).exists(v, has(v.persistentVolumeClaim) || has(v.ephemeral))'
+           }
+         ],
+         'matchConstraints': {
+           'resourceRules': [
+             {
+               'apiGroups': [''],
+               'apiVersions': ['v1'],
+               'operations': ['CREATE'],
+               'resources': ['pods']
+             }
+           ]
+         },
+         'mutations': [
+           {
+             'jsonPatch': {
+               'expression': 'variables.mountsHcloud ? [JSONPatch{op: "add", path: "/spec/priorityClassName", value: "hcloud-volume-workload"}, JSONPatch{op: "add", path: "/spec/priority", value: 1000}] : []'
+             },
+             'patchType': 'JSONPatch'
+           }
+         ],
+         'variables': [
+           {
+             'name': 'mountedClaims',
+             'expression': 'object.spec.?volumes.orValue([]) .filter(v, has(v.persistentVolumeClaim)).map(v, v.persistentVolumeClaim.claimName)'
+           },
+           {
+             'name': 'mountsHcloud',
+             'expression': """object.spec.?volumes.orValue([]).exists(v, has(v.ephemeral) && v.ephemeral.?volumeClaimTemplate.?spec.?storageClassName.orValue('') == 'hcloud') || (size(variables.mountedClaims) > 0 && dyn(resource.List("v1", "persistentvolumeclaims",""" +
+             " object.metadata.?namespace.orValue(''))).?items.orValue([]).exists(c, c.metadata.name in variables.mountedClaims && c.?spec.?storageClassName.orValue('') == 'hcloud'))"
+           }
+         ]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'autogen': {'podControllers': {'controllers': []}},
+         'evaluation': {'background': {'enabled': false}},
+         'failurePolicy': 'Ignore',
+         'matchConditions': [
+           {
+             'name': 'coroot-store',
+             'expression': "object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'coroot-operator' && object.metadata.?labels[?'app.kubernetes.io/part-of'].orValue('') == 'coroot' && object.metadata.?labels[?'app.kubernetes.io/component'].orValue('') in ['coroot', 'clickhouse', 'prometheus']"
+           },
+           {
+             'name': 'no-priority-class-of-its-own',
+             'expression': "object.spec.?priorityClassName.orValue('') == ''"
+           }
+         ],
+         'matchConstraints': {
+           'namespaceSelector': {
+             'matchLabels': {'kubernetes.io/metadata.name': 'observability'}
+           },
+           'resourceRules': [
+             {
+               'apiGroups': [''],
+               'apiVersions': ['v1'],
+               'operations': ['CREATE'],
+               'resources': ['pods']
+             }
+           ]
+         },
+         'mutations': [
+           {
+             'jsonPatch': {
+               'expression': '[JSONPatch{op: "add", path: "/spec/priorityClassName", value: "hcloud-volume-workload"}, JSONPatch{op: "add", path: "/spec/priority", value: 1000}]'
              },
              'patchType': 'JSONPatch'
            }

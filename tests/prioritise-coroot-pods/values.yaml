@@ -5,3 +5,10 @@ metadata:
   name: values
 globalValues:
   request.operation: CREATE
+namespaceSelector:
+  - name: observability
+    labels:
+      kubernetes.io/metadata.name: observability
+  - name: default
+    labels:
+      kubernetes.io/metadata.name: default
