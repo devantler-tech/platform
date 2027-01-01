@@ -27,6 +27,8 @@ SH
 chmod +x "$work/bin/talosctl"
 export PATH="$work/bin:$PATH"
 
+# Production declares kernel arguments the Talos 1.13 way. Talos 1.14 has no field for them:
+# they reach a node only through the Image Factory schematic its installer image names.
 cat >"$work/base/talos/cluster/zz-fold-proof.yaml" <<'YAML'
 machine:
   install:
@@ -34,6 +36,11 @@ machine:
     extraKernelArgs:
       - schematic-proof=unchanged
 YAML
+proof_schematic=$(
+  yq -I4 '.customization.extraKernelArgs += ["schematic-proof=unchanged"]' "$root/talos/factory-schematic.yaml" |
+    sha256sum | cut -d' ' -f1
+)
+# The local cluster has no schematic and keeps the settings as they are written.
 cp "$work/base/talos/cluster/zz-fold-proof.yaml" "$work/base/talos-local/cluster/zz-fold-proof.yaml"
 
 validate_fixture() {
@@ -43,40 +50,57 @@ validate_fixture() {
   (cd "$fixture" && bash "$root/scripts/validate-talos-machine-configs.sh") >"$fixture/result.log" 2>&1
 }
 
+# check_install <file> <end of the image name>: the installer document names it, and no
+# legacy installer settings are left beside it.
 check_install() {
-  local file=$1 uki=$2 retains_args=$3
-  [[ -s $file ]] &&
-    [[ $(yq 'select(.version == "v1alpha1") | .machine.install.grubUseUKICmdline' "$file") == "$uki" ]] &&
-    [[ $(yq 'select(.version == "v1alpha1") | .machine.install | has("extraKernelArgs")' "$file") == "$retains_args" ]] &&
-    if [[ $retains_args == true ]]; then
-      yq -e 'select(.version == "v1alpha1") | .machine.install.extraKernelArgs | contains(["schematic-proof=unchanged"])' "$file" >/dev/null
-    fi
+  local file=$1 image=$2 rendered
+  [[ -s $file ]] || return 1
+  rendered=$(yq 'select(.kind == "UnattendedInstallConfig") | .installer.image' "$file")
+  if [[ $rendered != *"$image" ||
+    $(yq 'select(.version == "v1alpha1") | .machine | has("install")' "$file") != false ]]; then
+    printf 'FAIL: %s installs %s, expected %s\n' "$(basename "$file")" "${rendered:-nothing}" "$image"
+    return 1
+  fi
 }
 
-for selection in default explicit blank; do
+# check_local <file>: the kernel arguments are still in the settings themselves.
+check_local() {
+  [[ $(yq 'select(.version == "v1alpha1") | .machine.install.grubUseUKICmdline' "$1") == false ]] &&
+    yq -e 'select(.version == "v1alpha1") | .machine.install.extraKernelArgs |
+      contains(["schematic-proof=unchanged"])' "$1" >/dev/null
+}
+
+talos_version=$(yq '.spec.cluster.talos.version' "$root/ksail.prod.yaml")
+for selection in default blank; do
   fixture="$work/schematic-$selection"
   cp -R "$work/base" "$fixture"
-  case "$selection" in
-    explicit) yq -i '.spec.cluster.talos.schematicId = " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "' "$fixture/ksail.prod.yaml" ;;
-    blank) yq -i '.spec.cluster.talos.schematicId = "   "' "$fixture/ksail.prod.yaml" ;;
-  esac
+  if [[ $selection == blank ]]; then
+    yq -i '.spec.cluster.talos.schematicId = "   "' "$fixture/ksail.prod.yaml"
+  fi
   validate_fixture "$fixture" || {
     printf 'FAIL: %s schematic render\n' "$selection"
     tail -n 12 "$fixture/result.log"
     exit 1
   }
   for role in controlplane worker; do
-    if [[ $selection == explicit ]]; then
-      check_install "$OBSERVED/cloud-$role.yaml" false true
-    else
-      check_install "$OBSERVED/cloud-$role.yaml" true false
-    fi
+    check_install "$OBSERVED/cloud-$role.yaml" "/$proof_schematic:$talos_version"
   done
   for role in control-planes workers; do
-    check_install "$OBSERVED/container-$role-patched.yaml" false true
+    check_local "$OBSERVED/container-$role-patched.yaml"
   done
-  printf 'PASS: %s schematic renders both production roles and preserves both local roles\n' "$selection"
+  printf 'PASS: %s schematic carries the kernel arguments for both production roles and preserves both local roles\n' "$selection"
 done
+
+# A schematic someone else made cannot carry these arguments, so they must not get lost quietly.
+fixture="$work/schematic-explicit"
+cp -R "$work/base" "$fixture"
+yq -i '.spec.cluster.talos.schematicId = " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "' "$fixture/ksail.prod.yaml"
+if validate_fixture "$fixture" || ! grep -q 'include custom kernel arguments' "$fixture/result.log"; then
+  echo 'FAIL: an explicit schematic dropped the kernel arguments without a refusal'
+  tail -n 12 "$fixture/result.log"
+  exit 1
+fi
+echo 'PASS: an explicit schematic is refused while kernel arguments are declared'
 
 for overlay in talos talos-local; do
   for role in control-planes workers; do

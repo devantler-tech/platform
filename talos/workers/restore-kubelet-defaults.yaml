@@ -1,0 +1,12 @@
+---
+# What the generated kubelet document set, needed while
+# drop-generated-kubelet-document.yaml removes it. Without these lines workers
+# run pods without the default seccomp profile and accept static pod files.
+#
+# The image must equal kubernetesVersion in ksail.prod.yaml: KSail refuses to
+# render anything else. Renovate moves both in one pull request.
+machine:
+  kubelet:
+    image: ghcr.io/siderolabs/kubelet:v1.36.4
+    defaultRuntimeSeccompProfileEnabled: true
+    disableManifestsDirectory: true

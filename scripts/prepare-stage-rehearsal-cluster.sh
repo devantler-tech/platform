@@ -31,11 +31,12 @@ umask 077
 work_dir=$(mktemp -d "$runner_temp/$cluster_name.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 
-mkdir -p "$work_dir/talos/cluster" "$work_dir/talos/workers" "$work_dir/k8s"
-for patch in disable-default-cni-and-kube-proxy encrypt-ephemeral-volume encrypt-state-volume; do
+mkdir -p "$work_dir/talos/cluster" "$work_dir/talos/control-planes" "$work_dir/talos/workers" "$work_dir/k8s"
+for patch in disable-default-cni encrypt-ephemeral-volume encrypt-state-volume keep-workload-isolation-off; do
   cp "$repo_root/talos/cluster/$patch.yaml" "$work_dir/talos/cluster/"
 done
-for patch in enable-longhorn-v2 label-nodes mount-longhorn-data reserve-ephemeral-space reserve-longhorn-data; do
+cp "$repo_root/talos/control-planes/disable-kube-proxy.yaml" "$work_dir/talos/control-planes/"
+for patch in drop-generated-kubelet-document enable-longhorn-v2 label-nodes mount-longhorn-data reserve-ephemeral-space reserve-longhorn-data restore-kubelet-defaults; do
   cp "$repo_root/talos/workers/$patch.yaml" "$work_dir/talos/workers/"
 done
 

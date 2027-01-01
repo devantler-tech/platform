@@ -33,7 +33,7 @@ func TestVersionPreflightRequiresTheObservedReleaseAndReadyNodes(t *testing.T) {
 			case "failed-release":
 				items(child(hr, "status"), "conditions")[0]["status"] = "False"
 			}
-			node := object{"status": object{"nodeInfo": object{"osImage": "Talos (v1.13.12)"}, "conditions": []any{object{"type": "Ready", "status": "True"}}}}
+			node := object{"status": object{"nodeInfo": object{"osImage": "Talos (v1.14.9)"}, "conditions": []any{object{"type": "Ready", "status": "True"}}}}
 			if bad == "wrong-os" {
 				child(child(node, "status"), "nodeInfo")["osImage"] = "Talos (other)"
 			}

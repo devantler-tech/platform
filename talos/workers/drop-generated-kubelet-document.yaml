@@ -1,0 +1,10 @@
+---
+# Talos 1.14's KubeletConfig document has no extra mounts, and Longhorn needs one
+# (mount-longhorn-data.yaml). Talos accepts the kubelet's settings in one place
+# only, so workers drop the generated document and keep machine.kubelet.
+# restore-kubelet-defaults.yaml puts back what the dropped document set.
+#
+# This goes away with the V1 data folder: the V2 engine uses raw disks (#5582).
+apiVersion: v1alpha1
+kind: KubeletConfig
+$patch: delete
