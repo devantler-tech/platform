@@ -202,6 +202,7 @@ assert_generated_policy_contract() {
   local expected_mutated_contract
   local actual_mutated_contract
   local mutated_files
+  local mutated_file
   local clone_list_generators
   local unsafe_generator_kinds
   local unsafe_mutation_targets
@@ -485,7 +486,7 @@ assert_generated_policy_contract() {
   # Kyverno 1.19 also loads --resource inputs into its offline target store;
   # repeating the same object as --target-resource causes a duplicate panic.
   (
-    cd "${mutation_dir}"
+    cd "${mutation_dir}" || exit 1
     # shellcheck disable=SC2016 # $index is a yq variable.
     yq e -N -s '($index | tostring) + "-" + .metadata.name + ".yaml"' \
       'select(
@@ -493,7 +494,12 @@ assert_generated_policy_contract() {
       (.kind == "ClusterPolicy" or .kind == "Policy") and
       ([.spec.rules[] | select(.mutate != null)] | length > 0)
     )' "${policy_bundle}"
-  )
+  ) || fail 'Kyverno legacy mutation policies must be selected successfully'
+
+  # With no legacy mutation inputs, there is nothing for this evaluator to apply.
+  if ! compgen -G "${mutation_dir}/*.yaml" >/dev/null; then
+    return 0
+  fi
 
   if ! kyverno_result="$(
     kyverno apply "${mutation_dir}" \
@@ -509,8 +515,14 @@ assert_generated_policy_contract() {
   expected_mutated_contract="$(
     yq e -o=json -I=0 '.spec | sort_keys(..)' \
       "${controllers_dir}/crossplane/cilium-network-policy.yaml"
-  )"
+  )" || fail 'the reviewed allow-crossplane spec must be readable YAML'
   mutated_files=("${mutation_output_dir}"/*.yaml)
+  [ -e "${mutated_files[0]-}" ] ||
+    fail 'Kyverno must write mutation output for the selected legacy policies'
+  for mutated_file in "${mutated_files[@]}"; do
+    [[ -f "${mutated_file}" && -s "${mutated_file}" && -r "${mutated_file}" ]] ||
+      fail 'Kyverno mutation output files must be readable and nonempty'
+  done
   actual_mutated_contract="$(
     yq e -o=json -I=0 '
       select(
@@ -521,7 +533,7 @@ assert_generated_policy_contract() {
       .spec |
       sort_keys(..)
     ' "${mutated_files[@]}" | LC_ALL=C sort -u
-  )"
+  )" || fail 'Kyverno mutation output files must contain valid YAML'
   [ -z "${actual_mutated_contract}" ] ||
     [ "${actual_mutated_contract}" = "${expected_mutated_contract}" ] ||
     fail 'Kyverno mutations must not change the reviewed allow-crossplane spec'
@@ -1758,6 +1770,20 @@ foreign_clone_list_policy=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmeta
 render_with_foreign_clone_list="${effective_policy_render}"$'\n---\n'"${foreign_clone_list_policy}"
 if ! (assert_generated_policy_contract "${render_with_foreign_clone_list}") >/dev/null 2>&1; then
   fail 'the aggregate guard must ignore cloneList kinds outside the Kubernetes and Cilium API groups'
+fi
+
+# Simulate a successful evaluator invocation that leaves no artifact for a selected input.
+if mutation_result="$(
+  kyverno() {
+    if [[ "${1-}" == apply && "${2-}" == */mutations ]]; then
+      return 0
+    fi
+    command kyverno "$@"
+  }
+  assert_generated_policy_contract "${effective_policy_render}"$'\n---\n'"${helm_safe_all_match_mutation_fixture}" 2>&1
+)" || [[ "${mutation_result}" != *'Kyverno must write mutation output for the selected legacy policies'* ]]; then
+  printf '%s\n' "${mutation_result}" >&2
+  fail 'a nonempty legacy mutation selection must fail when evaluation writes no output'
 fi
 
 mutate_existing_world_policy=$'apiVersion: kyverno.io/v1\nkind: ClusterPolicy\nmetadata:\n  name: mutate-crossplane-world-egress\nspec:\n  rules:\n  - name: mutate-existing-crossplane-policy\n    match:\n      resources:\n        kinds: [Namespace]\n        names: [crossplane-system]\n    mutate:\n      mutateExistingOnPolicyUpdate: true\n      targets:\n      - apiVersion: cilium.io/v2\n        kind: CiliumNetworkPolicy\n        name: allow-crossplane\n        namespace: crossplane-system\n      patchStrategicMerge:\n        spec:\n          egress:\n          - toEntities: [world]'
