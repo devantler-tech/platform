@@ -52,6 +52,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-custo
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-flux-sops-canary-token f7f083a3c33939ee96d9eead5ff6815d334400602a324a8d5d19d448268a03bd
 
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-gateway-controller-recovery-eviction c7d5b8dc6f8dbf1df9a4a049f98373014702c4a758ffaadbecd58aa47109cf28
+
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicyBinding||restrict-ses-workload-identity-readback d97ad3ecb5e8e57e4cad6ffc6388741ab527b3e3365d4d1afb71c7a0a9e7b4b7
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||business-site-ses-workload a391aff3bdc4f7414c42a1107aec1c1f6c32564fc84f70914fe30f02bb7f3e36
@@ -71,6 +73,8 @@ admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ci-identity-
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-customer-identity-ses-token-requests a39e4149b9aa76540ae6b9b517214c167b2840bc9dc796a1299dab0afc104f77
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-flux-sops-canary-token ae63af3bc8c8f2322af486a1bedd7c9ec849d9d4a8e787138b4b6e9d5f694de4
+
+admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-gateway-controller-recovery-eviction 99238e6bddb8318d2b332945b3a175cbfd041f1b241caee1b76afd5471a5ab27
 
 admissionregistration.k8s.io/v1|ValidatingAdmissionPolicy||restrict-ses-workload-identity-readback b6b47a3dcf25fed6f828f4c503c702f04e7f6c71147b19ad10a2fbacd224c179
 
