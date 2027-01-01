@@ -13,7 +13,31 @@ Nobody keeps this queue. Any run that is about to queue a change follows these s
    for up to 20 minutes from its start, including while its tests run. Failed tests or a commit that
    is already released clear that reservation. `WAIT` gives the website commit, workflow run and expiry.
    Give it the next free turn after live repairs. For `UNKNOWN`, verify running releases and existing
-   announcements directly. Before starting a website release, wait until this queue is empty and no deploy or heal is running.
+   announcements directly.
+
+   After a stable tag appears, check its runtime publication even if the scheduler reports `CLEAR`.
+   Look up the publication runs for the tag and its source commit.
+
+   ```sh
+   website_repo=devantler-tech/business-site
+   website_tag=$(gh release view --repo "$website_repo" --json tagName --jq .tagName)
+   website_source=$(gh api "repos/$website_repo/commits/$website_tag" --jq .sha)
+   gh run list --repo "$website_repo" --workflow publish-runtime.yaml --event release \
+     --branch "$website_tag" --commit "$website_source" --limit 5 \
+     --json databaseId,status,conclusion
+   ```
+
+   Open the publication run or use its `databaseId` to read the `verify` job.
+
+   ```sh
+   publication_run=123456789 # Replace with the matching databaseId.
+   gh api --paginate "repos/$website_repo/actions/runs/$publication_run/jobs" \
+     --jq '.jobs[] | select(.name == "verify") | {status, conclusion}'
+   ```
+
+   Wait while runtime verification is pending. A successful `verify` job confirms the signed
+   runtime publication. If it fails, inspect the publication before treating the rollout as verified.
+   Before starting a website release, wait until this queue is empty and no deploy or heal is running.
 3. **Queue one change at a time if it restarts a program, changes a database or touches the servers.** Changes that do none of these and don't affect each other may be queued together. For changes to the same workflow or Go package, first run that package's tests on the combined tree: a clean merge does not prove that they work together.
 4. **Give a change that cannot be undone its own deploy, and follow it until it is live.** Examples are growing a disk, a storage or database upgrade and removing a provider.
 5. **Take the first ready change, at any hour.** Repairs go first, then changes that must be live before a fixed date, then alerting, backup and recovery, then everything else. If the next one is not ready, the first ready one behind it goes. Nobody holds a place.
