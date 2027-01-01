@@ -56,6 +56,7 @@ resources:
   - best-practices/bind-customer-identity-ses-workload-policy.yaml
   - best-practices/restrict-customer-identity-ses-token-requests.yaml
   - best-practices/restrict-customer-identity-ses-workload.yaml
+  - best-practices/set-kturbine-check-dns-timeout.yaml
   - best-practices/set-observability-dns-ndots.yaml
   - best-practices/validate-host-restrictions.yaml
   - best-practices/validate-pdb-drain-safe.yaml
