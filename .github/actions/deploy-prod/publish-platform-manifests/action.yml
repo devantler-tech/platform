@@ -47,18 +47,10 @@ runs:
   using: composite
   steps:
     - name: ⚙️ Setup Go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
         cache: false
-
-    - name: 🔗 Bind the runtime publication inputs
-      id: runtime_inputs
-      shell: bash
-      env:
-        LONGHORN_V2_OPERATION: capture-runtime-publication
-        LONGHORN_RUNTIME_RECOVERY_SOURCE: ${{ inputs.recovery-source-sha }}
-      run: go run ./scripts/migrate-longhorn-v2
 
     - name: 🔐 Install verified supply-chain tools
       id: setup_supply_chain_tools
@@ -153,7 +145,7 @@ runs:
         STAGING_DIGEST: ${{ steps.resolve_staging.outputs.digest }}
       run: |
         set -euo pipefail
-        cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"
+        .github/scripts/retry-signing.sh cosign sign --yes --recursive "${SUBJECT_NAME}@${STAGING_DIGEST}"
 
     - name: 📋 Generate SBOM (CycloneDX)
       id: generate_sbom
@@ -167,7 +159,7 @@ runs:
 
     - name: 🪪 Attest SBOM
       id: attest_sbom
-      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       with:
         subject-digest: ${{ steps.resolve_staging.outputs.digest }}
         subject-name: ${{ steps.staging_reference.outputs.subject_name }}
@@ -177,7 +169,7 @@ runs:
 
     - name: 🪪 Attest build provenance (SLSA L3)
       id: attest_provenance
-      uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-digest: ${{ steps.resolve_staging.outputs.digest }}
         subject-name: ${{ steps.staging_reference.outputs.subject_name }}
@@ -216,18 +208,6 @@ runs:
       # catches that before latest moves.
       run: ./scripts/verify-matcher-accepts-digest.sh "${STAGING_DIGEST}"
 
-    - name: 🧮 Verify Longhorn runtime publication capacity
-      id: runtime_capacity_gate
-      shell: bash
-      env:
-        LONGHORN_V2_OPERATION: check-runtime-publication
-        LONGHORN_RUNTIME_RECOVERY_SOURCE: ${{ inputs.recovery-source-sha }}
-        LONGHORN_RUNTIME_INPUT_FINGERPRINT: ${{ steps.runtime_inputs.outputs.source_fingerprint }}
-      # The producer packages these source files unchanged. Bracket its inputs,
-      # then inspect the effective Flux layers and fresh native allocation epoch
-      # before production can see the digest. This is not an adoption receipt.
-      run: go run ./scripts/migrate-longhorn-v2
-
     - name: 🚀 Promote the evidenced digest to latest
       id: promote_latest
       shell: bash
@@ -242,8 +222,32 @@ runs:
           bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
         fi
         LATEST_REF="${SUBJECT_NAME}:latest"
-        docker buildx imagetools create --prefer-index=false \
-          --tag "${LATEST_REF}" "${SUBJECT_NAME}@${STAGING_DIGEST}"
+        attempts=4
+        delay=5
+        transient='blob unknown to registry|manifest unknown|status(:| code:?)? ?5[0-9]{2}([^0-9]|$)|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)|i/o timeout|TLS handshake timeout|connection (reset|refused|timed out)|unexpected EOF|context deadline exceeded|Client\.Timeout exceeded'
+        permanent='(401 Unauthorized|403 Forbidden|authentication required|insufficient_scope|access denied|digest mismatch)'
+        errors="$(mktemp "${RUNNER_TEMP:-/tmp}/promote-manifests.XXXXXX")"
+        trap 'rm -f -- "${errors}"' EXIT
+
+        for ((attempt = 1; attempt <= attempts; attempt++)); do
+          if ((attempt > 1)) && [[ -n "${RECOVERY_SOURCE_SHA}" ]]; then
+            bash scripts/verify-prod-recovery-source.sh "${RECOVERY_SOURCE_SHA}"
+          fi
+          status=0
+          docker buildx imagetools create --prefer-index=false \
+            --tag "${LATEST_REF}" "${SUBJECT_NAME}@${STAGING_DIGEST}" 2>"${errors}" || status=$?
+          cat "${errors}" >&2
+          if ((status == 0)); then
+            break
+          fi
+          if ((attempt == attempts)) || grep -qiE -- "${permanent}" "${errors}" ||
+            ! grep -qiE -- "${transient}" "${errors}"; then
+            exit "${status}"
+          fi
+          echo "::warning::The registry did not accept the manifest (attempt ${attempt} of ${attempts}). Trying again in ${delay} seconds."
+          sleep "${delay}"
+          delay=$((delay * 3))
+        done
         LATEST_DIGEST=$(docker buildx imagetools inspect "${LATEST_REF}" --format '{{.Manifest.Digest}}')
         if [[ "${LATEST_DIGEST}" != "${STAGING_DIGEST}" ]]; then
           echo "::error::latest resolved to ${LATEST_DIGEST:-<empty>}, expected ${STAGING_DIGEST}"

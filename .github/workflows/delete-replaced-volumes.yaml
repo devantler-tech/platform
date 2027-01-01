@@ -1,0 +1,28 @@
+---
+name: Delete the Replaced Volumes
+
+"on":
+  # checkov:skip=CKV_GHA_7:The protected workflow checks the typed confirmation for this fixed operation.
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type exactly: delete-replaced-volumes"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  delete:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/prod-operation.yaml # zizmor: ignore[self-repository]
+    secrets:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+    with:
+      operation: delete-replaced-volumes
+      confirm: ${{ inputs.confirm }}
+      program: scripts/delete-replaced-volumes
+      args: apply
+      timeout-minutes: 20

@@ -1,0 +1,81 @@
+# Reads the mail that has waited seven days, asks the closed agent about each and, with
+# --send, answers or flags it. The rules are in internal/mailreplies/.
+#
+# Suspended, and without --send. Its sign-in does not exist yet: the External Secret for it
+# comes in the change that starts the job, because one without a value holds up deploys. That
+# change also pins the first image whose program has the command `answer`.
+#
+# A failed run is reported by cronjob-failure-alert, which leaves a suspended job alone.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mail-replies
+  namespace: private-mail
+spec:
+  suspend: true
+  schedule: "20 5 * * *"
+  timeZone: Europe/Copenhagen
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # A mail that failed waits for the next day; a second run at once could repeat the cause.
+      backoffLimit: 0
+      # The program stops itself after 50 minutes. The rest is for a node that must pull the image.
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: mail-replies
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mail-replies
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: answer
+              image: ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:2b2f0c2b8c3d52f1ed7737bcc536b86fde05a2a1ccb92702fa43fc5d5a346bd7
+              imagePullPolicy: IfNotPresent
+              command:
+                - /usr/local/bin/private-mail-bootstrap
+                - answer
+              args:
+                - --mail-url=https://stalwart.${domain}
+                - --agent-url=http://kagent-controller.kagent.svc.cluster.local:8083/agents/agentic-engineer/mail-reader
+                - --mail-hostname=mail.devantler.tech
+                - --name=Nikolai
+                - --sign-in=/etc/mail-replies
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                seccompProfile:
+                  type: RuntimeDefault
+              volumeMounts:
+                - name: sign-in
+                  mountPath: /etc/mail-replies
+                  readOnly: true
+          volumes:
+            - name: sign-in
+              secret:
+                secretName: mail-replies
+                defaultMode: 0440

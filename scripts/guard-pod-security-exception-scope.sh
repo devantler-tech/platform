@@ -18,28 +18,23 @@
 #
 # Neither shows up as a failing check anywhere else, which is why this guard exists.
 #
-# 🔴 THE EXCLUSION LIST IS NOT THE ANSWER — READ THE MATCH BLOCKS TOO.
+# The policy names the namespaces it leaves out in one place, the match condition
+# `outside-excluded-namespaces`. That is the whole answer only while nothing else
+# narrows the policy, so a second condition, a selector or an excluded resource rule is
+# exit 2 until this guard is taught to read it.
 #
-# `add-pod-security-context` excludes cert-manager and keda. The dedicated
-# `add-imageuid-pod-security-context` rule matches both by name and supplies
-# the same fields. The guard derives effective coverage from both rules.
-#
-#     namespaces the mutation does NOT reach
-#       = exclusions(add-pod-security-context) MINUS matches(add-imageuid-pod-security-context)
-#
-# A separate comparison checks `add-container-security-context` against the
-# effective pod-level exclusions. Both sets of fields must reach the same namespaces.
+# cert-manager and keda get every field but runAsUser and runAsGroup, so the policy
+# reaches them and the exception covers them.
 #
 # 🔴 FAIL CLOSED. Every input this guard cannot read is exit 2, never a quiet pass. An
 # empty set compared against an empty set is the failure mode that makes a guard look
-# green forever, so each of the three lists is required to be non-empty before any
-# comparison happens.
+# green forever, so each list is required to be non-empty before the comparison.
 #
 # Exit codes:
 #   0  the two sets are equal
 #   1  they diverge — the differing namespaces and their side are named
-#   2  cannot check: bad usage, a missing or unparseable file, a rule or expression
-#      that has moved, or any list that came back empty
+#   2  cannot check: bad usage, a missing or unparseable file, a policy that
+#      changed shape, or a list that came back empty
 
 set -uo pipefail
 
@@ -71,27 +66,28 @@ read_list() { # <label> <file> <yq-expression>
   printf '%s\n' "$out"
 }
 
-pod_rule_exclusions="$(read_list \
-  'the add-pod-security-context exclusions' "$policy_file" \
-  '.spec.rules[] | select(.name == "add-pod-security-context") | .exclude.any[].resources.namespaces[]')" || exit 2
+shape="$(yq -r '[.kind, .metadata.name,
+  (.spec.matchConditions | length), .spec.matchConditions[0].name,
+  (.spec.matchConstraints | keys | join("+"))] | join(" ")' "$policy_file" 2>/dev/null)" ||
+  die "could not read the shape of '$policy_file' — unparseable YAML"
+[ "$shape" = 'MutatingPolicy add-security-context 1 outside-excluded-namespaces resourceRules' ] ||
+  die "'$policy_file' is not the policy this guard knows how to read (got '$shape'): something other than outside-excluded-namespaces may narrow its scope"
 
-imageuid_rule_matches="$(read_list \
-  'the add-imageuid-pod-security-context matched namespaces' "$policy_file" \
-  '.spec.rules[] | select(.name == "add-imageuid-pod-security-context") | .match.any[].resources.namespaces[]')" || exit 2
-
-container_rule_exclusions="$(read_list \
-  'the add-container-security-context exclusions' "$policy_file" \
-  '.spec.rules[] | select(.name == "add-container-security-context") | .exclude.any[].resources.namespaces[]')" || exit 2
+condition="$(yq -r '.spec.matchConditions[0].expression' "$policy_file")" ||
+  die "could not read the outside-excluded-namespaces condition from '$policy_file'"
+prefix="!(object.metadata.?namespace.orValue('') in ["
+[[ "$condition" == "$prefix"*"])" && "${condition#"$prefix"}" != *"]"*"])" ]] ||
+  die "outside-excluded-namespaces in '$policy_file' is no longer one plain list of namespaces"
+unreached="$(printf '%s' "${condition#"$prefix"}" | sed 's/\])$//' | tr ',' '\n' |
+  sed -n "s/^[[:space:]]*'\([a-z0-9-]*\)'[[:space:]]*\$/\1/p" | sort -u)"
+# Every entry has to come through, or a name in another spelling would be dropped.
+entries="$(printf '%s' "$condition" | tr -cd ',' | wc -c)"
+[[ -n "$unreached" && "$(printf '%s\n' "$unreached" | wc -l)" -eq "$((entries + 1))" ]] ||
+  die "could not read every namespace from outside-excluded-namespaces in '$policy_file'"
 
 exception_not_in="$(read_list \
   'the exception NotIn namespace set' "$exception_file" \
   '.spec.match.namespaceSelector.matchExpressions[] | select(.key == "kubernetes.io/metadata.name" and .operator == "NotIn") | .values[]')" || exit 2
-
-unreached="$(comm -23 \
-  <(printf '%s\n' "$pod_rule_exclusions") \
-  <(printf '%s\n' "$imageuid_rule_matches"))"
-[ -n "$unreached" ] ||
-  die "every excluded namespace is matched by add-imageuid-pod-security-context, leaving nothing for the exception to cover — that is not a state this repository has ever been in, so it is treated as a broken read"
 
 status=0
 
@@ -115,15 +111,8 @@ report_diff() { # <label> <left> <right> <left-name> <right-name>
 report_diff \
   'the exception no longer covers exactly the namespaces the mutation does not reach' \
   "$unreached" "$exception_not_in" \
-  'the mutation-unreached set (add-pod-security-context exclusions minus add-imageuid-pod-security-context matches)' \
+  'the namespaces add-security-context leaves out' \
   "the exception's NotIn values" || status=1
-
-# Cross-check the container exclusions against the effective pod-level exclusions.
-report_diff \
-  'the two add-security-context rules no longer exclude the same namespaces' \
-  "$unreached" "$container_rule_exclusions" \
-  'the pod-level unreached set' \
-  'the add-container-security-context exclusions' || status=1
 
 if [ "$status" -ne 0 ]; then
   printf 'guard-pod-security-exception-scope: the exception and its compensating mutation have drifted; fix whichever side is wrong rather than widening the exception\n' >&2

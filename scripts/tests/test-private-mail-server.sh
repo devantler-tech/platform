@@ -3,6 +3,8 @@
 # mock server. All credentials below are disposable fixtures on network=none.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 scratch="$(mktemp -d)"
 name="private-mail-proof-$(basename "$scratch")"
 negative="${name}-negative"
@@ -79,7 +81,7 @@ yq -er 'select(.kind == "ConfigMap" and .metadata.name == "private-mail-datastor
 image="$(yq -er 'select(.kind == "StatefulSet" and .metadata.name == "private-mail").spec.template.spec.containers[0].image' "$scratch/render.yaml")"
 jq -e '."@type" == "RocksDb" and .path == "/var/lib/stalwart/data"' "$scratch/config.json" >/dev/null
 chmod 644 "$scratch/config.json"
-docker pull "$image" >/dev/null
+docker_download pull "$image" >/dev/null
 
 # Exercise the rendered administration mounts with the actual published image
 # and OCI runtime before any production rollout. A directory-only host runtime
@@ -91,7 +93,7 @@ chmod 755 "$scratch/tls"
 printf 'disposable mount fixture\n' >"$scratch/tls/tls.crt"
 printf 'disposable mount fixture\n' >"$scratch/tls/tls.key"
 chmod 644 "$scratch/tls/"*
-docker pull "$administration_image" >/dev/null
+docker_download pull "$administration_image" >/dev/null
 for group in initContainers containers; do
   datastore_path="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").mountPath' "$scratch/administration.yaml")"
   datastore_key="$(GROUP="$group" yq -er 'select(.kind == "StatefulSet").spec.template.spec[strenv(GROUP)][0].volumeMounts[] | select(.name == "datastore").subPath' "$scratch/administration.yaml")"
@@ -100,7 +102,7 @@ for group in initContainers containers; do
     echo 'FAIL: the projected datastore key is unavailable' >&2
     exit 1
   }
-  docker run --name "${mount_name}-${group}" --network none --read-only \
+  docker run --pull=never --name "${mount_name}-${group}" --network none --read-only \
     --user 2000:2000 --cpus 1 --memory 512m \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges:true \
@@ -115,7 +117,7 @@ printf '%s\n' 'PASS: native administration configuration and TLS file mounts'
 run_server() {
   local target=$1
   shift
-  docker run --detach --name "$target" --network none --read-only \
+  docker run --pull=never --detach --name "$target" --network none --read-only \
     --user 2000:2000 --cpus 1 --memory 512m \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges:true \

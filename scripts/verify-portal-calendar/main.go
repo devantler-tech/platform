@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,13 +36,19 @@ const (
 	productionContext    = "admin@prod"
 	secretMetadataAccept = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 	credentialTimeout    = 90 * time.Second
-	probeLogLimit        = 1024
+	probeLogLimit        = 4096 // The payment page check can name sixteen pages.
 	googleRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:70870c6f7c1395822dd33fdc767868af2a14f7fb453cbf553d7bcc25ecc76ef7"
-	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:147c3401371b070bacf989379da3b0a78ae7c3f2f8d936dc5fa4df94fbd30f28"
+	iCloudRuntimeImage   = "ghcr.io/devantler-tech/business-site@sha256:a119e595f7278d98c43370aa3ad97c76fb057a392e300a1a3dac8b9e7fb178da"
 
 	iCloudAcceptanceProvider  = "icloud-acceptance"
 	companyStripeProvider     = "company-stripe-test"
+	companyStripePaceProvider = "company-stripe-pace"
+	companyStripePageProvider = "company-stripe-checkout"
 	companyStripeRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:be509a1cdfd1f92e7b52443b4baa1fd9e4d8aa99663ab30157844c8f15c00489"
+	// Business Site 3.140.0, the first release with the Pace check.
+	companyStripePaceRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:f7bc408f4615bd0c7db33431c9601d7f89bf1a2df48e4122a70085e40edbc48d"
+	// Business Site 3.159.0 opens and closes the payment pages.
+	companyStripePageRuntimeImage = "ghcr.io/devantler-tech/business-site@sha256:86f1d394c873d6617b1693a9d20e2ebb8ec0118485f218fe17ad6b13bcbca43c"
 )
 
 //go:embed resources.yaml
@@ -70,6 +77,11 @@ var (
 	projectionResource     = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
 	runIDPattern           = regexp.MustCompile(`^[1-9][0-9]{0,14}$`)
 	runtimeImage           = regexp.MustCompile(`^ghcr\.io/devantler-tech/business-site@sha256:[0-9a-f]{64}$`)
+	// Every line the payment page check can print. None of them holds text from Stripe.
+	paymentPageVerdict = regexp.MustCompile(`^(?:tax rate|(?:private|business|website with add-ons|app with add-ons|(?:Slow|Medium|Fast) Pace|EU company) ` +
+		`(?:customer|(?:payment|subscription): (?:create|read|close|cannot confirm closure))): ` +
+		`(?:the key is not permitted \(HTTP 40[13]\)|Stripe returned HTTP [1-5][0-9]{2}|Stripe request or reply failed|` +
+		`unexpected (?:checkout session|monthly line|monthly amount|amount due))$`)
 )
 
 type providerCheck struct {
@@ -94,6 +106,10 @@ func selectProviderCheck(provider, stalwartDigest string) (providerCheck, error)
 		return providerCheck{provider, image, stalwartProjectionYAML}, nil
 	case companyStripeProvider:
 		return providerCheck{provider, companyStripeRuntimeImage, companyStripeProjectionYAML}, nil
+	case companyStripePaceProvider:
+		return providerCheck{provider, companyStripePaceRuntimeImage, companyStripeProjectionYAML}, nil
+	case companyStripePageProvider:
+		return providerCheck{provider, companyStripePageRuntimeImage, companyStripeProjectionYAML}, nil
 	default:
 		return providerCheck{}, errors.New("unknown portal provider check")
 	}
@@ -103,18 +119,32 @@ func (c providerCheck) operation() string {
 	switch c.provider {
 	case iCloudAcceptanceProvider:
 		return "icloud-calendar"
-	case companyStripeProvider:
-		return companyStripeProvider
+	case companyStripeProvider, companyStripePaceProvider, companyStripePageProvider:
+		return companyStripeProvider // One key and one network policy serve all three.
 	default:
 		return c.provider + "-calendar"
 	}
 }
 
 func (c providerCheck) command() string {
-	if c.provider == iCloudAcceptanceProvider {
+	switch c.provider {
+	case iCloudAcceptanceProvider:
 		return "icloud-calendar-acceptance"
+	case companyStripePaceProvider, companyStripePageProvider:
+		return c.provider
+	default:
+		return c.operation()
 	}
-	return c.operation()
+}
+
+// jobDeadline is how long the Job may run. The Pace check waits for Stripe to move a
+// test clock through three renewals and stops itself after five minutes, then takes up to
+// 20 seconds to delete the clock. The rest is for the credential and the image.
+func (c providerCheck) jobDeadline() time.Duration {
+	if c.provider == companyStripePaceProvider {
+		return 7 * time.Minute
+	}
+	return 4 * time.Minute
 }
 
 func (c providerCheck) policyName() string {
@@ -128,6 +158,14 @@ func main() {
 	}
 	if os.Args[1] == companyStripeProvider {
 		fmt.Println("Company Stripe Test mode tax rate verified and temporary resources removed")
+		return
+	}
+	if os.Args[1] == companyStripePaceProvider {
+		fmt.Println("Pace start, renewal, withdrawal and ending verified in company Stripe Test mode, and temporary resources removed")
+		return
+	}
+	if os.Args[1] == companyStripePageProvider {
+		fmt.Println("Payment pages checked and closed in company Stripe Test mode, and temporary resources removed")
 		return
 	}
 	if os.Args[1] == "stalwart" {
@@ -172,7 +210,7 @@ func run() error {
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(signalCtx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(signalCtx, check.jobDeadline()+time.Minute)
 	defer cancel()
 	if check.provider == "stalwart" {
 		if err := verifyStalwartServingImage(ctx, kube, check.image); err != nil {
@@ -389,6 +427,12 @@ func providerFailureMessage(provider, output string) error {
 		}
 		return errProviderCheckFailed
 	}
+	if provider == companyStripePaceProvider {
+		return paceFailureMessage(message)
+	}
+	if provider == companyStripePageProvider {
+		return paymentPageFailureMessage(message)
+	}
 	const google = "could not verify Google Calendar free/busy: "
 	banner := google
 	if provider == "icloud" || provider == iCloudAcceptanceProvider {
@@ -405,6 +449,7 @@ func providerFailureMessage(provider, output string) error {
 			"calendar listing empty or invalid",
 			"entry status unexpected",
 			"entry address unexpected",
+			"entry host unexpected",
 			"entry version unexpected",
 			"event set mismatch",
 			"event recurrence not expanded",
@@ -442,6 +487,67 @@ func providerFailureMessage(provider, output string) error {
 	return errProviderCheckFailed
 }
 
+// paceSteps are the steps the Pace check names in its verdict.
+var paceSteps = []string{
+	"tax rate", "test clock", "prices", "customer", "subscription", "start in the first month", "first renewal",
+	"start", "repeated start", "start before withdrawal", "withdrawal", "repeated withdrawal", "second renewal",
+	"start after its renewal", "ending", "third renewal", "ending after its renewal", "cleanup",
+}
+
+// paceFailureMessage names the step that failed and whether the key lacks a permission.
+// The rest of a verdict can hold text from Stripe, so it is never passed on.
+func paceFailureMessage(message string) error {
+	const prefix = "could not verify Pace renewals in company Stripe Test mode: "
+	verdict, found := strings.CutPrefix(message, prefix)
+	if !found {
+		return errProviderCheckFailed
+	}
+	verdict, _, leftover := strings.Cut(verdict, "\ncleanup: ")
+	remains := ""
+	if leftover {
+		remains = "; the test clock could not be deleted"
+	}
+	if strings.Contains(verdict, "\n") {
+		return errProviderCheckFailed // More than one verdict: the output is not the verifier's own.
+	}
+	switch verdict {
+	case "credential projection unavailable", "restricted test key rejected",
+		"everything else passed, but Pace cannot start in the month after the order":
+		return fmt.Errorf("%w: %s%s", errProviderCheckFailed, verdict, remains)
+	}
+	step, reason, found := strings.Cut(verdict, ": ")
+	if !found || !slices.Contains(paceSteps, step) {
+		return errProviderCheckFailed
+	}
+	if strings.HasPrefix(reason, "the key is not permitted") {
+		return fmt.Errorf("%w: %s: the key is not permitted%s", errProviderCheckFailed, step, remains)
+	}
+	return fmt.Errorf("%w: %s%s", errProviderCheckFailed, step, remains)
+}
+
+// paymentPageFailureMessage names each page that failed and why. One unknown line means
+// that the output is not the check's own, so nothing of it is passed on.
+func paymentPageFailureMessage(message string) error {
+	verdict, found := strings.CutPrefix(message, "could not verify payment pages in company Stripe Test mode: ")
+	if !found {
+		return errProviderCheckFailed
+	}
+	if verdict == "credential projection unavailable" || verdict == "restricted test key rejected" {
+		return fmt.Errorf("%w: %s", errProviderCheckFailed, verdict)
+	}
+	steps := strings.Split(verdict, "\n")
+	for i, step := range steps {
+		if i == len(steps)-1 && step == context.DeadlineExceeded.Error() {
+			steps[i] = "the check ran out of time"
+			continue
+		}
+		if !paymentPageVerdict.MatchString(step) {
+			return errProviderCheckFailed
+		}
+	}
+	return fmt.Errorf("%w: %s", errProviderCheckFailed, strings.Join(steps, "; "))
+}
+
 func decodeResources(name string, check providerCheck) ([]*unstructured.Unstructured, error) {
 	if !runtimeImage.MatchString(check.image) {
 		return nil, errors.New("portal provider check requires an approved immutable image")
@@ -464,6 +570,11 @@ func decodeResources(name string, check providerCheck) ([]*unstructured.Unstruct
 		if err := decoder.Decode(&resource); err != nil || resource.GetKind() != kind ||
 			resource.GetNamespace() != namespace || resource.GetName() != name {
 			return nil, errors.New("invalid portal provider check manifest")
+		}
+		if kind == "Job" {
+			if err := unstructured.SetNestedField(resource.Object, int64(check.jobDeadline().Seconds()), "spec", "activeDeadlineSeconds"); err != nil {
+				return nil, errors.New("invalid portal provider check manifest")
+			}
 		}
 		resources = append(resources, &resource)
 	}

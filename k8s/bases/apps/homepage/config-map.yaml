@@ -77,7 +77,10 @@ data:
     # — and note tenant repositories carry their own routes, so a group can be
     # claimed from outside this repository.
     layout:
-      # Daily operations first: health, cluster management, then storage.
+      # What waits for the maintainer comes before everything else (bookmarks.yaml).
+      Needs Attention:
+        icon: mdi-bell-alert-outline
+      # Then daily operations: health, cluster management and storage.
       Observability:
         # `coroot` is not in any icon set Homepage resolves; use an MDI icon.
         icon: mdi-chart-line
@@ -334,6 +337,15 @@ data:
   # and bookmarks as separate sections, so reusing a name paints the same heading
   # twice on one page with different contents under each.
   bookmarks.yaml: |
+    # GitHub views of the issues that wait for the maintainer. Add a view here when something
+    # new needs attention and no view finds it.
+    - Needs Attention:
+        # A view the maintainer saved on GitHub. Only that account can open it. It finds the kinds
+        # that the agents start such a title with: Ask, Share and Announcement.
+        - Needs Me:
+            - icon: mdi-comment-question-outline
+              href: https://github.com/issues/SSC_kgDOAC9rSA
+              description: Asks, shares and announcements from the agents
     - Internal Developer Platform:
         - GitHub:
             - icon: github-light

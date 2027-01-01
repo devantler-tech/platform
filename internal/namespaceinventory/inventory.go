@@ -82,16 +82,6 @@ func (r *reader) namespaceCurrent(ctx context.Context) error {
 	return nil
 }
 
-// Observe uses the caller's reviewed authenticated HTTP transport, fixed HTTPS
-// API root and exact namespace UID. It never invokes a credential plugin or
-// chooses a context. Bootstrap credential validation belongs to the caller.
-func Observe(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string) (Inventory, error) {
-	if !namespacePattern.MatchString(namespace) {
-		return Inventory{}, errors.New("a receipted benchmark namespace is required")
-	}
-	return observeNamespace(ctx, client, endpoint, namespace, uid)
-}
-
 // ObserveEmailRecovery inventories one fresh Email recovery namespace. It also
 // reads the scan records Kubescape's aggregated storage keeps there, accepting
 // only the exact registration and record kinds in scan_records.go. A complete
@@ -100,105 +90,19 @@ func ObserveEmailRecovery(ctx context.Context, client *http.Client, endpoint *ur
 	if !emailRecoveryPattern.MatchString(namespace) {
 		return Inventory{}, errors.New("a fresh Email recovery namespace is required")
 	}
-	return observeNamespaceWith(ctx, client, endpoint, namespace, uid, true)
-}
-
-const openBaoAuditRestoreNamespacePrefix = "openbao-audit-restore-"
-
-// CorootPrometheusReplayNamespacePrefix identifies a run-owned Prometheus recovery namespace.
-const CorootPrometheusReplayNamespacePrefix = "coroot-prometheus-replay-"
-
-// ActualBudgetOffsiteReplayNamespacePrefix identifies a run-owned Actual Budget offsite recovery namespace.
-const ActualBudgetOffsiteReplayNamespacePrefix = "actual-budget-offsite-recovery-"
-
-// RustFSReplayNamespacePrefix identifies a run-owned RustFS recovery namespace.
-const RustFSReplayNamespacePrefix = "lh-rustfs-replay-"
-
-// KubescapeReplayNamespacePrefix identifies a run-owned Kubescape recovery namespace.
-const KubescapeReplayNamespacePrefix = "lh-kubescape-replay-"
-
-// HistoricalRootReplayNamespacePrefix identifies a run-owned historical snapshot recovery namespace.
-const HistoricalRootReplayNamespacePrefix = "longhorn-root-restore-"
-
-// ObserveOpenBaoAuditReplay reads every served namespaced kind and the exact
-// derived Kubescape records for one isolated audit replay invocation.
-func ObserveOpenBaoAuditReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact OpenBao audit replay invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, openBaoAuditRestoreNamespacePrefix+run, uid, true)
-}
-
-// ObserveCorootPrometheusReplay inventories one workflow's isolated archive
-// destination before retirement. The inventory includes Kubescape records.
-func ObserveCorootPrometheusReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact Prometheus replay invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, CorootPrometheusReplayNamespacePrefix+run, uid, true)
-}
-
-// ObserveActualBudgetOffsiteReplay inventories one isolated Actual Budget archive destination.
-func ObserveActualBudgetOffsiteReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact Actual Budget offsite replay invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, ActualBudgetOffsiteReplayNamespacePrefix+run, uid, true)
-}
-
-// ObserveRustFSReplay inventories one run-owned RustFS recovery namespace.
-func ObserveRustFSReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact RustFS replay invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, RustFSReplayNamespacePrefix+run, uid, true)
-}
-
-// ObserveKubescapeReplay inventories the exact isolated namespace before removal.
-func ObserveKubescapeReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact Kubescape replay invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, KubescapeReplayNamespacePrefix+run, uid, true)
-}
-
-// ObserveHistoricalRootReplay inventories one run-owned historical snapshot recovery namespace.
-func ObserveHistoricalRootReplay(ctx context.Context, client *http.Client, endpoint *url.URL, run, uid string) (Inventory, error) {
-	if !runPattern.MatchString(run) {
-		return Inventory{}, errors.New("an exact historical snapshot restore invocation is required")
-	}
-	return observeNamespaceWith(ctx, client, endpoint, HistoricalRootReplayNamespacePrefix+run, uid, true)
-}
-
-func observeNamespace(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string) (Inventory, error) {
-	return observeNamespaceWith(ctx, client, endpoint, namespace, uid, false)
-}
-
-func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *url.URL, namespace, uid string, scanRecords bool) (Inventory, error) {
 	if endpoint == nil {
 		return Inventory{}, errors.New("authenticated API root is required")
 	}
 	root := *endpoint
-	kubescapeRun, kubescapeReplay := strings.CutPrefix(namespace, KubescapeReplayNamespacePrefix)
-	auditRun, auditReplay := strings.CutPrefix(namespace, openBaoAuditRestoreNamespacePrefix)
-	rustFSRun, rustFSReplay := strings.CutPrefix(namespace, RustFSReplayNamespacePrefix)
-	prometheusRun, prometheusReplay := strings.CutPrefix(namespace, CorootPrometheusReplayNamespacePrefix)
-	actualBudgetRun, actualBudgetReplay := strings.CutPrefix(namespace, ActualBudgetOffsiteReplayNamespacePrefix)
-	historicalRun, historicalReplay := strings.CutPrefix(namespace, HistoricalRootReplayNamespacePrefix)
-	recoveryNamespace := scanRecords && (emailRecoveryPattern.MatchString(namespace) ||
-		kubescapeReplay && runPattern.MatchString(kubescapeRun) ||
-		auditReplay && runPattern.MatchString(auditRun) || rustFSReplay && runPattern.MatchString(rustFSRun) ||
-		prometheusReplay && runPattern.MatchString(prometheusRun) || actualBudgetReplay && runPattern.MatchString(actualBudgetRun) ||
-		historicalReplay && runPattern.MatchString(historicalRun))
-	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || (!namespacePattern.MatchString(namespace) && !recoveryNamespace) || len(namespace) > 63 || uid == "" || len(uid) > 128 {
-		return Inventory{}, errors.New("fixed benchmark namespace and authenticated API root are required")
+	if client == nil || root.Scheme != "https" || root.Host == "" || root.Opaque != "" || root.ForceQuery || root.User != nil || root.RawQuery != "" || root.Fragment != "" || (root.Path != "" && root.Path != "/") || uid == "" || len(uid) > 128 {
+		return Inventory{}, errors.New("an authenticated API root and namespace UID are required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if err := observationActive(ctx); err != nil {
 		return Inventory{}, err
 	}
-	r := reader{client: *client, endpoint: &root, namespace: namespace, uid: uid, scanRecords: scanRecords}
+	r := reader{client: *client, endpoint: &root, namespace: namespace, uid: uid}
 	r.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if r.client.Timeout == 0 || r.client.Timeout > 20*time.Second {
 		r.client.Timeout = 20 * time.Second
@@ -222,7 +126,7 @@ func observeNamespaceWith(ctx context.Context, client *http.Client, endpoint *ur
 		}
 		// Kubescape's storage sets no list resourceVersion; a continuation or
 		// remainder still marks its collection as partial.
-		records := r.scanRecords && resource.prefix == "/apis/"+scanGroupVersion
+		records := resource.prefix == "/apis/"+scanGroupVersion
 		var actual partialList
 		if decode(raw, &actual, metadataFields) != nil || actual.APIVersion != "meta.k8s.io/v1" || actual.Kind != "PartialObjectMetadataList" || (actual.Metadata.ResourceVersion == "" && !records) || actual.Metadata.Continue != "" || actual.Metadata.Remaining != nil && *actual.Metadata.Remaining != 0 || actual.Items == nil {
 			return Inventory{}, errors.New("namespace collection is partial or not metadata-only")

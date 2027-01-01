@@ -277,7 +277,16 @@ func (a *githubRemote) apiError(err error, writing bool) error {
 		}
 	}
 	if status == 401 || status == 403 || status == 429 {
-		return &retryError{after: retryDeadline(headers, a.now())}
+		now := a.now()
+		_, hinted := retryAfter(headers, now)
+		reason := retryRefused
+		switch {
+		case status == 401:
+			reason = retryAuthentication
+		case status == 429 || rate != nil || abuse != nil || hinted || headers.Get("X-RateLimit-Remaining") == "0":
+			reason = retryRateLimit
+		}
+		return &retryError{after: retryDeadline(headers, now), reason: reason}
 	}
 	if status > 0 && status < 500 {
 		return errQuarantined
@@ -288,12 +297,20 @@ func (a *githubRemote) apiError(err error, writing bool) error {
 	return errors.New("alert GitHub read is unavailable")
 }
 
-func retryDeadline(headers http.Header, now time.Time) time.Time {
-	after := now.Add(5 * time.Minute)
+func retryAfter(headers http.Header, now time.Time) (time.Time, bool) {
 	if seconds, err := strconv.Atoi(headers.Get("Retry-After")); err == nil && seconds > 0 {
-		after = now.Add(time.Duration(min(seconds, 3600)) * time.Second)
-	} else if date, err := http.ParseTime(headers.Get("Retry-After")); err == nil && date.After(now) {
-		after = date
+		return now.Add(time.Duration(min(seconds, 3600)) * time.Second), true
+	}
+	if date, err := http.ParseTime(headers.Get("Retry-After")); err == nil && date.After(now) {
+		return date, true
+	}
+	return time.Time{}, false
+}
+
+func retryDeadline(headers http.Header, now time.Time) time.Time {
+	after, valid := retryAfter(headers, now)
+	if !valid {
+		after = now.Add(5 * time.Minute)
 	}
 	if reset, err := strconv.ParseInt(headers.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 		candidate := time.Unix(reset, 0)

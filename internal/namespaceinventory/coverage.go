@@ -80,7 +80,7 @@ func (r *reader) nativeCoverage(ctx context.Context, resources discovery) ([]ser
 		if remote && (item.Spec.Service.Name == "" || item.Spec.Service.Namespace == "") {
 			return nil, errors.New("aggregated API service binding is incomplete")
 		}
-		scanBackend := r.scanRecords && scanStorage(item)
+		scanBackend := scanStorage(item)
 		scanRegistered = scanRegistered || scanBackend
 		// Only the exact Kubescape backend may supply derived records for a
 		// recovery namespace this invocation owns.
@@ -89,7 +89,7 @@ func (r *reader) nativeCoverage(ctx context.Context, resources discovery) ([]ser
 		}
 		result = append(result, serviceRegistration{item.Metadata.Name, item.Metadata.UID, gv, item.Metadata.ResourceVersion, remote})
 	}
-	if r.scanRecords && required[scanGroupVersion] && !scanRegistered {
+	if required[scanGroupVersion] && !scanRegistered {
 		return nil, errors.New("scan storage registration is unverified")
 	}
 	sort.Slice(result, func(a, b int) bool { return result[a].Name < result[b].Name })

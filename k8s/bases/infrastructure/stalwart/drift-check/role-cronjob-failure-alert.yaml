@@ -1,9 +1,5 @@
-# Lets the CronJob failure detector read the drift check and the Jobs it created,
-# and nothing else here. Jobs need a namespace-wide list for the owner filter.
-#
-# The detector's other Roles are in its own component, which is applied before
-# this namespace exists. The detector cannot read the drift check without this
-# Role, so remove its WATCH entry together with it.
+# Lets the alert publisher read the drift check and the Jobs it created, and
+# nothing else here. Jobs need a namespace-wide list for the owner filter.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

@@ -1,0 +1,69 @@
+# The rules are the same for every project. AWS fills in the project and its mailbox from the
+# role's own tags, and a send that names no tenant, another address or another mailbox is refused.
+# The recipient is fixed so that somebody who takes over the project can still only write to the
+# customer. Bounces and complaints come back to our own postmaster address.
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: mail-sender-PROJECT
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+  annotations:
+    # AWS fills in the ${…} below, so Flux must leave them alone.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  forProvider:
+    description: Lets one hosted project write to its customer's mailbox from its own address.
+    maxSessionDuration: 3600
+    tags:
+      project: PROJECT
+      recipient: RECIPIENT
+    assumeRolePolicy: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [{
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::939001610192:oidc-provider/oidc.platform.devantler.tech"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.platform.devantler.tech:aud": "sts.amazonaws.com",
+              "oidc.platform.devantler.tech:sub": "system:serviceaccount:PROJECT:mail-sender"
+            }
+          }
+        }]
+      }
+    # SES v2 maps SendEmail requests with Raw content to the raw send action.
+    inlinePolicy:
+      - name: write-to-the-customer
+        policy: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+              "Resource": [
+                "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
+                "arn:aws:ses:eu-central-1:939001610192:configuration-set/mail-sender-${aws:PrincipalTag/project}"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "ses:TenantName": "${aws:PrincipalTag/project}",
+                  "ses:FromAddress": "${aws:PrincipalTag/project}@send.devantler.tech",
+                  "ses:FeedbackAddress": "postmaster@devantler.tech"
+                },
+                "ForAllValues:StringEquals": {
+                  "ses:Recipients": "${aws:PrincipalTag/recipient}"
+                },
+                "Null": {
+                  "ses:Recipients": "false"
+                }
+              }
+            }]
+          }
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

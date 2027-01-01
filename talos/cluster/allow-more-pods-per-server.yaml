@@ -1,0 +1,17 @@
+---
+# Let a server run more pods than the kubelet's default of 110.
+#
+# The three workers are large enough for more, and with 110 two of them cannot take over
+# the pods of the third: a restart or a loss would leave pods waiting although CPU and
+# memory are free (#5781). With 160, two workers have room for all of them.
+#
+# Every server has its own /24 for pod addresses, so 254 are available. Keep this well
+# below that: an address of a stopped pod should not be in use again at once.
+#
+# This is for all servers because the check after a deploy
+# (scripts/verify-kubelet-config-readback.sh) compares kubelet settings for the whole
+# cluster. The autoscaler still counts with 110 for the servers it would rent.
+machine:
+  kubelet:
+    extraConfig:
+      maxPods: 160

@@ -1,0 +1,14 @@
+# Room for one check and one that is just going away, because a quota is freed late.
+# checks.cluster.atOnce in the engine's settings is what keeps it to one.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: kturbine-checks
+  namespace: kturbine-checks
+spec:
+  hard:
+    pods: "2"
+    limits.cpu: "4"
+    limits.memory: 12Gi
+    persistentvolumeclaims: "0"
+    services: "0"

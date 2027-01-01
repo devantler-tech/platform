@@ -33,9 +33,6 @@ spec:
         - name: targetNode
           apiCall:
             urlPath: /api/v1/nodes/{{ targetPod.spec.nodeName }}
-        - name: storageNode
-          apiCall:
-            urlPath: /apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes/{{ targetPod.spec.nodeName }}
       preconditions:
         all:
           - key: "{{ request.object.deleteOptions.preconditions.uid || '' }}"
@@ -44,9 +41,6 @@ spec:
           - key: "{{ targetNode.metadata.labels.\"ksail.io/autoscaled\" || '' }}"
             operator: Equals
             value: "true"
-          - key: "{{ regex_match('^autoscale-longhorn-v[12]-[0-9a-f]{1,16}$', targetNode.metadata.name) && (storageNode.metadata.labels.\"storage.platform.devantler.tech/migration-enabled\" || '') == 'true' }}"
-            operator: Equals
-            value: false
       mutate:
         patchStrategicMerge:
           deleteOptions:

@@ -1,0 +1,13 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentic-engineer-log-reader
+  namespace: cnpg-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agentic-engineer-log-reader
+subjects:
+  - kind: ServiceAccount
+    name: cluster-reader
+    namespace: agentic-engineer

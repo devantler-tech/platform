@@ -33,6 +33,24 @@
       }
     },
     {
+      "apiVersion": "v1",
+      "automountServiceAccountToken": false,
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "website-visits",
+        "namespace": "umami"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "automountServiceAccountToken": false,
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "website-visits-secrets",
+        "namespace": "umami"
+      }
+    },
+    {
       "apiVersion": "iam.aws.m.upbound.io/v1beta1",
       "kind": "Role",
       "metadata": {
@@ -154,6 +172,18 @@
         },
         "name": "github-token-refresher",
         "namespace": "kagent-credentials"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "data": ["collect-website-visits.sh", "report-website-visits.sh"],
+      "kind": "ConfigMap",
+      "metadata": {
+        "annotations": {
+          "kustomize.toolkit.fluxcd.io/substitute": "disabled"
+        },
+        "name": "website-visits",
+        "namespace": "umami"
       }
     },
     {
@@ -581,6 +611,139 @@
       }
     },
     {
+      "apiVersion": "batch/v1",
+      "kind": "CronJob",
+      "metadata": {
+        "name": "website-visits",
+        "namespace": "umami"
+      },
+      "spec": {
+        "concurrencyPolicy": "Forbid",
+        "failedJobsHistoryLimit": 1,
+        "jobTemplate": {
+          "spec": {
+            "activeDeadlineSeconds": 360,
+            "backoffLimit": 0,
+            "template": {
+              "metadata": {
+                "labels": {
+                  "app": "website-visits"
+                }
+              },
+              "spec": {
+                "automountServiceAccountToken": false,
+                "containers": [
+                  {
+                    "command": [
+                      "/bin/sh",
+                      "-c",
+                      "exec /bin/sh /report/collect-website-visits.sh \u003e/dev/termination-log"
+                    ],
+                    "env": [
+                      {
+                        "name": "ROW_LIMIT",
+                        "value": "1000"
+                      }
+                    ],
+                    "image": "docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7",
+                    "imagePullPolicy": "IfNotPresent",
+                    "name": "report",
+                    "resources": {
+                      "limits": {
+                        "cpu": "100m",
+                        "memory": "128Mi"
+                      },
+                      "requests": {
+                        "cpu": "20m",
+                        "memory": "32Mi"
+                      }
+                    },
+                    "securityContext": {
+                      "allowPrivilegeEscalation": false,
+                      "capabilities": {
+                        "drop": ["ALL"]
+                      },
+                      "readOnlyRootFilesystem": true,
+                      "runAsNonRoot": true
+                    },
+                    "volumeMounts": [
+                      {
+                        "mountPath": "/credentials",
+                        "name": "credentials",
+                        "readOnly": true
+                      },
+                      {
+                        "mountPath": "/report",
+                        "name": "report",
+                        "readOnly": true
+                      },
+                      {
+                        "mountPath": "/tmp",
+                        "name": "scratch"
+                      }
+                    ]
+                  }
+                ],
+                "dnsConfig": {
+                  "options": [
+                    {
+                      "name": "ndots",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "enableServiceLinks": false,
+                "restartPolicy": "Never",
+                "securityContext": {
+                  "fsGroup": 65532,
+                  "runAsGroup": 65532,
+                  "runAsNonRoot": true,
+                  "runAsUser": 65532,
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  }
+                },
+                "serviceAccountName": "website-visits",
+                "volumes": [
+                  {
+                    "name": "credentials",
+                    "secret": {
+                      "defaultMode": 288,
+                      "items": [
+                        {
+                          "key": "request-header",
+                          "path": "request-header"
+                        }
+                      ],
+                      "secretName": "website-visits"
+                    }
+                  },
+                  {
+                    "configMap": {
+                      "name": "website-visits"
+                    },
+                    "name": "report"
+                  },
+                  {
+                    "emptyDir": {
+                      "medium": "Memory",
+                      "sizeLimit": "32Mi"
+                    },
+                    "name": "scratch"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "schedule": "30 5 * * *",
+        "startingDeadlineSeconds": 1800,
+        "successfulJobsHistoryLimit": 1,
+        "suspend": true,
+        "timeZone": "Etc/UTC"
+      }
+    },
+    {
       "apiVersion": "admissionregistration.k8s.io/v1",
       "kind": "ValidatingAdmissionPolicy",
       "metadata": {
@@ -607,7 +770,7 @@
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(provider, provider != null && (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
+            "expression": "![object, oldObject].exists(provider, provider != null \u0026\u0026 (\n\n  provider.metadata.name in ['platform-workload-identity', 'platform-workload-identity-readback'] ||\n  provider.spec.?providerConfigRef.?name.orValue('') == 'iam-workload-identity-canary' ||\n  [provider.spec.?forProvider.?url.orValue(''), provider.spec.?initProvider.?url.orValue('')]\n    .exists(url, url.matches('(?i)^https?://([^/@?#]*@)?' + variables.issuerPattern)) ||\n  provider.metadata.?annotations[?'crossplane.io/external-name'].orValue('').matches(\n    '(?i)^arn:[^:]+:iam::[0-9]{12}:oidc-provider/' + variables.issuerPattern)\n))",
             "message": "Only Platform may manage its AWS workload identity issuer and readback."
           }
         ],
@@ -653,7 +816,7 @@
         },
         "validations": [
           {
-            "expression": "![object, oldObject].exists(resource, resource != null && (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
+            "expression": "![object, oldObject].exists(resource, resource != null \u0026\u0026 (\n\n  resource.metadata.name == 'platform-ses-identity-readback' ||\n  resource.spec.?providerConfigRef.?name.orValue('') == 'ses-workload-identity-canary'\n))",
             "message": "Only Platform may manage the SES workload identity readback."
           }
         ]
@@ -721,6 +884,128 @@
               },
               "source": "Filesystem"
             }
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "name": "website-visits-probe",
+        "namespace": "umami"
+      },
+      "spec": {
+        "activeDeadlineSeconds": 360,
+        "backoffLimit": 0,
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "website-visits"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "command": [
+                  "/bin/sh",
+                  "-c",
+                  "exec /bin/sh /report/collect-website-visits.sh \u003e/dev/termination-log"
+                ],
+                "env": [
+                  {
+                    "name": "ROW_LIMIT",
+                    "value": "1000"
+                  }
+                ],
+                "image": "docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "report",
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "20m",
+                    "memory": "32Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": ["ALL"]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsNonRoot": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/credentials",
+                    "name": "credentials",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/report",
+                    "name": "report",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  }
+                ]
+              }
+            ],
+            "dnsConfig": {
+              "options": [
+                {
+                  "name": "ndots",
+                  "value": "1"
+                }
+              ]
+            },
+            "enableServiceLinks": false,
+            "restartPolicy": "Never",
+            "securityContext": {
+              "fsGroup": 65532,
+              "runAsGroup": 65532,
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "serviceAccountName": "website-visits",
+            "volumes": [
+              {
+                "name": "credentials",
+                "secret": {
+                  "defaultMode": 288,
+                  "items": [
+                    {
+                      "key": "request-header",
+                      "path": "request-header"
+                    }
+                  ],
+                  "secretName": "website-visits"
+                }
+              },
+              {
+                "configMap": {
+                  "name": "website-visits"
+                },
+                "name": "report"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "32Mi"
+                },
+                "name": "scratch"
+              }
+            ]
           }
         }
       }
@@ -1011,6 +1296,67 @@
       }
     },
     {
+      "apiVersion": "cilium.io/v2",
+      "kind": "CiliumNetworkPolicy",
+      "metadata": {
+        "name": "allow-website-visits",
+        "namespace": "umami"
+      },
+      "spec": {
+        "egress": [
+          {
+            "toFQDNs": [
+              {
+                "matchName": "api.cloudflare.com"
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "443",
+                    "protocol": "TCP"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "toEndpoints": [
+              {
+                "matchLabels": {
+                  "k8s-app": "kube-dns",
+                  "k8s:io.kubernetes.pod.namespace": "kube-system"
+                }
+              }
+            ],
+            "toPorts": [
+              {
+                "ports": [
+                  {
+                    "port": "53",
+                    "protocol": "ANY"
+                  }
+                ],
+                "rules": {
+                  "dns": [
+                    {
+                      "matchName": "api.cloudflare.com"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "endpointSelector": {
+          "matchLabels": {
+            "app": "website-visits"
+          }
+        }
+      }
+    },
+    {
       "apiVersion": "external-secrets.io/v1",
       "kind": "ExternalSecret",
       "metadata": {
@@ -1146,6 +1492,66 @@
               "cookie-secret": "{{ index . \"cookie-secret\" | b64enc | replace \"+\" \"-\" | replace \"/\" \"_\" }}"
             },
             "engineVersion": "v2"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "ExternalSecret",
+      "metadata": {
+        "name": "website-visits",
+        "namespace": "umami"
+      },
+      "spec": {
+        "data": [
+          {
+            "remoteRef": {
+              "key": "infrastructure/umami/website-visits",
+              "property": "api-token"
+            },
+            "secretKey": "token"
+          }
+        ],
+        "refreshInterval": "1h",
+        "secretStoreRef": {
+          "kind": "SecretStore",
+          "name": "website-visits"
+        },
+        "target": {
+          "creationPolicy": "Owner",
+          "name": "website-visits",
+          "template": {
+            "data": {
+              "request-header": "{{- $token := trimSuffix \"\\n\" .token -}}\n{{- if not (regexMatch \"^[A-Za-z0-9_-]+$\" $token) -}}\n{{- fail \"invalid Cloudflare authentication value\" -}}\n{{- end -}}\nAuthorization: Bearer {{ $token }}"
+            },
+            "engineVersion": "v2"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "external-secrets.io/v1",
+      "kind": "SecretStore",
+      "metadata": {
+        "name": "website-visits",
+        "namespace": "umami"
+      },
+      "spec": {
+        "provider": {
+          "vault": {
+            "auth": {
+              "kubernetes": {
+                "mountPath": "kubernetes",
+                "role": "website-visits",
+                "serviceAccountRef": {
+                  "name": "website-visits-secrets"
+                }
+              }
+            },
+            "path": "secret",
+            "server": "http://openbao-active.openbao.svc.cluster.local:8200",
+            "version": "v2"
           }
         }
       }
@@ -1738,12 +2144,12 @@
         "healthCheckExprs": [
           {
             "apiVersion": "pkg.crossplane.io/v1",
-            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Healthy' && c.status == 'True')",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Healthy' \u0026\u0026 c.status == 'True')",
             "kind": "Provider"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",
-            "current": "has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(status.readyInstances) && status.readyInstances >= spec.instances && (!((has(spec.plugins) && spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) && has(p.isWALArchiver) && p.isWALArchiver)) ||\n   (has(spec.backup) && has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' && c.status == 'True'))",
+            "current": "has(status.conditions) \u0026\u0026 status.conditions.exists(c, c.type == 'Ready' \u0026\u0026 c.status == 'True') \u0026\u0026 has(status.readyInstances) \u0026\u0026 status.readyInstances \u003e= spec.instances \u0026\u0026 (!((has(spec.plugins) \u0026\u0026 spec.plugins.exists(p,\n\n      (!has(p.enabled) || p.enabled) \u0026\u0026 has(p.isWALArchiver) \u0026\u0026 p.isWALArchiver)) ||\n   (has(spec.backup) \u0026\u0026 has(spec.backup.barmanObjectStore))) ||\n status.conditions.exists(c, c.type == 'ContinuousArchiving' \u0026\u0026 c.status == 'True'))",
             "kind": "Cluster"
           }
         ],
@@ -1858,8 +2264,8 @@
           {
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
-            "name": "portal-preview-db",
-            "namespace": "business-site-dev"
+            "name": "mattermost-db",
+            "namespace": "mattermost"
           },
           {
             "apiVersion": "postgresql.cnpg.io/v1",

@@ -79,7 +79,6 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | --- | --- | --- |
 | `cnpg-degraded-alert` CronJob | `cnpg-degraded` | Database health requires investigation |
 | `cnpg-backup-alert` CronJob | `cnpg-backup` | Database base backup requires investigation |
-| `crossplane-provider-unhealthy-alert` CronJob | `crossplane-provider-unhealthy` | Crossplane provider health requires investigation |
 | `posture-staleness-alert` CronJob | `posture-staleness` | Security posture scan freshness requires attention |
 | `stranded-volume-attach-alert` CronJob | `stranded-volume-attach` | Volume attachment requires investigation |
 | `cronjob-failure-alert` CronJob | `cronjob-failure` | Scheduled platform job requires attention |
@@ -91,7 +90,8 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Alertmanager `Crossplane*` | `crossplane-sync` | Crossplane resource sync requires investigation |
 | Alertmanager `StrandedAutoscalerNode` | `stranded-autoscaler-node` | Autoscaler node registration requires investigation |
 | Alertmanager `LonghornDiskSpaceLow` | `longhorn-disk-space` | Storage disk space requires attention |
-| Any other Alertmanager alert | `platform-alert` | Platform alert requires investigation |
+| Alertmanager `LonghornDiskSpaceCritical` | `longhorn-disk-space-critical` | Storage disk space is critically low |
+| Any other Alertmanager alert, such as `ImagePullFailing` | `platform-alert` | Platform alert requires investigation |
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
 
@@ -124,6 +124,16 @@ How each source is judged:
   reads one page of 20; Coroot lists open incidents first, so a page that is
   not full, or that reaches a resolved incident, holds them all. A full page of
   open, muted incidents is `unknown`, because more could follow.
+
+**Finding out what it was.** An issue doesn't name the resource, because the
+tracker is public. The check prints it to its Job log. Kubernetes deletes that
+log within minutes for a check that runs often, but Coroot keeps a copy for two
+days, also when the alert has already ended. Search it for the minutes before
+the issue opened: `not synced` for `crossplane-sync-alerter`, and
+`ALERT_STATE=firing` for most of the detectors, with the findings right before
+it. Then write the cause in the issue, without private details, and close it
+when the cause is gone. If many resources of one kind failed at once, look first
+at the service they all belong to.
 
 The platform reader fails soft: if it breaks, it writes `unknown` for every
 platform route it did not read and lets the publisher run, so the mail route
@@ -190,33 +200,41 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   `cnpg-degraded` issue, when its replicas or configured continuous WAL archiver have been
   degraded past a 15-minute grace. The archive branch also treats a missing
   `ContinuousArchiving` condition as `Unknown` after the Cluster creation grace;
-  this catches a sidecar that never reports state. It is deliberately
+  this catches a sidecar that never reports state. The check also
+  reports any database instance that has used 60% of its disk. If Prometheus cannot
+  answer, the check fails and opens the same issue although the databases may be
+  healthy; the Job log tells the two apart. It is deliberately
   independent of any Flux health gate, so relaxing that gate cannot silently
-  remove this coverage. The archive branch was added after wedding-db remained
+  remove this coverage. When the Job log shows fewer ready instances than
+  requested, follow the [CNPG replica recovery runbook](cnpg-replica-recovery.md).
+  The archive branch was added after wedding-db remained
   3/3 Ready while Barman rejected WAL from a replacement system ID for roughly
   three days.
-- **An unhealthy Crossplane Provider fleet alerts on its own.** kstatus has no
+- **Flux reports unhealthy Crossplane Providers and CNPG Clusters (platform#6269).** kstatus has no
   readiness rule for a Crossplane `Provider`, so the `wait: true` gate above
   does not cover one: during #3454 every Provider was `Healthy=False` with no
   provider pod running while `infrastructure` stayed Ready.
-  `bases/infrastructure/controllers/coroot/cron-job-crossplane-provider-unhealthy-alert.yaml`
-  lists every `providers.pkg.crossplane.io` every 30 minutes and fails its Job,
-  opening the `crossplane-provider-unhealthy` issue, when a Provider's `Healthy` condition has not been `True`
-  (False, Unknown or missing) for more than 15 minutes, keyed on that
-  condition's `lastTransitionTime` (creation time when the condition is
-  missing). A provider upgrade is unhealthy for about a minute, inside the
-  grace. It is read-only (`get`/`list` on Providers only), exits cleanly on a
-  cluster without Crossplane, and is independent of any Flux health gate.
-- **Flux evaluates the same two predicates natively (platform#6269).** The
-  production-only leaf Kustomization
-  `infrastructure-operations` deploys the GitHub credential services and health-checks
-  the broker, refreshers, selected Providers, and CNPG Clusters by name. The provider
-  and database `healthCheckExprs` match the two CronJobs above. The 15-minute `timeout`
-  plays the role of their grace, and a failure reaches the `flux-reconciliation`
-  issue through the `platform-reconciliation` Alert. It depends on `infrastructure-services`, and the deploy's
-  `ksail workload reconcile` skips it (`ksail.devantler.tech/reconcile-exclude`),
-  so it can report degradation during credential recovery. The scheduled
-  checks above discover newly added Providers and databases automatically.
+  The production-only leaf Kustomization `infrastructure-operations` deploys
+  the GitHub credential services and health-checks the broker, refreshers,
+  Providers and CNPG Clusters by name. It requires `Healthy=True` for Providers
+  and checks database replica readiness and continuous WAL archiving. The health
+  check has a 15-minute timeout. A failure reaches the `flux-reconciliation`
+  issue through the `platform-reconciliation` Alert. The Kustomization depends on
+  `infrastructure-services`, and the deploy's `ksail workload reconcile` skips
+  it (`ksail.devantler.tech/reconcile-exclude`), so it can report degradation
+  during credential recovery. `scripts/validate-alert-coverage.sh` fails CI
+  when a Provider or database in this repository is missing from the list. A
+  database defined in a tenant's own repository is added to the list by hand.
+- **The agents' snapshot storage fills up.** Substrate keeps the copy that every new Agent version starts from, and
+  the state of every run, in `ate-system/rustfs-data-v2`. When it is full, no new version gets its copy, and a
+  deployment that changes an Agent can't finish. That happened on 29 December 2026 without any warning (#9030).
+  `bases/infrastructure/substrate/cron-job-snapshot-storage-space.yaml` reads its fill level every hour and fails at
+  70%, or when it can't read it. The first failed run opens the `cronjob-failure` issue. When it fires:
+  1. Read in the Job's log what fills it: starting copies of versions or states of runs per agent, their memory and their age.
+     An agent that leaves large files or programs in its sandbox stores them with every run. States of runs older than
+     `idleTtl` should not exist.
+  2. Look at how long finished runs are kept: `idleTtl` in the kagent release.
+  3. Give the volume more room last (`persistent-volume-claim-rustfs-v2.yaml`).
 - **Velero maintenance OOMKills remain visible after a successful retry.**
   `bases/components/coroot-velero-maintenance-oom-alert/cron-job-velero-maintenance-oom-alert.yaml`
   checks retained repository-maintenance pod status every 30 minutes. It alerts
@@ -271,7 +289,21 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   still running or not yet taken is not seen, so the previous day's result
   decides and a late schedule reads as a missed night. The test checks only the
   ScheduledBackups in this repository.
-- **A reconcile CronJob that keeps failing, or stops finishing, alerts.**
+- **A CronJob that keeps failing alerts.** The detector finds every CronJob in the
+  cluster and reports one whose newest finished run failed and that has not
+  succeeded for an hour (#6269). A job that runs every few minutes must therefore
+  fail several times in a row, while an hourly or daily one is reported on its
+  first failure. The alert clears with the next success. Suspended CronJobs are
+  left out, and so are those in `REPORTED_ELSEWHERE`: the detectors the publisher
+  reads directly, and the publisher and the two heartbeats, which Healthchecks
+  watches from outside the cluster. An alert about the publisher therefore never
+  travels through the publisher.
+
+  The CronJobs in its `WATCH` list have limits of their own and are also reported
+  when they stop finishing. For any other CronJob only a failed run counts, so give
+  each one an `activeDeadlineSeconds`: a run that hangs then fails. All CronJobs
+  share the `cronjob-failure` issue, so read the Job log for the full list while it
+  is open.
   The daily `umami/umami-retention` job, which deletes Umami visitor statistics older than 12
   months ([the job](../operations/umami.md#data-retention-visitor-statistics-older-than-12-months)),
   alerts on its first failed run and after 26 hours without a finished one.
@@ -286,21 +318,31 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   as stale between healthy runs (#3739).
   `bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml`
   carries a per-target failure threshold and completion-age window, and also
-  alerts when a watched CronJob no longer exists. Each watched namespace grants
-  it `get` on that CronJob and `list` on Jobs, and nothing else. The detector is
-  active after its read-only production validation. The hourly
+  alerts when a watched CronJob no longer exists. Its
+  ClusterRole grants `get` and `list` on CronJobs and `list` on Jobs, and nothing
+  else. The hourly
   `private-mail/private-mail-drift-check` alerts on its first failed run, which is
   a drift or a check that could not run, and after two and a half hours without a
   finished run ([the check](../operations/email-secure-defaults.md#drift-check)).
-  Its grant is applied with the mail app, a layer later than the detector, so on a
-  rebuild the detector's own runs fail until that app is applied (#6802).
+  On a rebuild the detector's own runs fail until the mail app is applied (#6802).
   The 15-minute `customer-identity/customer-identity-setup`, which keeps customer
   sign-in configured in ZITADEL and renews the portal's and Crossplane's ZITADEL
   tokens, uses Umami's thresholds: one failed run is absorbed, two in a row or an
-  hour without a finished run alert. Its grant is applied with its app, like the
-  mail one. A watched CronJob the detector cannot read, for example while its
-  app's grant lags a rollout, is reported in the Job log with the HTTP code,
+  hour without a finished run alert. A watched
+  CronJob the detector cannot read is reported in the Job log with the HTTP code,
   next to the other watches' findings, and the run fails like any finding.
+  The production voucher collector (`business-site/bookkeeper`) alerts when its schedule is
+  suspended or it has gone 48 hours without a successful run. For a collector that has never
+  succeeded, that window starts when the CronJob was created. The detector reads the CronJob
+  status and reports through the existing `cronjob-failure` issue.
+- **A workload that cannot download its image alerts.** The 15-minute
+  `stranded-autoscaler-node-alerter` raises `ImagePullFailing` for a workload that has
+  waited 15 minutes for an image (#8667), so it reaches the publisher within half an
+  hour. The clock and the alert belong to the workload: a replaced pod keeps both, and
+  each workload has one alert. The run after the image arrives no longer renews the
+  alert, which then ends within 45 minutes. It opens the `platform-alert` issue; the
+  Job log and the alert name the workload
+  ([what to do](runbook.md#a-workload-cannot-download-its-image)).
 - **A stranded volume attach alerts within about fifteen minutes.** On
   2026-07-01 one hcloud volume that stayed attached to a departed node took all
   prod delivery down for nine hours: the rescheduled `openbao-0` logged
@@ -329,6 +371,27 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   30-day rotation) remains the resilient primary for forensics beyond that
   window.
 
+### Log privacy counts
+
+The [log privacy CronJob](../../k8s/bases/infrastructure/controllers/coroot/cron-job-log-privacy-check.yaml)
+ships suspended. It reads the previous complete six-hour UTC interval, with a
+17-minute delay for ingestion. ClickHouse counts lines that resemble an email
+address or a Danish CPR number. A line matching both patterns counts once. The
+job reports application names and counts. An unavailable or empty answer fails
+with an unknown result.
+
+Before enabling observation, install the [aggregate view](../../k8s/bases/infrastructure/controllers/coroot/log-privacy-view.sql)
+in the Coroot project database on each ClickHouse replica serving the job. The
+view owner needs access to the three source columns it reads. Give the separate
+job login only `SELECT` on `log_privacy_counts` and set its default database to
+the project database. Supply the `coroot-log-privacy-reader` Secret with a
+`netrc` entry for the configured ClickHouse service. Verify that this login can
+query the view and is refused access to `otel_logs`.
+
+Observe counts for a week and record any expected matches before wiring the
+check into the alert publisher. Keep application counts in the cluster and use
+a fixed message for any published alert.
+
 ## Kubescape runtime-detection alerts
 
 The Kubescape node-agent's **runtime-detection** alerts (rule violations,
@@ -352,22 +415,42 @@ The node-agent fans each alert out to **both destinations** (wired in
 ## Dead-man's-switch (off-cluster heartbeat)
 
 In-cluster alerting cannot tell you the cluster is down — it's down too. A tiny
-`cluster-heartbeat` CronJob (`healthchecks` namespace, every 5 minutes) covers
-that: it pings an **external** [Healthchecks](https://healthchecks.io) check
-unconditionally. A successful ping proves the cluster as a whole is alive — a
-node, the scheduler, kubelet, the CNI, DNS and egress all worked. If the
-cluster dies, the pings stop and Healthchecks opens an issue in
-`devantler-tech/platform` through its GitHub integration, out-of-band.
+`cluster-heartbeat` CronJob (`healthchecks` namespace, every minute) covers
+that. It lists the nodes and reports to an **external**
+[Healthchecks](https://healthchecks.io) check, which opens an issue in
+`devantler-tech/platform` through its GitHub integration, out-of-band:
 
-The ping is deliberately not gated on any component: component health (Coroot,
-Prometheus, …) is alerted on in-cluster through the platform alert publisher
-and checked by connecting to the cluster. This switch signals exactly one
-thing — "the cluster as a whole stopped".
+| What the job sees | What it does | When the issue opens |
+| --- | --- | --- |
+| Every server is ready | Pings. That also proves a node, the scheduler, kubelet, the CNI, DNS, egress and the API server work | — |
+| A server has not been ready for a minute, or a permanent server is gone | Reports a failure | At once |
+| The nodes cannot be read, or the job cannot run | Nothing | When the check's timeout and grace have passed |
+
+The issue's text is fixed and never names a server. While the check is down,
+further failure reports open no new issue.
+
+**Planned restarts.** Cordon the server first. A cordoned server, or one the
+autoscaler is removing, may be not ready for 30 minutes before it is reported,
+so a planned restart opens no issue. Nothing has to be switched back on. A
+server younger than 10 minutes is still joining and is left out. The number of
+permanent servers follows `ksail.prod.yaml`, and a test keeps the two equal.
+
+Replacing or resizing a permanent server removes it from the node list, and so
+does raising the number of permanent servers until the new one has joined. Each
+reports a failure at once, so expect one issue per server and close them afterwards.
+
+GitHub sends a phone notification for a mention, not for an issue in a watched
+repository. The `mention-on-outside-alert.yaml` workflow therefore comments on
+each issue Healthchecks opens and mentions the maintainer. It runs on GitHub's
+own runners, so it works when the cluster does not.
+
+Component health (Coroot, Prometheus, …) is deliberately not read here: it is
+alerted on in-cluster through the platform alert publisher.
 
 The check is declared in Git, not in the Healthchecks UI. The
 [`devantler-tech/healthchecks`](https://github.com/devantler-tech/healthchecks)
-tenant publishes it as a Crossplane `Check` (5 minute timeout, 10 minute grace,
-the GitHub integration as its channel), and the platform applies that release
+tenant publishes it as a Crossplane `Check` with the GitHub integration as its
+channel, and the platform applies that release
 into the `healthchecks` namespace (`k8s/bases/infrastructure/tenants/healthchecks/`).
 The provider creates the check and writes its ping URL to the Check's
 connection Secret, `cluster-heartbeat-ping`, which the Job mounts read-only. The
@@ -382,6 +465,41 @@ A second check, `alert-publisher`, follows the same pattern for the platform
 alert publisher: its ping URL arrives in the `alert-publisher-heartbeat-ping`
 Secret, and `alert-publisher-heartbeat` pings it only while the publisher keeps
 succeeding (see [Alerting → GitHub issues](#alerting--github-issues)).
+
+### Customer services check
+
+A third check, `customer-services`, looks at what customers use from the
+outside. `customer-services-heartbeat`
+(`providers/hetzner/infrastructure/services/customer-services-heartbeat/`)
+loads the website, the portal's status page, the customers' sign-in page and the
+accounts service on their public addresses, and pings only when all of them
+answer. It has no access to the API server.
+
+When Healthchecks opens an issue for `customer-services`:
+
+1. Read the logs of the last runs. They name each part that did not answer:
+   `kubectl -n healthchecks logs -l app=customer-services-heartbeat --prefix --tail=10`
+   Coroot keeps older runs. "The ping failed" means that customers are fine and
+   the way to Healthchecks is not. "No ping URL" means that the Secret from the
+   Check is missing.
+2. No Job, or no log: the job itself has stopped. Look at the CronJob and its
+   events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
+3. All four parts named: suspect what they share, such as DNS, Cloudflare, the
+   gateway or the network, before any single app.
+4. The portal alone: its log says why, with one word.
+   `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
+   `database` means the portal's database did not answer in time. `order-mail`
+   means an order email is waiting: look at the operator's order page and the
+   mail server. `customer-mail` means the same for a paid invoice, an offer or an
+   invitation: the operator's request list and the workspace page say which one.
+   `ok` covers these emails only, not every email we send. No such line usually
+   means that the request never reached the portal: look at its Pods and its
+   route.
+5. The sign-in page or the accounts service: both run in `customer-identity`.
+   Look at their Pods and at the database they use.
+
+Healthchecks closes nothing by itself. Close the issue when the cause is fixed
+and the pings are back.
 
 ## Off-cluster backup
 

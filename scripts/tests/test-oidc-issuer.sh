@@ -19,6 +19,7 @@ readonly aws_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-w
 readonly ses_identity_dir='k8s/providers/hetzner/infrastructure/operations/aws-ses-workload-identity'
 readonly site_sender_role='k8s/providers/hetzner/apps/business-site-ses/role.yaml'
 readonly identity_sender_role='k8s/providers/hetzner/apps/customer-identity-ses/role.yaml'
+readonly mail_sender_role='k8s/bases/components/mail-sender/role.yaml'
 readonly relay_rotation_role='k8s/providers/hetzner/apps/ses-relay-rotation/role.yaml'
 readonly issuer_mentions='oidc-issuer|oidc\.(\$\{[A-Za-z_]+[}:]|platform\.devantler\.tech)'
 # Under TMPDIR, so a local Docker VM that shares only the home folder can mount it.
@@ -149,6 +150,28 @@ aws_issuer_consumer() {
                 Effect:"Allow", Action:"iam:ListAccessKeys", Resource:"arn:aws:iam::939001610192:user/email/email-smtp"
               }]}
             }]) | del(.spec.forProvider.inlinePolicy)
+        elif $name == "mail-sender-PROJECT" then
+          select((.spec.forProvider | keys) == ["description","inlinePolicy","maxSessionDuration","tags"] and
+            .spec.forProvider.maxSessionDuration == 3600 and
+            (.spec.forProvider.inlinePolicy | map(.policy |= fromjson)) == [{
+              name:"write-to-the-customer",
+              policy:{Version:"2012-10-17", Statement:[{
+                Effect:"Allow", Action:["ses:SendEmail", "ses:SendRawEmail"],
+                Resource:[
+                  "arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech",
+                  "arn:aws:ses:eu-central-1:939001610192:configuration-set/mail-sender-${aws:PrincipalTag/project}"
+                ],
+                Condition:{
+                  StringEquals:{
+                    "ses:TenantName":"${aws:PrincipalTag/project}",
+                    "ses:FromAddress":"${aws:PrincipalTag/project}@send.devantler.tech",
+                    "ses:FeedbackAddress":"postmaster@devantler.tech"
+                  },
+                  "ForAllValues:StringEquals":{"ses:Recipients":"${aws:PrincipalTag/recipient}"},
+                  Null:{"ses:Recipients":"false"}
+                }
+              }]}
+            }]) | del(.spec.forProvider.inlinePolicy)
         else . end
       else
         select(.spec.forProvider.url == ("https://" + $host) and .spec.forProvider.clientIdList == ["sts.amazonaws.com"]) |
@@ -198,6 +221,9 @@ named_elsewhere() {
           ;;
         "$1/${identity_sender_role}")
           if aws_issuer_consumer "${file}" Role customer-identity-ses system:serviceaccount:customer-identity:customer-identity-ses; then continue; fi
+          ;;
+        "$1/${mail_sender_role}")
+          if aws_issuer_consumer "${file}" Role mail-sender-PROJECT system:serviceaccount:PROJECT:mail-sender; then continue; fi
           ;;
         "$1/${mail_issuer_patch}")
           if yq -N -o=json -I=0 '.' "${file}" 2>/dev/null |
@@ -309,6 +335,10 @@ done <<CASES
 ${site_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "*" | tostring)
 ${site_sender_role}	.metadata.annotations.alternate = "oidc.platform.devantler.tech"
 ${identity_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:business-site:business-site-ses" | tostring)
+${mail_sender_role}	.spec.forProvider.assumeRolePolicy |= (fromjson | .Statement[0].Condition.StringEquals["oidc.platform.devantler.tech:sub"] = "system:serviceaccount:*:mail-sender" | tostring)
+${mail_sender_role}	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | del(.Statement[0].Condition["ForAllValues:StringEquals"]) | tostring)
+${mail_sender_role}	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "ses:*" | tostring)
+${mail_sender_role}	.spec.forProvider.managedPolicyArns = ["arn:aws:iam::aws:policy/AdministratorAccess"]
 ${aws_identity_dir}/role-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action = "iam:*" | tostring)
 ${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Action += ["ses:SendEmail"] | tostring)
 ${ses_identity_dir}/role-ses-canary.yaml	.spec.forProvider.inlinePolicy[0].policy |= (fromjson | .Statement[0].Resource = "*" | tostring)
@@ -528,8 +558,11 @@ mkdir -p "${work}/kube"
 printf 'apiVersion: v1\nkind: Config\nclusters: [{name: c, cluster: {server: "http://127.0.0.1:9"}}]\nusers: [{name: u, user: {}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\n' \
   >"${work}/kube/config"
 chmod -R a+rX "${work}" "${work}/kube"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
 container="oidc-issuer-$$-${RANDOM}"
-docker run -d --name "${container}" --user 65532:65532 --read-only --tmpfs /tmp --cap-drop ALL \
+docker run --pull=never -d --name "${container}" --user 65532:65532 --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --mount "type=bind,src=${work}/kube,dst=/kube,readonly" -e HOME=/tmp \
   -p "127.0.0.1::8001" --entrypoint kubectl "${image}" "${args[@]}" --kubeconfig=/kube/config >/dev/null
 url=''

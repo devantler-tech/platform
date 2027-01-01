@@ -33,9 +33,17 @@ guarded signed image override and generated CRD operations. The post-render guar
 checks the effective FluxInstance in each rendered cluster, so stock Flux 2.9.6
 (helm-controller 1.6.5 / Helm 4.2.4) cannot use the 4.3.1 rendering verdict.
 `scripts/tests/test-controller-helm-profile.sh` composes the committed instances
-with released operator 0.65.0 and the pinned Flux distribution artifact, checks the full
+with released operator 0.66.0 and the pinned Flux distribution artifact, checks the full
 upstream 1.7.1 CRD spec, and retains replicas and the identity/RBAC boundary.
 WebApp schema fixtures use the unchanged 1.9.6 source/kustomize controllers.
+
+The Flux Operator chart 0.66.0 regenerates its values schema and updates the
+FluxInstance CRD description for SPIFFE Broker endpoints. For the Docker and Hetzner
+values and post-renderers, the install and upgrade manifests differ from 0.65.0
+only in chart and app version labels, the operator image tag, and that description.
+Both FluxInstances omit SPIFFE, so the existing chart settings and controller
+profile still apply. The Stage storage rehearsal installs the same 0.66.0 chart
+by OCI manifest digest.
 
 Keeping distribution 2.9.6 allows the operator's compatibility gate to return to
 the previous 2.9.x profile. A full 2.10 distribution upgrade would refuse that

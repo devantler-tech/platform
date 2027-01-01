@@ -1,0 +1,16 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: hosted-unconfigured
+  namespace: kube-system
+  labels:
+    platform.devantler.tech/hosted-project: unconfigured
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      namespace: unconfigured
+  to:
+    - group: ""
+      kind: Secret
+      name: hosted-unconfigured

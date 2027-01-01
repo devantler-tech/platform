@@ -102,8 +102,8 @@ spec:
       namespace: kagent
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
-      name: portal-preview-db
-      namespace: business-site-dev
+      name: mattermost-db
+      namespace: mattermost
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
       name: substrate-db
@@ -121,8 +121,8 @@ spec:
       name: wedding-db
       namespace: wedding-app
   healthCheckExprs:
-    # Same predicate as the crossplane-provider-unhealthy-alert CronJob: the
-    # Provider's Healthy condition is True.
+    # Report when a Provider's Healthy condition has yet to become True or
+    # has stopped being True.
     - apiVersion: pkg.crossplane.io/v1
       kind: Provider
       current: >-

@@ -1,0 +1,40 @@
+# Platform-applied, additive to the tenant's own policies. The website's daily check
+# of closed customer sign-ins reaches only the portal database, ZITADEL's public name
+# and DNS. cilium-network-policy-portal-db.yaml admits it on the database side; its
+# inputs are external-secret-customer-retention.yaml.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: business-site-customer-retention
+  namespace: business-site
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: business-site-customer-retention
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: business-site-portal-db
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: accounts.devantler.tech
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"

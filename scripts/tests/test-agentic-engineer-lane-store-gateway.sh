@@ -21,10 +21,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dir="${root}/k8s/bases/infrastructure/lane-store"
 # The gateway image Substrate's control-plane chart runs as atenet-egress. The chart, not this
-# repository, chooses it, so the pin below is the one chart 1.0.0 deploys; moving the chart fails
+# repository, chooses it, so the pin below is the one chart 1.1.0 deploys; moving the chart fails
 # this test until the pin follows it.
-gateway_image='cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b'
-gateway_chart='1.0.0'
+gateway_image='cr.agentgateway.dev/agentgateway:v0.0.0-alpha.9dcde506@sha256:73f8032edd52b7c9776e032f3e6663a74806eaf4974a9a193d034c85ea05d1e9'
+gateway_chart='1.1.0'
 # An explicit template also makes BSD mktemp honor a Docker-visible TMPDIR.
 work="$(mktemp -d "${TMPDIR:-/tmp}/lane-store-gateway.XXXXXX")"
 network=''
@@ -89,12 +89,16 @@ done < <(yq '.spec.template.spec.containers[] | select(.name == "webdav") | .arg
 [[ "${args[*]:0:4}" == 'serve webdav /data --addr=:8080' ]] ||
   fail "the store no longer serves WebDAV from /data on :8080: ${args[*]}"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${store_image}" >/dev/null || fail "${store_image} was not downloaded"
+docker_download pull --quiet "${gateway_image}" >/dev/null || fail "${gateway_image} was not downloaded"
 network="lane-store-gateway-$$-${RANDOM}"
 docker network create "${network}" >/dev/null
 store="${network}-store"
 containers+=("${store}")
 mkdir -p "${work}/data" "${work}/gateway"
-docker run -d --name "${store}" --network "${network}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
+docker run --pull=never -d --name "${store}" --network "${network}" --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=${work}/data,dst=/data" \
   "${store_image}" "${args[@]}" >/dev/null
 store_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${store}")"
@@ -114,7 +118,7 @@ YAML
 chmod -R a+rX "${work}/gateway"
 gateway="${network}-gateway"
 containers+=("${gateway}")
-docker run -d --name "${gateway}" --network "${network}" --read-only --tmpfs /tmp --cap-drop ALL \
+docker run --pull=never -d --name "${gateway}" --network "${network}" --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --mount "type=bind,src=${work}/gateway,dst=/etc/agentgateway,readonly" \
   -p 127.0.0.1::3000 "${gateway_image}" -f /etc/agentgateway/config.yaml >/dev/null
 
@@ -157,7 +161,7 @@ owner='lane-0123456789abcdef0123456789abcdef'
 [[ "$(reply created MKCOL memory/)" == 201 ]] || fail "MKCOL did not create memory/: $(head -c 300 "${work}/created")"
 [[ "$(reply listed PROPFIND memory/ -H 'Depth: 1')" == 207 ]] || fail "PROPFIND did not list memory/: $(head -c 300 "${work}/listed")"
 grep -q 'multistatus' "${work}/listed" || fail 'the listing has no multistatus body'
-[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-14400' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
+[[ "$(reply locked LOCK memory/ -H 'Timeout: Second-1800' -H 'Content-Type: application/xml' --data-binary "${lockinfo/OWNER/${owner}}")" == 200 ]] ||
   fail "LOCK did not take the lease: $(head -c 300 "${work}/locked")"
 token="$(header locked Lock-Token)"
 [[ "${token}" =~ ^\<[0-9]+\>$ ]] || fail "the lease reply carried no Lock-Token: ${token}"
@@ -172,7 +176,7 @@ put="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "${A}" -H "If: (${token
 # Exercise the role harness's own client through the same pinned gateway and
 # store. A later process starts with an empty workspace and must recover the
 # cursor before it can return a successful native result.
-(cd "${root}" && go build -o "${work}/lane-state" ./scripts/kagent-harness/cmd/lane-state)
+go -C "${root}/scripts/kagent-harness/cmd/lane-state" build -mod=readonly -o "${work}/lane-state" .
 result='{"type":"result","subtype":"success"}'
 cat >"${work}/save-cursor.sh" <<'TURN'
 test ! -e "$LANE_MEMORY_DIR/cursor"
