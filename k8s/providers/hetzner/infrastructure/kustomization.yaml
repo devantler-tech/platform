@@ -82,10 +82,9 @@ resources:
   - cluster-policies/restrict-storage-to-baseline-workers.yaml
   - cluster-policies/drain-autoscale-node-storage.yaml
   # Longhorn 1.13.1 generates a shell pre-stop hook in its distroless CSI
-  # registrar. Admission prevents reintroduction; retrofit fixes the existing
-  # runtime-generated DaemonSet. Both are exact and version-coupled (#3931).
+  # registrar. One version-coupled policy repairs the existing DaemonSet and
+  # prevents reintroduction at admission (#3931).
   - cluster-policies/remove-longhorn-registrar-prestop.yaml
-  - cluster-policies/remove-existing-longhorn-registrar-prestop.yaml
   # Keep the existing root identity for the exact temporary V1 benchmark runtime.
   - cluster-policies/mutating-admission-policy-longhorn-v1-benchmark-runtime.yaml
   - cluster-policies/mutating-admission-policy-binding-longhorn-v1-benchmark-runtime.yaml
