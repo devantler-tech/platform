@@ -70,7 +70,7 @@ func renderWithInputs(t *testing.T, source string, overrides map[string]string) 
 // templateFuncs are the External Secrets v2 (sprig) functions the templates
 // use, with sprig's semantics: fromJson yields nil for input that is not JSON,
 // get yields "" for a missing key, also on a nil map, and fails on anything but
-// a map, dict makes an empty map, toString formats any other value with %v, and kindIs compares the
+// a map, dict makes an empty map, trim and toJson do what they say, toString formats any other value with %v, and kindIs compares the
 // reflect kind ("invalid" for nil).
 var templateFuncs = template.FuncMap{
 	"kindIs": func(kind string, value any) bool { return reflect.ValueOf(value).Kind().String() == kind },
@@ -86,6 +86,14 @@ var templateFuncs = template.FuncMap{
 		return output
 	},
 	"dict": func() map[string]any { return map[string]any{} },
+	"trim": strings.TrimSpace,
+	"toJson": func(value any) string {
+		output, err := json.Marshal(value)
+		if err != nil {
+			return ""
+		}
+		return string(output)
+	},
 	"get": func(values map[string]any, key string) any {
 		if value, ok := values[key]; ok {
 			return value
@@ -454,10 +462,10 @@ func TestLiveStripeFilesReadOnlyTheirRecordAndMayBeAbsent(t *testing.T) {
 	}
 }
 
-// Merge skips any absent record, so every input except the invoice key and the
-// live Stripe record keeps a plain reference: its absence still fails the render, and External Secrets
+// Merge skips any absent record, so every input except the invoice key, the live Stripe
+// record and what the GitHub App needs keeps a plain reference: its absence still fails the render, and External Secrets
 // keeps the last good Secret instead of writing an incomplete one.
-func TestOnlyTheBillingRecordsMayBeAbsent(t *testing.T) {
+func TestOnlyTheOptionalRecordsMayBeAbsent(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	templates, ok := field(t, doc, "spec", "target", "template", "data").(map[string]any)
 	if !ok {
@@ -471,7 +479,8 @@ func TestOnlyTheBillingRecordsMayBeAbsent(t *testing.T) {
 	inputs["company_stripe_key"], inputs["company_stripe_webhook_secret"], inputs["company_stripe_tax_rate"] = "rk_test_fixture", "whsec_fixture", "txr_fixture"
 	inputs["numina_record"] = `{"api-key":"numi_fixture"}`
 	inputs["stripe_record"] = `{"api-key":"rk_live_fixture","webhook-secret":"whsec_fixture"}`
-	optional := map[string]bool{"numina_record": true, "stripe_record": true}
+	inputs["github_app_record"], inputs["portal_zitadel_record"] = githubAppRecord(nil), `{"github-sign-in":"399000000000000001"}`
+	optional := map[string]bool{"numina_record": true, "stripe_record": true, "github_app_record": true, "portal_zitadel_record": true}
 	renderAll := func(inputs map[string]string) error {
 		for file, source := range templates {
 			if _, err := execute(source.(string), inputs); err != nil {

@@ -42,6 +42,7 @@ func expectedPayload(kind string) string {
 "secret/data/apps/business-site/stripe":{"capabilities":["read"]},
 "secret/data/apps/business-site/stripe-test":{"capabilities":["read"]},
 "secret/data/apps/business-site/portal-calendar-google":{"capabilities":["read"]},
+"secret/data/apps/business-site/github-app":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`
 	case "preview-role":

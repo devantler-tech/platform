@@ -333,7 +333,7 @@ func TestCommittedWebApp(t *testing.T) {
 				t.Fatalf("expected actual API validation refusal, not success or an operational error: %v", err)
 			}
 		}
-		t.Run("admits the extra company test credential, invoice key and live card files only for the runtime projection", func(t *testing.T) {
+		t.Run("admits the extra company test credential, invoice key, live card files and GitHub App only for the runtime projection", func(t *testing.T) {
 			keys := []string{"disclosure", "portal-settings", "portal-client-secret", "portal-database-ca",
 				"smtp-username", "smtp-password", "portal-zitadel-token", "portal-stalwart-booking",
 				"portal-company-stripe-key", "portal-company-stripe-webhook-secret"}
@@ -377,6 +377,17 @@ func TestCommittedWebApp(t *testing.T) {
 			if err := admit(withProjection("another-secret", []interface{}{cardKey, cardSecret})); err != nil {
 				t.Fatal(err)
 			}
+			app := map[string]interface{}{"key": "portal-github-app", "path": "portal-github-app"}
+			repositories := append(slices.Clone(cards), app)
+			if err := admit(withProjection("business-site-runtime", repositories)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, withProjection("another-secret", repositories))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(cards), map[string]interface{}{"key": "portal-github-app", "path": "another-path"})))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey, app)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(invoicing), cardKey, another, app)))
+			refused(t, withProjection("business-site-runtime", append(slices.Clone(repositories), another)))
+			refused(t, withProjection("business-site-runtime", []interface{}{app}))
 			items[8].(map[string]interface{})["path"] = "another-path"
 			refused(t, withProjection("business-site-runtime", items))
 		})

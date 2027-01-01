@@ -184,6 +184,9 @@ for change in \
   '.path["secret/data/apps/business-site/portal-calendar-google"].capabilities += ["update"]' \
   '.path["secret/metadata/apps/business-site/portal-calendar-google"] = {"capabilities": ["list"]}' \
   'del(.path["secret/data/apps/business-site/portal-calendar-google"])' \
+  '.path["secret/data/apps/business-site/github-app"].capabilities += ["update"]' \
+  '.path["secret/metadata/apps/business-site/github-app"] = {"capabilities": ["list"]}' \
+  'del(.path["secret/data/apps/business-site/github-app"])' \
   'del(.path["secret/data/apps/business-site/numina"])' \
   'del(.path["secret/data/apps/business-site/stripe"])' \
   '.path["auth/token/*"] = {"capabilities": ["read", "update"]}' \

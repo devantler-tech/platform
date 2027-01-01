@@ -960,16 +960,17 @@ reconcile_shared_instance_login() {
 ensure_idp() { log_call legacy-template; idp_id=legacy; }
 ensure_login_policy() { log_call "legacy-policy $1 $3"; }
 reconcile_customer_login_provider() { log_call "transition $1 $2"; }
+keep_portal_github_sign_in() { log_call "sign-in $1"; }
 `
 	for _, tt := range []struct {
 		name  string
 		calls string
 		ok    bool
 	}{
-		{"off", "legacy-template\nlegacy-policy customers legacy\nshared-template\ninstance off shared\noperator shared\n", true},
+		{"off", "legacy-template\nlegacy-policy customers legacy\nshared-template\ninstance off shared\noperator shared\nsign-in legacy\n", true},
 		{"off-operator-mismatch", "legacy-template\nlegacy-policy customers legacy\nshared-template\ninstance off shared\noperator shared\n", false},
 		{"activation-refused", "shared-template\noperator shared\ninstance on shared preflight\n", false},
-		{"activation", "shared-template\noperator shared\ninstance on shared preflight\nlegacy-template\ntransition legacy shared\ninstance on shared\n", true},
+		{"activation", "shared-template\noperator shared\ninstance on shared preflight\nlegacy-template\ntransition legacy shared\ninstance on shared\nsign-in shared\n", true},
 		{"rollback-operator-mismatch", "legacy-template\nshared-lookup\ntransition shared legacy\ninstance off shared\nshared-template\noperator shared\n", false},
 		{"rollback-template-update-refused", "legacy-template\nshared-lookup\ntransition shared legacy\ninstance off shared\nshared-template\n", false},
 	} {

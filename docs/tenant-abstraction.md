@@ -221,11 +221,12 @@ The `business-site` Kubernetes auth role, a Crossplane `AuthBackendRole` in
 binds the same-named service account in only that namespace. Its sole token
 policy, `app-business-site-disclosure-readonly`, is a Crossplane `Policy` there,
 like the other business-site reader policies. It
-reads five exact KV-v2 entries through the source-owned SecretStore: the
+reads seven exact KV-v2 entries through the source-owned SecretStore: the
 public disclosure, the platform-written SES SMTP credential, the portal's
 Numina (`apps/business-site/numina`) and Stripe (`apps/business-site/stripe`)
-billing keys, and the portal's Google calendar credential
-(`apps/business-site/portal-calendar-google`). It grants no value writes, metadata listing or other application
+billing keys, its separate Stripe Test mode record, the portal's Google calendar credential
+(`apps/business-site/portal-calendar-google`), and our GitHub App for customers'
+repositories (`apps/business-site/github-app`). It grants no value writes, metadata listing or other application
 paths. The only other permissions are lookup and revocation of the token itself,
 which the pinned ESO client uses when reusing and closing its authenticated
 connection. These do not authorize lookup or revocation of another token. The
@@ -238,7 +239,14 @@ to TokenRequest, without the `vault` default of its separate JWT connector.
 The tenant owner materializes and maintains the confirmed disclosure and the
 billing keys privately through the supported operator entry path. This role
 creates no value, enables no WebApp and grants no customer identity access.
-Reading the billing keys does not switch on either portal billing flag. Missing/unsafe
+Reading the billing keys does not switch on either portal billing flag.
+
+The GitHub App's record holds `app-id`, `client-id`, `client-secret`, `webhook-secret` and
+`private-key`. The portal gets them as one file, `portal-github-app`, and the setting that names
+it, once all five are well formed and the identity setup has published the ID of the GitHub
+sign-in. Until then the settings stay as they are, and the file is empty.
+
+Missing/unsafe
 projection refusal, actual ESO authentication and rotation, HTTPS staging and
 private-route closure remain live acceptance under #5247. Normal production
 reconciliation owns installation; a suspended deployment is not manually bypassed.
