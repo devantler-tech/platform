@@ -3,7 +3,7 @@
 set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$repo_root"
-policy=k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener.yaml
+policy=k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener-settings.yaml
 listener=k8s/providers/hetzner/infrastructure/controllers/openbao/transport/config-map-listener.yaml
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

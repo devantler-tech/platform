@@ -20,13 +20,11 @@ export GITHUB_ACTIONS=true GITHUB_REPOSITORY=devantler-tech/platform GITHUB_REF=
 # and it reports readiness in status.conditionStatus (as Kyverno v1.19.1 does).
 yq -o=json '.spec' k8s/providers/hetzner/infrastructure/cluster-policies/restrict-arc-openbao-certificate.yaml |
   jq '{metadata:{uid:"issuance-policy-uid"},spec:.,status:{conditionStatus:{ready:true}}}' >"$scratch/policy.json"
-# Native Kyverno v1.19.1 admission adds both rule defaults to the listener
-# ClusterPolicy. Keep the fixture independent of the verifier's expected-spec
-# construction.
-yq -o=json '.spec' k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener.yaml |
-  jq '.rules |= map(.skipBackgroundRequests=true | .validate.allowExistingViolations=true) |
-      {metadata:{uid:"policy-uid"},spec:(. + {admission:true,emitWarning:false,validationFailureAction:"Audit"}),
-      status:{conditions:[{type:"Ready",status:"True"}]}}' >"$scratch/listener-policy.json"
+# The listener policy has the same shape. Rendering adds blank lines to its multi-line
+# expressions, which must not read as drift.
+yq -o=json '.spec' k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener-settings.yaml |
+  jq 'walk(if type=="string" then gsub("\\n";"\n\n") else . end) |
+    {metadata:{uid:"policy-uid"},spec:.,status:{conditionStatus:{ready:true}}}' >"$scratch/listener-policy.json"
 yq -o=json '.' k8s/providers/hetzner/infrastructure/controllers/openbao/transport/config-map-listener.yaml |
   jq '.metadata.uid="listener-uid" | .metadata.resourceVersion="123"' >"$scratch/listener.json"
 readonly script="$PWD/scripts/verify-arc-transport.sh"
@@ -62,16 +60,14 @@ done <"$script" >"$delayed_script"
   exit 1
 }
 for file in k8s/providers/hetzner/infrastructure/cluster-policies/restrict-arc-openbao-certificate.yaml \
-  k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener.yaml \
+  k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-openbao-listener-settings.yaml \
   k8s/providers/hetzner/infrastructure/controllers/openbao/transport/config-map-listener.yaml; do
   mkdir -p "$scratch/source/$(dirname "$file")"
   cp "$file" "$scratch/source/$file"
-  if [[ "$file" == *restrict-arc-openbao-listener* ]]; then
-    yq -i '.spec.rules[].skipBackgroundRequests = false | .spec.rules[].validate.allowExistingViolations = false' "$scratch/source/$file"
+  if [[ "$file" == *restrict-arc-openbao-listener-settings* ]]; then
+    yq -i '.spec.failurePolicy = "Ignore"' "$scratch/source/$file"
   fi
 done
-jq '.spec.rules |= map(.skipBackgroundRequests=false | .validate.allowExistingViolations=false)' \
-  "$scratch/listener-policy.json" >"$scratch/explicit-listener-policy.json"
 cat >"$scratch/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "${GITHUB_SHA}"
@@ -138,16 +134,16 @@ case "$args" in
     if [[ "${PROOF_CASE:-}" == listener_content ]]; then jq '.data.password="synthetic"' "$PROOF_TEST_ROOT/listener.json"
     elif [[ "${PROOF_CASE:-}" == listener_churn && -e "$state/attempt" ]]; then jq '.metadata.uid="replacement-listener"' "$PROOF_TEST_ROOT/listener.json"
     else cat "$PROOF_TEST_ROOT/listener.json"; fi ;;
-  'get clusterpolicy restrict-arc-openbao-listener '*)
+  'get validatingpolicies.policies.kyverno.io restrict-arc-openbao-listener-settings '*)
     if [[ "${PROOF_CASE:-}" == listener_read_failure ]]; then printf 'private-error-sentinel\n' >&2; exit 17
-    elif [[ "${PROOF_CASE:-}" == source_explicit_false ]]; then cat "$PROOF_TEST_ROOT/explicit-listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_audit ]]; then jq '.spec.rules[0].validate.failureAction="Audit"' "$PROOF_TEST_ROOT/listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_background_drift ]]; then jq '.spec.rules[0].skipBackgroundRequests=false' "$PROOF_TEST_ROOT/listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_existing_drift ]]; then jq '.spec.rules[0].validate.allowExistingViolations=false' "$PROOF_TEST_ROOT/listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_unknown_field ]]; then jq '.spec.rules[0].unexpected=true' "$PROOF_TEST_ROOT/listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_admission_disabled ]]; then jq '.spec.admission=false' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_audit ]]; then jq '.spec.validationActions=["Audit"]' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_background_drift ]]; then jq '.spec.evaluation.background.enabled=false' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_existing_drift ]]; then jq '.spec.matchConditions |= map(select(.name != "not-grandfathered-update"))' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_unknown_field ]]; then jq '.spec.validations[0].unexpected=true' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_admission_disabled ]]; then jq '.spec.evaluation.admission.enabled=false' "$PROOF_TEST_ROOT/listener-policy.json"
     elif [[ "${PROOF_CASE:-}" == listener_failure_open ]]; then jq '.spec.failurePolicy="Ignore"' "$PROOF_TEST_ROOT/listener-policy.json"
-    elif [[ "${PROOF_CASE:-}" == listener_override ]]; then jq '.spec.rules[0].validate.failureActionOverrides=[{action:"Audit",namespaces:["openbao"]}]' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_not_ready ]]; then jq '.status.conditionStatus.ready=false' "$PROOF_TEST_ROOT/listener-policy.json"
+    elif [[ "${PROOF_CASE:-}" == listener_override ]]; then jq '.spec.validations[0].expression="true"' "$PROOF_TEST_ROOT/listener-policy.json"
     else cat "$PROOF_TEST_ROOT/listener-policy.json"; fi ;;
   'get validatingpolicies.policies.kyverno.io restrict-arc-openbao-certificate '*)
     if [[ "${PROOF_CASE:-}" == issuance_admission_disabled ]]; then jq '.spec.evaluation.admission={enabled:false}' "$PROOF_TEST_ROOT/policy.json"
@@ -189,7 +185,7 @@ case "$args" in
     if jq -e --slurpfile public "$PROOF_TEST_ROOT/listener.json" '.data == $public[0].data and ((.binaryData // {}) | length) == 0' "$file" >/dev/null; then exit 0; fi
     [[ "${PROOF_CASE:-}" != listener_admit ]] || exit 0
     if [[ "${PROOF_CASE:-}" == listener_api_error ]]; then printf 'connection refused\n' >&2
-    else printf 'restrict-arc-openbao-listener public-listener-settings-only denied\n' >&2; fi
+    else printf 'Policy restrict-arc-openbao-listener-settings failed: denied\n' >&2; fi
     exit 1 ;;
   'create --dry-run=server '*)
     file=${args##* -f }
@@ -358,7 +354,6 @@ run_case node_read_failure 23 same-node-node-bindings
 run_case wrong_reason 1 same-node-evidence-validation
 run_case lost_events 1 same-node-evidence-validation
 run_case webhook_denied 0
-run_case source_explicit_false 0
 run_case source_explicit_drift 1
 run_case listener_read_failure 17
 run_case tls_error 60
@@ -393,7 +388,7 @@ grep -Fxq 'ARC transport: owned probe cleanup verified' "$scratch/output"
 for name in sealed split_health stale_probe admit_privilege api_failure api_validation_failure unrelated_privilege_denial wrong_node reachable cert_error \
   listener_content listener_churn listener_audit listener_admission_disabled listener_failure_open listener_override \
   listener_admit listener_api_error issuance_admission_disabled issuance_exclusion issuance_failure_open issuance_override \
-  listener_background_drift listener_existing_drift listener_unknown_field \
+  listener_background_drift listener_not_ready listener_existing_drift listener_unknown_field \
   issuance_background_drift issuance_not_ready issuance_unknown_field \
   identity_stale identity_ordinal_only; do run_case "$name" 1; done
 run_case replacement 4
