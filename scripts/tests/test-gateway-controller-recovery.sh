@@ -42,12 +42,18 @@ case "$*" in
     name="${3#/api/v1/namespaces/kube-system/pods/}"
     name="${name%/eviction}"
     printf '%s\n' "${name}" >>"${CASE_DIR}/eviction-requests"
-    uid="$(awk -F ':' -v name="${name}" '$1 == name {print $2}' "${CASE_DIR}/pods")"
-    [[ -n "${uid}" ]]
-    jq -e --arg name "${name}" --arg uid "${uid}" \
+    requested_uid="$(jq -er '.deleteOptions.preconditions.uid | strings | select(length > 0)' "$5")"
+    printf '%s\n' "${requested_uid}" >>"${CASE_DIR}/eviction-uids"
+    jq -e --arg name "${name}" --arg uid "${requested_uid}" \
       '. == {apiVersion: "policy/v1", kind: "Eviction", metadata: {name: $name, namespace: "kube-system"},
              deleteOptions: {preconditions: {uid: $uid}}}' "$5" >/dev/null
+    current_uid="${CURRENT_POD_UID:-$(awk -F ':' -v name="${name}" '$1 == name {print $2}' "${CASE_DIR}/pods")}"
+    if [[ "${requested_uid}" != "${current_uid}" ]]; then
+      printf 'pod UID precondition refused\n' >&2
+      exit 1
+    fi
     [[ "${FAIL_EVICTION:-}" != true ]] || exit 1
+    printf '%s\n' "${name}" >>"${CASE_DIR}/accepted-evictions"
     ;;
   *)
     printf 'unexpected kubectl arguments: %s\n' "$*" >&2
@@ -75,6 +81,8 @@ check() {
   local name="$1" want="$2" requests="$3" code=0 actual_requests
   shift 3
   : >"${CASE_DIR}/eviction-requests"
+  : >"${CASE_DIR}/eviction-uids"
+  : >"${CASE_DIR}/accepted-evictions"
   env RESTART="${deployed_restart}" "$@" CASE_DIR="${CASE_DIR}" HOME="${CASE_DIR}" PATH="${tmp_dir}/bin:${PATH}" \
     sh "${tmp_dir}/recovery.sh" >"${CASE_DIR}/output" 2>&1 || code=$?
   [[ "${code}" == "${want}" ]] || fail "${name}: exit ${code}, want ${want}: $(<"${CASE_DIR}/output")"
@@ -100,6 +108,15 @@ printf '%s\n' "${healthy}" >"${CASE_DIR}/operator-b.log"
 check 'the broken operator is evicted once and the healthy operator stays' 0 'operator-a'
 check "a broken operator is only reported while restarts are off" 1 "" RESTART=false
 check 'a refused eviction fails the job' 1 'operator-a' FAIL_EVICTION=true
+
+readonly replacement_uid='c157aa30-ad50-48bc-9d6f-2a557e62de7c'
+check 'the API refuses a replacement at the same name' 1 'operator-a' CURRENT_POD_UID="${replacement_uid}"
+[[ "$(<"${CASE_DIR}/eviction-uids")" == "${operator_a_uid}" ]] ||
+  fail 'the single eviction request must carry the UID observed at discovery'
+[[ ! -s "${CASE_DIR}/accepted-evictions" ]] || fail 'the replacement eviction was accepted'
+[[ "$(<"${CASE_DIR}/output")" == *'pod UID precondition refused'* ]] ||
+  fail 'the eviction failed before the API compared the pod UIDs'
+
 check 'no eviction while the Gateway API does not answer' 1 '' FAIL_API=true
 check 'an unreadable pod list fails the job' 1 '' FAIL_PODS=true
 
