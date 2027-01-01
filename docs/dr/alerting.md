@@ -489,15 +489,17 @@ When Healthchecks opens an issue for `customer-services`:
    events first, then at the [cluster heartbeat](#dead-mans-switch-off-cluster-heartbeat).
 3. All four parts named: suspect what they share, such as DNS, Cloudflare, the
    gateway or the network, before any single app.
-4. The portal alone: its log says why, with one word.
+4. The portal alone: open `https://portal.devantler.tech/statusz`. After
+   `not ok:` it names the part that fails, with one word. A website older than
+   business-site#2456 says only `not ok`. Then the word is in its log:
    `kubectl -n business-site logs -l app.kubernetes.io/name=business-site --tail=500 | grep 'portal: status:'`
    `database` means the portal's database did not answer in time. `order-mail`
    means an order email is waiting: look at the operator's order page and the
    mail server. `customer-mail` means the same for a paid invoice, an offer or an
    invitation: the operator's request list and the workspace page say which one.
-   `ok` covers these emails only, not every email we send. No such line usually
-   means that the request never reached the portal: look at its Pods and its
-   route.
+   `ok` covers these emails only, not every email we send. No answer and no such
+   line usually means that the request never reached the portal: look at its Pods
+   and its route.
 5. The sign-in page or the accounts service: both run in `customer-identity`.
    Look at their Pods and at the database they use.
 
