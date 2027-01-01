@@ -42,12 +42,13 @@ expect() {
 
 # The message that stopped a deployment on 27 December 2026.
 gateway='signing digest: getting keypair and token: retrieving ID token: reading ID token: fetching ambient OIDC credentials: identity token request to provider github-actions failed with status 504 Gateway Timeout: "upstream request timeout"'
+rekor_outage='error during POST https://rekor.sigstore.dev/api/v1/log/entries: 502 Bad Gateway'
 
 expect "a signature that works runs once" 0 "" 1 0
 expect "a short outage is repeated" 1 "${gateway}" 2 0
 expect "the last attempt can still succeed" 3 "${gateway}" 4 0
 expect "a long outage fails with cosign's own exit code" 99 "${gateway}" 4 7
-expect "the transparency log answers 502" 1 'error during POST https://rekor.sigstore.dev/api/v1/log/entries: 502 Bad Gateway' 2 0
+expect "the transparency log answers 502" 1 "${rekor_outage}" 2 0
 expect "the registry answers 503" 1 'PUT https://ghcr.io/v2/a/manifests/b: unexpected status code 503 Service Unavailable' 2 0
 expect "a request runs out of time" 1 'Post "https://fulcio.sigstore.dev/api/v2/signingCert": context deadline exceeded' 2 0
 expect "a connection is lost" 1 'read tcp 10.0.0.1:443: connection reset by peer' 2 0
@@ -87,11 +88,12 @@ fi
 cat >"${scratch}/bin/cosign" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${CALLS}"
-command_to_fail="${FAIL_COMMAND:-verify}"
-[[ "$1" != "${command_to_fail}" ]] || (($(grep -c "^${command_to_fail} " "${CALLS}") > FAILURES)) || {
+failure_prefix="${FAIL_CALL_PREFIX:-verify} "
+if [[ "$*" == "${failure_prefix}"* ]] &&
+  (($(awk -v prefix="${failure_prefix}" 'index($0, prefix) == 1 { count++ } END { print count+0 }' "${CALLS}") <= FAILURES)); then
   printf 'Error: %s\nerror during command execution: %s\n' "${MESSAGE}" "${MESSAGE}" >&2
   exit 10
-}
+fi
 SH
 # publish <name> <workflow> <refusals> <message> <expected reads> <expected exit>
 publish() {
@@ -151,7 +153,7 @@ run_alert_publisher() (
   IMAGE="${alert_image}" IMAGE_TAG="${alert_tag}" PUBLISHED_DIGEST="${alert_digest}" \
     GITHUB_SHA=reviewed ARCHIVE_SHA="${alert_archive}" IMAGE_ID="${alert_image_id}" \
     BINARY_SHA="${alert_binary}" VERIFICATION_RUN="${alert_run}" \
-    FAIL_COMMAND="$1" FAILURES="$2" MESSAGE="$3" bash "${scratch}/step.sh" >"${scratch}/out" 2>&1
+    FAIL_CALL_PREFIX="$1" FAILURES="$2" MESSAGE="$3" bash "${scratch}/step.sh" >"${scratch}/out" 2>&1
 )
 
 cat >"${scratch}/expected-calls" <<EOF
@@ -159,33 +161,50 @@ docker push ${alert_image}:${alert_tag}
 docker image inspect --format {{json .RepoDigests}} ${alert_image}:${alert_tag}
 sign --yes ${alert_digest}
 verify ${alert_certificate} ${alert_digest}
-verify ${alert_certificate} ${alert_digest}
 attest --yes --type cyclonedx --predicate ${scratch}/alert-publisher-sbom.json ${alert_digest}
 attest --yes --type ${alert_type} --predicate ${scratch}/alert-publisher-provenance.json ${alert_digest}
 verify-attestation --type cyclonedx ${alert_certificate} ${alert_digest}
 verify-attestation --type ${alert_type} ${alert_certificate} ${alert_digest}
 EOF
-if run_alert_publisher verify 1 'no signatures found' &&
-  diff -u "${scratch}/expected-calls" "${CALLS}" &&
-  jq -e --arg archive "${alert_archive}" --arg image "${alert_image_id}" --arg binary "${alert_binary}" --arg run "${alert_run}" \
-    '. == {sourceRevision:"reviewed",verifiedArchiveSHA256:$archive,verifiedImageID:$image,binarySHA256:$binary,verificationRun:$run}' \
-    "${scratch}/alert-publisher-provenance.json" >/dev/null &&
-  grep -qxF "Published and verified: ${alert_digest}" "${scratch}/out"; then
-  echo 'ok the alert publisher retries verification and publishes the verified build receipt'
-else
-  echo 'FAIL the alert publisher did not retry verification and publish the verified build receipt'
-  cat "${scratch}/out"
-  failures=$((failures + 1))
-fi
+expect_alert_retry() {
+  local command="$1" message="$2"
+  awk -v prefix="${command} " '{ print; if (index($0, prefix) == 1) print }' \
+    "${scratch}/expected-calls" >"${scratch}/expected-retry"
+  if run_alert_publisher "${command}" 1 "${message}" &&
+    diff -u "${scratch}/expected-retry" "${CALLS}" &&
+    jq -e --arg archive "${alert_archive}" --arg image "${alert_image_id}" --arg binary "${alert_binary}" --arg run "${alert_run}" \
+      '. == {sourceRevision:"reviewed",verifiedArchiveSHA256:$archive,verifiedImageID:$image,binarySHA256:$binary,verificationRun:$run}' \
+      "${scratch}/alert-publisher-provenance.json" >/dev/null &&
+    grep -qxF "Published and verified: ${alert_digest}" "${scratch}/out"; then
+    echo "ok the alert publisher retries ${command} and publishes the verified build receipt"
+  else
+    echo "FAIL the alert publisher did not retry ${command} and publish the verified build receipt"
+    cat "${scratch}/out"
+    failures=$((failures + 1))
+  fi
+}
 
-status=0
-run_alert_publisher verify-attestation 1 'invalid attestation' || status=$?
-if [[ "${status}" == 10 ]] && ! grep -q '^Published and verified:' "${scratch}/out"; then
-  echo 'ok the alert publisher stops on an invalid attestation'
-else
-  echo "FAIL the alert publisher did not stop on an invalid attestation (exit ${status})"
-  failures=$((failures + 1))
-fi
+expect_alert_stop() {
+  local command="$1" message="$2" status=0
+  awk -v prefix="${command} " '{ print; if (index($0, prefix) == 1) exit }' \
+    "${scratch}/expected-calls" >"${scratch}/expected-terminal"
+  run_alert_publisher "${command}" 99 "${message}" || status=$?
+  if [[ "${status}" == 10 ]] &&
+    diff -u "${scratch}/expected-terminal" "${CALLS}" &&
+    ! grep -q '^Published and verified:' "${scratch}/out"; then
+    echo "ok the alert publisher stops on a terminal ${command} failure"
+  else
+    echo "FAIL the alert publisher did not stop on a terminal ${command} failure (exit ${status})"
+    failures=$((failures + 1))
+  fi
+}
+
+expect_alert_retry verify 'no signatures found'
+for type in cyclonedx "${alert_type}"; do
+  expect_alert_retry "attest --yes --type ${type}" "${rekor_outage}"
+  expect_alert_stop "attest --yes --type ${type}" 'identity token request to provider failed with status 403 Forbidden'
+done
+expect_alert_stop verify-attestation 'invalid attestation'
 
 ((failures == 0)) || {
   echo "${failures} checks failed" >&2

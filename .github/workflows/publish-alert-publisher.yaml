@@ -150,8 +150,10 @@ jobs:
             --arg image "${IMAGE_ID}" --arg binary "${BINARY_SHA}" \
             --arg run "${VERIFICATION_RUN}" \
             '{sourceRevision:$source,verifiedArchiveSHA256:$archive,verifiedImageID:$image,binarySHA256:$binary,verificationRun:$run}' > "${RUNNER_TEMP}/alert-publisher-provenance.json"
-          cosign attest --yes --type cyclonedx --predicate "${RUNNER_TEMP}/alert-publisher-sbom.json" "${digest_ref}"
-          cosign attest --yes --type https://devantler.tech/attestations/alert-publisher-build/v1 --predicate "${RUNNER_TEMP}/alert-publisher-provenance.json" "${digest_ref}"
+          .github/scripts/retry-signing.sh cosign attest --yes --type cyclonedx \
+            --predicate "${RUNNER_TEMP}/alert-publisher-sbom.json" "${digest_ref}"
+          .github/scripts/retry-signing.sh cosign attest --yes --type https://devantler.tech/attestations/alert-publisher-build/v1 \
+            --predicate "${RUNNER_TEMP}/alert-publisher-provenance.json" "${digest_ref}"
           for type in cyclonedx https://devantler.tech/attestations/alert-publisher-build/v1; do
             cosign verify-attestation --type "${type}" --certificate-identity "${identity}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com "${digest_ref}" > /dev/null
