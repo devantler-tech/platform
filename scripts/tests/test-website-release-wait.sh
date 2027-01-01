@@ -112,7 +112,6 @@ exercise() {
 exercise 'fresh wait on the current head' 0 "WAIT $WEBSITE_WAIT_HEAD run=42 until=2026-12-31T12:15:00Z"
 diff -u <(printf '%s\n' head schedule jobs ci release compare recheck) "$fixture/requests"
 exercise 'receipt exactly 20 minutes old' 0 CLEAR jobs '.jobs[0].steps[0].completed_at = "2026-12-31T11:40:00Z"'
-exercise 'latest scheduled run is ongoing' 0 CLEAR schedule '.workflow_runs[0] |= (.status = "in_progress" | .conclusion = null)'
 exercise 'wait step was skipped' 0 CLEAR jobs '.jobs[0].steps[0] |= (.conclusion = "skipped" | .completed_at = null)'
 exercise 'no scheduled run for the head' 0 CLEAR schedule '.total_count = 0 | .workflow_runs = []'
 exercise 'latest CI is queued' 0 CLEAR ci '.workflow_runs[0] |= (.status = "queued" | .conclusion = null)'
@@ -133,3 +132,28 @@ exercise 'jobs response is incomplete' 2 UNKNOWN jobs '.total_count += 1'
 exercise 'select job belongs to another attempt' 2 UNKNOWN jobs '.jobs[0].run_attempt = 1'
 exercise 'completed wait step has no timestamp' 2 UNKNOWN jobs 'del(.jobs[0].steps[0].completed_at)'
 exercise 'completed wait timestamp has extra text' 2 UNKNOWN jobs '.jobs[0].steps[0].completed_at += " invalid"'
+
+running_schedule='.workflow_runs[0] |= (.status = "in_progress" | .conclusion = null | .run_started_at = "2026-12-31T11:54:00Z")'
+running_wait="WAIT $WEBSITE_WAIT_HEAD run=42 until=2026-12-31T12:14:00Z"
+exercise 'running scheduler reserves production while CI is pending' 0 "$running_wait" \
+  schedule "$running_schedule" ci '.workflow_runs[0] |= (.status = "pending" | .conclusion = null)'
+diff -u <(printf '%s\n' head schedule ci release compare recheck) "$fixture/requests"
+exercise 'running scheduler reserves production while CI is missing' 0 "$running_wait" \
+  schedule "$running_schedule" ci '.total_count = 0 | .workflow_runs = []'
+exercise 'running scheduler reserves production when CI passed' 0 "$running_wait" schedule "$running_schedule"
+exercise 'running scheduler clears when CI failed' 0 CLEAR \
+  schedule "$running_schedule" ci '.workflow_runs[0].conclusion = "failure"'
+exercise 'running scheduler clears when CI was cancelled' 0 CLEAR \
+  schedule "$running_schedule" ci '.workflow_runs[0].conclusion = "cancelled"'
+exercise 'running scheduler clears exactly 20 minutes after it started' 0 CLEAR \
+  schedule "$running_schedule | .workflow_runs[0].run_started_at = \"2026-12-31T11:40:00Z\""
+exercise 'running scheduler clears when the head is already released' 0 CLEAR \
+  schedule "$running_schedule" compare '.status = "identical"'
+exercise 'queued scheduler does not reserve production' 0 CLEAR \
+  schedule "$running_schedule | .workflow_runs[0].status = \"queued\""
+exercise 'running scheduler has a malformed start timestamp' 2 UNKNOWN \
+  schedule "$running_schedule | .workflow_runs[0].run_started_at = \"2026-02-31T11:54:00Z\""
+exercise 'running scheduler has no start timestamp' 2 UNKNOWN \
+  schedule "$running_schedule | del(.workflow_runs[0].run_started_at)"
+exercise 'running scheduler started in the future' 2 UNKNOWN \
+  schedule "$running_schedule | .workflow_runs[0].run_started_at = \"2026-12-31T12:00:01Z\""
