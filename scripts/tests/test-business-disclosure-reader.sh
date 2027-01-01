@@ -256,30 +256,11 @@ printf '%s\n' "${rendered_apps}" |
   ' >/dev/null || fail 'iCloud store differs from its single namespaced account and provider contract'
 
 preview_seeds="$(kubectl kustomize "${root_dir}/k8s/providers/hetzner/infrastructure/openbao/seed")"
-check_preview_seed() {
-  local name="$1" key="$2"
-  yq -o=json -I=0 '.' <<<"$preview_seeds" |
-    jq -es --arg name "$name" --arg key "$key" '
-      def resource($kind; $name):
-        [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace=="openbao")] |
-        if length==1 then .[0].spec else error("expected exactly one preview seed resource") end;
-      (resource("Password"; $name)|.length==48) and
-      (resource("ExternalSecret"; "generated-"+$name)|
-        .refreshPolicy=="CreatedOnce" and
-        .target=={"creationPolicy":"Owner","name":("generated-"+$name)} and
-        .dataFrom==[{sourceRef:{generatorRef:{apiVersion:"generators.external-secrets.io/v1alpha1",kind:"Password",name:$name}}}]) and
-      (resource("PushSecret"; "push-"+$name)|
-        .updatePolicy=="IfNotExists" and .selector.secret.name==("generated-"+$name) and
-        .secretStoreRefs==[{kind:"ClusterSecretStore",name:"openbao"}] and
-        .data==[{match:{secretKey:"password",remoteRef:{remoteKey:("apps/business-site-dev/"+$key),property:"password"}}}])
-    ' >/dev/null || fail "incorrect generated credential wiring for $name"
-}
-
-check_preview_seed business-site-preview-db-migrator portal-migrator
-check_preview_seed business-site-preview-db-web portal-web
 yq -o=json -I=0 '.' <<<"$preview_seeds" |
-  jq -es 'all(.[]; .metadata.name | endswith("business-site-preview-oidc") | not)' >/dev/null ||
-  fail 'the retired preview sign-in still has a credential generator'
+  jq -es '
+    length > 0 and all(.[]; (.metadata.name | endswith("business-site-preview-oidc") | not) and
+      (tostring | test("business-site-preview-db-|apps/business-site-dev/portal-") | not))
+  ' >/dev/null || fail 'the retired preview still has a credential seed'
 
 kubectl kustomize "${root_dir}/k8s/providers/hetzner/apps/customer-identity" |
   yq -o=json -I=0 '.' |
@@ -296,6 +277,7 @@ kubectl kustomize "${root_dir}/k8s/clusters/prod" |
       [.[]|select(.metadata.name==$name and .metadata.namespace=="flux-system")] |
       if length==1 then .[0].spec else error("expected exactly one Platform root") end;
     all(.[]; .metadata.name!="business-site-preview") and
+    (root("infrastructure-operations") | all(.healthChecks[]; .name!="portal-preview-db")) and
     (root("apps") | .wait and .sourceRef=={kind:"OCIRepository",name:"flux-system"} and
       any(.healthCheckExprs[];
         .apiVersion=="postgresql.cnpg.io/v1" and .kind=="Cluster" and
@@ -310,22 +292,16 @@ printf '%s\n' "${rendered_apps}" |
       if length==1 then .[0].spec else error("expected exactly one preview resource") end;
     (any(.[]; .kind=="Kustomization" or .kind=="HTTPRoute" or .kind=="Ingress" or .kind=="Deployment" or .kind=="Job" or .kind=="WebApp"
       or .metadata.name=="business-site-preview-deployer")|not) and
-    (spec("Cluster";"portal-preview-db")|
-      .instances==1 and .enablePDB==false and .enableSuperuserAccess==false and
-      .storage.storageClass=="longhorn-v2" and .bootstrap.initdb.database=="portal_preview" and
-      .bootstrap.initdb.owner=="portal_preview_migrator" and
-      .managed.roles==[
-        {name:"portal_preview_migrator",ensure:"present",login:true,passwordSecret:{name:"portal-preview-db-migrator"}},
-        {name:"portal_preview_web",ensure:"present",login:true,inherit:false,passwordSecret:{name:"portal-preview-db-web"}},
-        {name:"coroot_monitor",ensure:"present",login:true,inRoles:["pg_monitor"],
-          passwordSecret:{name:"portal-preview-db-coroot-monitor"}}] and
-      .certificates.serverAltDNSNames==["portal-preview-db-rw.business-site-dev.svc.cluster.local"]) and
-    (spec("PushSecret";"portal-preview-db-ca")|
-      .selector.secret.name=="portal-preview-db-ca" and
-      .data==[{match:{secretKey:"ca.crt",remoteRef:{remoteKey:"apps/business-site-dev/portal-db-ca",property:"ca"}}}]) and
+    (spec("ExternalSecret";"portal-numina-sandbox")|
+      .secretStoreRef=={kind:"SecretStore",name:"business-site-preview"} and
+      .target=={name:"portal-numina-sandbox",creationPolicy:"Owner"} and
+      .data==[ "api-key","company-id" | {secretKey:.,remoteRef:{key:"apps/business-site-dev/numina-sandbox",property:.}} ]) and
+    (spec("SecretStore";"business-site-preview")|.provider.vault.auth.kubernetes|
+      .role=="business-site-preview" and .serviceAccountRef.name=="business-site-preview-secrets") and
+    all(.[]; .kind!="Cluster" and .metadata.name!="allow-coroot-postgres-scrape") and
     all(.[];.metadata.name!="business-site-dev-runtime" and .metadata.name!="business-site-dev-portal"
       and .metadata.name!="business-site-dev-migration" and .metadata.name!="business-site-dev-migration-network")
-  ' >/dev/null || fail 'the preview database and projected inputs must stay isolated'
+  ' >/dev/null || fail 'the sandbox must keep its isolated Numina key and no database'
 
 printf '%s\n' "${rendered_apps}" |
   yq -o=json -I=0 '.' |
@@ -333,35 +309,13 @@ printf '%s\n' "${rendered_apps}" |
     def resource($namespace; $kind; $name):
       [.[]|select(.kind==$kind and .metadata.name==$name and .metadata.namespace==$namespace)] |
       if length==1 then .[0] else error("expected exactly one preview application resource") end;
-    (resource("business-site";"ExternalSecret";"business-site-practice-migration")|.spec|
-      .secretStoreRef=={name:"openbao",kind:"ClusterSecretStore"} and
-      .data==[
-        {secretKey:"password",remoteRef:{key:"apps/business-site-dev/portal-migrator",property:"password"}},
-        {secretKey:"ca",remoteRef:{key:"apps/business-site-dev/portal-db-ca",property:"ca"}}
-      ] and
-      .target=={name:"business-site-practice-migration",creationPolicy:"Owner",template:{engineVersion:"v2",data:{
-        "database-url":"postgres://portal_preview_migrator:{{ .password | urlquery }}@portal-preview-db-rw.business-site-dev.svc.cluster.local:5432/portal_preview?sslmode=verify-full&sslrootcert=/run/portal-migration/ca.crt",
-        "ca.crt":"{{ .ca }}"
-      }}}) and
-    (resource("business-site";"CiliumNetworkPolicy";"business-site-practice-migration")|.spec=={
-      endpointSelector:{matchLabels:{"app.kubernetes.io/name":"business-site-practice-migration"}},
-      egress:[
-        {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
-         toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]},
-        {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s-app":"kube-dns"}}],
-         toPorts:[{ports:[{port:"53",protocol:"ANY"}],rules:{dns:[{matchName:"portal-preview-db-rw.business-site-dev.svc.cluster.local"}]}}]}
-      ]
-    }) and
+    all(.[]; tostring | test("portal-preview-db|business-site-practice-migration|apps/business-site-dev/portal-") | not) and
+    (resource("flux-system";"Tenant";"business-site-dev")|.spec|
+      .name=="business-site" and .source.reconcileApplication==false and .externalDns==false and .webApp==false) and
     (resource("business-site";"ExternalSecret";"business-site-runtime")|.spec|
-      ([.data[]|select((.remoteRef.key//"")|startswith("apps/business-site-dev/"))])==[
-        {secretKey:"portal_preview_web_password",sourceRef:{storeRef:{name:"openbao",kind:"ClusterSecretStore"}},remoteRef:{key:"apps/business-site-dev/portal-web",property:"password"}},
-        {secretKey:"portal_preview_database_ca",sourceRef:{storeRef:{name:"openbao",kind:"ClusterSecretStore"}},remoteRef:{key:"apps/business-site-dev/portal-db-ca",property:"ca"}}
-      ] and
+      all(.data[]; (.remoteRef.key//"") | startswith("apps/business-site-dev/") | not) and
       .target.template.data["portal-database-ca"]=="{{ .portal_database_ca }}" and
-      (.target.template.data["portal-settings"]|split("\n")|map(select(startswith("PORTAL_CLIENT_PREVIEW_"))))==[
-        "PORTAL_CLIENT_PREVIEW_DATABASE_URL=postgres://portal_preview_web:{{ .portal_preview_web_password | urlquery }}@portal-preview-db-rw.business-site-dev.svc.cluster.local:5432/portal_preview?sslmode=verify-full",
-        "PORTAL_CLIENT_PREVIEW_DATABASE_CA={{ .portal_preview_database_ca | b64enc }}"
-      ]) and
+      (.target.template.data["portal-settings"]|test("PORTAL_CLIENT_PREVIEW_|PORTAL_SUPPORT_FLAG")|not)) and
     (resource("business-site";"CiliumNetworkPolicy";"business-site-portal-egress")|.spec|
       .endpointSelector.matchLabels=={"app.kubernetes.io/name":"business-site"} and
       [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("googleapis.com"))))]==[
@@ -374,22 +328,15 @@ printf '%s\n' "${rendered_apps}" |
       [.egress[]|select(any(.toFQDNs[]?;((.matchName // .matchPattern // "")|endswith("numina.app"))))]==[
         {toFQDNs:[{matchName:"api.numina.app"}],
          toPorts:[{ports:[{port:"443",protocol:"TCP"}]}]}] and
-      [.egress[]|select(any(.toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site-dev"))]==[
-        {toEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site-dev","cnpg.io/cluster":"portal-preview-db"}}],
-         toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}
-      ]) and
-    (resource("business-site-dev";"CiliumNetworkPolicy";"portal-preview-db")|.spec|
-      .endpointSelector.matchLabels=={"cnpg.io/cluster":"portal-preview-db"} and
-      [.ingress[]|select(any(.fromEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]=="business-site"))]==[
-        {fromEndpoints:[{matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site","app.kubernetes.io/name":"business-site"}},
-                        {matchLabels:{"k8s:io.kubernetes.pod.namespace":"business-site","app.kubernetes.io/name":"business-site-practice-migration"}}],
-         toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}
-      ]) and
+      all(.egress[].toEndpoints[]?;.matchLabels["k8s:io.kubernetes.pod.namespace"]!="business-site-dev") and
+      [.egress[]|select(any(.toPorts[]?.ports[]?;.port=="5432"))]==[
+        {toEndpoints:[{matchLabels:{"cnpg.io/cluster":"business-site-portal-db"}}],
+         toPorts:[{ports:[{port:"5432",protocol:"TCP"}]}]}]) and
     (resource("customer-identity";"HelmRelease";"customer-dex")|.spec.values|
       all(.envVars[]; .name!="CUSTOMER_PREVIEW_CLIENT_SECRET") and
       all(.config.staticClients[]; .id!="business-site-preview") and
       ([.config.staticClients[]|select(.id=="business-portal")|.redirectURIs]==[["https://portal.devantler.tech/callback"]]))
-  ' >/dev/null || fail 'the portal and practice migrator must preserve scoped network and database access'
+  ' >/dev/null || fail 'the portal must keep scoped access and leave the sandbox isolated'
 
 grep -Fq "'scripts/tests/test-business-disclosure-reader.sh'" "${root_dir}/.github/workflows/ci.yaml" ||
   fail 'CI must select changes to this contract'
@@ -397,5 +344,5 @@ grep -Fq 'bash scripts/tests/test-business-disclosure-reader.sh' "${root_dir}/.g
   fail 'CI must execute this contract'
 
 printf 'PASS: rendered business disclosure identity and 29 invalid-payload controls\n'
-printf 'PASS: isolated preview readers, create-only credential seeds, and verified-TLS database projections\n'
+printf 'PASS: isolated sandbox reader and production portal access\n'
 printf 'PASS: scoped iCloud reader and 9 invalid role or policy controls\n'

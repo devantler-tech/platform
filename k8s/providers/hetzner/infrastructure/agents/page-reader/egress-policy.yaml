@@ -1,0 +1,11 @@
+# The service the agents read public web pages through. It takes no credential
+# (docs/operations/page-reader.md).
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: page-reader
+  namespace: agentic-engineer
+spec:
+  destinations:
+    - origin: http://page-reader.kagent-credentials.svc.cluster.local:8080

@@ -48,6 +48,8 @@ const (
 	// a binding with and names in a run's report; the native harness does not
 	// stamp it on its own process.
 	identityAttributes = "OTEL_RESOURCE_ATTRIBUTES"
+	// sessionVariable tells lane-state which kagent session the turn belongs to.
+	sessionVariable = "LANE_KAGENT_SESSION"
 )
 
 // Role is an Agent's bound role: its instructions and the store of its memory.
@@ -60,12 +62,12 @@ type Role struct {
 	agent string
 }
 
-// identified is this process's environment with the Agent's compiled identity
-// in place of any other.
-func identified(agentID string) []string {
+// identified is this process's environment with the Agent's compiled identity and
+// the turn's kagent session in place of any other.
+func identified(agentID, session string) []string {
 	return append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
-		return strings.HasPrefix(entry, identityAttributes+"=")
-	}), identityAttributes+"=gen_ai.main_agent.id="+url.PathEscape(agentID))
+		return strings.HasPrefix(entry, identityAttributes+"=") || strings.HasPrefix(entry, sessionVariable+"=")
+	}), identityAttributes+"=gen_ai.main_agent.id="+url.PathEscape(agentID), sessionVariable+"="+session)
 }
 
 // Bind resolves the role of the Agent with the compiled identity agentID from
@@ -87,7 +89,7 @@ func bind(ctx context.Context, command, agentID, skillsDirectory string) (*Role,
 	// lane-state owns the binding rules; it reads the identity as the Claude and
 	// Codex adapters stamp it on their child, and only this Agent's.
 	resolver := exec.CommandContext(ctx, command, "--resolve-binding")
-	resolver.Env = identified(agentID)
+	resolver.Env = identified(agentID, "")
 	resolver.Stderr = os.Stderr
 	output, err := resolver.Output()
 	if err != nil {
@@ -159,9 +161,9 @@ func (r *Role) Wrap(inner a2asrv.AgentExecutor, logger *slog.Logger) a2asrv.Agen
 		inner:  inner,
 		logger: logger,
 		turns:  make(chan struct{}, 1),
-		// The session's report names the Agent by the identity it is given.
-		open: func(ctx context.Context) (hold, error) {
-			return openSession(ctx, identified(r.agent), r.command, r.origin, "--session")
+		// The report names the Agent and the kagent session it is given.
+		open: func(ctx context.Context, session string) (hold, error) {
+			return openSession(ctx, identified(r.agent, session), r.command, r.origin, "--session")
 		},
 	}
 }

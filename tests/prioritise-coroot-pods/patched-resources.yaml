@@ -1,0 +1,48 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: server
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/component: coroot
+spec:
+  priorityClassName: hcloud-volume-workload
+  priority: 1000
+  containers:
+    - name: store
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: clickhouse
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/component: clickhouse
+spec:
+  priorityClassName: hcloud-volume-workload
+  priority: 1000
+  containers:
+    - name: store
+      image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus
+  namespace: observability
+  labels:
+    app.kubernetes.io/managed-by: coroot-operator
+    app.kubernetes.io/part-of: coroot
+    app.kubernetes.io/component: prometheus
+spec:
+  priorityClassName: hcloud-volume-workload
+  priority: 1000
+  containers:
+    - name: store
+      image: registry.k8s.io/pause:3.10

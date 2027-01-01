@@ -16,6 +16,8 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+const restoredSignInWorkspaceHome = "/?lang=en"
+
 type restoredSignInFlow struct {
 	portal, broker, provider string
 }
@@ -50,10 +52,10 @@ func (flow restoredSignInFlow) verify(ctx context.Context, transport http.RoundT
 		return err
 	}
 	start, err = flow.signInName(ctx, control, "fictional-control@example.test")
-	if err != nil || flow.verifyControl(ctx, control, start, password) != nil {
-		return refusal{"fixture-control-user-sign-in"}
+	if err != nil {
+		return refusal{"fixture-control-user-name"}
 	}
-	return nil
+	return flow.verifyControl(ctx, control, start, password)
 }
 
 func (flow restoredSignInFlow) newSession(transport http.RoundTripper) (*http.Client, error) {
@@ -61,7 +63,7 @@ func (flow restoredSignInFlow) newSession(transport http.RoundTripper) (*http.Cl
 	if err != nil {
 		return nil, refusal{"fixture-sign-in-cookie-jar"}
 	}
-	return &http.Client{Transport: transport, Jar: jar, CheckRedirect: flow.follow, Timeout: 15 * time.Second}, nil
+	return &http.Client{Transport: transport, Jar: jar, CheckRedirect: flow.follow, Timeout: 45 * time.Second}, nil
 }
 
 type restoredSignInStart struct {
@@ -86,99 +88,95 @@ func (flow restoredSignInFlow) signInName(ctx context.Context, session *http.Cli
 func (flow restoredSignInFlow) verifyControl(ctx context.Context, session *http.Client, start restoredSignInStart, password string) error {
 	form, err := start.page.form(flow.provider, restoredSignInPassword)
 	if err != nil || form.values.Get("authRequestID") != start.requestID {
-		return errRefused
+		return refusal{"fixture-control-user-password-form"}
 	}
 	form.values.Set("password", password)
 	page, err := flow.submit(ctx, session, flow.provider, form)
 	if err != nil {
-		return err
+		return refusal{"fixture-control-user-password"}
 	}
 	if form, err := page.form(flow.provider, restoredSignInSkipEnrollment); err == nil {
 		if form.values.Get("authRequestID") != start.requestID {
-			return errRefused
+			return refusal{"fixture-control-user-enrollment"}
 		}
 		form.values.Set("skip", "true")
 		page, err = flow.submit(ctx, session, flow.provider, form)
 		if err != nil {
-			return err
+			return refusal{"fixture-control-user-enrollment"}
 		}
 	}
 	if form, err := page.form(flow.provider, restoredSignInContinue); err == nil {
 		if form.values.Get("id") != start.requestID {
-			return errRefused
+			return refusal{"fixture-control-user-continue"}
 		}
 		page, err = flow.submit(ctx, session, flow.provider, form)
 		if err != nil {
-			return err
+			return refusal{"fixture-control-user-continue"}
 		}
 	}
 	if !restoredSignInOrigin(page.href, flow.portal) || page.status != http.StatusOK {
-		return errRefused
+		return refusal{"fixture-control-user-sign-in"}
 	}
 	workspaces, err := flow.get(ctx, session, "/workspaces?lang=en")
-	if err != nil {
-		return errRefused
+	if err != nil || !workspaces.listsOnlySharedWorkspace(flow.portal) {
+		return refusal{"fixture-control-user-workspaces"}
 	}
-	workspace, err := workspaces.sharedWorkspaceForm(flow.portal)
-	if err != nil {
-		return errRefused
-	}
-	home, err := flow.submit(ctx, session, flow.portal, workspace)
+	home, err := flow.get(ctx, session, restoredSignInWorkspaceHome)
 	if err != nil || !home.isSharedWorkspaceHome(flow.portal) {
-		return errRefused
+		return refusal{"fixture-control-user-workspace-home"}
 	}
 	operator, err := flow.get(ctx, session, "/operator/customers?lang=en")
 	if err != nil || !restoredSignInOrigin(operator.href, flow.portal) ||
 		operator.href.Path != "/operator/customers" || operator.status != http.StatusForbidden {
-		return errRefused
+		return refusal{"fixture-control-user-operator-access"}
 	}
 	return nil
 }
 
-func (page restoredSignInPage) sharedWorkspaceForm(portal string) (restoredSignInForm, error) {
-	const actionPath = "/workspaces/open?lang=en"
+// The portal opens the customer's only workspace at sign-in. Its list then
+// marks that workspace as current and links to it, and offers no other one.
+func (page restoredSignInPage) listsOnlySharedWorkspace(portal string) bool {
 	if page.status != http.StatusOK || !restoredSignInOrigin(page.href, portal) || page.href.Path != "/workspaces" {
-		return restoredSignInForm{}, errRefused
+		return false
 	}
 	document, err := html.Parse(bytes.NewReader(page.body))
 	if err != nil {
-		return restoredSignInForm{}, errRefused
+		return false
 	}
-	var selected *html.Node
+	var rows, names, links int
 	for node := range document.Descendants() {
-		if node.Type != html.ElementNode || node.Data != "input" || restoredSignInAttribute(node, "name") != "workspace" {
+		if node.Type != html.ElementNode {
 			continue
 		}
-		if selected != nil || restoredSignInAttribute(node, "type") != "hidden" || restoredSignInAttribute(node, "value") != "fictional-shared" {
-			return restoredSignInForm{}, errRefused
+		if node.Data == "input" && restoredSignInAttribute(node, "name") == "workspace" {
+			return false
 		}
-		form := node.Parent
-		if form == nil || form.Type != html.ElementNode || form.Data != "form" ||
-			strings.ToUpper(restoredSignInAttribute(form, "method")) != http.MethodPost ||
-			restoredSignInAttribute(form, "action") != actionPath {
-			return restoredSignInForm{}, errRefused
-		}
-		selected = form
-	}
-	if selected == nil {
-		return restoredSignInForm{}, errRefused
-	}
-	var csrf string
-	for node := range selected.Descendants() {
-		if node.Type != html.ElementNode || node.Data != "input" || restoredSignInAttribute(node, "name") != "csrf_token" {
+		if node.Data != "li" || !restoredSignInHasClass(node, "operator-access-row") {
 			continue
 		}
-		value := restoredSignInAttribute(node, "value")
-		if csrf != "" || restoredSignInAttribute(node, "type") != "hidden" || value == "" {
-			return restoredSignInForm{}, errRefused
+		rows++
+		if node.Parent == nil || !restoredSignInHasClass(node.Parent, "client-workspace-list") ||
+			restoredSignInAttribute(node, "aria-current") != "true" {
+			return false
 		}
-		csrf = value
+		for child := range node.Descendants() {
+			switch {
+			case child.Type != html.ElementNode:
+			case child.Data == "strong":
+				names++
+				if child.FirstChild == nil || child.FirstChild.Type != html.TextNode || child.FirstChild.NextSibling != nil ||
+					strings.TrimSpace(child.FirstChild.Data) != "Fictional Shared" {
+					return false
+				}
+			case child.Data == "a":
+				links++
+				if restoredSignInAttribute(child, "href") != restoredSignInWorkspaceHome {
+					return false
+				}
+			}
+		}
 	}
-	action, err := page.href.Parse(actionPath)
-	if err != nil || csrf == "" {
-		return restoredSignInForm{}, errRefused
-	}
-	return restoredSignInForm{action, http.MethodPost, url.Values{"workspace": {"fictional-shared"}, "csrf_token": {csrf}}, selected}, nil
+	return rows == 1 && names == 1 && links == 1
 }
 
 func (page restoredSignInPage) isSharedWorkspaceHome(portal string) bool {

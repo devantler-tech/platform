@@ -162,7 +162,7 @@ run_pod() {
     # Synthetic fixtures only. Make the mounted fixtures writable by the real
     # non-root pod user; production obtains that access through fsGroup.
     chmod -R a+rwX "${dir}"
-    docker run --rm --network none --read-only --user 65532:65532 \
+    docker run --pull=never --rm --network none --read-only --user 65532:65532 \
       --cap-drop ALL --security-opt no-new-privileges \
       --entrypoint /tools/sh \
       -v "${bin}:/fake-bin:ro" -v "${dir}:${dir}" -v "${pod_script}:/denial/denial.sh:ro" \
@@ -430,7 +430,7 @@ if [[ -n "${DENIAL_POD_RUNTIME_IMAGE:-}" ]]; then
   # A credential the local stub refuses by design; it unlocks nothing.
   stub_endpoint='http://REFUSEDBYSTUB:refused-by-stub-secret@127.0.0.1:9000' # secretlint-disable-line @secretlint/secretlint-rule-basicauth
   # shellcheck disable=SC2016 # expanded by the container's shell
-  docker run --rm --network none --read-only --user 65532:65532 \
+  docker run --pull=never --rm --network none --read-only --user 65532:65532 \
     --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,size=8m \
     --entrypoint /tools/sh -v "${real}:${real}" -e "OUT=${real}" -e MC_CONFIG_DIR=/tmp/mc \
     -e "MC_HOST_dedicated=${stub_endpoint}" \

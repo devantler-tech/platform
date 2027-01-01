@@ -21,6 +21,18 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Propose review of a stable Stalwart 1.x release by updating the release notice in the operations guide.",
+      "managerFilePatterns": ["/^docs/operations/email-server-upgrade\\.md$/"],
+      "matchStrings": [
+        "(?:^|\\n)Stalwart release to review: `v(?<currentValue>1\\.[0-9]+\\.[0-9]+)`(?:\\n|$)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "stalwartlabs/stalwart",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
       "description": "Track the KHoist chart version that the tests render (#6428). Production follows KHoist's signed releases by itself, so this pull request only tells us that a new release still satisfies the Platform's own checks.",
       "managerFilePatterns": ["/^scripts/tests/lib/khoist-chart\\.shlib$/"],
       "matchStrings": [
@@ -60,11 +72,24 @@
     },
     {
       "customType": "regex",
-      "description": "Bump pinned CLI versions in the shared installers under .github/scripts. Same pair as the workflow manager below, in shell assignment syntax: '# renovate: ...\\n<NAME>_VERSION=\"<ver>\"'. Those installers also pin the asset's SHA-256 on the next line, which no datasource can supply — a bump here therefore fails the install with the digest to write rather than installing unverified bytes.",
+      "description": "Bump pinned CLI versions marked with extractVersion in shared shell installers.",
       "managerFilePatterns": ["/^\\.github/scripts/.+\\.sh$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) extractVersion=(?<extractVersion>\\S+)\\s+[A-Z][A-Z0-9_]*_VERSION=\"(?<currentValue>[^\"]+)\""
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Cosign and Syft release tags and their Linux x86_64 attachment digests together.",
+      "managerFilePatterns": [
+        "/^\\.github/scripts/setup-supply-chain-tools\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=github-release-attachments depName=(?<depName>sigstore/cosign)\\r?\\nCOSIGN_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nCOSIGN_SHA256=\"(?<currentDigest>[a-f0-9]{64})\"",
+        "# renovate: datasource=github-release-attachments depName=(?<depName>anchore/syft)\\r?\\nSYFT_VERSION=\"(?<currentValue>v[0-9][0-9A-Za-z.+-]*)\"\\r?\\nSYFT_SHA256=\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
@@ -171,6 +196,14 @@
       "datasourceTemplate": "github-digest",
       "depNameTemplate": "devantler-tech/agent-plugins",
       "packageNameTemplate": "devantler-tech/agent-plugins"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the npm that the kagent harness image installs over the one inside the Node image, which can lag behind npm's security fixes.",
+      "managerFilePatterns": ["/^scripts/kagent-harness/Dockerfile$/"],
+      "matchStrings": ["ARG NPM_VERSION=(?<currentValue>\\S+)"],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "npm"
     },
     {
       "customType": "regex",
@@ -311,6 +344,9 @@
         "ksail-operator"
       ],
       "groupName": "ksail",
+      "prBodyNotes": [
+        "**Before merging:**\n\n- [ ] While `check_image_hold` is in `scripts/tests/test-talos-version-pins.sh`, compare the server image ID and the machine configurations that the old and the new KSail version compute for production. A new KSail version can compute another image from the same files, and that check cannot see it. How to: https://github.com/devantler-tech/ksail/issues/9151#issuecomment-8059522534\n- [ ] Set every other KSail version to the same release: `go run ./scripts/validate-ksail-pins` reports a difference, and `git grep 'KSAIL_VERSION: ' .github` lists them all."
+      ],
       "schedule": ["before 6am on monday"]
     },
     {
@@ -359,6 +395,13 @@
       "description": "Major versions — automerged. CI (full system-test, kubescape NSA scan, manifest validation) is the trust gate.",
       "matchUpdateTypes": ["major"],
       "automerge": true
+    },
+    {
+      "description": "Review the release and its published checksum before changing the binaries used for production signing and SBOMs.",
+      "matchDatasources": ["github-release-attachments"],
+      "matchFileNames": [".github/scripts/setup-supply-chain-tools.sh"],
+      "matchPackageNames": ["anchore/syft", "sigstore/cosign"],
+      "automerge": false
     },
     {
       "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
@@ -461,7 +504,7 @@
       "automerge": false,
       "addLabels": ["talos"],
       "prBodyNotes": [
-        "**Before merging, complete the pins Renovate cannot derive:**\n\n- [ ] `TALOSCTL_SHA256` and `TALOSCTL_ARM64_SHA256` in `.github/scripts/setup-talosctl.sh`: the `🧪 Validate Talos Machine Config` setup step reports stale pins after matching the download against the release's `sha256sum.txt`.\n- [ ] The Hetzner `iso` snapshot id in `ksail.prod.yaml`.\n- [ ] `kubernetesVersion` in `ksail.prod.yaml`, if this Talos release moves the supported Kubernetes range.\n- [ ] `expected_talos_version` in `scripts/tests/test-talos-apparmor-lsm.sh`, after confirming this release's kernel still enables the LSM order that test expects.\n- [ ] The Talos version named in the comment of `talos/cluster/enable-apparmor.yaml`, together with the AppArmor test above.\n- [ ] The Talos version in the `kube-system/coredns` row of `scripts/pdb-selector-exceptions.tsv`, after confirming this release still labels the CoreDNS pods `k8s-app=kube-dns`.\n- [ ] The `current production` row in `scripts/validate-talos-kubernetes-compatibility/main_test.go`, with the Kubernetes version production will run.\n- [ ] The version-specific resource-output fixture in `scripts/tests/test-validate-image-verifier-liveness.sh`, after confirming the selected client's YAML output preserves the original zero-prefixed IDs and complete ordered decisions.\n- [ ] The Email storage canary version checks in `scripts/verify-email-storage-canary/main.go`, its fixtures in `scripts/verify-email-storage-canary/version_test.go`, and `docs/operations/email-storage-encryption.md`, after proving encryption, remount and key-recovery behavior on the new Talos release.\n\nA file that names the Talos version without being on this list fails the repository guards."
+        "**Before merging, complete the pins Renovate cannot derive:**\n\n- [ ] Keep this out of the merge queue until every start condition on #8273 is met and a reviewed workflow has moved the servers to this version. A deploy never restarts the servers for it: see `docs/dr/runbook.md`, scenario 2. Then change the held values in `scripts/tests/test-talos-version-pins.sh` in this pull request.\n- [ ] `TALOSCTL_SHA256` and `TALOSCTL_ARM64_SHA256` in `.github/scripts/setup-talosctl.sh`: the `🧪 Validate Talos Machine Config` setup step reports stale pins after matching the download against the release's `sha256sum.txt`.\n- [ ] The Hetzner `iso` snapshot id in `ksail.prod.yaml`.\n- [ ] `kubernetesVersion` in `ksail.prod.yaml`, if this Talos release moves the supported Kubernetes range.\n- [ ] `expected_talos_version` in `scripts/tests/test-talos-apparmor-lsm.sh`, after confirming this release's kernel still enables the LSM order that test expects.\n- [ ] The Talos version named in the comment of `talos/cluster/enable-apparmor.yaml`, together with the AppArmor test above.\n- [ ] The Talos version in the `kube-system/coredns` row of `scripts/pdb-selector-exceptions.tsv`, after confirming this release still labels the CoreDNS pods `k8s-app=kube-dns`.\n- [ ] The `current production` row in `scripts/validate-talos-kubernetes-compatibility/main_test.go`, with the Kubernetes version production will run.\n- [ ] The version-specific resource-output fixture in `scripts/tests/test-validate-image-verifier-liveness.sh`, after confirming the selected client's YAML output preserves the original zero-prefixed IDs and complete ordered decisions.\n- [ ] The Email storage canary version checks in `scripts/verify-email-storage-canary/main.go`, its fixtures in `scripts/verify-email-storage-canary/version_test.go`, and `docs/operations/email-storage-encryption.md`, after proving encryption, remount and key-recovery behavior on the new Talos release.\n\nA file that names the Talos version without being on this list fails the repository guards."
       ]
     },
     {
@@ -477,19 +520,10 @@
       "automerge": false
     },
     {
-      "description": "The Velero server image (k8s/bases/infrastructure/controllers/velero/helm-release.yaml). Patch releases get their own pull request, so a minor that waits for its chart does not hide them: 1.18.5 went unproposed behind the parked 1.19.0 (#8285). NOT automerged: the Longhorn migration tools (scripts/migrate-longhorn-v2, #5582) accept one exact server version, and CI does not compare it with this pin. Placed last so it overrides the minor/patch automerge defaults above.",
+      "description": "The Velero server image (k8s/bases/infrastructure/controllers/velero/helm-release.yaml). Patch releases get their own pull request, so a minor that waits for its chart does not hide them: 1.18.5 went unproposed behind the parked 1.19.0 (#8285). NOT automerged: the proof that restores Email (scripts/verify-email-data-recovery) accepts one exact server version, and CI does not compare it with this pin. Placed last so it overrides the minor/patch automerge defaults above.",
       "matchPackageNames": ["velero/velero"],
       "separateMinorPatch": true,
       "automerge": false
-    },
-    {
-      "description": "The base of the patched Longhorn retirement image. The binary inside is built from the v1.13.0 source, so the base moves only together with that source, its patch and the publish workflow. #8260 moved the base alone and broke publication. Nothing runs this image today; #6073 tracks its removal, and this rule goes with it.",
-      "matchPackageNames": ["docker.io/longhornio/longhorn-instance-manager"],
-      "matchManagers": ["dockerfile"],
-      "matchFileNames": [
-        "k8s/providers/hetzner/infrastructure/controllers/longhorn/InstanceManagerRetirement.Dockerfile"
-      ],
-      "enabled": false
     },
     {
       "description": "kubelet-serving-cert-approver is vendored as a complete upstream manifest. Keep Renovate visibility through the updater version, but require a reviewed whole-bundle refresh with matching source commit, digest and image. The ghcr.io name covers the kustomization images: pin (tag + digest): a tag or digest update there fails CI's image-pin guard until the updater's version and cert_approver_image_digest move with it. automerge:false placed last so it overrides the major/minor/patch automerge defaults above.",
@@ -645,7 +679,7 @@
       "automerge": false
     },
     {
-      "description": "Hold the Dockerfile's mail server in the 0.16 generation. Production runs 1.2.1, which the publisher pins by version and digest with its CLI, rules and migration tool, and Renovate manages none of those: each is bound to a reviewed schema, so a new one is a change of its own. The Dockerfile builds 0.16.27, the way back, and an update of it to 1.x would publish that under the old name. When the 0.16 profile is retired the 1.x pins move to the Dockerfile, and the bounds become <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
+      "description": "Hold the Dockerfile's mail server in the 0.16 generation. The publisher pins the 1.x server, CLI, rules and migration tool by version and digest to match their reviewed schemas. The Dockerfile builds 0.16.27 for recovery. When the 0.16 profile is retired, move the 1.x pins to the Dockerfile and set the bounds to <2.0.0 here and <3.0.0 below. scripts/tests/renovate-mail-server checks both.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/stalwart"],
       "allowedVersions": "<1.0.0"
     },
@@ -653,6 +687,17 @@
       "description": "Hold the command line tool in the same generation as the mail server above, for the same reason and until the same change.",
       "matchPackageNames": ["ghcr.io/stalwartlabs/cli"],
       "allowedVersions": "<1.1.0"
+    },
+    {
+      "description": "Show each stable Stalwart 1.x release promptly for manual review of its schema and publisher pins.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["stalwartlabs/stalwart"],
+      "matchFileNames": ["docs/operations/email-server-upgrade.md"],
+      "allowedVersions": "/^v?1\\.[0-9]+\\.[0-9]+$/",
+      "minimumReleaseAge": "0 days",
+      "dependencyDashboardApproval": false,
+      "automerge": false
     }
   ],
   "ignorePaths": [

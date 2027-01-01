@@ -50,12 +50,6 @@ data:
       },
       "priorityClassName": "${velero_data_mover_priority_class:-}",
       "backupPVC": {
-        "longhorn": {
-          "storageClass": "${velero_backup_pvc_storage_class:-longhorn}"
-        },
-        "longhorn-wffc": {
-          "storageClass": "${velero_backup_wffc_pvc_storage_class:-longhorn-wffc}"
-        },
         "longhorn-v2": {
           "storageClass": "${velero_backup_v2_pvc_storage_class:-longhorn-v2}"
         },

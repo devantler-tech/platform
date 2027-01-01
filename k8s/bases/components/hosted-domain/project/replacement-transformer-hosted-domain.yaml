@@ -1,0 +1,82 @@
+# One platform registration per build. Read Tenant directly or use a
+# local-config input for a hand-managed Namespace. Never transform a
+# reviewed KRO instance or target an unspecified resource kind.
+apiVersion: builtin
+kind: ReplacementTransformer
+metadata:
+  name: hosted-domain-project
+replacements:
+  - source: {kind: Tenant, fieldPath: spec.hostedDomain.domain}
+    targets:
+      - select: {kind: Namespace, labelSelector: app.kubernetes.io/managed-by=ksail}
+        fieldPaths: ['metadata.labels.[platform.devantler.tech/hosted-domain]']
+        options: {create: true}
+      - select: {kind: ListenerSet, name: hosted-domain, namespace: unconfigured}
+        fieldPaths: ['metadata.labels.[platform.devantler.tech/hosted-domain]']
+        options: {create: true}
+      - select: {kind: ListenerSet, name: hosted-domain}
+        fieldPaths: [spec.listeners.0.hostname]
+      - select: {kind: ListenerSet, name: hosted-domain}
+        fieldPaths: [spec.listeners.1.hostname]
+        options: &www {delimiter: ".", index: 1}
+      - select: {kind: HTTPRoute, name: hosted-domain|hosted-unconfigured}
+        fieldPaths: [spec.hostnames.0]
+      - select: {kind: HTTPRoute, name: hosted-domain|hosted-unconfigured}
+        fieldPaths: [spec.hostnames.1]
+        options: *www
+      - select: {kind: Certificate, name: hosted-unconfigured}
+        fieldPaths: [spec.dnsNames.0]
+      - select: {kind: Certificate, name: hosted-unconfigured}
+        fieldPaths: [spec.dnsNames.1]
+        options: *www
+      - select: {kind: Issuer, name: hosted-unconfigured}
+        fieldPaths: [spec.acme.solvers.0.selector.dnsNames.0]
+      - select: {kind: Issuer, name: hosted-unconfigured}
+        fieldPaths: [spec.acme.solvers.0.selector.dnsNames.1]
+        options: *www
+      - select: {kind: CiliumNetworkPolicy, name: hosted-unconfigured, namespace: cert-manager}
+        fieldPaths: [spec.egress.0.toFQDNs.0.matchName]
+      - select: {kind: CiliumNetworkPolicy, name: hosted-unconfigured, namespace: cert-manager}
+        fieldPaths: [spec.egress.0.toFQDNs.1.matchName]
+        options: *www
+      - select: {kind: CronJob, name: hosted-unconfigured}
+        fieldPaths: [spec.jobTemplate.spec.template.spec.containers.0.env.0.value]
+  - source: {kind: Tenant, fieldPath: spec.hostedDomain.service}
+    targets:
+      - select: {kind: HTTPRoute, name: hosted-domain, namespace: unconfigured}
+        fieldPaths: [spec.rules.0.backendRefs.0.name]
+  - source: {kind: Tenant, fieldPath: spec.hostedDomain.port}
+    targets:
+      - select: {kind: HTTPRoute, name: hosted-domain, namespace: unconfigured}
+        fieldPaths: [spec.rules.0.backendRefs.0.port]
+  - source: {kind: Tenant, fieldPath: metadata.name}
+    targets:
+      - select:
+          kind: ListenerSet|HTTPRoute|ReferenceGrant|Certificate|Issuer|CiliumNetworkPolicy|CronJob
+          labelSelector: platform.devantler.tech/hosted-project=unconfigured
+        fieldPaths: ['metadata.labels.[platform.devantler.tech/hosted-project]']
+      - select: {kind: Issuer, name: hosted-unconfigured}
+        fieldPaths: ['spec.acme.solvers.0.http01.gatewayHTTPRoute.podTemplate.metadata.labels.[platform.devantler.tech/hosted-project]']
+      - select: {kind: CiliumNetworkPolicy, name: hosted-unconfigured, namespace: kube-system}
+        fieldPaths: ['spec.endpointSelector.matchLabels.[platform.devantler.tech/hosted-project]']
+      - select: {kind: ListenerSet|HTTPRoute, name: hosted-domain, namespace: unconfigured}
+        fieldPaths: [metadata.namespace]
+      - select: {kind: ListenerSet, name: hosted-domain}
+        fieldPaths: ['spec.listeners.*.tls.certificateRefs.0.name']
+        options: &project {delimiter: "-", index: 1}
+      - select: {kind: ReferenceGrant, name: hosted-unconfigured}
+        fieldPaths: [spec.from.0.namespace]
+      - select: {kind: ReferenceGrant, name: hosted-unconfigured}
+        fieldPaths: [spec.to.0.name]
+        options: *project
+      - select: {kind: Certificate, name: hosted-unconfigured}
+        fieldPaths: [spec.secretName, spec.issuerRef.name]
+        options: *project
+      - select: {kind: CronJob, name: hosted-unconfigured}
+        fieldPaths: [spec.jobTemplate.spec.template.spec.volumes.0.secret.secretName]
+        options: *project
+      - select:
+          kind: HTTPRoute|ReferenceGrant|Certificate|Issuer|CiliumNetworkPolicy|CronJob
+          name: hosted-unconfigured
+        fieldPaths: [metadata.name]
+        options: *project

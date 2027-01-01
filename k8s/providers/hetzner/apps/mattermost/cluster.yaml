@@ -1,0 +1,89 @@
+# Mattermost's PostgreSQL store: every conversation, account and server setting.
+# Not rebuildable, so it is backed up off-cluster to R2 (object-store.yaml,
+# scheduled-backup.yaml) and Flux never prunes it.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: mattermost-db
+  namespace: mattermost
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie
+  instances: 2
+  # The platform's storage tier for database pods. CNPG ignores a
+  # priorityClassName change, so the matching variable is what rolls the
+  # instances when it changes.
+  priorityClassName: hcloud-volume-workload
+  env:
+    - name: PLATFORM_DATABASE_PRIORITY_CLASS
+      value: hcloud-volume-workload
+  affinity:
+    nodeSelector:
+      platform.devantler.tech/baseline-worker: "true"
+  storage:
+    size: 5Gi
+    storageClass: longhorn-v2
+    resizeInUseVolumes: false
+  # Coroot's Postgres integration, as every platform database has. It signs in
+  # as the coroot_monitor role below.
+  inheritedMetadata:
+    annotations:
+      coroot.com/postgres-scrape: "true"
+      coroot.com/postgres-scrape-port: "5432"
+      coroot.com/postgres-scrape-credentials-secret-name: mattermost-db-coroot-monitor
+      coroot.com/postgres-scrape-credentials-secret-username-key: username
+      coroot.com/postgres-scrape-credentials-secret-password-key: password
+      coroot.com/postgres-scrape-param-sslmode: require
+  # A promoted standby holds each message that was saved while it was healthy.
+  # Writes go on without it, and then the archive is the second copy.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+    # Any pg_stat_statements.* parameter makes CNPG preload the extension and
+    # create it in every database, which feeds Coroot's per-query view.
+    parameters:
+      pg_stat_statements.max: "10000"
+      pg_stat_statements.track: all
+  bootstrap:
+    initdb:
+      database: mattermost
+      owner: mattermost
+      secret:
+        name: mattermost-db-owner
+      postInitApplicationSQL:
+        - REVOKE CREATE ON SCHEMA public FROM PUBLIC
+  managed:
+    roles:
+      # Keeps the owner's password equal to its Secret after bootstrap.
+      - name: mattermost
+        ensure: present
+        login: true
+        passwordSecret:
+          name: mattermost-db-owner
+      # Coroot's read-only monitoring login: pg_monitor only, no access to the
+      # conversations.
+      - name: coroot_monitor
+        ensure: present
+        login: true
+        inRoles:
+          - pg_monitor
+        passwordSecret:
+          name: mattermost-db-coroot-monitor
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: mattermost-db
+        # A restore gives it a new archive and reads this one
+        # (scripts/restored-databases.yaml).
+        serverName: ${mattermost_db_archive:=mattermost-db}

@@ -1,0 +1,29 @@
+# Off-cluster backups for mattermost-db: continuous WAL archiving plus the
+# daily base backup in scheduled-backup.yaml. Conversations can be restored to
+# any point in the last 21 days, and copies are gone within the 30 days our
+# privacy text gives (devantler-tech/cloudflare#211). Same R2 bucket and layout
+# as umami-db.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: mattermost-db
+  namespace: mattermost
+spec:
+  retentionPolicy: 21d
+  configuration:
+    destinationPath: s3://${r2_bucket}/cnpg/mattermost-db
+    endpointURL: ${r2_endpoint}
+    s3Credentials:
+      accessKeyId:
+        name: mattermost-db-backup-r2
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: mattermost-db-backup-r2
+        key: SECRET_ACCESS_KEY
+      region:
+        name: mattermost-db-backup-r2
+        key: REGION
+    wal:
+      compression: gzip
+    data:
+      compression: gzip

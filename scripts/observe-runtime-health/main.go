@@ -20,6 +20,9 @@ const (
 	corootProxy  = "/api/v1/namespaces/observability/services/coroot-coroot:8080/proxy"
 	rulesPath    = "/apis/kubescape.io/v1/namespaces/kubescape/rules"
 	bindingsPath = "/apis/kubescape.io/v1/runtimerulealertbindings"
+
+	runtimeHealthWorkflowRef = "devantler-tech/platform/.github/workflows/observe-runtime-health.yaml@refs/heads/main"
+	nightlyBackupWorkflowRef = "devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main"
 )
 
 var (
@@ -54,6 +57,7 @@ type snapshot struct {
 	BoundEntries               int       `json:"runtime_binding_entries"`
 	PortForwardEnabledAndBound bool      `json:"port_forward_enabled_and_bound"`
 	FullAcceptanceVerified     bool      `json:"full_platform_acceptance_verified"`
+	NightlyBackupStatus        string    `json:"nightly_backup_status"`
 }
 
 type envelope struct {
@@ -360,13 +364,16 @@ func observe(ctx context.Context, read readFunc, now time.Time) (snapshot, error
 	if readRuleBaseline(ctx, read, &s) != nil {
 		return s, errors.New("runtime-rule-readback")
 	}
+	s.NightlyBackupStatus = nightlyBackupStatus(ctx, read, now)
 	// This snapshot neither queries every raw log event nor triggers a detector.
 	// Presence of definitions and a binding is not end-to-end alert delivery.
 	return s, nil
 }
 
 func allowedEnvironment(get func(string) string) bool {
-	return get("GITHUB_REPOSITORY") == "devantler-tech/platform" && get("GITHUB_EVENT_NAME") == "workflow_dispatch" &&
+	workflow := get("GITHUB_WORKFLOW_REF")
+	return (workflow == runtimeHealthWorkflowRef || workflow == nightlyBackupWorkflowRef) &&
+		get("GITHUB_REPOSITORY") == "devantler-tech/platform" && get("GITHUB_EVENT_NAME") == "workflow_dispatch" &&
 		get("GITHUB_REF") == "refs/heads/main" && get("GITHUB_RUN_ATTEMPT") == "1" &&
 		get("PROD_OPERATION") == "observe-runtime-health" && commitPattern.MatchString(get("GITHUB_SHA"))
 }
@@ -399,6 +406,12 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	if os.Getenv("GITHUB_WORKFLOW_REF") == nightlyBackupWorkflowRef {
+		if !checkNightlyBackup(ctx, kubectlRead, time.Now(), os.Stdout) {
+			os.Exit(2)
+		}
+		return
+	}
 	s, err := observe(ctx, kubectlRead, time.Now())
 	if err != nil {
 		stage := "unknown"

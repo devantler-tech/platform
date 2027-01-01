@@ -86,7 +86,7 @@ healthy='{"kubeletconfig":{
   "imageGCHighThresholdPercent":75,
   "imageGCLowThresholdPercent":70,
   "featureGates":{"ClusterTrustBundle":true,"ClusterTrustBundleProjection":true,"PodCertificateRequest":true},
-  "maxPods":110}}'
+  "maxPods":160}}'
 # The exact shape #3137 found on two autoscaler nodes.
 drifted=$(jq '.kubeletconfig.mergeDefaultEvictionSettings = false
   | .kubeletconfig.evictionHard = {"memory.available":"100Mi"}' <<<"$healthy")

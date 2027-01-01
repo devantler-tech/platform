@@ -1,22 +1,46 @@
 # The OpenAI subscription
 
 Codex in kagent, signed in with the ChatGPT plan and never billed per token (devantler-tech/monorepo#4853,
-ADR 0015). Two Agents, `agentic-engineer-openai-subscription` and `agent-improver-openai-subscription`, share
-one template and the OpenAI providers' harness, `openai` ([harness-openai.yaml](../harness-openai.yaml)), and run
+ADR 0015). Four Agents, the Engineers `agentic-engineer-openai-subscription`, `-2` and `-3` and
+`agent-improver-openai-subscription`, share one template. They use the OpenAI providers' harness, `openai`
+([harness.yaml](../harness-openai/harness.yaml)); the second and third Engineer use the same one with
+[a store table of their own](../harness-openai-2/kustomization.yaml). They run
 on their [kagent schedules](../../services/agent-schedules/). The maintainer chose to run it on
 the public repositories too (6 December 2026), although OpenAI's guide for unattended Codex sign-ins is written
 for private automation.
 
-They run at the low pace of the other providers: the Engineer every three hours at `:35` from 01:35, and
-the Improver at 03:05 and 15:05 (Europe/Copenhagen). While the plan's limits are spent, the plan refuses
-the runs and each ends at once.
+Each Engineer uses a separate memory store. A scheduled Engineer run ends if usage is
+ahead of its configured pace. A provider refusal ends the run immediately.
+
+## Change how many Engineers work
+
+Each Engineer has its own line in
+[job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml). Its last value, `paused`, is the
+switch: `true` leaves the Engineer and its memory in place and starts no more runs, and `false` starts them again.
+Pause the highest number first. A fourth Engineer needs an Agent, a store and a line in
+[the store table](../harness-openai-2/kustomization.yaml) like the third.
 
 ## Stop it
 
-Set both schedules' `paused` to `true` in
+Set all these schedules' `paused` to `true` in
 [job-schedule-agents.yaml](../../services/agent-schedules/job-schedule-agents.yaml), and cancel a run under way
 in kagent's UI. A run cannot start without the sign-in, so ending the sign-in (*End the sign-in*) stops the
 lane too.
+
+## How it runs
+
+- **Codex release:** the harness image installs its own (`CODEX_VERSION` in its
+  [Dockerfile](../../../../../../scripts/kagent-harness/Dockerfile)), because a release that does not know the
+  model runs it on general settings. The image build fails when the release does not know the model of a
+  `model-config.yaml` here, so update the release before naming a newer model.
+- **Fast tier:** a paced Engineer run asks for the model's fast tier, which is quicker and uses more of the plan,
+  only while the week is far enough behind its pace (`LANE_PACE_FAST` in
+  [harness.yaml](../harness-openai/harness.yaml)). Every other run gets the ordinary tier, also when the week
+  cannot be read or the setting is missing. The API lane never asks for it.
+- **Reserve:** `LANE_PACE_RESERVE` leaves part of the shared allowance for reviews
+  until the line ends (`LANE_PACE_LEAD`). Runs may then use that share too.
+  Check the usage in the reports. Devantler Tech agents read
+  `work/pace.md` in the private handbook before they change these settings, and leave them alone if they can't.
 
 ## What keeps it in
 
@@ -29,25 +53,54 @@ lane too.
   the role's memory store.
 - **Sign-in:** one copy, in the store `openai-sign-in` in `kagent-credentials`, whose Secrets kagent has no
   right to read. Only Substrate's gateway may connect to the store, for an agent whose egress policy names it.
-  A run takes the store's lease for the whole run, before the role's memory lease, so the Engineer and the
-  Improver never use one sign-in at once. Codex refreshes the sign-in in place, and the refresh token it
-  replaces can never be used again, so the run saves the refreshed one back under its lease on every outcome,
-  and removes it from the run's files.
+  A run takes the store's lease for the whole run, before the role's memory lease, unless it can use a copy (below). Codex refreshes the sign-in in place, and the refresh token it
+  replaces can never be used again, so the run saves the refreshed one back under its lease within seconds,
+  checks once more at its end on every outcome, and removes it from the run's files.
+- **A copy for runs at the same time:** with `LANE_SIGN_IN_SHARE`, such as `5h`, a run whose sign-in still
+  lasts longer than that gets a copy without its refresh token and gives the lease back at once. Nothing
+  changes the stored one, and no copy can renew it. A run that finds less time left holds the sign-in for the
+  whole run, as above, and Codex renews it. The value has to be longer than a run and its waiting. Each run's report says until when the sign-in lasts and how the run used it.
 - **Seed:** the store takes a new sign-in from OpenBao only when it differs from the last one it took. It
   records which one in a file the runs cannot reach, so a restart never puts back a copy a run has already
   spent. Reloader restarts the store when the sign-in changes; a new Secret needs a restart by hand
   (*Give it its sign-in*). The store keeps the sign-in out of backups, which would hold the live refresh
   token and could only ever put back a spent one.
 
+## When a run ends
+
+As with the Claude subscription (*End of a run* in [its README](../claude-subscription/README.md)), a scheduled
+run of the Engineer goes on while the board has work it can start, `LANE_SEND_BACK` times at most
+([harness.yaml](../harness-openai/harness.yaml)). The API's Agents share the harness, but their runs are never sent on.
+
+## Helpers
+
+With `LANE_HELPERS` in [harness.yaml](../harness-openai/harness.yaml), a scheduled run of an Engineer may have that
+many helpers (Codex's subagents) at work at the same time, from 1 to 3. Without it, or with another value, there are none.
+The API's Agents and the Agent Improver never have any.
+
+- **What the harness enforces:** no more helpers than the number, none from a helper, and none more than three hours into a
+  run. A helper's commands that start `gh`, `curl`, `wget` or `agent-claim.sh`, that push with Git, or that name the
+  role's memory are refused. The Engineer keeps every claim, push and merge.
+- **What it cannot enforce:** a helper has the same shell, files and network as its run, because Codex reads files with the
+  shell. A helper that hides a command gets past the check, and reaches nothing the run itself does not reach. Which folder
+  a helper changes is an instruction, not a limit.
+- **What it costs:** a helper uses the plan at the run's own model, effort and speed, and shares the run's memory limit.
+  So the run is told to let one full build or test suite run at a time, and its report names the memory at its peak.
+
+Both rules, for the run and for its helpers, are in `scripts/kagent-harness/cmd/lane-state/helpers.go`.
+
 ## What cannot be prevented
 
 - The sign-in is in the run's files while the run is under way, so a command the run is talked into can read
   it and send it to a host the gateway allows. End it as under *End the sign-in* if that is ever suspected.
-- If something kills a run outright after Codex refreshed the sign-in but before the run saved it, the only
-  valid copy stays in that run's files, and the next run restores the spent one. The plan then needs a new
-  sign-in (*Give it its sign-in*).
+- If something kills a run outright in the few seconds between Codex's refresh and the save, or while the store
+  takes no save, the only valid copy stays in that run's files, and the next run restores the spent one. The
+  plan then needs a new sign-in (*Give it its sign-in*).
 - A store restart while a run is under way releases that run's lease, and the run cannot save its refreshed
   sign-in. Restart it only for a new sign-in.
+- If OpenAI ends an access token before its time, a run with a copy stops and says that it cannot renew the
+  sign-in. So does every later run until the token is close to its end. Remove `LANE_SIGN_IN_SHARE`, and the
+  next run renews the sign-in.
 - GitHub is a listed host, and the plan's service can fetch addresses for a run, so what a run knows could
   leave that way, as with every provider.
 

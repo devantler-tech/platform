@@ -1,0 +1,9 @@
+# Amazon's own test mailbox takes every mail and shows it to nobody.
+apiVersion: platform.devantler.tech/v1
+kind: MailSender
+metadata:
+  name: mail-check
+  annotations:
+    config.kubernetes.io/local-config: "true"
+spec:
+  recipient: success@simulator.amazonses.com

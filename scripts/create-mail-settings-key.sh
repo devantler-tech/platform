@@ -4,7 +4,7 @@
 # account. The permissions are in create-mail-settings-key.permissions.json.
 #
 # Only an administrator can run it. First create an API key in the mail server's
-# web interface: description "temporary", permissions "Inherit", expiring today.
+# web interface: description "temporary", permissions "Inherit", expiring tomorrow.
 # Copy it and run this script. It takes that key from the clipboard, puts the new
 # one there instead, and deletes the temporary one. It prints neither. To replace
 # the key later, delete the old one in the web interface first.
@@ -46,11 +46,18 @@ id="$(jq -er '[.[] | select(.permissions | ."@type" != "Replace" or .permissions
   select(length == 1 and .[0].description == "temporary") | .[0].id' <<<"${keys}")" ||
   fail 'Your account must have exactly one key that can create keys, with the description "temporary".'
 
-secret="$(jq --arg description "${description}" '[["x:ApiKey/set", {create: {key: {
+reply="$(jq --arg description "${description}" '[["x:ApiKey/set", {create: {key: {
   description: $description,
   permissions: {"@type": "Replace", permissions: .}
-}}}, "0"]]' create-mail-settings-key.permissions.json | jmap |
-  jq -er '.methodResponses[0][1].created.key.secret')" ||
+}}}, "0"]]' create-mail-settings-key.permissions.json | jmap)" ||
+  fail "The mail server did not confirm the key. ${restart}"
+# A refusal names its reason and never holds a key. An account may have five keys, and
+# may not pass on rights that it does not have, so a mailbox account is refused too.
+if reason="$(jq -er '.methodResponses[0][1] | (.notCreated.key // select(.type)) |
+  "\(.type): \(.description // "no description")"' <<<"${reply}")"; then
+  fail "The mail server refused the key (${reason})."
+fi
+secret="$(jq -er '.methodResponses[0][1].created.key.secret' <<<"${reply}")" ||
   fail "The mail server did not confirm the key. ${restart}"
 
 printf '%s' "${secret}" | pbcopy ||

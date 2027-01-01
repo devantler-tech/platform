@@ -1,0 +1,87 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: website-visits
+  namespace: umami
+spec:
+  schedule: "30 5 * * *"
+  timeZone: Etc/UTC
+  # Enable after a reviewed production probe confirms the restricted token and query.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 360
+      template:
+        metadata:
+          labels:
+            app: website-visits
+        spec:
+          restartPolicy: Never
+          serviceAccountName: website-visits
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          dnsConfig:
+            options:
+              - name: ndots
+                value: "1"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: report
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: ROW_LIMIT
+                  value: "1000"
+              command:
+                - /bin/sh
+                - -c
+                - exec /bin/sh /report/collect-website-visits.sh >/dev/termination-log
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              volumeMounts:
+                - name: credentials
+                  mountPath: /credentials
+                  readOnly: true
+                - name: report
+                  mountPath: /report
+                  readOnly: true
+                - name: scratch
+                  mountPath: /tmp
+          volumes:
+            - name: credentials
+              secret:
+                secretName: website-visits
+                defaultMode: 288
+                items:
+                  - key: request-header
+                    path: request-header
+            - name: report
+              configMap:
+                name: website-visits
+            - name: scratch
+              emptyDir:
+                medium: Memory
+                sizeLimit: 32Mi

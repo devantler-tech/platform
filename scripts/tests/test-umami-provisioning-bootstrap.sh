@@ -246,9 +246,13 @@ case "${UMAMI_PROVISIONER_IMAGE_PROOF:-false}" in
     command -v docker >/dev/null 2>&1 || fail 'docker is required for the selected-image runtime proof'
     command -v timeout >/dev/null 2>&1 || fail 'timeout is required to bound the selected-image runtime proof'
     runtime_image_dir="$(mktemp -d)"
+    # shellcheck source=/dev/null
+    source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
+    docker_download --config "${runtime_image_dir}" pull --quiet "${runtime_image}" >/dev/null ||
+      fail "${runtime_image} was not downloaded"
     provisioner_node=(
       timeout --signal=TERM --kill-after=10s 180s
-      docker --config "${runtime_image_dir}" run --rm --pull=always -i
+      docker --config "${runtime_image_dir}" run --rm --pull=never -i
       --cidfile "${runtime_image_dir}/container.cid"
       --network none --read-only --user 65534:65534
       --cap-drop ALL --security-opt no-new-privileges
