@@ -67,6 +67,14 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    # Hosted website check pilot: the connectivity probe and our example site.
+    - toFQDNs:
+        - matchName: devantler.tech
+        - matchName: eksempelby-cykler.platform.devantler.tech
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: kube-system
