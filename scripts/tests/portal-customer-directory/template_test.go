@@ -136,6 +136,20 @@ func execute(source string, inputs map[string]string) (string, error) {
 	return output.String(), nil
 }
 
+func TestRemovalFilesAreEmptyAndInactive(t *testing.T) {
+	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
+	data := field(t, doc, "spec", "target", "template", "data").(map[string]any)
+	for _, file := range []string{"portal-removal-guard", "portal-removal-writer", "portal-removal-journal"} {
+		if data[file] != "{}" {
+			t.Errorf("expected an empty %s file", file)
+		}
+	}
+	settings := render(t, data["portal-settings"].(string))
+	if strings.Contains(settings, "PORTAL_ACCOUNT_REMOVAL_") || strings.Contains(settings, "PORTAL_ACCOUNT_EXPIRY_") {
+		t.Fatal("account removal must stay off until the protected rehearsal and registration pass")
+	}
+}
+
 func TestRuntimeSettingsEnableTheCustomerDirectory(t *testing.T) {
 	doc := manifest(t, "k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml")
 	source, ok := field(t, doc, "spec", "target", "template", "data", "portal-settings").(string)
