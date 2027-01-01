@@ -64,6 +64,7 @@ for manifest in "${manifests[@]}"; do
   case "${kind}:${manifest#"${root_dir}"/}" in
     *:k8s/bases/apps/* | *:k8s/providers/*/apps/* | *:k8s/providers/*/github-tokens/* | \
       Deployment:k8s/bases/infrastructure/github-credentials/runtime/tokens/refresher/deployment.yaml | \
+      Job:k8s/bases/infrastructure/website-visits/job.yaml | \
       Job:k8s/providers/*/infrastructure/agents/* | Deployment:k8s/providers/*/infrastructure/agents/* | \
       Job:k8s/providers/*/infrastructure/services/agent-schedules/job-schedule-agents.yaml | \
       Job:k8s/providers/*/infrastructure/controllers/*)
