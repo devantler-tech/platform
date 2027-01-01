@@ -1099,6 +1099,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Validate paths read by other repositories
+        run: |
+          shellcheck scripts/check-external-reader-paths.sh scripts/tests/test-check-external-reader-paths.sh
+          bash scripts/tests/test-check-external-reader-paths.sh
+          bash scripts/check-external-reader-paths.sh
+
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

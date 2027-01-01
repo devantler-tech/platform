@@ -1,0 +1,39 @@
+# Paths read from Platform's default branch by another repository's CI.
+# Each row names the reader and the file or directory it reads.
+# Coordinate a move with those readers before changing this list.
+
+anthropic k8s/bases/infrastructure/crossplane/provider-anthropic.yaml
+
+application-template k8s/bases/apps/tenants/ascoachingogvaner/flux-kustomization.yaml
+application-template k8s/bases/apps/tenants/ascoachingogvaner/kustomization.yaml
+application-template k8s/bases/apps/tenants/ascoachingogvaner/namespace.yaml
+application-template k8s/bases/apps/tenants/ascoachingogvaner/oci-repository.yaml
+application-template k8s/bases/apps/tenants/ascoachingogvaner/role-binding-ascoachingogvaner.yaml
+application-template k8s/bases/apps/tenants/ascoachingogvaner/service-account.yaml
+application-template k8s/bases/infrastructure/cluster-policies
+application-template k8s/bases/infrastructure/cluster-policies/best-practices/auto-vpa-deployment.yaml
+application-template k8s/bases/infrastructure/cluster-roles
+application-template k8s/bases/infrastructure/resource-graph-definitions/tenant/resource-graph-definition.yaml
+application-template k8s/clusters/local/bootstrap/config-map.yaml
+application-template k8s/clusters/prod/bootstrap/config-map.yaml
+application-template k8s/providers/hetzner/apps/openbao/kustomization.yaml
+
+aws k8s/bases/infrastructure/crossplane/provider-aws-iam.yaml
+aws k8s/bases/infrastructure/crossplane/provider-aws-sesv2.yaml
+
+business-site k8s/bases/apps/customer-identity/cluster.yaml
+business-site k8s/bases/apps/customer-identity/config-map-dex-theme.yaml
+business-site k8s/bases/apps/customer-identity/helm-release-dex.yaml
+business-site k8s/bases/apps/customer-identity/helm-release-zitadel.yaml
+business-site k8s/bases/apps/customer-identity/http-route-dex.yaml
+business-site k8s/bases/apps/tenants/business-site/external-secret-runtime.yaml
+
+cloudflare k8s/bases/infrastructure/crossplane/provider-cloudflare.yaml
+cloudflare k8s/bases/infrastructure/external-dns/helm-release.yaml
+
+healthchecks k8s/bases/infrastructure/crossplane/provider-healthchecks.yaml
+
+ksail ksail.prod.yaml
+ksail ksail.yaml
+
+unifi k8s/bases/infrastructure/crossplane/provider-upjet-unifi.yaml
