@@ -903,9 +903,9 @@ expect_status 0
 # Controllers copy a Service's or Certificate's labels onto what they derive
 # from it. None of those carries kustomize-controller's field manager, so none
 # is Flux's to track. An API that ignores the label selector returns unlabelled
-# objects, which are not Flux's either. An object handed to another controller
-# on purpose, or already being deleted, is not reported.
-case_name='derived, handed-over and deleting objects'
+# objects, which are not Flux's either. Handoffs and deletions without finalizers
+# also stay out of the report.
+case_name='derived, handed-over and deleting objects without finalizers'
 dir="$(scenario not-reported)"
 {
   obj v1 Endpoints web web uid-ep flux-system/apps kube-controller-manager
@@ -923,6 +923,74 @@ run "${dir}"
 expect_status 0
 expect_reads 2
 expect_text '(7 Flux-applied objects, 2 Kustomizations;'
+expect_no_text 'Namespace leaving'
+
+# The Namespace appears only on the final read. Its creation and Flux write
+# times predate the boundary, but deletion was requested at the boundary.
+regression_terminating_orphans() {
+  local waiting='{"deletionTimestamp":"2026-08-30T15:00:00Z","finalizers":["example.com/cleanup"]}'
+  local warning='outside every inventory are still waiting for finalizers'
+  local read_number
+
+  case_name='terminating objects use the deletion time and final read'
+  dir="$(scenario terminating-orphans)"
+  {
+    obj v1 ConfigMap web tracked-termination uid-tracked-termination flux-system/infrastructure-controllers \
+      kustomize-controller "${waiting}"
+    obj v1 ConfigMap web adopted-termination uid-adopted-termination flux-system/apps kustomize-controller "${waiting}" |
+      jq -c '.metadata.annotations["platform.devantler.tech/prune-orphan"] = "adopted"'
+    obj v1 ConfigMap web protected-termination uid-protected-termination flux-system/apps kustomize-controller "${waiting}" |
+      jq -c '.metadata.annotations["kustomize.toolkit.fluxcd.io/prune"] = "disabled"'
+    obj v1 ConfigMap web owned-termination uid-owned-termination flux-system/apps kustomize-controller "${waiting}" |
+      jq -c '.metadata.ownerReferences = [{apiVersion: "v1", kind: "ConfigMap", name: "parent", uid: "uid-parent"}]'
+    obj v1 ConfigMap web empty-finalizers uid-empty-finalizers flux-system/apps kustomize-controller "${waiting}" |
+      jq -c '.metadata.finalizers = []'
+    obj v1 ConfigMap web old-termination uid-old-termination flux-system/apps kustomize-controller "${waiting}" |
+      jq -c '.metadata.deletionTimestamp = "2026-08-30T14:59:59Z"'
+  } | add_objects "${dir}"
+  record "${dir}/kustomizations.json" 'web_tracked-termination__ConfigMap'
+  obj v1 ConfigMap web cleared-termination uid-cleared-termination flux-system/apps kustomize-controller "${waiting}" |
+    add_objects "${dir}" 1
+  obj v1 Namespace - waiting-at-boundary uid-waiting-at-boundary flux-system/apps kustomize-controller \
+    '{"deletionTimestamp":"2026-08-30T15:00:00Z"}' |
+    jq -c '.spec.finalizers = ["kubernetes"]' | add_objects "${dir}" 2
+
+  run "${dir}" FLUX_ORPHANS_SINCE=2026-08-30T15:00:00Z
+  expect_status 0
+  expect_reads 2
+  expect_text '::warning::'
+  expect_text "${warning}"
+  expect_text 'Namespace waiting-at-boundary'
+  expect_text 'deletion-requested=2026-08-30T15:00:00Z'
+  expect_summary 'Namespace waiting-at-boundary'
+  expect_no_text 'web/tracked-termination'
+  expect_no_text 'web/adopted-termination'
+  expect_no_text 'web/protected-termination'
+  expect_no_text 'web/owned-termination'
+  expect_no_text 'web/empty-finalizers'
+  expect_no_text 'web/old-termination'
+  expect_no_text 'web/cleared-termination'
+
+  case_name='terminating objects with no time boundary'
+  run "${dir}" FLUX_ORPHANS_SINCE=
+  expect_status 0
+  expect_reads 2
+  expect_text "${warning}"
+  expect_text 'ConfigMap web/old-termination'
+
+  case_name='terminating warning alongside a fatal orphan'
+  for read_number in 1 2; do
+    obj v1 ConfigMap web live-orphan uid-live-orphan flux-system/apps kustomize-controller |
+      add_objects "${dir}" "${read_number}"
+  done
+  run "${dir}" FLUX_ORPHANS_SINCE=
+  expect_status 1
+  expect_reads 2
+  expect_text "${warning}"
+  expect_text 'ConfigMap web/old-termination'
+  expect_text 'ConfigMap web/live-orphan'
+}
+regression_terminating_orphans
 
 # Flux transcodes colons only for the four RBAC kinds, exactly as its inventory does.
 case_name='colon transcoding is RBAC only'

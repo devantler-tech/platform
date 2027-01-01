@@ -16,6 +16,8 @@
 # 38 hours until someone found it by hand. The heal runs this check after it has
 # re-deployed main, so a green heal means nothing the failed revision applied is
 # still running outside Flux.
+# A delete that is waiting for finalizers is reported on the last read as an
+# advisory. An accepted deletion does not mean the object is gone.
 #
 # FLUX_ORPHANS_SINCE (a UTC timestamp, such as the merge group's creation time)
 # separates that residue from older orphans. An orphan created or written by
@@ -217,6 +219,9 @@ read_object_batch() {
         metadata: {
           name: $m.name, namespace: $m.namespace, uid: $m.uid,
           creationTimestamp: $m.creationTimestamp, deletionTimestamp: $m.deletionTimestamp,
+          hasOwner: (($m.ownerReferences // []) | length > 0),
+          waitingForFinalizers: ((($m.finalizers // []) | length > 0)
+            or (.apiVersion == "v1" and .kind == "Namespace" and ((.spec.finalizers // []) | length > 0))),
           labels: {($owner_label): $m.labels[$owner_label],
                    ($owner_namespace_label): $m.labels[$owner_namespace_label]},
           annotations: {($prune_annotation): $m.annotations[$prune_annotation],
@@ -404,23 +409,29 @@ readonly evaluate_program='
      | select(any(.metadata.managedFields[]?; .manager == $manager))] as $applied
   | (reduce ($applied[] | select(recent)) as $o ({}; .[$o | inventory_id] = true)) as $recent_ids
   | ($applied[]
-     | select(.metadata.deletionTimestamp == null)
      | select((.metadata.annotations // {})[$adopted_annotation] != "adopted")
      | inventory_id as $id
      | select($inventory[$id] | not)
      | "\(.metadata.labels[$owner_namespace_label] // "")/\(.metadata.labels[$owner_label])" as $claims
-     | $owners[$claims] as $owner
-     | (if $owner == null then ""
-        elif ($owner.inventory | not) then "reason=no-inventory"
-        elif ($owner.ready | not) then "reason=not-ready"
-        else "" end) as $inventory_unjudged
-     | (if $inventory_unjudged != "" then $inventory_unjudged
-        elif $since != "" and ($baseline_matches | not) then "reason=ambiguous-recovery-baseline"
-        else "" end) as $unjudged
-     | (if (recent | not) then "pre-existing"
-        elif $unjudged != "" then "unjudged"
-        else "orphan" end) as $category
-     | "\($category) \(.metadata.uid) \($id) \(object_label) claims=\($claims) created=\(.metadata.creationTimestamp) prune=\((.metadata.annotations // {})[$prune_annotation] // "-")\(if $unjudged == "" or $category == "pre-existing" then "" else " \($unjudged)" end)"),
+     | if .metadata.deletionTimestamp != null then
+         select(.metadata.waitingForFinalizers and (.metadata.hasOwner | not))
+         | select((.metadata.annotations // {})[$prune_annotation] != "disabled")
+         | select($since == "" or (.metadata.deletionTimestamp | since_or_newer))
+         | "terminating \(.metadata.uid) \($id) \(object_label) claims=\($claims) deletion-requested=\(.metadata.deletionTimestamp)"
+       else
+         $owners[$claims] as $owner
+         | (if $owner == null then ""
+            elif ($owner.inventory | not) then "reason=no-inventory"
+            elif ($owner.ready | not) then "reason=not-ready"
+            else "" end) as $inventory_unjudged
+         | (if $inventory_unjudged != "" then $inventory_unjudged
+            elif $since != "" and ($baseline_matches | not) then "reason=ambiguous-recovery-baseline"
+            else "" end) as $unjudged
+         | (if (recent | not) then "pre-existing"
+            elif $unjudged != "" then "unjudged"
+            else "orphan" end) as $category
+         | "\($category) \(.metadata.uid) \($id) \(object_label) claims=\($claims) created=\(.metadata.creationTimestamp) prune=\((.metadata.annotations // {})[$prune_annotation] // "-")\(if $unjudged == "" or $category == "pre-existing" then "" else " \($unjudged)" end)"
+       end),
     ($ks[]
      | "\(.metadata.namespace)/\(.metadata.name)" as $name
      | source_revision($artifacts) as $source
@@ -460,6 +471,7 @@ evaluate() {
     return 1
   fi
   grep -E '^(orphan|pre-existing|unjudged|stale) ' "${dir}/result.txt" >"${dir}/findings.txt" || true
+  grep '^terminating ' "${dir}/result.txt" >"${dir}/terminating.txt" || true
 }
 
 # print_findings <file>: one indented line per finding, without the UID and ID.
@@ -562,6 +574,12 @@ for ((read_number = 2; read_number <= max_reads; read_number++)); do
 done
 
 report_pre_existing "${tmp_dir}/pre-existing.txt"
+if [[ -s "${current}/terminating.txt" ]]; then
+  echo "::warning::$(wc -l <"${current}/terminating.txt" | tr -d ' ') terminating object(s) outside every inventory are still waiting for finalizers:"
+  print_findings "${current}/terminating.txt"
+  summary "- Flux objects outside every inventory waiting for finalizers on the last read:"
+  summarise_findings "${current}/terminating.txt"
+fi
 
 if [[ -s "${tmp_dir}/orphans.txt" ]]; then
   count="$(wc -l <"${tmp_dir}/orphans.txt" | tr -d ' ')"
@@ -611,10 +629,14 @@ else
   cleared_phrase="the ${cleared} finding(s) on earlier reads had cleared by the ${ordinal}"
 fi
 # A further read is only taken for a finding, so nothing cleared means two reads.
-if ((cleared == 0)); then
+finding_label='Flux orphaned objects'
+if [[ -s "${current}/terminating.txt" ]]; then
+  finding_label='Non-terminating Flux orphaned objects'
+  echo "✅ No non-terminating Flux orphan was confirmed among $(scope). See the finalizer warning above."
+elif ((cleared == 0)); then
   echo "✅ No object is outside every inventory across both reads among $(scope) (${checked} Flux-applied objects, ${kustomizations} Kustomizations; aggregated API groups not read: $(skipped_groups "${current}"))."
 else
   echo "✅ Nothing stayed outside every inventory across ${reads_phrase} among $(scope): ${cleared_phrase} (${checked} Flux-applied objects, ${kustomizations} Kustomizations; aggregated API groups not read: $(skipped_groups "${current}"))."
 fi
-summary "- Flux orphaned objects: none confirmed among $(scope) — ${checked} Flux-applied objects, ${kustomizations} Kustomizations (${cleared} cleared on re-read)."
+summary "- ${finding_label}: none confirmed among $(scope) — ${checked} Flux-applied objects, ${kustomizations} Kustomizations (${cleared} cleared on re-read)."
 exit 0
