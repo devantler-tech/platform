@@ -43,6 +43,7 @@ case "$1" in
     if [[ -e "$fixture/read-head" ]]; then response=recheck; fi
     touch "$fixture/read-head"
     ;;
+  "repos/$repo/actions/workflows/auto-release-runtime.yaml/runs?branch=main&event=schedule&head_sha=$WEBSITE_WAIT_HEAD&per_page=1&status=in_progress") response=active_schedule ;;
   "repos/$repo/actions/workflows/auto-release-runtime.yaml/runs?branch=main&event=schedule&head_sha=$WEBSITE_WAIT_HEAD&per_page=1") response=schedule ;;
   "repos/$repo/actions/runs/42/attempts/2/jobs?per_page=100") response=jobs ;;
   "repos/$repo/actions/workflows/ci.yaml/runs?branch=main&event=push&head_sha=$WEBSITE_WAIT_HEAD&per_page=1") response=ci ;;
@@ -61,6 +62,7 @@ chmod +x "$fixture/bin/date" "$fixture/bin/gh"
 
 jq -n --arg sha "$WEBSITE_WAIT_HEAD" '{ref:"refs/heads/main",object:{type:"commit",sha:$sha}}' >"$fixture/baseline/head.json"
 cp "$fixture/baseline/head.json" "$fixture/baseline/recheck.json"
+printf '%s\n' '{"total_count":0,"workflow_runs":[]}' >"$fixture/baseline/active_schedule.json"
 jq -n --arg sha "$WEBSITE_WAIT_HEAD" '{total_count:2,workflow_runs:[{
   id:42,run_attempt:2,head_branch:"main",head_sha:$sha,event:"schedule",
   path:".github/workflows/auto-release-runtime.yaml",head_repository:{full_name:"devantler-tech/business-site"},
@@ -110,7 +112,7 @@ exercise() {
 }
 
 exercise 'fresh wait on the current head' 0 "WAIT $WEBSITE_WAIT_HEAD run=42 until=2026-12-31T12:15:00Z"
-diff -u <(printf '%s\n' head schedule jobs ci release compare recheck) "$fixture/requests"
+diff -u <(printf '%s\n' head active_schedule schedule jobs ci release compare recheck) "$fixture/requests"
 exercise 'receipt exactly 20 minutes old' 0 CLEAR jobs '.jobs[0].steps[0].completed_at = "2026-12-31T11:40:00Z"'
 exercise 'wait step was skipped' 0 CLEAR jobs '.jobs[0].steps[0] |= (.conclusion = "skipped" | .completed_at = null)'
 exercise 'no scheduled run for the head' 0 CLEAR schedule '.total_count = 0 | .workflow_runs = []'
@@ -137,7 +139,7 @@ running_schedule='.workflow_runs[0] |= (.status = "in_progress" | .conclusion = 
 running_wait="WAIT $WEBSITE_WAIT_HEAD run=42 until=2026-12-31T12:14:00Z"
 exercise 'running scheduler reserves production while CI is pending' 0 "$running_wait" \
   schedule "$running_schedule" ci '.workflow_runs[0] |= (.status = "pending" | .conclusion = null)'
-diff -u <(printf '%s\n' head schedule ci release compare recheck) "$fixture/requests"
+diff -u <(printf '%s\n' head active_schedule schedule ci release compare recheck) "$fixture/requests"
 exercise 'running scheduler reserves production while CI is missing' 0 "$running_wait" \
   schedule "$running_schedule" ci '.total_count = 0 | .workflow_runs = []'
 exercise 'running scheduler reserves production when CI passed' 0 "$running_wait" schedule "$running_schedule"
@@ -157,3 +159,15 @@ exercise 'running scheduler has no start timestamp' 2 UNKNOWN \
   schedule "$running_schedule | del(.workflow_runs[0].run_started_at)"
 exercise 'running scheduler started in the future' 2 UNKNOWN \
   schedule "$running_schedule | .workflow_runs[0].run_started_at = \"2026-12-31T12:00:01Z\""
+
+running_schedule_response=$(jq -c ".total_count = 1 | $running_schedule" "$fixture/baseline/schedule.json")
+queued_schedule='.workflow_runs[0] |= (.id = 43 | .run_attempt = 1 | .status = "queued" | .conclusion = null | del(.run_started_at))'
+exercise 'older running scheduler still reserves production ahead of a newer queued run' 0 "$running_wait" \
+  active_schedule "$running_schedule_response" schedule "$queued_schedule" \
+  ci '.workflow_runs[0] |= (.status = "pending" | .conclusion = null)'
+diff -u <(printf '%s\n' head active_schedule ci release compare recheck) "$fixture/requests"
+exercise 'active schedule query returns a queued run' 2 UNKNOWN \
+  active_schedule "$running_schedule_response | $queued_schedule"
+diff -u <(printf '%s\n' head active_schedule) "$fixture/requests"
+exercise 'active schedule query cannot be read' 2 UNKNOWN active_schedule unreadable
+diff -u <(printf '%s\n' head active_schedule) "$fixture/requests"

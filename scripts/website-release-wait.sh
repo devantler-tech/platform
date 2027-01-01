@@ -35,9 +35,10 @@ verify_main() {
 }
 
 latest_run() {
-  local workflow="$1" event="$2"
-  api "actions/workflows/$workflow/runs?branch=main&event=$event&head_sha=$source&per_page=1" |
-    jq -sec --arg sha "$source" --arg repo "$repository" --arg event "$event" --arg path ".github/workflows/$workflow" '
+  local workflow="$1" event="$2" wanted_status="${3:-}"
+  api "actions/workflows/$workflow/runs?branch=main&event=$event&head_sha=$source&per_page=1${wanted_status:+&status=$wanted_status}" |
+    jq -sec --arg sha "$source" --arg repo "$repository" --arg event "$event" \
+      --arg path ".github/workflows/$workflow" --arg wanted_status "$wanted_status" '
       def count: type == "number" and . >= 0 and floor == .;
       select(length == 1) | .[0]
       | select((.total_count | count) and (.workflow_runs | type) == "array"
@@ -47,6 +48,7 @@ latest_run() {
           and .head_branch == "main" and .head_sha == $sha and .event == $event
           and .path == $path and .head_repository.full_name == $repo
           and (.status | IN("completed", "in_progress", "queued", "requested", "waiting", "pending"))
+          and ($wanted_status == "" or .status == $wanted_status)
           and (.status != "completed" or (.conclusion | type) == "string")))'
 }
 
@@ -76,7 +78,12 @@ completed_wait_epoch() {
 }
 
 source="$(main_head)" || unknown 'website main is unreadable'
-schedule="$(latest_run auto-release-runtime.yaml schedule)" || unknown 'scheduled release run is unreadable'
+# A newer scheduled run can be queued behind the release that is waiting for CI.
+schedule="$(latest_run auto-release-runtime.yaml schedule in_progress)" ||
+  unknown 'running scheduled release is unreadable'
+if [[ "$schedule" == '[]' ]]; then
+  schedule="$(latest_run auto-release-runtime.yaml schedule)" || unknown 'scheduled release run is unreadable'
+fi
 schedule_state="$(jq -er '.[0].status // "absent"' <<<"$schedule")" ||
   unknown 'scheduled release status is unreadable'
 case "$schedule_state" in
