@@ -21,16 +21,18 @@ const (
 )
 
 type scheduledBackup struct {
-	Metadata struct {
+	ScheduledAt time.Time `json:"-"`
+	Metadata    struct {
 		Name              string            `json:"name"`
 		Labels            map[string]string `json:"labels"`
 		DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 	} `json:"metadata"`
 	Status struct {
-		Phase      string     `json:"phase"`
-		Errors     int        `json:"errors"`
-		Completed  *time.Time `json:"completionTimestamp"`
-		Expiration *time.Time `json:"expiration"`
+		Phase      string          `json:"phase"`
+		Errors     int             `json:"errors"`
+		Completed  *time.Time      `json:"completionTimestamp"`
+		Expiration *time.Time      `json:"expiration"`
+		Progress   json.RawMessage `json:"progress"`
 	} `json:"status"`
 }
 
@@ -72,15 +74,10 @@ func nightlyBackupSlot(ctx context.Context, read readFunc, now time.Time) time.T
 	return slot
 }
 
-func nightlyBackupStatus(ctx context.Context, read readFunc, now time.Time) string {
-	now = now.UTC()
-	slot := nightlyBackupSlot(ctx, read, now)
-	if slot.IsZero() {
-		return "UNKNOWN"
-	}
+func readScheduledBackups(ctx context.Context, read readFunc, now time.Time) ([]scheduledBackup, error) {
 	body, err := read(ctx, nightlyBackupsPath)
 	if err != nil {
-		return "UNKNOWN"
+		return nil, errEvidence
 	}
 	var list struct {
 		Metadata struct {
@@ -89,14 +86,13 @@ func nightlyBackupStatus(ctx context.Context, read readFunc, now time.Time) stri
 		Items []scheduledBackup `json:"items"`
 	}
 	if json.Unmarshal(body, &list) != nil || list.Items == nil || list.Metadata.Continue != "" {
-		return "UNKNOWN"
+		return nil, errEvidence
 	}
 
-	var newest scheduledBackup
-	var newestTime time.Time
+	scheduled := make([]scheduledBackup, 0, len(list.Items))
 	for _, backup := range list.Items {
 		if backup.Metadata.Labels[nightlyLabel] != nightlySchedule {
-			return "UNKNOWN"
+			return nil, errEvidence
 		}
 		nameTime, named := strings.CutPrefix(backup.Metadata.Name, nightlySchedule+"-")
 		if !named {
@@ -105,26 +101,49 @@ func nightlyBackupStatus(ctx context.Context, read readFunc, now time.Time) stri
 		}
 		created, err := time.Parse(backupNameTime, nameTime)
 		if err != nil || created.After(now) {
-			return "UNKNOWN"
+			return nil, errEvidence
 		}
 		// Velero creates Backup objects again when syncing from the bucket, so
 		// the Kubernetes creation timestamp cannot order chronological runs.
-		if created.After(newestTime) {
-			newest, newestTime = backup, created
+		backup.ScheduledAt = created
+		scheduled = append(scheduled, backup)
+	}
+	return scheduled, nil
+}
+
+func nightlyBackupStatus(ctx context.Context, read readFunc, now time.Time) string {
+	now = now.UTC()
+	slot := nightlyBackupSlot(ctx, read, now)
+	if slot.IsZero() {
+		return "UNKNOWN"
+	}
+	backups, err := readScheduledBackups(ctx, read, now)
+	if err != nil {
+		return "UNKNOWN"
+	}
+
+	var newest scheduledBackup
+	for _, backup := range backups {
+		if backup.ScheduledAt.After(newest.ScheduledAt) {
+			newest = backup
 		}
 	}
 
-	if newestTime.Before(slot) {
+	if newest.ScheduledAt.Before(slot) {
 		return "MISSING"
 	}
 	if newest.Metadata.DeletionTimestamp != nil || newest.Status.Phase != "Completed" || newest.Status.Errors != 0 {
 		return "INCOMPLETE"
 	}
-	if newest.Status.Completed == nil || newest.Status.Completed.Before(newestTime) || newest.Status.Completed.After(now) {
+	if !newest.validCompletion(now) {
 		return "UNKNOWN"
 	}
 	if newest.Status.Expiration != nil && !newest.Status.Expiration.After(now) {
 		return "INCOMPLETE"
 	}
 	return backupCompleted
+}
+
+func (backup scheduledBackup) validCompletion(now time.Time) bool {
+	return backup.Status.Completed != nil && !backup.Status.Completed.Before(backup.ScheduledAt) && !backup.Status.Completed.After(now)
 }

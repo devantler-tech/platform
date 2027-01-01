@@ -1,6 +1,6 @@
 # Read-only runtime health observation
 
-Both workflows use confirmation `observe-runtime-health` on `main`. The shared
+These workflows use confirmation `observe-runtime-health` on `main`. The shared
 `prod-operation.yaml` workflow verifies the dispatch, restores ephemeral
 credentials after building the observer, and encrypts its output. The observer
 validates the dispatch environment and selects the check from the runner's
@@ -45,6 +45,17 @@ reads only the nightly schedule and its backups. It succeeds only when
 `nightly_backup_status` is `COMPLETED` for the latest scheduled slot. `MISSING`,
 `INCOMPLETE` and `UNKNOWN` fail the run.
 The detailed verdict remains in the encrypted output.
+
+## Velero restore sizing
+
+Dispatch `verify-velero-restore-envelope.yaml` from `main` for the size comparison.
+It uses the final written-object count from the newest completed, unexpired scheduled
+backup and compares it with the 50,000-object restore rehearsal. The protected operation
+reports exit code `0` within the tested object count, `3` above it, and `2` when
+the backup or count cannot be verified. The backup record and its actual count
+are omitted from the output. Use the verdict to inform sizing with headroom.
+The rehearsal measured synthetic volumes, so the verdict covers object count alone.
+[Restore rehearsal](https://github.com/devantler-tech/platform/pull/8733)
 
 Run `go test ./scripts/observe-runtime-health` without cluster credentials for
 response, failure, target-discovery and dispatch-boundary controls.
