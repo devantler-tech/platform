@@ -1221,6 +1221,34 @@ rules:
        object.kind == 'MutatingPolicy' &&
        has(object.spec) &&
        object.spec == {
+         'evaluation': {'background': {'enabled': false}, 'mutateExisting': {'enabled': true}},
+         'failurePolicy': 'Fail',
+         'matchConstraints': {
+           'matchPolicy': 'Exact',
+           'namespaceSelector': {
+             'matchLabels': {'kubernetes.io/metadata.name': 'longhorn-system'}
+           },
+           'resourceRules': [
+             {'apiGroups': ['longhorn.io'], 'apiVersions': ['v1beta2'], 'operations': ['CREATE', 'UPDATE'], 'resources': ['nodes']}
+           ]
+         },
+         'matchConditions': [
+           {'name': 'autoscale-node', 'expression': "object.metadata.name.startsWith('autoscale-')"}
+         ],
+         'mutations': [{
+           'patchType': 'JSONPatch',
+           'jsonPatch': {
+             'expression': 'has(object.spec) ? ' +
+               '[JSONPatch{op: "add", path: "/spec/allowScheduling", value: false}, ' +
+               'JSONPatch{op: "add", path: "/spec/evictionRequested", value: true}] : ' +
+               '[JSONPatch{op: "add", path: "/spec", value: {"allowScheduling": false, "evictionRequested": true}}]'
+           }
+         }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
          'autogen': {'podControllers': {'controllers': []}},
          'evaluation': {'background': {'enabled': false}},
          'failurePolicy': 'Ignore',

@@ -176,6 +176,8 @@ policies.kyverno.io/v1|MutatingPolicy||propagate-reloader-to-flagger-primary 9bc
 
 policies.kyverno.io/v1|MutatingPolicy||remove-longhorn-registrar-prestop 8b55c621efd5341c864e4aeb6d2a3d0e2c69b828aca9f77b1a0a3dcd9bc29ec3
 
+policies.kyverno.io/v1|MutatingPolicy||restrict-storage-to-baseline-workers 3c5031ac299205ab3c6f49b10956cdf830e0729f166d2f557e075519c08ba225
+
 policies.kyverno.io/v1|MutatingPolicy||set-observability-dns-ndots a388fe5ddc7630682171ce9cf1a394e0ca1d8161f1197b76e79aa04f3c43dc18
 
 policies.kyverno.io/v1|MutatingPolicy||spread-pods 7ff80e3abf8054927bb8066013ffec76bc468a054e5700915aeafe1c419813ce

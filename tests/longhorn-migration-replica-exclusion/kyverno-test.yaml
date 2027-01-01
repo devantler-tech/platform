@@ -7,20 +7,27 @@ policies:
   - ../../k8s/providers/hetzner/infrastructure/cluster-policies/restrict-storage-to-baseline-workers.yaml
 resources:
   - resources.yaml
+variables: values.yaml
 results:
   - policy: restrict-storage-to-baseline-workers
-    rule: disable-replica-scheduling-on-autoscale-nodes
     resources:
-      - autoscale-cx43-0123456789abcdef
-      - autoscale-cx43-1123456789abcdef
-      - autoscale-longhorn-v1-0123456789abcdef
+      - longhorn-system/autoscale-cx43-0123456789abcdef
+      - longhorn-system/autoscale-cx43-1123456789abcdef
+      - longhorn-system/autoscale-longhorn-v1-0123456789abcdef
+      - longhorn-system/autoscale-cx43-no-spec
     kind: Node
     result: pass
     patchedResources: patched-resources.yaml
   - policy: restrict-storage-to-baseline-workers
-    rule: disable-replica-scheduling-on-autoscale-nodes
     resources:
-      - prod-worker-1
-      - prod-worker-4
+      - longhorn-system/prod-worker-1
+      - longhorn-system/prod-worker-4
+      - tenant-control/autoscale-cx43-0123456789abcdef
+      - longhorn-system/autoscale-cx43-other-api-version
     kind: Node
+    result: skip
+  - policy: restrict-storage-to-baseline-workers
+    resources:
+      - longhorn-system/autoscale-unrelated
+    kind: Pod
     result: skip
