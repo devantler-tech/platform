@@ -1,7 +1,7 @@
 # The Coroot custom resource the operator reconciles into the full stack.
 # Community Edition, self-hosted. Defaults are deliberately minimal so the
 # install is feature-complete out of the box; the hetzner overlay patch adds
-# persistent (hcloud) storage and prod notification wiring.
+# persistent (longhorn-v2) storage and prod notification wiring.
 #
 # LAYER PLACEMENT — DO NOT move this back next to the operator HelmRelease in
 # `infrastructure/controllers/coroot/`. The operator chart ships the `Coroot`
@@ -72,7 +72,7 @@ spec:
     # retain the existing warning when that evidence is missing or invalid.
     # The ClickHouse space manager keeps the newest daily partition (#6143).
     image:
-      name: ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.4-1ced73529e32d1269bfbb474d3887edbe52bd7f3@sha256:349e38658eda82fb8d4e605d649bd4777f6c664ed1791920500254feed00786d
+      name: ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.5-96e264a5600a081dba13ba43e96116290b221dfd@sha256:fa9afeebc331d783ca82c33b206178a5f35e447b1c3ead12d6ec4066b408f8d5
 
   # CE has no native OIDC/SSO (Enterprise only), so the UI is fronted by the
   # existing oauth2-proxy (Dex) via http-route.yaml — exactly how Prometheus /
@@ -108,13 +108,15 @@ spec:
   cacheTTL: 30d
 
   # The Coroot app's own state (users, custom dashboards, UI-configured
-  # integrations). Small; className comes from the hetzner overlay (hcloud).
+  # integrations). Small; className comes from the hetzner overlay (longhorn-v2).
   storage:
     size: 2Gi
 
   # Bundled Prometheus = the metrics TSDB. Kept as a real Prometheus (we do
   # NOT set storeMetricsInClickhouse) because Flagger and KEDA query it at
   # http://coroot-prometheus.observability.svc.cluster.local:9090.
+  # Enable storeMetricsInClickhouse only after Coroot includes an upstream fix
+  # for CVE-2026-147443.
   #
   # SINGLE-INSTANCE BY DESIGN: the Coroot CRD's `prometheus` block exposes only
   # affinity/image/nodeSelector/outOfOrderTimeWindow/podAnnotations/resources/
@@ -123,7 +125,7 @@ spec:
   # single-writer local-TSDB instance by design (HA Prometheus needs two
   # independent scrapers + dedup at query time, which the operator does not
   # model), so it is an operator-fixed singleton, not something we can scale.
-  # Durability instead of HA: its PVC is hcloud-backed (hetzner overlay) and
+  # Durability instead of HA: its volume has three copies (hetzner overlay) and
   # Velero backs the observability namespace up daily.
   prometheus:
     podAnnotations:
@@ -270,4 +272,4 @@ spec:
       # operator-managed components; the database has a separate DNS policy.
       platform.devantler.tech/dns-policy-rollout: 2026-09-30-ndots-3
     image:
-      name: ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-27c6c840e2006076c0ff5ed7dabe15daa1c38477@sha256:46b6abe52dbf5445277ef3e3bbcb469a89a88e2c610411c5d9a4270a8a8a88c3
+      name: ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-bc57f964de5bd71407b6c745d5ace48b933ea57d@sha256:745cda73373721fddadf128bf681e2a2bcab0015d6ade96c90a8e7112f1a4024

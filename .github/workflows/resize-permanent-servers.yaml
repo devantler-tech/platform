@@ -1,0 +1,233 @@
+---
+name: Resize Prod Permanent Servers
+
+# Changes the Hetzner server type of the production control planes (#7896) or of the
+# permanent workers (#5582).
+#
+# KSail applies a server-type change as a rolling replace, one server at a time:
+#   - a control plane leaves etcd, and its server is deleted and created again;
+#   - a worker's new server is created first and must be Ready. Only then does KSail
+#     check that every Longhorn volume has its copies elsewhere, and remove the old one.
+# That needs `cluster update --yes`, which the deploy never passes, so the size cannot
+# change through the merge queue alone.
+#
+# To resize:
+#   1. Wait until the merge queue is empty, and queue nothing meanwhile.
+#   2. Dispatch this workflow from main with the servers and the new type. It applies
+#      the type as an override of ksail.prod.yaml. For workers, also give the highest
+#      price: the run stops when the type is sold out or costs more.
+#   3. Only once the run is green, straight after, enqueue the pull request that
+#      writes the same type to ksail.prod.yaml. Its deploy finds the servers
+#      already match.
+# Until step 3 merges, a deploy from main asks to roll the servers back. It stops
+# at `cluster update` for lack of --yes and changes nothing.
+#
+# If a run fails partway:
+#   - Workers: run it again with the same type. If the new worker had already joined,
+#     there is one worker too many, and the next run first removes one of the old type.
+#   - Control planes: fewer than 3 may be left, and KSail then classifies the type
+#     change as a full recreate. KSail refuses that too without --yes and a terminal
+#     (devantler-tech/ksail#8868), so deploys stop until 3 control planes run again.
+#     Restore them before anything else.
+#
+# The run plans first and stops unless the only change is that server type, so deploy
+# main first when anything else is waiting. It ends by checking that every one of those
+# servers is Ready on the requested type, also when the plan found nothing to change.
+"on":
+  # checkov:skip=CKV_GHA_7:The server type is the operation itself. The plan check
+  # below limits the run to that one change.
+  workflow_dispatch:
+    inputs:
+      servers:
+        description: "Which permanent servers to replace"
+        required: true
+        type: choice
+        options:
+          - control-planes
+          - workers
+      server-type:
+        description: "Hetzner server type for these servers, for example cx43"
+        required: true
+        type: string
+      highest-price:
+        description: "Workers only: the highest price of one server in EUR a month, without VAT and IPv4"
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  resize:
+    name: 📐 Resize the permanent servers
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: prod
+    # Shared with every deploy, so a resize never runs during one.
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read # checkout repository; read the main tip
+    env:
+      ROLE: ${{ inputs.servers }}
+      SERVER_TYPE: ${{ inputs.server-type }}
+    steps:
+      # x86 families only: the Talos snapshot the servers boot from is x86, and
+      # KSail deletes a control plane before it finds out a new one cannot boot.
+      # KSail reads any config key from a KSAIL_-prefixed variable, so this overrides the
+      # type in ksail.prod.yaml for the rest of the run.
+      - name: 🛑 Check the servers and their type
+        run: |
+          if [[ ! "${SERVER_TYPE}" =~ ^(cx|cpx|ccx)[0-9]{2,3}$ ]]; then
+            echo "::error::The server type must be an x86 type (cx, cpx or ccx), for example cx43."
+            exit 1
+          fi
+          case "${ROLE}" in
+            control-planes) key=controlPlaneServerType count=controlPlanes selector=node-role.kubernetes.io/control-plane ;;
+            # The autoscaler's servers come and go and set their own type.
+            workers) key=workerServerType count=workers selector='!node-role.kubernetes.io/control-plane,!ksail.io/autoscaled' ;;
+            *) echo "::error::Choose control-planes or workers."; exit 1 ;;
+          esac
+          {
+            echo "KSAIL_SPEC_PROVIDER_HETZNER_$(tr '[:lower:]' '[:upper:]' <<< "${key}")=${SERVER_TYPE}"
+            echo "FIELD=provider.hetzner.${key}"
+            echo "COUNT=${count}"
+            echo "SELECTOR=${selector}"
+          } >> "${GITHUB_ENV}"
+
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔎 Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/verify-prod-recovery-source.sh "${GITHUB_SHA}"
+
+      # KSail tries the fallback locations when a type is sold out, and its plan does not
+      # say so. A worker elsewhere cannot use the Hetzner volumes, so workers stay home.
+      # When the type sells out during the run, KSail stops before it removes the next one.
+      - name: 💶 Check the stock and price, and keep workers in one location
+        if: inputs.servers == 'workers'
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          HIGHEST_PRICE: ${{ inputs.highest-price }}
+        run: |
+          set -euo pipefail
+          home=$(yq -er '.spec.provider.hetzner.location' ksail.prod.yaml)
+          printf 'Authorization: Bearer %s\n' "${HCLOUD_TOKEN}" |
+            curl --disable --fail --no-progress-meter --proto '=https' --proto-default https \
+              --connect-timeout 5 --max-time 20 --retry 2 --retry-max-time 60 --header @- \
+              --output "${RUNNER_TEMP}/server-types.json" \
+              'api.hetzner.cloud/v1/server_types?per_page=50'
+          bash scripts/require-orderable-server-type.sh \
+            "${RUNNER_TEMP}/server-types.json" "${SERVER_TYPE}" "${home}" "${HIGHEST_PRICE}"
+          HOME_LOCATION="${home}" yq -i '.spec.provider.hetzner.fallbackLocations = [strenv(HOME_LOCATION)]' ksail.prod.yaml
+
+      - name: ⚙️ Setup KSail
+        env:
+          # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
+          KSAIL_VERSION: "7.232.0"
+          GITHUB_TOKEN: ${{ github.token }}
+          # The first KSail release with devantler-tech/ksail#9533. An older one deletes a worker
+          # before its new server exists.
+          FIRST_KSAIL_FOR_WORKERS: "7.232.0"
+        run: |
+          if [[ "${ROLE}" == workers ]] &&
+            { [[ -z "${FIRST_KSAIL_FOR_WORKERS}" ]] || ! printf '%s\n' "${FIRST_KSAIL_FOR_WORKERS}" "${KSAIL_VERSION}" | sort -V -C; }; then
+            echo "::error::KSail ${KSAIL_VERSION} deletes a worker before its new server exists (devantler-tech/ksail#9533). Use a release with that fix, and name the first one in FIRST_KSAIL_FOR_WORKERS."
+            exit 1
+          fi
+          .github/scripts/setup-ksail.sh
+
+      # The same credentials the deploy's `cluster update` uses.
+      - name: 🔑 Restore the cluster credentials
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          TALOS_CONFIG: ${{ secrets.TALOS_CONFIG }}
+        run: |
+          umask 077
+          mkdir -p ~/.config/sops/age ~/.kube ~/.talos
+          printf '%s\n' "${SOPS_AGE_KEY}" > ~/.config/sops/age/keys.txt
+          printf '%s' "${KUBE_CONFIG}" > ~/.kube/config
+          printf '%s' "${TALOS_CONFIG}" > ~/.talos/config
+
+      # The run can replace the control planes, so it must not reach the API through
+      # one of them.
+      - name: 🔗 Select the stable prod API endpoint
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ./scripts/use-prod-stable-api-endpoint.sh
+
+      # A live upgrade of Longhorn leaves an engine fixed to its server (longhorn/longhorn#14878).
+      # Such a server cannot be emptied, so the run would stop halfway.
+      - name: 🔗 Stop when a volume's engine is fixed to one of these servers
+        run: |
+          set -euo pipefail
+          kubectl --context admin@prod get nodes -l "${SELECTOR}" -o json >"${RUNNER_TEMP}/leaving.json"
+          kubectl --context admin@prod -n longhorn-system get volumes.longhorn.io -o json >"${RUNNER_TEMP}/volumes.json"
+          bash scripts/require-free-engines.sh "${RUNNER_TEMP}/volumes.json" "${RUNNER_TEMP}/leaving.json"
+
+      # The same check as before a deploy. Only this one replacement passes.
+      - name: 🛡️ Stop when the plan holds anything else
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: KSAIL_PLANNED_RESIZE="${SERVER_TYPE}" KSAIL_PLANNED_RESIZE_ROLE="${ROLE}" ./scripts/guard-ksail-plan.sh
+
+      - name: 📋 Plan, and allow only the new server type
+        id: plan
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: |
+          set -euo pipefail
+          plan="${RUNNER_TEMP}/plan.json"
+          ksail --config ksail.prod.yaml cluster update --dry-run --output json > "${plan}"
+          jq -e 'type == "object" and has("totalChanges")' "${plan}" > /dev/null
+          # Every other change that needs consent stops the run.
+          others=$(jq --arg f "${FIELD}" --arg t "${SERVER_TYPE}" '[
+            (.recreateRequired, .wipeRequired, .rebootRequired, .unknownBaseline)[]?,
+            (.rollingRecreate[]? | select(.field != $f or .newValue != $t))
+          ] | length' "${plan}")
+          # One worker too many is what a run that stopped halfway leaves behind. The check
+          # above let nothing else about the number of servers through.
+          resize=$(jq --arg f "${FIELD}" --arg t "${SERVER_TYPE}" '[
+            (.rollingRecreate[]? | select(.field == $f and .newValue == $t)),
+            (.inPlaceChanges[]? | select($f | endswith(".workerServerType")) | select(.field | test("^(cluster[.])?workers$")))
+          ] | length' "${plan}")
+          if [[ "${others}" != 0 ]]; then
+            echo "::error::The plan has ${others} other change(s) that need consent. Deploy main first, then try again."
+            jq -r '[(.recreateRequired, .wipeRequired, .rebootRequired, .unknownBaseline, .rollingRecreate)[]?]
+              | .[] | "  \(.field): \(.category)"' "${plan}"
+            exit 1
+          fi
+          if [[ "${resize}" == 0 ]]; then
+            echo "The ${ROLE} already run ${SERVER_TYPE}; nothing to replace."
+          fi
+          echo "resize=$([[ "${resize}" != 0 ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+
+      - name: 📐 Replace the servers one at a time
+        if: steps.plan.outputs.resize == 'true'
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ksail --config ksail.prod.yaml cluster update --yes
+
+      # Also when the plan found nothing to change: a run that failed partway can
+      # leave fewer control planes, all on the new type, which no plan flags.
+      - name: ✅ Check every replaced server is Ready on the new type
+        run: |
+          set -euo pipefail
+          want=$(yq -e ".spec.cluster.${COUNT}" ksail.prod.yaml)
+          kubectl --context admin@prod get nodes -l "${SELECTOR}" -L node.kubernetes.io/instance-type
+          kubectl --context admin@prod get nodes -l "${SELECTOR}" -o json |
+            jq -e --arg t "${SERVER_TYPE}" --argjson n "${want}" '
+              [.items[] | select(.metadata.name | startswith("autoscale-") | not)] | length == $n and all(.[];
+              .metadata.labels["node.kubernetes.io/instance-type"] == $t and
+              any(.status.conditions[]; .type == "Ready" and .status == "True"))' > /dev/null
+
+      - name: 🚨 Say what to do after a failure
+        if: failure()
+        run: |
+          echo "::error::Do not enqueue the server-type change yet. First make sure all ${ROLE} in ksail.prod.yaml run and are Ready: deploys stop while fewer run. For workers, run this again with the same type."

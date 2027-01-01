@@ -55,6 +55,14 @@ jobs:
         # The daemon tries Google's Docker Hub cache first and falls back to
         # Docker Hub; every pinned digest stays as it is.
         run: bash scripts/tests/lib/configure-hosted-registry-cache.sh
+      - name: 📦 Restore the kept test downloads
+        # With these, an outage of the addresses does not fail the check (#8781).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          restore-keys: |
+            pinned-downloads-v1-
       - name: ⚙️ Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -115,6 +123,44 @@ jobs:
           path: ${{ runner.temp }}/testkube-results/webapp-e2e/
           retention-days: 7
 
+  # Keeps the pinned files that required checks download, so an outage of their host does not fail
+  # a check (#8781). Pull requests and merge groups can only restore caches that main saved or their
+  # own, and no other job saves this one. It only helps, so its failure does not fail main.
+  keep-pinned-downloads:
+    name: 📦 Keep Pinned Downloads
+    continue-on-error: true
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout repository
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🔍 Look for this list's files
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+          lookup-only: true
+
+      - name: 📥 Download the listed files
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          source scripts/tests/lib/pinned-download.shlib
+          keep_pinned_downloads scripts/tests/pinned-downloads.txt ~/.cache/platform-pinned-downloads
+
+      - name: 📤 Save the files
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/platform-pinned-downloads
+          key: pinned-downloads-v1-${{ hashFiles('scripts/tests/pinned-downloads.txt') }}
+
   # Compiles the Go tests for the complete regression job in ci.yaml, which every production deploy
   # waits for. It does not run them, so it stores no result that
   # the full suite could use. It only saves time, so its failure does not fail main.
@@ -139,7 +185,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
           lookup-only: true
 
       - name: ⚙️ Setup Go
@@ -155,6 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -run '^$' ./...
+          go -C scripts/kagent-harness/cmd/lane-state test -mod=readonly -run '^$' .
           for program in benchmark-deletion retirement; do
             go -C "scripts/testdata/longhorn-admission/$program" test -c -mod=readonly -o /dev/null .
           done
@@ -164,7 +211,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
+          key: go-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'scripts/kagent-harness/cmd/lane-state/go.*', 'scripts/testdata/longhorn-admission/go.*', '**/*.go') }}
 
   validate-eks-authorization:
     name: 🔐 Validate Production Authorization
@@ -207,7 +254,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: .github/scripts/setup-ksail.sh
 
@@ -240,7 +287,8 @@ jobs:
         run: |
           shellcheck scripts/tests/test-production-authorization-rules.sh
           bash scripts/tests/test-production-authorization-rules.sh
-          ksail --config ksail.prod.yaml workload validate
+          source scripts/tests/lib/ksail-validate.shlib
+          ksail_validate --config ksail.prod.yaml workload validate
 
       - name: 📤 Share the downloaded schemas with merge-queue runs
         # A merge-queue run can only restore caches that main saved. Without this copy it
@@ -415,7 +463,7 @@ jobs:
         shell: bash
         env:
           # renovate: datasource=github-releases depName=devantler-tech/ksail extractVersion=^v(?<version>.+)$
-          KSAIL_VERSION: "7.225.12"
+          KSAIL_VERSION: "7.232.0"
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           .github/scripts/setup-ksail.sh

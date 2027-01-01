@@ -1,0 +1,24 @@
+# A clean golden image only. Never set workspace.repositories, add credentials
+# or attach an Agent. No origin is safe to grant in full to a checkout.
+apiVersion: api.kagent.dev/v1alpha3
+kind: SandboxTemplate
+metadata:
+  namespace: client-work
+  name: client-turn
+spec:
+  workload:
+    image: ghcr.io/kagent-dev/kagent/sandbox-guest@sha256:aa2aca7870655d8825ef7073711b60e44c0c68dec2b4a0cfb5113abc61ece5c4
+  env:
+    - name: HOME
+      value: /nonexistent
+    - name: GIT_CONFIG_NOSYSTEM
+      value: "1"
+    - name: GIT_TERMINAL_PROMPT
+      value: "0"
+  egressPolicyRefs: []
+  substrate:
+    workerPoolRef:
+      name: client-turn
+      namespace: agentic-engineer
+    snapshotPolicy:
+      location: gs://ate-snapshots/client-work/

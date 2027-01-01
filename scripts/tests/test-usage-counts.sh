@@ -83,10 +83,13 @@ jq -r '.[] | select(.kind == "ConfigMap") | .data["config.yaml"]' "${work}/app.j
 [[ "$(yq -r '.service.pipelines.metrics.processors | join(" ")' "${work}/config.yaml")" == 'filter batch transform groupbyattrs delta_to_cumulative' ]] ||
   fail 'the processing steps or their order changed'
 image="$(jq -r '.[] | select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "${work}/app.json")"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${image}" >/dev/null || fail "${image} was not downloaded"
 # The configuration goes in through the environment, because the container's disk is read-only as in production.
 USAGE_CONFIG="$(cat "${work}/config.yaml")"
 export USAGE_CONFIG
-container="$(docker run --detach --read-only --cap-drop ALL --user 65532:65532 --env USAGE_CONFIG \
+container="$(docker run --pull=never --detach --read-only --cap-drop ALL --user 65532:65532 --env USAGE_CONFIG \
   --publish 127.0.0.1::4318 --publish 127.0.0.1::9464 "${image}" --config=env:USAGE_CONFIG)"
 send_url="http://$(docker port "${container}" 4318/tcp | head -1)/v1/metrics"
 read_url="http://$(docker port "${container}" 9464/tcp | head -1)/metrics"

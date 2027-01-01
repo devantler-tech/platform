@@ -26,6 +26,7 @@ type fakeGitHubHTTP struct {
 	posts, scopeReads                                           int
 	failRepoReads                                               int
 	scopeStatus, postStatus                                     int
+	scopeHeaders                                                http.Header
 	extraRepository, wrongOwner, privateRepo, missingVisibility bool
 	copyMarker, onlyForeign, duplicateBot                       bool
 	commitThenTimeout                                           bool
@@ -55,7 +56,11 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		f.scopeReads++
 		if f.scopeStatus != 0 {
 			resp := jsonResponse(req, f.scopeStatus, map[string]string{"message": "private-canary"})
-			resp.Header.Set("Retry-After", "600")
+			for name, values := range f.scopeHeaders {
+				for _, value := range values {
+					resp.Header.Add(name, value)
+				}
+			}
 			return resp, nil
 		}
 		repositories := []any{f.repository()}
@@ -159,8 +164,8 @@ func TestSDKCommentTimeoutReconcilesWithoutDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.commitThenTimeout = true
-	if err := p.run(context.Background(), ptr(eventAt("healthy", 1))); !errors.Is(err, errAmbiguous) {
-		t.Fatal(err)
+	if err := p.run(context.Background(), ptr(eventAt("healthy", 1))); !errors.Is(err, errAmbiguous) || err.Error() != errAmbiguous.Error() {
+		t.Fatal("an unconfirmed comment must keep its fixed reconciliation diagnostic")
 	}
 	f.commitThenTimeout = false
 	p.api = testRemote(t, f, now)
@@ -181,8 +186,10 @@ func TestSDKExpiredTokenRefusalRetainsOperationForNewInvocation(t *testing.T) {
 	clock := fixtureTime.Add(30 * time.Minute)
 	now := func() time.Time { return clock }
 	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
-	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.As(err, new(*retryError)) {
-		t.Fatal(err)
+	var retry *retryError
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.As(err, &retry) ||
+		err.Error() != "alert publication deferred: GitHub authentication was refused" || !retry.after.Equal(clock.Add(5*time.Minute)) {
+		t.Fatal("a refused write must keep its typed authentication diagnostic and retry deadline")
 	}
 	if len(f.issues) != 0 {
 		t.Fatal("refused request created an issue")
@@ -262,18 +269,49 @@ func TestPreWriteReadFailureRemainsDefinitelyUnsent(t *testing.T) {
 	}
 }
 func TestTokenScopeReadsRetryWithoutPublishingOrLeaking(t *testing.T) {
-	for _, status := range []int{401, 429, 503} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			f := &fakeGitHubHTTP{scopeStatus: status}
-			clock := fixtureTime.Add(30 * time.Minute)
+	const (
+		deferred       = "alert publication deferred"
+		authentication = deferred + ": GitHub authentication was refused"
+		forbidden      = deferred + ": GitHub refused publication"
+		rateLimited    = deferred + ": GitHub rate limit"
+		unavailable    = deferred + ": publication read could not be confirmed"
+		scheduled      = deferred + ": retry scheduled"
+	)
+	started := fixtureTime.Add(30 * time.Minute)
+	reset := strconv.FormatInt(started.Add(15*time.Minute).Unix(), 10)
+	for _, tc := range []struct {
+		name, diagnostic string
+		status           int
+		headers          http.Header
+		delay            time.Duration
+	}{
+		{"unauthorized", authentication, http.StatusUnauthorized, http.Header{"Retry-After": {"600"}}, 10 * time.Minute},
+		{"forbidden", forbidden, http.StatusForbidden, nil, 5 * time.Minute},
+		{"forbidden with quota left", forbidden, http.StatusForbidden, http.Header{"X-RateLimit-Remaining": {"1"}, "X-RateLimit-Reset": {reset}}, 15 * time.Minute},
+		{"too many requests", rateLimited, http.StatusTooManyRequests, nil, 5 * time.Minute},
+		{"retry after", rateLimited, http.StatusForbidden, http.Header{"Retry-After": {"420"}}, 7 * time.Minute},
+		{"exhausted quota", rateLimited, http.StatusForbidden, http.Header{"X-RateLimit-Remaining": {"0"}, "X-RateLimit-Reset": {reset}}, 15 * time.Minute},
+		{"unavailable", unavailable, http.StatusServiceUnavailable, http.Header{"Retry-After": {"600"}}, 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeGitHubHTTP{scopeStatus: tc.status, scopeHeaders: tc.headers}
+			clock := started
 			now := func() time.Time { return clock }
 			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
 			err := p.run(context.Background(), ptr(eventAt("firing", 0)))
-			if !errors.As(err, new(*retryError)) || strings.Contains(err.Error(), "private-canary") || f.posts != 0 {
+			var retry *retryError
+			deadline := started.Add(tc.delay)
+			if !errors.As(err, &retry) || err.Error() != tc.diagnostic || !retry.after.Equal(deadline) || f.posts != 0 {
 				t.Fatal("scope read failure was not safely deferred")
 			}
-			clock = clock.Add(11 * time.Minute)
 			f.scopeStatus = 0
+			clock = deadline.Add(-time.Second)
+			reads := f.scopeReads
+			if err = p.run(context.Background(), nil); !errors.As(err, &retry) || err.Error() != scheduled ||
+				!retry.after.Equal(deadline) || f.posts != 0 || f.scopeReads != reads {
+				t.Fatal("a pending retry must keep its deadline without making requests or guessing the cause")
+			}
+			clock = deadline.Add(time.Second)
 			p.api = testRemote(t, f, now)
 			if err = p.run(context.Background(), nil); err != nil {
 				t.Fatal(err)

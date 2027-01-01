@@ -52,9 +52,6 @@ func expectedPayload(kind string) string {
 "token_no_default_policy":true,"token_ttl":3600,"token_max_ttl":3600}`
 	case "preview-policy":
 		return `{"path":{
-"secret/data/apps/business-site-dev/portal-migrator":{"capabilities":["read"]},
-"secret/data/apps/business-site-dev/portal-web":{"capabilities":["read"]},
-"secret/data/apps/business-site-dev/portal-db-ca":{"capabilities":["read"]},
 "secret/data/apps/business-site-dev/numina-sandbox":{"capabilities":["read"]},
 "auth/token/lookup-self":{"capabilities":["read"]},
 "auth/token/revoke-self":{"capabilities":["update"]}}}`

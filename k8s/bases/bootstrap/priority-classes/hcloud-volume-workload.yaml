@@ -15,6 +15,7 @@
 # infrastructure. Assigned by the prioritise-hcloud-volume-pods policy.
 # CloudNativePG instances also share this tier through prioritise-database-pods:
 # preemption must not displace a database in place of a stateless workload.
+# The Coroot stores keep it through prioritise-coroot-pods.
 # The existing class name is retained so its deployed consumers do not change.
 ---
 apiVersion: scheduling.k8s.io/v1

@@ -1,0 +1,17 @@
+# Reading the logs of our own programs. It grants nothing by itself: each role binding beside it opens
+# one namespace, so a new namespace is a reviewed change.
+#
+# A namespace is listed when its programs are ours or run the platform, and their logs hold no personal
+# data and no credentials. Left out on purpose: customers' apps, mail, sign-in, secret stores,
+# databases, websites and the game (visitors' requests), the agents' own runs, scanners (weaknesses),
+# and cert-manager, external-dns and Crossplane (customers' domains and accounts). KHoist deploys in a
+# stage of its own, so its binding would belong there. Listing a namespace covers every program that
+# ever runs in it. The daily metrics report (coroot/cron-job-metrics-report.yaml) covers the same list.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agentic-engineer-log-reader
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]

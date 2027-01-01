@@ -30,7 +30,7 @@ func TestRestoredSignInWorkloadUsesOnlyItsBoundMountAndNoToken(t *testing.T) {
 	files := secret["items"].([]any)
 	if len(volumes) != 2 || len(files) != len(expectedFiles) ||
 		secret["secretName"] != pairedFixtureSignInProbe ||
-		!reflect.DeepEqual(volumes[1], object{"name": "program", "emptyDir": object{"sizeLimit": "16Mi"}}) {
+		!reflect.DeepEqual(volumes[1], object{"name": "program", "emptyDir": object{"sizeLimit": "32Mi"}}) {
 		t.Fatal("the pod projected unexpected material or storage")
 	}
 	for i, filename := range expectedFiles {

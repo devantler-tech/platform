@@ -1,0 +1,211 @@
+# Writes yesterday's figures of our own programs to its pod's status, once a day
+# (devantler-tech/monorepo#4750). The agents can read a pod's status but not the metric store, so
+# they can check whether a fix still holds the day after, without asking a person.
+#
+# FIXED QUESTIONS, NO WAY TO ASK. The store also holds sample log lines, addresses and the names of
+# customers' programs. A proxy in front of it would have to judge every query. Here nobody sends one:
+# a new question is a reviewed change to this file.
+#
+# WHAT IT PRINTS: numbers, the date, and the namespaces listed in NAMESPACES. Nothing the store
+# returns is ever printed as text. The list is the one whose logs the agents may already read
+# (agents/shared/log-reader/, which says how a namespace gets on it) plus flux-system. The test keeps
+# the two equal.
+#
+# HOW TO READ IT
+#   servers        servers that reported at least once
+#   covered        share of the day the store has any server's figures. Under 100%, treat the rest
+#                  of the report as a lower bound.
+#   network        the server with the least network figures: share of the time it reported at all
+#   containers     containers seen during the day, also short-lived ones
+#   cpu_cores      average over the day; memory_mib is the highest total at one moment
+#   memory_pct     the container closest to its memory limit; disk_pct the fullest volume
+#   restarts, oom, throttled_s, failed_connects, http_5xx, http   totals for the day
+#   -              the store has no such figure. It means unknown, never zero.
+# A 0 for oom, failed_connects or http means that none was seen: those counters only exist once
+# something has happened. Totals are lower bounds: a counter that appears with several events and
+# starts over on the same day misses some of the first ones.
+#
+# The last seven reports stay readable:
+#   kubectl -n observability get pods -l app=metrics-report -o json |
+#     jq -r '.items[].status.containerStatuses[0].state.terminated.message'
+# The figures are for the agents' own checks. The monorepo's privacy guide decides what may go into
+# public text.
+#
+# A failed run says so in its status and fails its Job, which cronjob-failure-alert reports.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: metrics-report
+  namespace: observability
+  annotations:
+    # The shell variables below are not Flux inputs.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+spec:
+  # OFF until one run in production has shown that every figure is there (monorepo#4750):
+  #   kubectl -n observability create job metrics-report-trial --from=cronjob/metrics-report
+  # Read its status as above, delete the Job, then remove this line in its own change.
+  suspend: true
+  # Shortly after the day it reports has ended (UTC).
+  schedule: "20 0 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # Retry through a restart of the single metric store.
+      backoffLimit: 3
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: metrics-report
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: scratch
+              emptyDir:
+                medium: Memory
+                sizeLimit: 1Mi
+          containers:
+            - name: report
+              # curl + jq, digest-pinned (same image as the alerters beside it).
+              image: docker.io/badouralix/curl-jq@sha256:7f3c18b2a7d72e8f6f89d5395f171d37a83d6015b6de718e5f4c5396305981b7
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                runAsGroup: 65532
+                seLinuxOptions: {}
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: PROM
+                  value: http://coroot-prometheus.observability.svc.cluster.local.:9090
+                - name: FIGURES
+                  value: /tmp/figures
+                - name: STATUS_FILE
+                  value: /dev/termination-log
+                - name: NAMESPACES
+                  value: >-
+                    arc-systems cnpg-system flagger-system flux-system keda kro-system ksail-operator
+                    kturbine kyverno longhorn-system reloader velero vertical-pod-autoscaler
+              volumeMounts:
+                - name: scratch
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+
+                  unknown() {
+                    echo "unknown: $1" | tee "$STATUS_FILE"
+                    exit 1
+                  }
+
+                  # The last full day. BusyBox date has no relative dates, so this is arithmetic.
+                  end=$(($(date -u +%s) / 86400 * 86400))
+                  day=$(jq -nr --argjson t "$((end - 86400))" '$t | todate[:10]')
+
+                  # Keeps "<figure> <namespace> <number>" from one answer. A label other than a listed
+                  # namespace is dropped here. A value that is not a finite number is unknown, never 0.
+                  ask() { # figure, query
+                    answer=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 60 --get \
+                      --data-urlencode "query=$2" --data-urlencode "time=$end" "$PROM/api/v1/query") ||
+                      unknown "the metric store did not answer the question about $1"
+                    printf '%s' "$answer" | jq -er --arg figure "$1" --arg listed "$NAMESPACES" '
+                      if .status != "success" or .data.resultType != "vector" then error("no answer") else . end
+                      | ($listed | split(" ") + ["all"]) as $names
+                      | [.data.result[]
+                          | (.metric.namespace // "all") as $name
+                          | select($names | index([$name]) != null)
+                          | (.value[1] | tonumber | if isnormal or . == 0 then . * 100 | round / 100 else "-" end) as $number
+                          | "\($figure) \($name) \($number)"]
+                      | join("\n")' >>"$FIGURES" ||
+                      unknown "the metric store gave an unreadable answer about $1"
+                    echo >>"$FIGURES"
+                  }
+
+                  ours="container_id=~\"/k8s(-cronjob)?/($(echo "$NAMESPACES" | tr ' ' '|'))/.+\""
+
+                  # The store names a program only inside the container's id: /k8s/<namespace>/<pod>/<container>.
+                  by_namespace() { # aggregation, query per container
+                    printf '%s by (namespace) (label_replace(%s, "namespace", "$2", "container_id", "/k8s(-cronjob)?/([^/]+)/.+"))' "$1" "$2"
+                  }
+                  # What a counter gained in the day. Some counters appear with their first event, which
+                  # increase() misses, so the first value of a counter that is new today is added.
+                  gained() { # counter, extra selector
+                    selector="$1{$ours${2:+,$2}}"
+                    printf 'sum by (container_id) (increase(%s[1d]) or label_replace(min_over_time(%s[1d]) unless %s offset 1d, "part", "first", "", ""))' \
+                      "$selector" "$selector" "$selector"
+                  }
+                  # Compared minute by minute, because a limit or a volume's size can change during the day.
+                  share() { # used, limit, extra label
+                    printf 'max_over_time((100 * max by (container_id%s) (%s{%s}) / (max by (container_id%s) (%s{%s}) > 0))[1d:1m])' \
+                      "${3:-}" "$1" "$ours" "${3:-}" "$2" "$ours"
+                  }
+
+                  : >"$FIGURES"
+                  ask servers 'count(group by (machine_id) (count_over_time(node_info[1d])))'
+                  ask covered 'clamp_max(100 * count_over_time(count(node_info)[1d:5m]) / 288, 100)'
+                  # A server without any network figure must count as 0, not drop out of the comparison.
+                  reported='count_over_time(group by (machine_id) (node_info)[1d:5m])'
+                  ask network "min(clamp_max(100 * (count_over_time(group by (machine_id) (node_net_received_bytes_total)[1d:5m]) or 0 * $reported) / $reported, 100))"
+
+                  ask containers "$(by_namespace sum "group by (container_id) (count_over_time(container_info{$ours}[1d]))")"
+                  ask cpu_cores "$(by_namespace sum "sum by (container_id) (increase(container_resources_cpu_usage_seconds_total{$ours}[1d])) / 86400")"
+                  ask memory_mib "max_over_time(($(by_namespace sum "sum by (container_id) (container_resources_memory_rss_bytes{$ours}) / 1048576"))[1d:5m])"
+                  ask memory_pct "$(by_namespace max "$(share container_resources_memory_rss_bytes container_resources_memory_limit_bytes)")"
+                  ask disk_pct "$(by_namespace max "$(share container_resources_disk_used_bytes container_resources_disk_size_bytes ', mount_point')")"
+                  ask restarts "$(by_namespace sum "$(gained container_restarts_total)")"
+                  ask throttled_s "$(by_namespace sum "sum by (container_id) (increase(container_resources_cpu_throttled_seconds_total{$ours}[1d]))")"
+                  ask oom "$(by_namespace sum "$(gained container_oom_kills_total)")"
+                  ask failed_connects "$(by_namespace sum "$(gained container_net_tcp_failed_connects_total)")"
+                  ask http "$(by_namespace sum "$(gained container_http_inbound_requests_total)")"
+                  ask http_5xx "$(by_namespace sum "$(gained container_http_inbound_requests_total 'status=~"5.."')")"
+
+                  report=$(awk -v day="$day" -v listed="$NAMESPACES" '
+                    NF == 3 { value[$1, $2] = $3 }
+                    function show(figure, name, none) {
+                      return " " figure "=" ((figure, name) in value ? value[figure, name] : none)
+                    }
+                    END {
+                      # Without a server or a day there is nothing to report on.
+                      if (value["servers", "all"] + 0 == 0 || !(("covered", "all") in value) || value["covered", "all"] == "-") exit 1
+                      print "day=" day " UTC" show("servers", "all", "-") show("covered", "all", "-") "%" \
+                        show("network", "all", "-") "%"
+                      count = split(listed, names, " ")
+                      for (i = 1; i <= count; i++) {
+                        n = names[i]
+                        if (!(("containers", n) in value)) { print n " containers=-"; continue }
+                        print n show("containers", n, "-") show("cpu_cores", n, "-") show("memory_mib", n, "-") \
+                          show("memory_pct", n, "-") show("disk_pct", n, "-") show("restarts", n, "-") \
+                          show("throttled_s", n, "-") show("oom", n, "0") show("failed_connects", n, "0") \
+                          show("http_5xx", n, "0") show("http", n, "0")
+                      }
+                    }' "$FIGURES") || unknown "the metric store has no server figures for $day"
+                  # A pod's status holds 4096 bytes and is cut without a word.
+                  [ "${#report}" -le 4000 ] || unknown "the report for $day is too long for the pod's status"
+                  printf '%s\n' "$report" | tee "$STATUS_FILE"

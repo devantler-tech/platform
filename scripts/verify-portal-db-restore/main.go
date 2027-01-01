@@ -110,9 +110,13 @@ func validateSource(c, s object) (source, error) {
 	if len(p) != 1 {
 		return source{}, errRefused
 	}
-	// No serverName parameter: the archive's server name is the cluster name.
+	// The archive's server name is the cluster name, written out or left to the
+	// plugin's default. The plan below reads that archive and no other.
 	entry, _ := p[0].(map[string]any)
-	if entry["name"] != plugin || entry["enabled"] != true || entry["isWALArchiver"] != true || !reflect.DeepEqual(entry["parameters"], object{"barmanObjectName": storeName}) {
+	parameters := entry["parameters"]
+	if entry["name"] != plugin || entry["enabled"] != true || entry["isWALArchiver"] != true ||
+		(!reflect.DeepEqual(parameters, object{"barmanObjectName": storeName}) &&
+			!reflect.DeepEqual(parameters, object{"barmanObjectName": storeName, "serverName": clusterName})) {
 		return source{}, errRefused
 	}
 	if str(s, "metadata", "name") != storeName || str(s, "metadata", "namespace") != sourceNamespace || !uuid.MatchString(str(s, "metadata", "uid")) || number(s, "metadata", "generation") < 1 || value(s, "metadata", "deletionTimestamp") != nil || str(s, "spec", "configuration", "destinationPath") != destination {

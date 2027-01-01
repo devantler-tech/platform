@@ -116,8 +116,24 @@ func TestRestoreBackupDNSInterception(t *testing.T) {
 	}
 }
 
+// The manifest writes the archive's name out. It is the plugin's default, so the
+// source is the same one with and without it.
+func TestAcceptTheArchiveNameWrittenOut(t *testing.T) {
+	c, s := fixture(t)
+	want, err := validateSource(c, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := c["spec"].(map[string]any)["plugins"].([]any)[0].(map[string]any)
+	entry["parameters"].(map[string]any)["serverName"] = "business-site-portal-db"
+	got, err := validateSource(c, s)
+	if err != nil || got != want {
+		t.Fatalf("the healthy database is refused or read differently: %v %v", got, err)
+	}
+}
+
 func TestRefuseUnsafeSources(t *testing.T) {
-	for _, mutation := range []string{"other-store", "server-name", "other-key", "other-bucket", "unhealthy", "not-archiving", "archiver-off", "duplicate-plugin", "deleting", "endpoint-injection", "other-database", "other-storage", "unpinned"} {
+	for _, mutation := range []string{"other-store", "server-name", "empty-server-name", "unknown-parameter", "other-key", "other-bucket", "unhealthy", "not-archiving", "archiver-off", "duplicate-plugin", "deleting", "endpoint-injection", "other-database", "other-storage", "unpinned"} {
 		t.Run(mutation, func(t *testing.T) {
 			c, s := fixture(t)
 			spec := c["spec"].(map[string]any)
@@ -128,6 +144,10 @@ func TestRefuseUnsafeSources(t *testing.T) {
 				entry["parameters"].(map[string]any)["barmanObjectName"] = "customer-identity-db"
 			case "server-name":
 				entry["parameters"].(map[string]any)["serverName"] = "business-site-portal-db-old"
+			case "empty-server-name":
+				entry["parameters"].(map[string]any)["serverName"] = ""
+			case "unknown-parameter":
+				entry["parameters"].(map[string]any)["other"] = "value"
 			case "other-key":
 				config["s3Credentials"].(map[string]any)["accessKeyId"].(map[string]any)["name"] = "platform-backup-r2"
 			case "other-bucket":

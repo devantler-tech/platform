@@ -79,15 +79,15 @@ created=true
 kind create cluster --name "$fixture" --kubeconfig "$KUBECONFIG" \
   --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
 kubectl apply -f "$gateway/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml" >/dev/null
-helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:56561368ed4c574520e8bd6a677a2e6c66333fb90e759ff4f2f068341fe9956c \
+helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:0dcc64f7339e84450bd0ac9e66f3b443032ff13c71857339b1baa6e2c8698d77 \
   --namespace kro-system --create-namespace --set fullnameOverride=kro --set rbac.mode=aggregation \
   --set config.allowCRDDeletion=false --set config.featureGates.CELOmitFunction=false \
   --set deployment.replicaCount=1 \
-  --set-string image.tag=v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e \
+  --set-string image.tag=v0.11.0@sha256:b767028324c55580818c2c3d94d6b3d6cff5fc867d518910a2208508f0098baf \
   --wait --timeout 180s >"$work/helm.log"
 kubectl -n kro-system get deployment kro -o json | jq -e '
   [.spec.template.spec.containers[].image] ==
-  ["registry.k8s.io/kro/kro:v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
+  ["registry.k8s.io/kro/kro:v0.11.0@sha256:b767028324c55580818c2c3d94d6b3d6cff5fc867d518910a2208508f0098baf"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
 # The chart digest above must resolve to the release production pins, not only
 # carry its tag text: the installed chart labels its own release.
 release="v$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/kro/oci-repository.yaml")"

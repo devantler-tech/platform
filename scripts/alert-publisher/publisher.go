@@ -32,6 +32,7 @@ var routes = map[string]string{
 	"flux-reconciliation":           "Flux reconciliation requires investigation",
 	"kubescape-runtime":             "Runtime threat detection requires investigation",
 	"longhorn-disk-space":           "Storage disk space requires attention",
+	"longhorn-disk-space-critical":  "Storage disk space is critically low",
 	"platform-alert":                "Platform alert requires investigation",
 	"posture-staleness":             "Security posture scan freshness requires attention",
 	"prune-protected-orphan":        "Prune-protected resource cleanup requires attention",
@@ -45,13 +46,15 @@ var routes = map[string]string{
 // of the daily write budget, so one blocked or flapping route cannot use up
 // what the other routes need. One write a day is also held for every route
 // that has not attempted one yet, so several flapping routes together cannot
-// silence a route that fires for the first time that day.
+// silence a route that fires for the first time that day. One extra write
+// lets a route fire again after its recovery was confirmed.
 const (
-	maxRoutes        = 17
-	maxDailyAttempts = 32
-	maxRouteAttempts = maxDailyAttempts / 4
-	maxPending       = 64
-	maxRoutePending  = maxPending / maxRoutes
+	maxRoutes             = 18
+	ordinaryDailyAttempts = 32
+	maxDailyAttempts      = ordinaryDailyAttempts + 1
+	maxRouteAttempts      = ordinaryDailyAttempts / 4
+	maxPending            = 64
+	maxRoutePending       = maxPending / maxRoutes
 	// Receipts are kept for a rolling eight days, which touch nine UTC days of
 	// the write budget. Each route can also confirm one write it sent before
 	// that window began.
@@ -75,10 +78,35 @@ var (
 	errQuarantined = errors.New("alert publication requires operator reconciliation")
 )
 
-type retryError struct{ after time.Time }
+// Retry reasons are fixed diagnostic labels. Requests and journal values do not
+// supply their text.
+type retryReason string
+
+const (
+	retryAuthentication retryReason = "GitHub authentication was refused"
+	retryRefused        retryReason = "GitHub refused publication"
+	retryRateLimit      retryReason = "GitHub rate limit"
+	retryAllowance      retryReason = "local publication quota"
+	retryTimeBudget     retryReason = "publication time budget"
+	retryScheduled      retryReason = "retry scheduled"
+	retryRead           retryReason = "publication read could not be confirmed"
+)
+
+type retryError struct {
+	after  time.Time
+	reason retryReason
+	route  string
+}
 
 func (e *retryError) Error() string {
-	return "alert publication deferred by authentication or rate limit"
+	if e.reason == "" {
+		return "alert publication deferred"
+	}
+	message := "alert publication deferred: " + string(e.reason)
+	if _, known := routes[e.route]; e.reason == retryAllowance && known {
+		message += ": " + e.route
+	}
+	return message
 }
 
 // refusal names the routes whose observations an invocation did not record.
@@ -390,16 +418,13 @@ func (p *publisher) runAll(ctx context.Context, events []observation) error {
 	return errors.Join(append(all, err)...)
 }
 
-// budgetAllows reports whether a route may attempt a write today. Only a route
-// that has not attempted one yet may use the write held for it; repeats share
-// what is left. The caller has already reset the counts for the current day.
-func budgetAllows(s *journal, name string) bool {
-	attempts := s.Routes[name].Attempts
-	if s.AttemptCount >= maxDailyAttempts || attempts >= maxRouteAttempts {
+// budgetAllows preserves one write for every untouched route. When those
+// reservations fill the ordinary budget, only firing after a confirmed
+// recovery can use the extra write. Counts already reflect the current day.
+func budgetAllows(s *journal, op operation) bool {
+	route := s.Routes[op.Route]
+	if s.AttemptCount >= maxDailyAttempts || route.Attempts >= maxRouteAttempts {
 		return false
-	}
-	if attempts == 0 {
-		return true
 	}
 	held := 0
 	for route := range routes {
@@ -407,7 +432,16 @@ func budgetAllows(s *journal, name string) bool {
 			held++
 		}
 	}
-	return s.AttemptCount+held < maxDailyAttempts
+	if route.Attempts == 0 {
+		// At the ordinary cap, a first write can use its reservation only
+		// when the extra attempt was already spent and this is the last one held.
+		return s.AttemptCount < ordinaryDailyAttempts || s.AttemptCount+held == maxDailyAttempts
+	}
+	limit := ordinaryDailyAttempts
+	if op.State == "firing" && route.Shown == "healthy" {
+		limit = maxDailyAttempts
+	}
+	return s.AttemptCount+held < limit
 }
 
 // shareUsed reports whether a route's own share leaves no write for a state
@@ -522,7 +556,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 		}
 		now := p.now().UTC()
 		if ctx.Err() != nil {
-			return worse(outcome, &retryError{after: now})
+			return worse(outcome, &retryError{after: now, reason: retryTimeBudget})
 		}
 		op := s.Pending[i]
 		skip := func(err error) {
@@ -534,7 +568,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			continue
 		}
 		if now.Before(op.RetryAt) {
-			skip(&retryError{after: op.RetryAt})
+			skip(&retryError{after: op.RetryAt, reason: retryScheduled})
 			continue
 		}
 		if op.Sent {
@@ -571,7 +605,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			}
 			if ctx.Err() != nil {
 				// The next run reads the confirmed write again.
-				return worse(outcome, &retryError{after: now})
+				return worse(outcome, &retryError{after: now, reason: retryTimeBudget})
 			}
 			s.Receipts = append(s.Receipts, deliveryReceipt{Operation: op.ID, Issue: r.Issue, Comment: r.Comment, VerifiedAt: now})
 			state := s.Routes[op.Route]
@@ -591,7 +625,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 		// Leave new writes to the next run; sent writes of other routes are
 		// still confirmed.
 		if !p.canStartWrite(ctx) {
-			skip(&retryError{after: now})
+			skip(&retryError{after: now, reason: retryTimeBudget})
 			continue
 		}
 		// Issue binding comes only from a prior verified receipt in this journal.
@@ -639,12 +673,12 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			skip(&held)
 			continue
 		}
-		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op.Route) {
-			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour)})
+		if shareUsed(route.Attempts, op.State) || !budgetAllows(s, op) {
+			skip(&retryError{after: now.Truncate(24 * time.Hour).Add(24 * time.Hour), reason: retryAllowance, route: op.Route})
 			continue
 		}
 		if !p.canStartWrite(ctx) {
-			skip(&retryError{after: now})
+			skip(&retryError{after: now, reason: retryTimeBudget})
 			continue
 		}
 		op.Sent = true
@@ -676,7 +710,7 @@ func (p *publisher) drain(ctx context.Context, session journalSession, s *journa
 			if session.Save(ctx, *s) != nil {
 				return errStore
 			}
-			return worse(outcome, &retryError{after: op.RetryAt})
+			return worse(outcome, &retryError{after: op.RetryAt, reason: retryScheduled})
 		}
 		if err := p.api.write(ctx, op); err != nil {
 			var retry *retryError
@@ -700,7 +734,7 @@ func (p *publisher) deferRead(ctx context.Context, session journalSession, err e
 	}
 	var retry *retryError
 	if !errors.As(err, &retry) {
-		retry = &retryError{after: p.now().UTC().Add(5 * time.Minute)}
+		retry = &retryError{after: p.now().UTC().Add(5 * time.Minute), reason: retryRead}
 	}
 	if ctx.Err() != nil {
 		// The run ended mid-read. Nothing changed, so the next run retries.

@@ -120,4 +120,27 @@ func TestRelayPasswordSourceIsReadBack(t *testing.T) {
 	if !policyMatches(fields, declared, "") || policyMatches(fields, stored, "") {
 		t.Fatal("a changed source of the relay's password goes unnoticed")
 	}
+	// 1.3 holds the user and the password in one property.
+	schema, err := schemaFor("1.3.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields = publicPolicyFields(schema.relaySignIn("user"))
+	auth := func(kind, user string, secret map[string]any) map[string]any {
+		return map[string]any{"auth": map[string]any{"@type": kind, "username": user, "secret": secret}}
+	}
+	file := declared["authSecret"].(map[string]any)
+	if !policyMatches(fields, auth("Basic", "user", file), "") {
+		t.Fatal("the declared sign-in of 1.3 does not match itself")
+	}
+	for name, stored := range map[string]map[string]any{
+		"another user":     auth("Basic", "other", file),
+		"a typed password": auth("Basic", "user", stored["authSecret"].(map[string]any)),
+		"no sign-in":       {"auth": map[string]any{"@type": "None"}},
+		"the old names":    {"authUsername": "user", "authSecret": file},
+	} {
+		if policyMatches(fields, stored, "") {
+			t.Errorf("%s goes unnoticed in 1.3", name)
+		}
+	}
 }

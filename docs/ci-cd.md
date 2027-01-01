@@ -44,10 +44,22 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
 
 - **`ci.yaml`** — runs on `pull_request` (static manifest validation + Kubescape scan, no cluster) and `merge_group` (deploys prod via the Hetzner provider). Concurrency is shared with `cd.yaml` so a manual deploy and a merge-queue deploy can never run against the prod cluster at the same time.
 - **`cd.yaml`** — runs on `workflow_dispatch` (manual). Deploys to the production Hetzner cluster using `ksail --config ksail.prod.yaml`. Covers direct pushes to `main`, which bypass the merge queue and so are not deployed by `ci.yaml`.
-- **`resize-control-planes.yaml`** — runs on `workflow_dispatch` with a Hetzner server type. It replaces the
-  control planes one at a time on that type (`cluster update --yes`, which the deploy never passes), after a
-  plan check that allows no other change needing consent. Dispatch it with the merge queue empty, then enqueue
-  the pull request that writes the same type to `ksail.prod.yaml`. The steps are in the workflow's header.
+- **`resize-permanent-servers.yaml`** — runs on `workflow_dispatch` with the control planes or the workers and
+  a Hetzner server type. It replaces those servers one at a time on that type (`cluster update --yes`, which
+  the deploy never passes), after a plan check that allows no other change. A new worker joins before the old
+  one leaves, so that needs room for one more server. Workers wait for the KSail release that does so.
+  They stay in the main location, and the run stops when the type is sold out there or costs more than the
+  highest price you give.
+  Dispatch it with the merge queue empty, then enqueue the pull request that writes the same type to
+  `ksail.prod.yaml`. The steps are in the workflow's header.
+- **`check-deploy-sign-ins.yaml`** — runs every Monday and on `workflow_dispatch`. It warns before a deploy
+  certificate expires. Follow [Renew the deploy sign-ins](renew-deploy-sign-ins.md) when it warns. It also
+  fails when the recorded Claude sign-in has 60 days or fewer left. The maintainer renews it using
+  [Give it its sign-in](../k8s/providers/hetzner/infrastructure/agents/claude-subscription/README.md#give-it-its-sign-in).
+  The public log shows the verdicts and the days left for the Claude sign-in.
+- **`watch-control-plane-price.yaml`** — runs once a day and on `workflow_dispatch`. It reads Hetzner's server
+  types and comments on #7976 (control planes) and #9106 (workers) when a cheaper type that is large enough can be
+  ordered. It changes no server. Delete it with the change that closes the last of the two issues.
 - **`validate-main.yaml`** — runs on every push to `main` and repeats the gates a direct push would otherwise
   skip. Its `Observe Production Convergence` job takes the `prod-deploy` lock, reads whether production runs
   what `main` says, and redeploys `main` when production is behind. A job takes its lock before it gets a
@@ -86,6 +98,46 @@ Production uses **Talos + Hetzner** via KSail's native Hetzner provider. KSail o
   and **fails the deploy** from `fail_after_days` (14). Resolve an expired gate by stepping the remaining Cilium
   agents onto the current DaemonSet revision or rolling the component back — raising either bound is not a
   resolution. Secrets are passed as inputs because composite actions cannot read `secrets`.
+- **The plan check before cluster update** — `scripts/run-ksail-prod.sh cluster update` first runs
+  [`scripts/guard-ksail-plan.sh`](../scripts/guard-ksail-plan.sh), which reads KSail's plan and stops unless it is
+  harmless. The check runs after the manifests are live, so a stopped deploy fails with the servers untouched. On the
+  merge queue the heal job then restores the manifests of `main` before it reaches its own plan check.
+  - **Passes by itself:** an empty plan, Talos settings applied in place, one more worker than now (KSail puts a lost
+    one back) and a refreshed registry login.
+  - **Must be named** in [`scripts/planned-server-changes.txt`](../scripts/planned-server-changes.txt), in the
+    pull request that makes the change: a Kubernetes upgrade, also from Renovate, and any other KSail setting. A line
+    ends by itself on its last day. For autoscaler pools that covers a new pool and a higher `min`, `max` or
+    `maxNodesTotal`, which also change `cluster.autoscaler.node.chartValues`. That
+    setting cannot be named alone: a removed pool could hide behind it. If a new KSail version changes only that,
+    it needs a reviewed change of the check.
+  - **Cannot be named,** because it can replace, remove or restart servers: another Talos version or boot image, up or
+    down; fewer workers; another number of control planes; any other pool change; another network plugin, disk quota or disk
+    encryption. A settings diff that KSail cuts off stops too: split the change.
+  - **Every server must run the pinned Talos version,** and both versions must be pinned in `ksail.prod.yaml`. KSail
+    can replace a pool server on another version without saying so.
+  - **A merge that also brings another KSail version** passes only with an empty plan or with named changes,
+    `setting machine.config` included, because a new version may do more than its plan shows. A Kubernetes upgrade in
+    such a merge needs that line too.
+  - **Anything else stops:** a missing plan, an unknown message, a timeout. KSail's own count of changes is not proof:
+    it can be zero while an upgrade waits (devantler-tech/ksail#8542).
+  - **Not visible to the check:** KSail also brings its firewall rules, its token secret and the autoscaler's settings
+    up to date. That restarts or replaces no server. In the settings diff it judges each changed line by itself, so a new URL
+    under `cni:` or another key slot under `encryption:` passes. It reads the servers' Talos version from Kubernetes: a
+    server that has not joined is not seen.
+
+  **To continue after a stop:** read the log. It names what was refused, and the lines to add if the change is planned
+  and may be named. If it is not planned, find out why KSail plans it; do not run KSail directly to get past the check.
+
+  **A deploy never changes the Talos version or the boot image,** because that restarts every server. Keep such an
+  update, also from Renovate, out of the merge queue. What to do instead is in
+  [runbook scenario 2](dr/runbook.md#scenario-2--planned-rolling-talos--kubernetes-upgrade).
+
+  **If a deploy fails after it already changed a named setting,** its line never reaches `main`. The heal and every
+  later deploy then stop at the way back, so the merge queue is blocked until one pull request is merged: the corrected
+  one again, or one that names the setting. A pool limit that was raised cannot be lowered this way; merge the raise.
+
+  In a production update on 18 December 2026 KSail needed about two minutes to work out its changes; the check stops
+  after five.
 - **Production inputs** — [`scripts/production-inputs/inputs.txt`](../scripts/production-inputs/inputs.txt)
   lists every path a production deploy can read: the manifests, the Talos and cluster configuration, the
   workflows and deploy action, and each script, library, data file and Go program the deploy runs. The
@@ -150,3 +202,7 @@ a version-only Renovate update fails verification. Do not replace this path with
 Run `bash scripts/tests/test-setup-supply-chain-tools.sh` and `go test ./scripts/validate-dr-signing`
 when changing the installer or publication action. CI also runs the verified tools and generates a
 CycloneDX SBOM without production credentials.
+
+The action signs through `.github/scripts/retry-signing.sh`, which repeats the command up to three
+times when a signing service answers with a server error or not at all. Any other failure stops the
+deployment at once, and the evidence is still verified before anything is promoted.

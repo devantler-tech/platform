@@ -201,7 +201,7 @@ jq -e '
   ] and
   (.containers[0] | has("envFrom") | not) and
   ([.containers[0].env[].name] | sort) == ["UMAMI_BASE", "UMAMI_PROVISION_JOB_NAME"] and
-  (.containers[0].env[] | select(.name == "UMAMI_BASE") | .value) == "http://umami-umami.umami.svc.cluster.local" and
+  (.containers[0].env[] | select(.name == "UMAMI_BASE") | .value) == "http://umami-umami-primary.umami.svc.cluster.local" and
   (.containers[0].env[] | select(.name == "UMAMI_PROVISION_JOB_NAME") | .valueFrom.fieldRef.fieldPath) ==
     "metadata.labels['"'"'batch.kubernetes.io/job-name'"'"']"
 ' <<<"${job_json}" >/dev/null ||
@@ -246,9 +246,13 @@ case "${UMAMI_PROVISIONER_IMAGE_PROOF:-false}" in
     command -v docker >/dev/null 2>&1 || fail 'docker is required for the selected-image runtime proof'
     command -v timeout >/dev/null 2>&1 || fail 'timeout is required to bound the selected-image runtime proof'
     runtime_image_dir="$(mktemp -d)"
+    # shellcheck source=/dev/null
+    source "${root_dir}/scripts/tests/lib/pinned-download.shlib"
+    docker_download --config "${runtime_image_dir}" pull --quiet "${runtime_image}" >/dev/null ||
+      fail "${runtime_image} was not downloaded"
     provisioner_node=(
       timeout --signal=TERM --kill-after=10s 180s
-      docker --config "${runtime_image_dir}" run --rm --pull=always -i
+      docker --config "${runtime_image_dir}" run --rm --pull=never -i
       --cidfile "${runtime_image_dir}/container.cid"
       --network none --read-only --user 65534:65534
       --cap-drop ALL --security-opt no-new-privileges
@@ -265,7 +269,7 @@ const script = process.env.PROVISIONER_SCRIPT;
 const jobDeadlineMs = Number(process.env.JOB_DEADLINE_SECONDS) * 1000;
 const fluxHealthWaitMs = 30 * 60 * 1000;
 const requiredSpareMs = 4 * 60 * 1000;
-const base = 'http://umami-umami.umami.svc.cluster.local';
+const base = 'http://umami-umami-primary.umami.svc.cluster.local';
 const passwordFile = '/secrets/umami-admin/password';
 const managed = 'managed-admin-password-from-openbao';
 const scheduledJob = 'umami-provision-tenants-29400000';

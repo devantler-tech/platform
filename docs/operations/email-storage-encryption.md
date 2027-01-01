@@ -70,23 +70,23 @@ privately (#5540; runs 40868827752 and 41732028996).
 
 ## The earlier copies, and going back
 
-Three earlier copies are kept with `Retain`. No pod mounts them, and the daily backup
-leaves them out ([what older backups hold](email-server-upgrade.md#what-the-backups-hold)).
+One earlier copy is kept with `Retain`. No pod mounts it, and the daily backup
+leaves it out ([what older backups hold](email-server-upgrade.md#what-the-backups-hold)).
 
 - `email-data-encrypted-v2`: the store of 0.16.27 until the switch, on the V2 engine, with
   the same key. A mark beside it keeps every server from starting on it.
-- `email-data-encrypted`: the first encrypted copy, on the V1 engine, with the same key.
-- `private-mail-data`: the original store. **It is not encrypted** and holds the mail
-  up to the first cutover.
 
-Neither holds anything that arrived after it was left. Going back to one loses every
+The two copies before it, on the V1 engine, are deleted. One of them was the original,
+unencrypted store.
+
+The kept copy holds nothing that arrived after it was left. Going back to it loses every
 change the serving store has seen since: new, edited and deleted messages, calendar
 entries and contacts. No supported tool merges two stores, so a return is a last
 resort and needs its own reviewed change. A damaged serving store is recovered from
 the daily backup instead.
 
 Removing a copy needs its own decision and a verified removal. The `private-mail`
-namespace and all four claims are retained if their configuration is removed.
+namespace and both claims are retained if their configuration is removed.
 
 References: [Longhorn 1.13 volume encryption](https://longhorn.io/docs/1.13.0/advanced-resources/security/volume-encryption/),
 [Longhorn storage-class parameters](https://longhorn.io/docs/1.13.0/references/storage-class-parameters/).

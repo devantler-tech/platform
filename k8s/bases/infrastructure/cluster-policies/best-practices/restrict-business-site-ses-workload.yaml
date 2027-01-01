@@ -57,5 +57,15 @@ spec:
         (variables.pod &&
           variables.actor in ['system:serviceaccount:kube-system:replicaset-controller', 'system:kube-controller-manager'] &&
           variables.owners.exists(o, o.?controller.orValue(false) &&
-            o.apiVersion == 'apps/v1' && o.kind == 'ReplicaSet' && o.name.startsWith('business-site-')))
-      message: The business site mail identity is reserved to the production WebApp and its workload controllers.
+            o.apiVersion == 'apps/v1' && o.kind == 'ReplicaSet' && o.name.startsWith('business-site-'))) ||
+        (variables.pod &&
+          variables.actor in ['system:serviceaccount:kube-system:job-controller', 'system:kube-controller-manager'] &&
+          variables.owners.exists(o, o.?controller.orValue(false) &&
+            o.apiVersion == 'batch/v1' && o.kind == 'Job' && o.name.startsWith('business-site-project-code-check-')) &&
+          variables.podSpec.?volumes.orValue([]).all(v,
+            v.?projected.?sources.orValue([]).all(s,
+              !has(s.serviceAccountToken) ||
+              s.serviceAccountToken.?audience.orValue('') == 'sts.platform.devantler.tech')))
+      message: >-
+        The business site mail identity is reserved to the production WebApp and its workload controllers,
+        and to the daily project code check without a mail token.

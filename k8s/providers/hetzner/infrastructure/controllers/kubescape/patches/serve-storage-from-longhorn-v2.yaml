@@ -1,9 +1,7 @@
-# Serve Kubescape's scan store from its Longhorn V2 claim (#5582). The chart's
-# own V1 claim still exists, unused: it is the rollback copy until its removal
-# is approved.
-#
-# Removing this entry serves the V1 claim again, which holds the scans as they
-# were on 2026-11-30. Anything saved since then stays on the V2 claim.
+# Serve Kubescape's scan store from its Longhorn V2 claim (#5582). The chart always
+# renders its own claim too, so that one is left out: it would get a second, empty
+# volume. A live copy stays until delete-replaced-volumes removes it, because it
+# carries Helm's keep annotation.
 - op: add
   path: /spec/postRenderers/-
   value:
@@ -35,5 +33,4 @@
             kind: PersistentVolumeClaim
             metadata:
               name: kubescape-storage
-              annotations:
-                helm.sh/resource-policy: keep
+            $patch: delete

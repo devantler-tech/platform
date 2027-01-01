@@ -123,7 +123,7 @@ spec:
               mountPath: /etc/github-broker/gate
               readOnly: true
         - name: octo-sts
-          image: ghcr.io/octo-sts/app:0.14.4@sha256:d679133fa8b824718f828290bdb1a6353c32989718cc31418a0bb783a20781d9
+          image: ghcr.io/octo-sts/app:0.15.0@sha256:e44cd6a59b232afff833f824b89c5d7b5d8b5208317d1f28c7c324bc7ba1c7b1
           imagePullPolicy: IfNotPresent
           env:
             - name: PORT

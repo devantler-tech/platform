@@ -84,8 +84,8 @@ FAKE_UNAME
 chmod +x "${test_root}/bin/"*
 
 make_variant() {
-  sed -e 's/^COSIGN_VERSION=.*/COSIGN_VERSION="9.9.9"/' \
-    -e 's/^SYFT_VERSION=.*/SYFT_VERSION="9.9.9"/' \
+  sed -e 's/^COSIGN_VERSION=.*/COSIGN_VERSION="v9.9.9"/' \
+    -e 's/^SYFT_VERSION=.*/SYFT_VERSION="v9.9.9"/' \
     -e 's/^TRIVY_VERSION=.*/TRIVY_VERSION="9.9.9"/' \
     -e "s/^COSIGN_SHA256=.*/COSIGN_SHA256=\"$1\"/" \
     -e "s/^SYFT_SHA256=.*/SYFT_SHA256=\"$2\"/" \
@@ -95,7 +95,7 @@ make_variant() {
     "${installer}" >"${test_root}/installer.sh"
   # The installer sources its download function from beside itself.
   cp "${repo_root}/.github/scripts/release-asset-download.shlib" "${test_root}/"
-  for assignment in 'COSIGN_VERSION="9.9.9"' 'SYFT_VERSION="9.9.9"' \
+  for assignment in 'COSIGN_VERSION="v9.9.9"' 'SYFT_VERSION="v9.9.9"' \
     "COSIGN_SHA256=\"$1\"" "SYFT_SHA256=\"$2\""; do
     grep -Fxq "${assignment}" "${test_root}/installer.sh" || fail "fixture did not substitute ${assignment}"
   done

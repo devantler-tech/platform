@@ -89,6 +89,10 @@ func matches(t *testing.T, sel selector, labels map[string]string, namespace str
 			if !present || !slices.Contains(expression.Values, value) {
 				return false
 			}
+		case "NotIn":
+			if present && slices.Contains(expression.Values, value) {
+				return false
+			}
 		default:
 			t.Fatalf("unsupported operator %q in bounded model", expression.Operator)
 		}
@@ -227,6 +231,34 @@ func identity(namespace, name, instance string) map[string]string {
 		labels["app.kubernetes.io/instance"] = instance
 	}
 	return labels
+}
+
+func TestSelectorNotIn(t *testing.T) {
+	var sel selector
+	if err := yaml.Unmarshal([]byte(`
+matchExpressions:
+  - key: app
+    operator: NotIn
+    values: [website-visits, ""]
+`), &sel); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+		want   bool
+	}{
+		{"excluded value", map[string]string{namespaceKey: "umami", "app": "website-visits"}, false},
+		{"excluded empty value", map[string]string{namespaceKey: "umami", "app": ""}, false},
+		{"other value", map[string]string{namespaceKey: "umami", "app": "umami"}, true},
+		{"missing key", map[string]string{namespaceKey: "umami"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := matches(t, sel, tc.labels, "umami"); got != tc.want {
+				t.Errorf("NotIn matched=%t want=%t", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestDatabaseManagementBoundary(t *testing.T) {
