@@ -1,0 +1,9 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-gateway-controller-recovery-eviction
+spec:
+  policyName: restrict-gateway-controller-recovery-eviction
+  # Observe production requests before enabling denial.
+  validationActions: [Warn, Audit]

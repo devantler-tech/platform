@@ -1,0 +1,27 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-gateway-controller-recovery-eviction
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE]
+        resources: [pods/eviction]
+        scope: Namespaced
+  matchConditions:
+    - name: gateway-recovery-account
+      expression: request.userInfo.username == 'system:serviceaccount:kube-system:gateway-controller-recovery'
+  validations:
+    # The API server binds this name to the request path and checks the UID
+    # against the current Pod. The Eviction carries no Pod owner references.
+    - expression: >-
+        request.namespace == 'kube-system' &&
+        object.metadata.name.matches('^cilium-operator-[a-z0-9]{1,10}-[a-z0-9]{5}$') &&
+        has(object.deleteOptions) && has(object.deleteOptions.preconditions) &&
+        has(object.deleteOptions.preconditions.uid) && object.deleteOptions.preconditions.uid != ''
+      message: Gateway recovery may request a Cilium operator eviction only by pod name and UID.
