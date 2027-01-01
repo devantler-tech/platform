@@ -101,7 +101,10 @@ How each source is judged:
   The last finished run decides: succeeded is `healthy`, failed is `firing`.
   While a run is in progress, the run before it decides. A failed run is read
   the same way whether it found something or could not check, so the log says
-  which. A missing CronJob, or one not scheduled for two of its periods plus
+  which. Kubernetes copies the end of a failed run's log into the pod status, where it can be
+  read without log access:
+  `kubectl -n NAMESPACE get pod POD -o jsonpath='{.status.containerStatuses[0].state.terminated.message}'`.
+  A missing CronJob, or one not scheduled for two of its periods plus
   15 minutes (27 hours for a daily detector), is `firing`; an unreadable one is
   `unknown`. The `DETECTORS` table in the publisher CronJob names each
   CronJob, its route and that staleness bound, and its Role may `get` only
