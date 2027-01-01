@@ -951,7 +951,7 @@ done
 # Each must be accepted as committed and refused after any single change below.
 for reviewed_path in \
   bases/infrastructure/cluster-policies/best-practices/{add-recommended-labels,add-resource-defaults,add-security-context,disable-default-sa-automount,propagate-reloader-to-flagger-primary} \
-  providers/hetzner/infrastructure/cluster-policies/{prefer-baseline-nodes,prioritise-coroot-pods,prioritise-database-pods,prioritise-hcloud-volume-pods,remove-longhorn-registrar-prestop}; do
+  providers/hetzner/infrastructure/cluster-policies/{label-baseline-workers,prefer-baseline-nodes,prioritise-coroot-pods,prioritise-database-pods,prioritise-hcloud-volume-pods,remove-longhorn-registrar-prestop}; do
   reviewed_policy="${reviewed_path##*/}"
   reviewed_fixture="$(cat "${root_dir}/k8s/${reviewed_path}.yaml")"
   assert_helm_rules_accept \

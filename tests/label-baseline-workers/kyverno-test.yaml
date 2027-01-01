@@ -10,7 +10,6 @@ resources:
 results:
   # Baseline workers are labelled, with or without other labels present.
   - policy: label-baseline-workers
-    rule: label-baseline-worker-nodes
     resources:
       - prod-worker-1
       - prod-worker-2
@@ -22,7 +21,6 @@ results:
   # that matches nothing as skip, so scripts/tests/test-label-baseline-workers.sh
   # asserts the labelled and unlabelled states positively.
   - policy: label-baseline-workers
-    rule: label-baseline-worker-nodes
     resources:
       - autoscale-cx43-59ee3c84869749a0
       - prod-control-plane-2

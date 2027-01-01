@@ -113,8 +113,8 @@ spec:
       # rejected every one at engine/internal/match.go with "configuration
       # resource filters doesn't match resource" (observed live 2026-07-02 at
       # -v=4; #2392). Dropping the entry also lets policies match core v1 Nodes:
-      # the prod-only label-baseline-workers / label-existing-baseline-workers
-      # policies match `v1/Node` named prod-worker-* (with failurePolicy Ignore,
+      # the prod-only label-baseline-workers policy matches
+      # `v1/Node` named prod-worker-* (with failurePolicy Ignore,
       # so a Kyverno outage never blocks Node registration). Node traffic stays
       # small — kubelet heartbeats go to the `nodes/status` subresource, and the
       # subresource filter `[Node/?*,*,*]` is untouched.

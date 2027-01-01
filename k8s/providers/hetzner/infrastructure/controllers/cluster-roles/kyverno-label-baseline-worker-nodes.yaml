@@ -1,6 +1,6 @@
 # Extra permissions for Kyverno's background controller (prod/hetzner only).
 #
-# The label-existing-baseline-workers ClusterPolicy (hetzner cluster-policies/,
+# The label-baseline-workers MutatingPolicy (hetzner cluster-policies/,
 # the next Flux layer) uses mutateExisting to apply
 # platform.devantler.tech/baseline-worker=true to the core Nodes named
 # prod-worker-*, including the ones that already exist when the policy lands.
