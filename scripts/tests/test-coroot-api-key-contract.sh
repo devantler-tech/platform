@@ -58,10 +58,10 @@ assert "${infrastructure}" \
 assert "${infrastructure}" \
   "${coroot} | .[0].spec |
     ((.communityEdition.image.name | test(\"^ghcr[.]io/coroot/coroot:[0-9]\")) or
-      .communityEdition.image.name == \"ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.4-1ced73529e32d1269bfbb474d3887edbe52bd7f3@sha256:349e38658eda82fb8d4e605d649bd4777f6c664ed1791920500254feed00786d\") and
+      .communityEdition.image.name == \"ghcr.io/devantler-tech/platform-coroot:v1.28.1-checkpoints.5-96e264a5600a081dba13ba43e96116290b221dfd@sha256:fa9afeebc331d783ca82c33b206178a5f35e447b1c3ead12d6ec4066b408f8d5\") and
     (.nodeAgent.image.name | test(\"^ghcr[.]io/(coroot/coroot-node-agent:[0-9]|devantler-tech/platform-coroot-node-agent:v[0-9])\")) and
     ((.clusterAgent.image.name | test(\"^ghcr[.]io/coroot/coroot-cluster-agent:[0-9]\")) or
-      .clusterAgent.image.name == \"ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-27c6c840e2006076c0ff5ed7dabe15daa1c38477@sha256:46b6abe52dbf5445277ef3e3bbcb469a89a88e2c610411c5d9a4270a8a8a88c3\")" \
+      .clusterAgent.image.name == \"ghcr.io/devantler-tech/platform-coroot-cluster-agent:v1.11.7-checkpoints.1-bc57f964de5bd71407b6c745d5ace48b933ea57d@sha256:745cda73373721fddadf128bf681e2a2bcab0015d6ade96c90a8e7112f1a4024\")" \
   'the Coroot component images must remain pinned to explicit GHCR tags'
 
 policy='map(select(.kind == "CiliumNetworkPolicy" and .metadata.namespace == "observability" and .metadata.name == "allow-coroot"))'

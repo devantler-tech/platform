@@ -2,6 +2,8 @@
 # Compile the repository's actual graph; never inherit a kubeconfig or test cluster.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
 fixture="${root}/scripts/tests/webapp-compiler"
 admission_input=''
 admission_output=''
@@ -51,17 +53,9 @@ gateway="$(go -C "${fixture}" mod download -json sigs.k8s.io/gateway-api | jq -e
 # Real dependency schemas, pinned to the reviewed Flux 2.9.6 fixture and current
 # External Secrets chart. A fixture pin is not an observation of production.
 fetch_schema() {
-  local url="$1" expected_digest="$2" output="$3" actual_digest
-  curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-    --fail --silent --show-error --connect-timeout 10 --max-time 90 --retry 3 --retry-delay 5 \
-    --max-filesize 10000000 "$url" --output "$output"
-  actual_digest="$(shasum -a 256 "$output" | cut -d ' ' -f 1)"
-  [[ "$actual_digest" == "$expected_digest" ]] || {
-    echo 'FAIL: dependency schema checksum changed' >&2
-    exit 1
-  }
+  pinned_download "$1" "$2" "$3" --max-filesize 10000000
 }
-[[ "$(yq -er '.spec.chart.spec.version' "${root}/k8s/bases/infrastructure/controllers/external-secrets/helm-release.yaml")" == 2.15.0 ]] || {
+[[ "$(yq -er '.spec.chart.spec.version' "${root}/k8s/bases/infrastructure/controllers/external-secrets/helm-release.yaml")" == 3.0.0 ]] || {
   echo 'FAIL: review Tenant schema fixtures for the new External Secrets chart' >&2
   exit 1
 }
@@ -69,8 +63,8 @@ fetch_schema 'https://raw.githubusercontent.com/fluxcd/source-controller/v1.9.6/
   80c7c6e5c8de0764cc83acd4de5c74bea8e51186085304d22cecc5f2eb35500e "${work}/oci.yaml"
 fetch_schema 'https://raw.githubusercontent.com/fluxcd/kustomize-controller/v1.9.6/config/crd/bases/kustomize.toolkit.fluxcd.io_kustomizations.yaml' \
   da23ca0e6b4c80d3d26a91583137491e147ef4ef1e2208aece0d0af4ef851974 "${work}/kustomization.yaml"
-fetch_schema 'https://raw.githubusercontent.com/external-secrets/external-secrets/v2.15.0/deploy/crds/bundle.yaml' \
-  cbde8a1443d958c8a8c3fa76db1a72182440311ba0a3c40d2e07dcb5e78ce1f7 "${work}/external-secrets.yaml"
+fetch_schema 'https://raw.githubusercontent.com/external-secrets/external-secrets/v3.0.0/deploy/crds/bundle.yaml' \
+  006bc6feedb21c95b75e83f5548f9977d4db7f9537a50945c2d9ac429944697b "${work}/external-secrets.yaml"
 yq -o=json -I=0 '.' "${work}/external-secrets.yaml" | jq -se '
   [.[] | select(.kind == "CustomResourceDefinition" and .metadata.name == "externalsecrets.external-secrets.io")]
   | if length == 1 then .[0] else error("expected exactly one actual ExternalSecret schema") end
@@ -95,15 +89,8 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-curl --proto '=https' --proto-redir '=https' --location --tlsv1.2 \
-  --fail --silent --show-error --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 \
-  "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
-  --output "${work}/envtest.tar.gz"
-actual="$(shasum -a 256 "${work}/envtest.tar.gz" | cut -d ' ' -f 1)"
-[[ "${actual}" == "${expected}" ]] || {
-  echo 'FAIL: API-server asset checksum changed' >&2
-  exit 1
-}
+pinned_download "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.36.2/${asset}" \
+  "${expected}" "${work}/envtest.tar.gz"
 tar -xzf "${work}/envtest.tar.gz" -C "${work}"
 
 # The Tenant API the cluster already has is the base revision's graph. KRO

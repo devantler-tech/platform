@@ -1,0 +1,17 @@
+# A tenant can only send through identities that are linked to it. The verified mail domain covers
+# its subdomains and signs their mail, so a project's address needs no DNS records of its own.
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: TenantResourceAssociation
+metadata:
+  name: mail-sender-PROJECT
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    region: eu-central-1
+    tenantName: PROJECT
+    resourceArn: arn:aws:ses:eu-central-1:939001610192:identity/devantler.tech
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

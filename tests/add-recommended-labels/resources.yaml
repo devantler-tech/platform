@@ -1,0 +1,141 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: web
+  template:
+    metadata:
+      labels:
+        unit: web
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: queue
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: queue
+  serviceName: queue
+  template:
+    metadata:
+      labels:
+        unit: queue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: agent
+  template:
+    metadata:
+      labels:
+        unit: agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: partly
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: catalogue
+spec:
+  selector:
+    matchLabels:
+      unit: partly
+  template:
+    metadata:
+      labels:
+        unit: partly
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pod-only
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      unit: pod-only
+  template:
+    metadata:
+      labels:
+        unit: pod-only
+        app.kubernetes.io/name: catalogue
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: complete
+  namespace: shop
+  labels:
+    app: own
+    app.kubernetes.io/name: own
+spec:
+  selector:
+    matchLabels:
+      unit: complete
+  template:
+    metadata:
+      labels:
+        unit: complete
+        app.kubernetes.io/name: own
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cni
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      unit: cni
+  template:
+    metadata:
+      labels:
+        unit: cni
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10

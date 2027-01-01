@@ -84,9 +84,14 @@ grep -Fq 'name: %s-authorization\n  generic_secret:' "${config_map}" ||
   fail 'the token refresher no longer writes the secret shape this test stands in for'
 chmod -R a+rX "${work}"
 
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+docker_download pull --quiet "${envoy_image}" >/dev/null || fail "${envoy_image} was not downloaded"
+docker_download pull --quiet "${curl_image}" >/dev/null || fail "${curl_image} was not downloaded"
+
 # validate <bootstrap dir>: runs Envoy's own config validation, prints its output.
 validate() {
-  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  docker run --pull=never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$1,dst=/etc/model-proxy,readonly" \
     --mount "type=bind,src=${bootstrap}/sds,dst=/sds,readonly" \
     "${envoy_image}" --mode validate --config-path "${config_path}" 2>&1
@@ -173,7 +178,7 @@ refresh() {
   # signal on; a shell that is itself the container's first process would ignore it. It runs as
   # this test's own user: the refresher writes with umask 077, and on a Linux host a file another
   # user owns could not be read back here.
-  docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  docker run --pull=never --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e MODE="$2" -e PATH=/stub:/usr/local/bin:/usr/bin:/bin "${identifiers[@]}" \
     --mount "type=bind,src=${work}/stub,dst=/stub,readonly" \
     --mount "type=bind,src=${work}/refresh-config,dst=/etc/model-proxy,readonly" \
@@ -277,7 +282,7 @@ printf 'model-proxy providers: OK\n'
 # that the stand-in answers, so a refusal means something.
 removed="$(yq '.data["envoy.yaml"]' "${config_map}" |
   yq -o=json -I=0 '[.static_resources.listeners[] | {"listener": .name, "removed": [.. | select(tag == "!!map" and has("request_headers_to_remove")) | .request_headers_to_remove]}]')"
-[[ "${removed}" == '[{"listener":"openai","removed":[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]},{"listener":"anthropic","removed":[["x-api-key"]]},{"listener":"github-upstream","removed":[["x-http-method-override","x-http-method","x-method-override"]]}]' ]] ||
+[[ "${removed}" == '[{"listener":"openai","removed":[["openai-organization","openai-project","x-http-method-override","x-http-method","x-method-override"]]},{"listener":"anthropic","removed":[["x-api-key"]]},{"listener":"github-upstream","removed":[["x-http-method-override","x-http-method","x-method-override"],["authorization","x-http-method-override","x-http-method","x-method-override"]]}]' ]] ||
   fail "a header that chooses another project or method, or the placeholder key, reaches a provider: ${removed}"
 # Every upstream allowlist route (#7703) names one literal third-party repository and exactly the same
 # endpoints, by POST only. A regex character in the name, the maintainer's own account or devantler-tech,
@@ -300,15 +305,15 @@ yq '.data["envoy.yaml"]' "${config_map}" |
   yq '(.. | select(tag == "!!map" and has("route"))) |=
     (del(.route) | .direct_response = {"status": 200, "body": {"inline_string": "upstream"}})' >"${routes}/envoy.yaml"
 [[ "$(yq '[.. | select(tag == "!!map" and has("direct_response")) | select(.direct_response.status == 200)] | length' \
-  "${routes}/envoy.yaml")" == 12 ]] || fail 'the proxied routes are not the twelve this check expects'
+  "${routes}/envoy.yaml")" == 14 ]] || fail 'the proxied routes are not the fourteen this check expects'
 chmod -R a+rX "${routes}"
-proxy="$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+proxy="$(docker run --pull=never -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=${routes},dst=/etc/model-proxy,readonly" \
   --mount "type=bind,src=${bootstrap}/sds,dst=/sds,readonly" \
   "${envoy_image}" --config-path /etc/model-proxy/envoy.yaml --log-level warn)"
 # answer <port> <method> <path>: the status the proxy gives for the path exactly as written.
 answer() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$2" "http://127.0.0.1:$1$3" 2>/dev/null || true
 }
 for _ in {1..30}; do
@@ -334,16 +339,35 @@ done
 # upstream <method> <path>: the status the upstream route gives under its own host name. The route
 # answers only that name, so the same request under another one must be refused.
 upstream() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" \
     -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' "http://127.0.0.1:8082$2" 2>/dev/null || true
 }
 [[ "$(upstream GET /user)" == 200 ]] || fail 'the upstream route does not reach GitHub under its own host name'
 status="$(answer 8082 GET /user)"
 [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "the upstream route answered another host name with ${status}, not a refusal"
+# The switch's name answers one GET, with that one issue, and nothing else of GitHub.
+[[ "$(jq -c '[.static_resources.listeners[] | .. | objects | select(.name? == "lane-switch") | .routes[] | select(.route) |
+  [.match.path, .route.prefix_rewrite]]' <<<"${envoy_json}")" == '[["/claude","/repos/devantler-tech/monorepo/issues/5270"]]' ]] ||
+  fail 'the switch is not exactly the Claude lane'"'"'s issue'
+[[ "$(yq -o=json -I=0 '[.spec.ports[] | [.name, .port, .targetPort]]' "${proxy_dir}/service-lane-switch.yaml")" == '[["lane-switch",8082,"github-upstream"]]' ]] ||
+  fail 'the switch'"'"'s Service does not carry its port to the listener that answers it'
+# lane_switch <method> <path>: the status under the switch's own host name.
+lane_switch() {
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+    -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X "$1" \
+    -H 'Host: lane-switch.kagent-credentials.svc.cluster.local:8082' "http://127.0.0.1:8082$2" 2>/dev/null || true
+}
+[[ "$(lane_switch GET /claude)" == 200 ]] || fail 'the switch does not answer under its own host name'
+for request in 'POST /claude' 'GET /claude/comments' 'GET /claudeX' 'GET /claude%2Fcomments' 'GET /user' \
+  'GET /repos/devantler-tech/ksail/pulls/1' 'POST /repos/devantler-tech/monorepo/issues/5270/comments'; do
+  # shellcheck disable=SC2086 # the words are the method and the path
+  status="$(lane_switch ${request})"
+  [[ "${status}" =~ ^4[0-9][0-9]$ ]] || fail "the switch answered ${request} with ${status}, not a refusal"
+done
 # upstream_post <path> <json>: the status for a POST of that body under the route's own host name.
 upstream_post() {
-  docker run --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
+  docker run --pull=never --rm --network "container:${proxy}" --read-only --cap-drop ALL --entrypoint curl "${curl_image}" \
     -sS -o /dev/null -w '%{http_code}' --max-time 5 --path-as-is -X POST -H 'Content-Type: application/json' \
     -H 'Host: github-upstream.kagent-credentials.svc.cluster.local:8082' --data-binary "$2" \
     "http://127.0.0.1:8082$1" 2>/dev/null || true
@@ -472,7 +496,7 @@ done
 # issue, a pull request from a devantler-tech branch, and comments and replies on them. A call is
 # "<endpoint under the repository>|<body>".
 pull='{"head":"devantler-tech:fix-1","title":"Fix","base":"main","body":"Details","draft":true}'
-for repo in kagent-dev/kagent kagent-dev/substrate; do
+for repo in kagent-dev/kagent kagent-dev/substrate coroot/coroot; do
   for call in 'issues|{"title":"Bug","body":"Details"}' 'issues|{"title":"Bug","body":"Says \"labels\": in prose"}' \
     'issues/1/comments|{"body":"Thanks"}' 'pulls/1/comments/2/replies|{"body":"Fixed"}' "pulls|${pull}" \
     'pulls|{ "head" : "devantler-tech:fix-1" , "base" : "main" , "title" : "Fix" }' 'forks|{"organization":"devantler-tech"}' \
@@ -486,6 +510,7 @@ done
 issue='{"title":"Bug","body":"Details"}'
 for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /repos/Kagent-Dev/kagent/issues \
   /repos/devantler/kagent/issues /repos/devantler/kagent/pulls /repos/other-org/kagent/issues \
+  /repos/coroot/coroot-x/issues /repos/Coroot/coroot/issues /repos/coroot/coroot/pulls/1/reviews \
   /repos/devantler-tech/platform/issues /repos/kagent-dev/kagent/pulls/1/reviews /repos/kagent-dev/kagent/pulls/1/comments \
   /repos/kagent-dev/kagent/issues/1/labels /repos/kagent-dev/kagent/issues/1/assignees /repos/kagent-dev/kagent/git/refs \
   /repos/kagent-dev/kagent/issues/1/comments/../../../pulls/1/reviews /repos/kagent-dev/kagent/issues/1/comments/x; do
@@ -494,6 +519,7 @@ for path in /repos/kagent-dev/other/issues /repos/kagent-dev/kagent-x/issues /re
 done
 for request in 'GET /repos/kagent-dev/kagent/issues' 'PUT /repos/kagent-dev/kagent/pulls/1/merge' \
   'PATCH /repos/kagent-dev/kagent/issues/1' 'PATCH /repos/kagent-dev/kagent/pulls/1' \
+  'GET /repos/coroot/coroot/issues' 'PUT /repos/coroot/coroot/pulls/1/merge' \
   'PATCH /repos/kagent-dev/kagent/issues/comments/1' 'DELETE /repos/kagent-dev/kagent/issues/comments/1'; do
   # shellcheck disable=SC2086 # the words are the method and the path
   status="$(upstream ${request})"

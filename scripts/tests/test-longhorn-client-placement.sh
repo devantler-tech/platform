@@ -31,7 +31,7 @@ kube_version="$(yq -er '.spec.cluster.kubernetesVersion | select(tag == "!!str" 
 
 kubectl kustomize "${release_dir}" | yq -o=json \
   'select(.kind == "HelmRelease" and .metadata.name == "longhorn")' >"${work}/release.json"
-jq -e '.spec.chart.spec.version == "1.13.0" and
+jq -e '.spec.chart.spec.version == "1.13.1" and
   .spec.values.defaultSettings.createDefaultDiskLabeledNodes == true and
   (.spec.values.defaultSettings | has("createDefaultDiskOnLabeledNodesOnly") | not) and
   .spec.values.defaultSettings.systemManagedComponentsNodeSelector == "" and
@@ -53,7 +53,7 @@ jq '.defaultSettings |= (del(.createDefaultDiskLabeledNodes) |
   .longhornManager.nodeSelector = {"node.longhorn.io/create-default-disk":"true"}' \
   "${work}/fixed-values.json" >"${work}/legacy-values.json"
 chart_repo="$(yq -r '.spec.url' "${release_dir}/helm-repository.yaml")"
-helm_pull longhorn --repo "${chart_repo}" --version 1.13.0 --destination "${work}"
+helm_pull longhorn --repo "${chart_repo}" --version 1.13.1 --destination "${work}"
 
 render() {
   local mode="$1" phase="$2" index count
@@ -61,7 +61,7 @@ render() {
   mkdir "${dir}"
   local args=()
   [[ "${phase}" == install ]] || args+=(--is-upgrade)
-  "${CONTROLLER_HELM}" template longhorn "${work}/longhorn-1.13.0.tgz" --namespace longhorn-system \
+  "${CONTROLLER_HELM}" template longhorn "${work}/longhorn-1.13.1.tgz" --namespace longhorn-system \
     --kube-version "${kube_version}" --values "${work}/${mode}-values.json" "${args[@]}" >"${dir}/chart.yaml"
   # Releases set postRenderStrategy: nohooks, so lifecycle hooks stay untouched.
   yq 'select(tag == "!!map") | select(.metadata.annotations["helm.sh/hook"] == null)' \

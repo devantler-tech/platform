@@ -1,0 +1,8 @@
+# Mattermost, the staff's side of the customer chat (#9246). See docs/operations/mattermost.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mattermost
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
 # Native proof of the 1.x candidate image: its own server sets up an empty volume, sets
 # it up again, serves it, and refuses what it must. The recovery proof reads a copy of
-# its store. A store that 0.16.27 made is copied, set up and served. Usage: <candidate image>
+# its store. A store that 0.16.27 made is copied, set up and served. A version that production
+# does not run yet also takes over a store of the deployed image.
+# Usage: <candidate image> <its Stalwart version>
 set -Eeuo pipefail
 trap 'printf "FAIL: candidate proof stopped at line %s\n" "$LINENO" >&2' ERR
 umask 077
 image=$1
+runtime=$2
+case "$runtime" in
+  1.2.1) cli_version=2.0.1 webui_pins=webui-v1-pins.json ;;
+  1.3.2) cli_version=2.0.2 webui_pins=webui-v1.3-pins.json ;;
+  *)
+    echo "FAIL: no proof for Stalwart $runtime" >&2
+    exit 1
+    ;;
+esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 scratch="$(mktemp -d)"
 name="mail-candidate-$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
 oidc_scratch="$scratch-oidc"
@@ -24,7 +37,7 @@ fail() {
 mkdir -p "$scratch/inputs" "$scratch/proof/inputs" "$scratch/data" "$scratch/tmp" "$scratch/etc/tls"
 printf '%s' '{"@type":"RocksDb","path":"/var/lib/stalwart/data","bufferSize":33554432,"cacheSize":33554432}' >"$scratch/etc/config.json"
 settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agents","administrator":"operator"}'
-printf '{"runtimeVersion":"1.2.1",%s' "$settings" >"$scratch/inputs/settings.json"
+printf '{"runtimeVersion":"%s",%s' "$runtime" "$settings" >"$scratch/inputs/settings.json"
 printf 'former-a@example.test former-b@example.test' >"$scratch/inputs/maintainer-aliases"
 for account in administrator maintainer agent; do
   openssl rand -hex 32 | tr -d '\n' >"$scratch/inputs/$account-password"
@@ -39,7 +52,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' 
 
 isolated=(--read-only --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true)
 run() {
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$scratch/inputs,target=/etc/private-mail,readonly" \
     --mount "type=bind,source=$scratch/${store:-data},target=/var/lib/stalwart" \
@@ -95,7 +108,7 @@ cp "$scratch/inputs/maintainer-password" "$scratch/proof/inputs/"
 native() {
   local proof=$1 network=$2
   shift 2
-  if ! docker run --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
+  if ! docker run --pull=never --rm --network "$network" "${isolated[@]}" --env EMAIL_RECOVERY_NATIVE_TEST=1 --env EMAIL_RECOVERY_NATIVE_V1=1 "$@" \
     --mount "type=bind,source=$scratch/proof,target=/proof" --entrypoint /proof/native.test "$image" \
     -test.run "^$proof\$" -test.timeout 120s -test.v >"$scratch/native.log" 2>&1 ||
     ! grep -Fq -- "--- PASS: $proof" "$scratch/native.log"; then
@@ -104,7 +117,7 @@ native() {
 }
 # The reader of the proof's Pod, on a copy of the store.
 reader() {
-  docker run --detach --name "$name" --network none "${isolated[@]}" \
+  docker run --pull=never --detach --name "$name" --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
     --mount "type=bind,source=$scratch/copy,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -115,7 +128,7 @@ reader() {
 expect_check() {
   local expected=$1 message=$2 status=0
   shift 2
-  docker run --rm --network "container:$name" "${isolated[@]}" \
+  docker run --pull=never --rm --network "container:$name" "${isolated[@]}" \
     --mount "type=bind,source=$scratch/${check_inputs:-inputs},target=/etc/private-mail,readonly" \
     --entrypoint /usr/local/bin/private-mail-bootstrap "$image" check --url http://127.0.0.1:8080 --hostname=mail.example.test "$@" >"$scratch/check.log" 2>&1 || status=$?
   if [ "$status" != "$expected" ] || ! grep -Fq "$message" "$scratch/check.log"; then
@@ -126,11 +139,11 @@ expect_refusal() {
   if setup; then fail "the setup accepted what its $1 check refuses"; fi
   grep -Fq "$1:" "$scratch/setup.log" || fail "the setup did not refuse at its $1 check"
 }
-version() { docker run --rm --network none "${isolated[@]}" --entrypoint "/usr/local/bin/$1" "$image" --version; }
+version() { docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint "/usr/local/bin/$1" "$image" --version; }
 
-[ "$(version stalwart)" = 1.2.1 ] || fail 'the image carries another server'
-[ "$(version stalwart-cli)" = 'stalwart-cli 2.0.1' ] || fail 'the image carries another CLI'
-webui=$(jq -er .sha256 "$root/scripts/private-mail-config/webui-v1-pins.json")
+[ "$(version stalwart)" = "$runtime" ] || fail 'the image carries another server'
+[ "$(version stalwart-cli)" = "stalwart-cli $cli_version" ] || fail 'the image carries another CLI'
+webui=$(jq -er .sha256 "$root/scripts/private-mail-config/$webui_pins")
 [ "$(run --entrypoint /bin/cat "$image" "/usr/local/share/stalwart/webui-$webui.zip" | shasum -a 256 | cut -d ' ' -f 1)" = "$webui" ] || fail 'the image carries another Web Interface'
 
 # Migrate a serving local store. Keep the agent's existing mail permissions
@@ -239,9 +252,9 @@ oidc_proof=$!
 dockerfile="$root/scripts/private-mail-config/Dockerfile"
 old_server="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/stalwart:[^ ]+)$/\1/p' "$dockerfile")"
 old_cli="$(sed -nE 's/^FROM (ghcr\.io\/stalwartlabs\/cli:[^ ]+) AS cli$/\1/p' "$dockerfile")"
-docker pull --quiet "$old_cli" >/dev/null &
+docker_download pull --quiet "$old_cli" >/dev/null &
 cli_download=$!
-docker pull --quiet "$old_server" >/dev/null &
+docker_download pull --quiet "$old_server" >/dev/null &
 server_download=$!
 
 bookkeeper_args=(--bookkeeper-sandbox-mailbox --bookkeeper-sandbox-enrollment-dir=/var/lib/stalwart/bookkeeper-sandbox-enrollment)
@@ -444,8 +457,11 @@ revoke_booking=$(jq -nc --arg owner "$owner_id" --arg booking "$booking_id" --ar
 calendar_as maintainer "$owner_password" "$revoke_booking" |
   jq -e --arg calendar "$calendar_id" '.methodResponses[0][1].updated | has($calendar)' >/dev/null ||
   fail 'the fixture could not revoke the selected availability grant'
+# 1.2 answers a reader without a share with nothing, and 1.3 refuses the request.
 calendar_as portal-booking "$scratch/tmp/booking-app-password" "$booking_calendar_access" |
-  jq -e '.methodResponses[0] | .[0]=="Principal/getAvailability" and .[1].list==[]' >/dev/null ||
+  jq -e --arg runtime "$runtime" '.methodResponses[0] | if $runtime == "1.2.1"
+    then .[0]=="Principal/getAvailability" and .[1].list==[]
+    else .[0]=="error" and .[1].type=="forbidden" and (.[1] | has("list") | not) end' >/dev/null ||
   fail 'a revoked grant still supplied the working hours proof'
 echo 'PASS: revoking the selected share removes the working hours proof'
 
@@ -503,7 +519,7 @@ echo 'PASS: a copied populated OIDC store restores local administration and pres
 unset store
 
 legacy_settings='"domain":"example.test","hostname":"mail.example.test","maintainer":"maintainer","agent":"agentic-engineer","agentAliases":["agents"],"administrator":"operator"}'
-printf '{"runtimeVersion":"1.2.1",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
+printf '{"runtimeVersion":"%s",%s' "$runtime" "$legacy_settings" >"$scratch/inputs/settings.json"
 setup || fail "the setup of an empty volume failed: $(cat "$scratch/setup.log")"
 [ "$(cat "$scratch/data/.private-mail-store-generation")" = 1 ] || fail 'the store is not marked as made by 1.x'
 setup --webmail-hostname=webmail.example.test || fail 'the setup of its own store failed'
@@ -517,7 +533,7 @@ agent_inbox=$(jmap_as agentic-engineer agent "$inbox_request" | jq -er '.methodR
 app_request=$(jq -nc --arg id "$agent_id" '[["x:AppPassword/set",{accountId:$id,create:{app:{description:"Rename proof"}}},"app"]]')
 jmap "$app_request" | jq -erj '.methodResponses[0][1].created.app.secret | select(startswith("app_"))' >"$scratch/tmp/rename-app-password"
 stop
-printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agentic-engineer",%s' "$settings" >"$scratch/inputs/settings.json"
+printf '{"runtimeVersion":"%s","agentPreviousName":"agentic-engineer",%s' "$runtime" "$settings" >"$scratch/inputs/settings.json"
 setup --webmail-hostname=webmail.example.test || fail "the agent rename failed: $(cat "$scratch/setup.log")"
 serve
 jmap "$account_request" | jq -e --arg id "$agent_id" '
@@ -536,7 +552,7 @@ expect_agent_app_password() {
 expect_agent_app_password agents
 echo 'PASS: the agent primary address changes once, preserving its account, inbox and credentials'
 stop
-printf '{"runtimeVersion":"1.2.1","agentPreviousName":"agents",%s' "$legacy_settings" >"$scratch/inputs/settings.json"
+printf '{"runtimeVersion":"%s","agentPreviousName":"agents",%s' "$runtime" "$legacy_settings" >"$scratch/inputs/settings.json"
 setup --webmail-hostname=webmail.example.test || fail "the agent rollback failed: $(cat "$scratch/setup.log")"
 serve
 jmap "$account_request" | jq -e --arg id "$agent_id" '
@@ -597,10 +613,13 @@ stop
 serve
 native TestNativeRecoveryPopulatedCensus "container:$name"
 echo 'PASS: the recovery proof marks, reads and counts the serving store'
+if docker logs "$name" 2>&1 | grep -F 'ASN/Geo'; then fail 'the server still downloads lists of addresses'; fi
+echo 'PASS: the server downloads no lists of addresses after a restart'
 
 for drift in 'SieveUserInterpreter|{"maxRedirects":1}|{"maxRedirects":0}' \
   'Encryption|{"harvestKeys":{"match":{},"else":"true"}}|{"harvestKeys":{"match":{},"else":"false"}}' \
-  'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}'; do
+  'Calendar|{"shareFreeBusy":true}|{"shareFreeBusy":false}' \
+  'Asn|{"@type":"Resource","asnUrls":{"https://example.test/a.csv":true},"geoUrls":{}}|{"@type":"Resource","asnUrls":{},"geoUrls":{}}'; do
   IFS='|' read -r object wider declared <<<"$drift"
   change "$object" "{\"update\":{\"singleton\":$wider}}"
   expect_check 1 "drift in $object:"
@@ -618,6 +637,7 @@ run --mount "type=bind,source=$scratch,target=/scratch" --entrypoint /bin/cp "$i
 reader
 ready
 native TestNativeRecoveryPopulatedCensus "container:$name" --env EMAIL_RECOVERY_NATIVE_COPY=1
+native TestNativeNightlyCopy "container:$name"
 docker stop "$name" >/dev/null
 docker rm "$name" >/dev/null
 
@@ -647,7 +667,7 @@ echo 'PASS: the candidate refuses an unmarked store and another server version'
 # The rehearsal's own script, which measures the migration.
 measured='^rehearsal seconds=[0-9]+ source_mib=[1-9][0-9]* target_mib=[1-9][0-9]* peak_mib=[1-9][0-9]* tmp_mib=[0-9]+ memory_mib=[0-9]+ held_mib=[0-9]+$'
 migrate() {
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/$1,target=/var/lib/stalwart-v2,readonly" \
     --mount "type=bind,source=$scratch/$2,target=/var/lib/stalwart" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -662,7 +682,7 @@ expect_migration_refusal() {
 }
 # The tool itself, on a store and a state directory below the scratch directory.
 tool() {
-  docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch,target=/scratch" \
+  docker run --pull=never --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch,target=/scratch" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" --entrypoint /usr/local/bin/stalwart-migrate "$image" "$@"
 }
 mkdir "$scratch/new"
@@ -684,26 +704,37 @@ echo 'PASS: the migration refuses a marked store, a used volume and a store of 1
 # A store of the deployed version: its pinned server, CLI, interface and rules, and this
 # revision's setup.
 old_rules="$(sed -nE 's/^ADD --checksum=sha256:[0-9a-f]{64} (https:.*spam-filter-rules\.json\.gz) .*/\1/p' "$dockerfile")"
+old_rules_sha="$(sed -nE 's/^ADD --checksum=sha256:([0-9a-f]{64}) https:.*spam-filter-rules\.json\.gz .*/\1/p' "$dockerfile")"
 old_rules_file="$(sed -nE 's/.*--output (.*)$/\1/p' "$dockerfile")"
 mkdir -p "$scratch/old/data" "$scratch/old/share" "$scratch/old/webui" "$scratch/old/migrated"
-docker run --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
+docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /bin/cat "$image" /usr/local/bin/private-mail-bootstrap >"$scratch/old/bootstrap"
 wait "$cli_download" || fail "the deployed version's CLI image did not download"
 wait "$server_download" || fail "the deployed version's server image did not download"
-extract="$(docker create "$old_cli")"
+extract="$(docker create --pull=never "$old_cli")"
 docker cp "$extract:/usr/local/bin/stalwart-cli" "$scratch/old/stalwart-cli" >/dev/null
 docker rm "$extract" >/dev/null
 chmod 755 "$scratch/old/bootstrap" "$scratch/old/stalwart-cli"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/old/webui" 0.16.27 >/dev/null
 cp "$scratch/old/webui/webui.zip" "$scratch/old/share/webui-$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json").zip"
 # The command derives them from the reviewed release only.
-curl --disable --fail --silent --show-error --location --max-time 60 --retry 3 --retry-delay 5 --proto '=https' --proto-redir '=https' --output "$scratch/old/rules.json.gz" "$old_rules"
-docker run --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
+pinned_download "$old_rules" "$old_rules_sha" "$scratch/old/rules.json.gz"
+docker run --pull=never --rm --network none "${isolated[@]}" --mount "type=bind,source=$scratch/old,target=/old" \
   --entrypoint /old/bootstrap "$old_server" spam-rules --input /old/rules.json.gz --output "/old/share/$(basename "$old_rules_file")" >/dev/null
 old() {
   store=old/data run --cap-add NET_BIND_SERVICE \
     --mount "type=bind,source=$scratch/old/bootstrap,target=/usr/local/bin/private-mail-bootstrap,readonly" \
     --mount "type=bind,source=$scratch/old/stalwart-cli,target=/usr/local/bin/stalwart-cli,readonly" \
     --mount "type=bind,source=$scratch/old/share,target=/usr/local/share/stalwart,readonly" "$@"
+}
+# One message and one app password for the maintainer.
+populate() {
+  mailbox=$(jmap '[["x:Account/query",{},"0"],["x:Account/get",{"#ids":{"resultOf":"0","name":"x:Account/query","path":"/ids"},"properties":["name"]},"1"]]' |
+    jq -er '.methodResponses[1][1].list[]|select(.name=="maintainer").id')
+  inbox=$(jmap_as maintainer maintainer "[[\"Mailbox/query\",{\"accountId\":\"$mailbox\",\"filter\":{\"role\":\"inbox\"}},\"0\"]]" | jq -er '.methodResponses[0][1].ids[0]')
+  jmap_as maintainer maintainer "[[\"Email/set\",{\"accountId\":\"$mailbox\",\"create\":{\"new\":{\"mailboxIds\":{\"$inbox\":true},\"subject\":\"Synthetic\",\"textBody\":[{\"partId\":\"t\",\"type\":\"text/plain\"}],\"bodyValues\":{\"t\":{\"value\":\"Synthetic body.\"}}}}},\"0\"]]" |
+    jq -e '.methodResponses[0][1].created.new.id' >/dev/null
+  jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Kept"}}},"0"]]' |
+    jq -er '.methodResponses[0][1].created.app.secret' >"$scratch/app-password"
 }
 for _ in first second; do
   old --entrypoint /usr/local/bin/private-mail-bootstrap "$old_server" bootstrap --hostname=mail.example.test >"$scratch/setup.log" 2>&1 ||
@@ -715,13 +746,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
   [ "$(jmap '[["x:SpamTag/query",{"limit":1,"calculateTotal":true},"0"]]' | jq .methodResponses[0][1].total)" != 403 ] || break
   sleep 1
 done
-mailbox=$(jmap '[["x:Account/query",{},"0"],["x:Account/get",{"#ids":{"resultOf":"0","name":"x:Account/query","path":"/ids"},"properties":["name"]},"1"]]' |
-  jq -er '.methodResponses[1][1].list[]|select(.name=="maintainer").id')
-inbox=$(jmap_as maintainer maintainer "[[\"Mailbox/query\",{\"accountId\":\"$mailbox\",\"filter\":{\"role\":\"inbox\"}},\"0\"]]" | jq -er '.methodResponses[0][1].ids[0]')
-jmap_as maintainer maintainer "[[\"Email/set\",{\"accountId\":\"$mailbox\",\"create\":{\"new\":{\"mailboxIds\":{\"$inbox\":true},\"subject\":\"Synthetic\",\"textBody\":[{\"partId\":\"t\",\"type\":\"text/plain\"}],\"bodyValues\":{\"t\":{\"value\":\"Synthetic body.\"}}}}},\"0\"]]" |
-  jq -e '.methodResponses[0][1].created.new.id' >/dev/null
-jmap_as maintainer maintainer '[["x:AppPassword/set",{"create":{"app":{"description":"Kept"}}},"0"]]' |
-  jq -er '.methodResponses[0][1].created.app.secret' >"$scratch/app-password"
+populate
 # What a person would miss, with every identifier.
 person() {
   printf 'user = "maintainer@example.test:%s"\n' "$(cat "$scratch/app-password")" >"$scratch/tmp/person"
@@ -739,7 +764,7 @@ store_files old/data | cmp -s - "$scratch/before-old" || fail 'the migration cha
 tool report --state /scratch/old/migrated/.private-mail-migration --severity warning --format json |
   jq -r '.[].message' | sed -E 's/^warning: x:([A-Za-z]+)(\/[a-z0-9]+)?/\1/' | LC_ALL=C sort -u >"$scratch/losses"
 diff "$root/scripts/private-mail-config/migration-losses.txt" "$scratch/losses" || fail 'the tool reports other losses than the reviewed ones'
-printf '{"runtimeVersion":"1.2.1",%s' "$settings" >"$scratch/inputs/settings.json"
+printf '{"runtimeVersion":"%s",%s' "$runtime" "$settings" >"$scratch/inputs/settings.json"
 store=old/migrated setup || fail "the setup of the migrated store failed: $(cat "$scratch/setup.log")"
 store=old/migrated serve
 person >"$scratch/person-new"
@@ -764,7 +789,7 @@ echo 'PASS: the migration copies a store of 0.16.27, and the candidate sets it u
 # makes it again before that. The retired source starts no server.
 adopt() {
   local status=0
-  docker run --rm --network none "${isolated[@]}" \
+  docker run --pull=never --rm --network none "${isolated[@]}" \
     --mount "type=bind,source=$scratch/old/data,target=/source$3" \
     --mount "type=bind,source=$scratch/old/migrated,target=/target" \
     --mount "type=bind,source=$scratch/tmp,target=/tmp" \
@@ -777,7 +802,7 @@ store_files old/migrated | cmp -s - "$scratch/before-migrated" || fail 'the migr
 adopt migrate 0 ,readonly --rerun --attempt=claim-a
 grep -Fq 'migrated and verified' "$scratch/adopt.log" || fail 'a copy that no server served was kept'
 if store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=0.16.27 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'another version was set up'; fi
-store=old/migrated run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store --webmail-hostname=webmail.example.test >"$scratch/setup.log" 2>&1 ||
+store=old/migrated run "$image" --hostname=mail.example.test --runtime-version="$runtime" --migrated-store --webmail-hostname=webmail.example.test >"$scratch/setup.log" 2>&1 ||
   fail "the setup of the copy failed: $(cat "$scratch/setup.log")"
 adopt retire 0 '' --attempt=claim-a
 store_files old/migrated >"$scratch/before-migrated"
@@ -791,10 +816,43 @@ if old --entrypoint /usr/local/bin/private-mail-bootstrap "$old_server" bootstra
 grep -Fq 'store generation:' "$scratch/setup.log" || fail 'the retired store was refused for another reason'
 store_files old/data | cmp -s - "$scratch/before-old" || fail 'the old server opened a retired store'
 mkdir "$scratch/empty"
-if store=empty run "$image" --hostname=mail.example.test --runtime-version=1.2.1 --migrated-store >"$scratch/setup.log" 2>&1; then fail 'an empty volume was set up in place of a migrated store'; fi
+if store=empty run "$image" --hostname=mail.example.test --runtime-version="$runtime" --migrated-store >"$scratch/setup.log" 2>&1; then fail 'an empty volume was set up in place of a migrated store'; fi
 grep -Fq 'store generation:' "$scratch/setup.log" || fail "the empty volume was refused for another reason: $(cat "$scratch/setup.log")"
 [ ! -e "$scratch/empty/.private-mail-store-generation" ] || fail 'an empty volume was marked'
 echo 'PASS: one start adopts the copy, retires its source, and no other server starts'
+
+# The deployed image makes a store, and the next version takes it over as it is. The mail
+# and the relay's sign-in, which 1.3 keeps under other names, must survive that.
+administration="$root/k8s/bases/infrastructure/stalwart/administration/kustomization.yaml"
+deployed="$(sed -nE 's/^    newName: (.*)$/\1/p' "$administration")@$(sed -nE 's/^    digest: (sha256:[0-9a-f]{64})$/\1/p' "$administration")"
+docker_download pull --quiet "$deployed" >/dev/null || fail "$deployed was not downloaded"
+deployed_version="$(docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /usr/local/bin/stalwart "$deployed" --version)"
+if [ "$deployed_version" != "$runtime" ]; then
+  candidate=$image store=taken-over
+  mkdir "$scratch/$store"
+  image=$deployed
+  printf '{"runtimeVersion":"%s",%s' "$deployed_version" "$settings" >"$scratch/inputs/settings.json"
+  setup --webmail-hostname=webmail.example.test || fail "the deployed setup failed: $(cat "$scratch/setup.log")"
+  serve
+  populate
+  person >"$scratch/person-deployed"
+  stop
+  image=$candidate
+  printf '{"runtimeVersion":"%s",%s' "$runtime" "$settings" >"$scratch/inputs/settings.json"
+  setup --webmail-hostname=webmail.example.test || fail "the setup of the deployed store failed: $(cat "$scratch/setup.log")"
+  serve
+  person >"$scratch/person-next"
+  cmp -s "$scratch/person-deployed" "$scratch/person-next" || fail 'the taken over account differs'
+  jmap '[["x:MtaRoute/query",{},"0"],["x:MtaRoute/get",{"#ids":{"resultOf":"0","name":"x:MtaRoute/query","path":"/ids"},"properties":["name","auth"]},"1"]]' |
+    jq -e --rawfile user "$scratch/inputs/relay-username" '[.methodResponses[1][1].list[] | select(.name == "ses").auth] |
+      length == 1 and .[0]["@type"] == "Basic" and .[0].username == $user and
+      .[0].secret == {"@type":"File","filePath":"/etc/private-mail-relay/password"}' >/dev/null ||
+    fail 'the relay is not signed in to as declared'
+  expect_check 0 'matches the declared configuration' --webmail-hostname=webmail.example.test
+  stop
+  unset store
+  echo "PASS: $runtime takes over a store of the deployed $deployed_version with its mail and relay sign-in"
+fi
 
 wait "$oidc_proof" || fail 'the native OIDC section failed'
 oidc_proof=

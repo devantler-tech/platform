@@ -79,15 +79,14 @@ spec:
         minAvailable: 1
       affinity:
         podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app.kubernetes.io/component: controller
-                    app.kubernetes.io/name: hcloud-csi
-                    app.kubernetes.io/instance: hcloud-csi
+          # Never both copies on one server: without this controller no volume moves.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: controller
+                  app.kubernetes.io/name: hcloud-csi
+                  app.kubernetes.io/instance: hcloud-csi
     node:
       # Per-node volume mount/unmount plumbing — node-critical. The chart
       # leaves priorityClassName unset by default (priority 0); system-node-critical
@@ -109,11 +108,15 @@ spec:
         livenessProbe:
           requests:
             cpu: 15m
+            # No memory limit applies, so a burst above the request still fits.
+            # The LimitRange default of 128Mi was over five times the observed peak (#7922).
+            memory: 32Mi
           limits:
             cpu: "2"
         hcloudCSIDriver:
           requests:
             cpu: 15m
+            memory: 32Mi
           limits:
             cpu: "2"
       affinity:

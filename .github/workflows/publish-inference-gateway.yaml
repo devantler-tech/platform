@@ -37,7 +37,7 @@ jobs:
       archive_sha: ${{ steps.archive.outputs.sha }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -96,7 +96,7 @@ jobs:
       id-token: write
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           base="$(awk '/^FROM / { print $2 }' scripts/inference-gateway/Dockerfile)"
-          [[ "$base" =~ ^gcr\.io/distroless/static-debian13@sha256:[a-f0-9]{64}$ ]]
+          [[ "$base" =~ ^gcr\.io/distroless/static-debian13:nonroot@sha256:[a-f0-9]{64}$ ]]
           cosign verify \
             --certificate-identity 'keyless@distroless.iam.gserviceaccount.com' \
             --certificate-oidc-issuer 'https://accounts.google.com' "$base"

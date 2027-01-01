@@ -26,9 +26,12 @@ type fakeGitHubHTTP struct {
 	posts, scopeReads                                           int
 	failRepoReads                                               int
 	scopeStatus, postStatus                                     int
+	scopeHeaders                                                http.Header
 	extraRepository, wrongOwner, privateRepo, missingVisibility bool
 	copyMarker, onlyForeign, duplicateBot                       bool
 	commitThenTimeout                                           bool
+	listLags                                                    bool
+	newIssue                                                    string // what is wrong with an issue once it is created
 	unsafeRequest                                               bool
 }
 
@@ -53,7 +56,11 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		f.scopeReads++
 		if f.scopeStatus != 0 {
 			resp := jsonResponse(req, f.scopeStatus, map[string]string{"message": "private-canary"})
-			resp.Header.Set("Retry-After", "600")
+			for name, values := range f.scopeHeaders {
+				for _, value := range values {
+					resp.Header.Add(name, value)
+				}
+			}
 			return resp, nil
 		}
 		repositories := []any{f.repository()}
@@ -82,13 +89,19 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 		body["state"] = "open"
 		body["user"] = botUser()
 		f.issues = append(f.issues, body)
+		switch f.newIssue {
+		case "changed text":
+			body["body"] = "changed"
+		case "another author":
+			body["user"] = map[string]any{"id": 9, "login": "untrusted-contributor", "type": "User"}
+		}
 		if f.commitThenTimeout {
 			return nil, errors.New("private-canary timeout after commit")
 		}
 		return jsonResponse(req, 201, body), nil
 	case path == "/repos/"+repositoryOwner+"/"+repositoryName+"/issues" && req.Method == "GET":
 		var result []map[string]any
-		if !f.onlyForeign {
+		if !f.onlyForeign && !f.listLags {
 			result = append(result, f.issues...)
 		}
 		if (f.copyMarker || f.onlyForeign) && len(f.issues) > 0 {
@@ -101,7 +114,7 @@ func (f *fakeGitHubHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	case strings.HasPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"):
 		parts := strings.Split(strings.TrimPrefix(path, "/repos/"+repositoryOwner+"/"+repositoryName+"/issues/"), "/")
 		number, err := strconv.Atoi(parts[0])
-		if err != nil || number <= 0 || number > len(f.issues) {
+		if err != nil || number <= 0 || number > len(f.issues) || f.onlyForeign || f.newIssue == "missing" {
 			return jsonResponse(req, 404, map[string]string{"message": "missing fixture issue"}), nil
 		}
 		if len(parts) == 1 && req.Method == "GET" {
@@ -151,8 +164,8 @@ func TestSDKCommentTimeoutReconcilesWithoutDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.commitThenTimeout = true
-	if err := p.run(context.Background(), ptr(eventAt("healthy", 1))); !errors.Is(err, errAmbiguous) {
-		t.Fatal(err)
+	if err := p.run(context.Background(), ptr(eventAt("healthy", 1))); !errors.Is(err, errAmbiguous) || err.Error() != errAmbiguous.Error() {
+		t.Fatal("an unconfirmed comment must keep its fixed reconciliation diagnostic")
 	}
 	f.commitThenTimeout = false
 	p.api = testRemote(t, f, now)
@@ -173,8 +186,10 @@ func TestSDKExpiredTokenRefusalRetainsOperationForNewInvocation(t *testing.T) {
 	clock := fixtureTime.Add(30 * time.Minute)
 	now := func() time.Time { return clock }
 	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
-	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.As(err, new(*retryError)) {
-		t.Fatal(err)
+	var retry *retryError
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.As(err, &retry) ||
+		err.Error() != "alert publication deferred: GitHub authentication was refused" || !retry.after.Equal(clock.Add(5*time.Minute)) {
+		t.Fatal("a refused write must keep its typed authentication diagnostic and retry deadline")
 	}
 	if len(f.issues) != 0 {
 		t.Fatal("refused request created an issue")
@@ -254,18 +269,49 @@ func TestPreWriteReadFailureRemainsDefinitelyUnsent(t *testing.T) {
 	}
 }
 func TestTokenScopeReadsRetryWithoutPublishingOrLeaking(t *testing.T) {
-	for _, status := range []int{401, 429, 503} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			f := &fakeGitHubHTTP{scopeStatus: status}
-			clock := fixtureTime.Add(30 * time.Minute)
+	const (
+		deferred       = "alert publication deferred"
+		authentication = deferred + ": GitHub authentication was refused"
+		forbidden      = deferred + ": GitHub refused publication"
+		rateLimited    = deferred + ": GitHub rate limit"
+		unavailable    = deferred + ": publication read could not be confirmed"
+		scheduled      = deferred + ": retry scheduled"
+	)
+	started := fixtureTime.Add(30 * time.Minute)
+	reset := strconv.FormatInt(started.Add(15*time.Minute).Unix(), 10)
+	for _, tc := range []struct {
+		name, diagnostic string
+		status           int
+		headers          http.Header
+		delay            time.Duration
+	}{
+		{"unauthorized", authentication, http.StatusUnauthorized, http.Header{"Retry-After": {"600"}}, 10 * time.Minute},
+		{"forbidden", forbidden, http.StatusForbidden, nil, 5 * time.Minute},
+		{"forbidden with quota left", forbidden, http.StatusForbidden, http.Header{"X-RateLimit-Remaining": {"1"}, "X-RateLimit-Reset": {reset}}, 15 * time.Minute},
+		{"too many requests", rateLimited, http.StatusTooManyRequests, nil, 5 * time.Minute},
+		{"retry after", rateLimited, http.StatusForbidden, http.Header{"Retry-After": {"420"}}, 7 * time.Minute},
+		{"exhausted quota", rateLimited, http.StatusForbidden, http.Header{"X-RateLimit-Remaining": {"0"}, "X-RateLimit-Reset": {reset}}, 15 * time.Minute},
+		{"unavailable", unavailable, http.StatusServiceUnavailable, http.Header{"Retry-After": {"600"}}, 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeGitHubHTTP{scopeStatus: tc.status, scopeHeaders: tc.headers}
+			clock := started
 			now := func() time.Time { return clock }
 			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
 			err := p.run(context.Background(), ptr(eventAt("firing", 0)))
-			if !errors.As(err, new(*retryError)) || strings.Contains(err.Error(), "private-canary") || f.posts != 0 {
+			var retry *retryError
+			deadline := started.Add(tc.delay)
+			if !errors.As(err, &retry) || err.Error() != tc.diagnostic || !retry.after.Equal(deadline) || f.posts != 0 {
 				t.Fatal("scope read failure was not safely deferred")
 			}
-			clock = clock.Add(11 * time.Minute)
 			f.scopeStatus = 0
+			clock = deadline.Add(-time.Second)
+			reads := f.scopeReads
+			if err = p.run(context.Background(), nil); !errors.As(err, &retry) || err.Error() != scheduled ||
+				!retry.after.Equal(deadline) || f.posts != 0 || f.scopeReads != reads {
+				t.Fatal("a pending retry must keep its deadline without making requests or guessing the cause")
+			}
+			clock = deadline.Add(time.Second)
 			p.api = testRemote(t, f, now)
 			if err = p.run(context.Background(), nil); err != nil {
 				t.Fatal(err)
@@ -290,6 +336,57 @@ func TestScopeAndVisibilityMismatchPreventAllPosts(t *testing.T) {
 		})
 	}
 }
+
+// On 24 December 2026 both runs that opened an issue failed: GitHub's list did
+// not show the new issue yet, and only the next run could confirm it (#7969).
+func TestANewIssueIsConfirmedWhileTheListLags(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true}
+	now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+	p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+	if err := p.run(context.Background(), ptr(eventAt("firing", 0))); err != nil {
+		t.Fatal(err)
+	}
+	s, err := readJournal(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.posts != 1 || len(s.Receipts) != 1 || s.Receipts[0].Issue != 1 || len(s.Pending) != 0 || f.unsafeRequest {
+		t.Fatal("the new issue was not confirmed in the same run")
+	}
+}
+
+// The number from our own write is only where to look: an issue with another text or author is
+// never a receipt, and one that is still missing stays unconfirmed for the next run.
+func TestANewIssueThatDoesNotMatchIsNoReceipt(t *testing.T) {
+	for problem, want := range map[string]error{
+		"changed text":   errQuarantined,
+		"another author": errQuarantined,
+		"missing":        errAmbiguous,
+	} {
+		t.Run(problem, func(t *testing.T) {
+			f := &fakeGitHubHTTP{listLags: true, newIssue: problem}
+			now := func() time.Time { return fixtureTime.Add(30 * time.Minute) }
+			p := publisher{dir: t.TempDir() + "/state", api: testRemote(t, f, now), now: now}
+			if err := p.run(context.Background(), ptr(eventAt("firing", 0))); !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+		})
+	}
+}
+
+// An issue this run opened for another alert says nothing about this one.
+func TestANewIssueBelongsToItsOwnOperation(t *testing.T) {
+	f := &fakeGitHubHTTP{listLags: true}
+	remote := testRemote(t, f, func() time.Time { return fixtureTime })
+	remote.verified = true
+	remote.created.operation, remote.created.number = "another operation", 1
+	f.issues = append(f.issues, map[string]any{"number": 1, "body": "another alert", "user": botUser()})
+	got, err := remote.find(context.Background(), operation{ID: "this operation"})
+	if err != nil || got != (receipt{}) {
+		t.Fatalf("got %v, %v; want no receipt and no error", got, err)
+	}
+}
+
 func TestCopiedPublicMarkersHaveNoAuthority(t *testing.T) {
 	for _, onlyForeign := range []bool{false, true} {
 		t.Run(strconv.FormatBool(onlyForeign), func(t *testing.T) {

@@ -18,6 +18,8 @@ resources:
   # The releases depend on the databases, certificates and secrets in this stage.
   - ../../../bases/infrastructure/substrate/
   - ../../../bases/infrastructure/kagent/
+  # A closed-off place for KTurbine and its checks. Nothing runs in it yet (#8773).
+  - ../../../bases/infrastructure/kturbine/
   # KHoist itself has its own Flux stage: khoist/ (#6428).
   - ../../../bases/infrastructure/controllers/khoist/namespace/
   - agents/
@@ -63,7 +65,7 @@ resources:
   # Retain replacement snapshot storage before any Job starts consuming it.
   # The original claim remains intact throughout recovery (#5376).
   - openbao/backup-recovery/
-  # Prod-only FinOps: a Kyverno ClusterPolicy that biases pod scheduling toward
+  # Prod-only FinOps: a Kyverno MutatingPolicy that biases pod scheduling toward
   # the static baseline workers and away from the autoscaler nodes, so the
   # cost-optimized `autoscale-cx*` pools stay idle and scale to zero. Lives in
   # the hetzner overlay because autoscaling is Hetzner/prod-only; see the file
@@ -79,7 +81,7 @@ resources:
   # the file headers.
   - cluster-policies/restrict-storage-to-baseline-workers.yaml
   - cluster-policies/drain-autoscale-node-storage.yaml
-  # Longhorn 1.13.0 generates a shell pre-stop hook in its distroless CSI
+  # Longhorn 1.13.1 generates a shell pre-stop hook in its distroless CSI
   # registrar. Admission prevents reintroduction; retrofit fixes the existing
   # runtime-generated DaemonSet. Both are exact and version-coupled (#3931).
   - cluster-policies/remove-longhorn-registrar-prestop.yaml
@@ -118,6 +120,7 @@ resources:
   # bootstrap layer so it exists before any Pod names it.
   - cluster-policies/prioritise-hcloud-volume-pods.yaml
   - cluster-policies/prioritise-database-pods.yaml
+  - cluster-policies/prioritise-coroot-pods.yaml
   - coroot/
   # Prod-only safety-net alerting: a Flux notification-controller Provider + Alert
   # that posts reconciliation errors to the in-cluster Alertmanager, where the
@@ -132,6 +135,8 @@ resources:
   # are established first — see volume-snapshot-classes/longhorn.yaml. (hcloud
   # block storage has no snapshot support, so openbao stays on FSB.)
   - volume-snapshot-classes/
+  # Longhorn recurring jobs need the CRDs that its HelmRelease in controllers installs.
+  - recurring-jobs/
   # Opt-in proof for user namespaces and Longhorn idmapped mounts (#2599).
   # Enable for a bounded trial, capture the Job result, then remove the entry
   # so its ephemeral PVC and Longhorn volume are garbage-collected.
@@ -193,40 +198,7 @@ components:
   # bases/components/helmrelease-drift-detection.
   - ../../../bases/components/helmrelease-drift-detection
   - ../../../bases/components/helmrelease-flux-defaults
-  - ../../../bases/components/longhorn-v1-workload-headroom
 patches:
-  # Temporary rollout headroom for the storage migration (#6073). This
-  # single-writer metrics collector keeps its existing Recreate strategy.
-  - target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: coroot-security-progress
-      namespace: observability
-    patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: coroot-security-progress
-        namespace: observability
-      spec:
-        template:
-          spec:
-            affinity:
-              nodeAffinity:
-                requiredDuringSchedulingIgnoredDuringExecution:
-                  nodeSelectorTerms:
-                    - matchExpressions:
-                        - key: kubernetes.io/hostname
-                          operator: NotIn
-                          values: [prod-worker-1, prod-worker-2]
-                preferredDuringSchedulingIgnoredDuringExecution:
-                  - weight: 100
-                    preference:
-                      matchExpressions:
-                        - key: storage.platform.devantler.tech/migration-pool
-                          operator: In
-                          values: [v2]
   - path: ksail-operator/patches/enable-oidc.yaml
   - path: openbao/backup-recovery/patches/use-recovery-storage-for-initial-snapshot.yaml
     target:

@@ -31,18 +31,14 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
-download() {
-  local url="$1" destination="$2" digest="$3"
-  curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
-    --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 5 "$url" --output "$destination"
-  printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status || fail 'tool checksum mismatch'
-}
-download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
-  "$work/kind" aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-download https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
-  "$work/kubectl" 1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
-download https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz \
-  "$work/helm.tar.gz" 97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096
+# shellcheck source=/dev/null
+source "${root}/scripts/tests/lib/pinned-download.shlib"
+pinned_download https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
+  aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d "$work/kind"
+pinned_download https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
+  1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82 "$work/kubectl"
+pinned_download https://get.helm.sh/helm-v4.2.0-linux-amd64.tar.gz \
+  97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096 "$work/helm.tar.gz"
 tar -xzf "$work/helm.tar.gz" -C "$work" linux-amd64/helm
 chmod 0700 "$work/kind" "$work/kubectl" "$work/linux-amd64/helm"
 export PATH="$work:$work/linux-amd64:$PATH"
@@ -56,8 +52,8 @@ gateway="$(go -C "$root/scripts/tests/webapp-compiler" mod download -json sigs.k
 
 # Verify the original source-owned CI, image signature and complete provenance
 # with the maintained catalogue helper. Only this temporary manifest is mutated.
-download https://raw.githubusercontent.com/devantler-tech/.github/d3c754ceb9f1588e9ed016a9d9a7bd59a5c845c8/.github/scripts/prepare-prebuilt-webapp.sh \
-  "$work/verify-image.sh" 4e0db6ad6c8a5620a2b676be0ca28dbe5e5cb855e15cc649368499f3ddcb4bb3
+pinned_download https://raw.githubusercontent.com/devantler-tech/.github/d3c754ceb9f1588e9ed016a9d9a7bd59a5c845c8/.github/scripts/prepare-prebuilt-webapp.sh \
+  4e0db6ad6c8a5620a2b676be0ca28dbe5e5cb855e15cc649368499f3ddcb4bb3 "$work/verify-image.sh"
 mkdir "$work/deploy"
 jq -n '{apiVersion:"kro.run/v1alpha1",kind:"WebApp",metadata:{name:"runtime-fixture",namespace:"runtime-fixture"},spec:{name:"runtime-fixture",host:"runtime-fixture.invalid",image:"verified-before-use",replicas:1,port:8080,probePath:"/healthz",memoryRequest:"64Mi",memoryLimit:"256Mi",cpuLimit:"500m"}}' >"$work/deploy/webapp.yaml"
 (
@@ -83,15 +79,15 @@ created=true
 kind create cluster --name "$fixture" --kubeconfig "$KUBECONFIG" \
   --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed --wait 120s
 kubectl apply -f "$gateway/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml" >/dev/null
-helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:56561368ed4c574520e8bd6a677a2e6c66333fb90e759ff4f2f068341fe9956c \
+helm install kro oci://registry.k8s.io/kro/charts/kro@sha256:0dcc64f7339e84450bd0ac9e66f3b443032ff13c71857339b1baa6e2c8698d77 \
   --namespace kro-system --create-namespace --set fullnameOverride=kro --set rbac.mode=aggregation \
   --set config.allowCRDDeletion=false --set config.featureGates.CELOmitFunction=false \
   --set deployment.replicaCount=1 \
-  --set-string image.tag=v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e \
+  --set-string image.tag=v0.11.0@sha256:b767028324c55580818c2c3d94d6b3d6cff5fc867d518910a2208508f0098baf \
   --wait --timeout 180s >"$work/helm.log"
 kubectl -n kro-system get deployment kro -o json | jq -e '
   [.spec.template.spec.containers[].image] ==
-  ["registry.k8s.io/kro/kro:v0.10.0@sha256:ec329ba111448553ca9f77f020c875a6348caa0382de79620414bb14a227395e"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
+  ["registry.k8s.io/kro/kro:v0.11.0@sha256:b767028324c55580818c2c3d94d6b3d6cff5fc867d518910a2208508f0098baf"]' >/dev/null || fail 'installed controller image differs from the reviewed pin'
 # The chart digest above must resolve to the release production pins, not only
 # carry its tag text: the installed chart labels its own release.
 release="v$(yq -er '.spec.ref.tag' "$root/k8s/bases/infrastructure/controllers/kro/oci-repository.yaml")"

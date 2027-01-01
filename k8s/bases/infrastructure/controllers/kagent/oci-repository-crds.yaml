@@ -11,7 +11,7 @@ spec:
   # Use the same release as the control-plane chart.
   url: oci://ghcr.io/kagent-dev/kagent/helm/kagent-crds
   ref:
-    tag: 1.0.1
+    tag: 1.1.1
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy

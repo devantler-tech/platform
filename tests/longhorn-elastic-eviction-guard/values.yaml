@@ -101,7 +101,6 @@ policies:
         values:
           targetPod: *targetPod
           targetNode: *targetNode
-          storageNode: *storageNode
 subresources:
   - parentResource:
       group: ""

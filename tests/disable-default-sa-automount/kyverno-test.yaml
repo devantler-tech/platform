@@ -1,0 +1,30 @@
+---
+# Pins the policy's behaviour across its MutatingPolicy rewrite (#4997). The
+# `default` ServiceAccount of every namespace stops mounting its token, also when
+# it asks for it. Other accounts, the three system namespaces and an account that
+# is already right are left alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: disable-default-sa-automount
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/disable-default-sa-automount.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: disable-default-sa-automount
+    resources:
+      - shop/default
+      - asks-for-token/default
+    kind: ServiceAccount
+    result: pass
+    patchedResources: patched-resources.yaml
+  - policy: disable-default-sa-automount
+    resources:
+      - shop/worker
+      - already-off/default
+      - kube-system/default
+      - kube-public/default
+      - kube-node-lease/default
+    kind: ServiceAccount
+    result: skip

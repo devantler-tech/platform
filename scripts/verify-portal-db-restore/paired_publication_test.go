@@ -30,7 +30,7 @@ func TestPairedPublicationRefusesInconsistentEvidence(t *testing.T) {
 		fault string
 		count int
 	}{
-		{"unsigned tag", 0}, {"wrong signed source", 0}, {"duplicate release run", 0}, {"rerelease attempt", 0},
+		{"unsigned tag", 0}, {"wrong signed source", 0}, {"tag of a tag", 0}, {"duplicate release run", 0}, {"rerelease attempt", 0},
 		{"foreign manifests digest", 1}, {"ambiguous OCI tag", 1}, {"tag image digest drift", 1}, {"failed CI", 1},
 		{"missing CI attempt", 1}, {"noncanonical CI attempt", 1}, {"ambiguous CI attempt", 1},
 		{"mismatched latest CI attempt", 1}, {"mismatched exact CI attempt", 1}, {"mismatched manifests attempt", 3},
@@ -58,12 +58,17 @@ func pairedPublicationFixture(t *testing.T, ciAttempt int, fault string) (func(s
 	attempt := strconv.Itoa(ciAttempt)
 	api := func(endpoint string) ([]byte, error) {
 		switch endpoint {
-		case "commits/tags/v3.47.0":
-			source := publicationSource
-			if fault == "wrong signed source" {
-				source = strings.Repeat("d", 40)
+		case "git/ref/tags/v3.47.0":
+			target := object{"sha": publicationSource, "type": "commit"}
+			switch fault {
+			case "wrong signed source":
+				target["sha"] = strings.Repeat("d", 40)
+			case "tag of a tag":
+				target["type"] = "tag"
 			}
-			return json.Marshal(object{"sha": source, "commit": object{"verification": object{"verified": fault != "unsigned tag"}}})
+			return json.Marshal(object{"ref": "refs/tags/v3.47.0", "object": target})
+		case "git/commits/" + publicationSource:
+			return json.Marshal(object{"sha": publicationSource, "verification": object{"verified": fault != "unsigned tag"}})
 		case "actions/workflows/publish-runtime.yaml/runs?event=release&branch=v3.47.0&status=success&per_page=2":
 			run := publicationRun(5678, "release", "v3.47.0", "publish-runtime.yaml")
 			if fault == "rerelease attempt" {

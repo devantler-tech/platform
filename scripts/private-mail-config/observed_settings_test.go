@@ -70,12 +70,6 @@ type settingManifest struct {
 	} `json:"spec"`
 }
 
-// unobservedProperties are the properties the startup apply sets and a Setting
-// leaves out: the server hides a password, so the provider cannot compare it.
-var unobservedProperties = map[string][]string{
-	"MtaRoute": {"authSecret"},
-}
-
 // plannedAccounts returns what the startup apply declares for each account, by
 // settingKey, on a server that has them all. A later update of an account
 // replaces the properties it names.
@@ -440,20 +434,17 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 		if manifest.Metadata.Annotations["crossplane.io/external-name"] != object {
 			t.Errorf("%s: the external name must be the object, or the provider creates instead of adopting", path)
 		}
-		// Nothing may write or delete until the startup apply stops owning it.
-		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) {
-			t.Errorf("%s: managementPolicies = %v, want only Observe", path, manifest.Spec.ManagementPolicies)
+		// A Setting may write what the startup apply writes too, since both have
+		// the same value. None may delete, and the provider's key cannot change
+		// an account.
+		manages := reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe", "Create", "Update"})
+		if !reflect.DeepEqual(manifest.Spec.ManagementPolicies, []string{"Observe"}) && (!manages || object == "Account") {
+			t.Errorf("%s: managementPolicies = %v", path, manifest.Spec.ManagementPolicies)
 		}
 		planned, ok := plan[key]
 		if !ok {
 			t.Errorf("%s: the startup apply does not declare %s", path, key)
 			continue
-		}
-		for _, property := range unobservedProperties[object] {
-			if _, ok := planned[property]; !ok {
-				t.Errorf("%s: the startup apply no longer sets %s", path, property)
-			}
-			delete(planned, property)
 		}
 		want, err := yaml.Marshal(planned)
 		if err != nil {

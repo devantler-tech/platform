@@ -221,7 +221,7 @@ EOF
   set +e
   step_output="$(cd "${root_dir}" && PATH="${dir}:${PATH}" \
     ARTIFACT=ghcr.io/devantler-tech/platform/manifests:latest \
-    REGISTRY_USER=stub REGISTRY_TOKEN=stub \
+    REGISTRY_USER=stub REGISTRY_TOKEN=stub SIGNING_RETRY_DELAY_SECONDS=0 \
     bash --noprofile --norc -e -o pipefail "${selected_step}" 2>&1)"
   step_rc=$?
   set -e
@@ -249,17 +249,40 @@ for fixture in rejected-legacy-identity rejected-bundle-identity; do
   fi
 done
 
+# ghcr.io can say that an existing signature is not there. Both positive checks read it again.
+for codes in '1 0' '0 1 0'; do
+  run_step "${codes}" "${fixtures}/unrecognised-no-signatures.log"
+  if [[ "${step_rc}" == "0" && "${step_positive_calls}" == 3 ]]; then
+    ok "a signature missing for a moment (${codes}) is read again"
+  else
+    bad "a signature missing for a moment (${codes}) is read again" "exit ${step_rc}, positive calls ${step_positive_calls}: ${step_output}"
+  fi
+done
+for codes in 1 '0 1'; do
+  run_step "${codes}" "${fixtures}/unrecognised-no-signatures.log"
+  if [[ "${step_rc}" != "0" ]] && ! grep -q "${matcher_finding}" <<<"${step_output}"; then
+    ok "a signature that stays missing (${codes}) fails"
+  else
+    bad "a signature that stays missing (${codes}) fails" "exit ${step_rc}: ${step_output}"
+  fi
+done
+
 # THE DEFECT: an outage, a refused credential and a server error each fail WITHOUT the finding.
+# An outage is tried four times. The later success shows that the step stops at the first check.
 for fixture in infrastructure-dial-timeout infrastructure-dns infrastructure-unauthorized \
   infrastructure-denied infrastructure-server-error infrastructure-tag-not-found; do
-  run_step '1 0' "${fixtures}/${fixture}.log"
+  codes='1 0' calls=1
+  case "${fixture}" in
+    infrastructure-dial-timeout | infrastructure-server-error) codes='1 1 1 1 0' calls=4 ;;
+  esac
+  run_step "${codes}" "${fixtures}/${fixture}.log"
   if [[ "${step_rc}" == "0" ]]; then
     bad "${fixture} fails the step" "exit 0: ${step_output}"
   elif grep -q "${matcher_finding}" <<<"${step_output}"; then
     bad "${fixture} is not reported as a matcher finding" "output: ${step_output}"
   elif ! grep -q '::error::cosign reported: ' <<<"${step_output}"; then
     bad "${fixture} names cosign's underlying error" "output: ${step_output}"
-  elif [[ "${step_positive_calls}" != 1 ]]; then
+  elif [[ "${step_positive_calls}" != "${calls}" ]]; then
     bad "${fixture} stops at the first failed verification" "positive calls: ${step_positive_calls}"
   else
     ok "${fixture} fails as infrastructure, naming cosign's error, without the matcher finding"
@@ -280,8 +303,8 @@ fi
 ablated_step="${work}/step-without-first-exit.sh"
 awk '/FAILURE_CLASS=/{first_failure=1} first_failure && /^[[:space:]]*exit 1$/{first_failure=0; next} {print}' \
   "${step_script}" >"${ablated_step}"
-run_step '1 0' "${fixtures}/infrastructure-dial-timeout.log" "${ablated_step}"
-if [[ "${step_rc}" = 0 && "${step_positive_calls}" = 2 ]]; then
+run_step '1 1 1 1 0' "${fixtures}/infrastructure-dial-timeout.log" "${ablated_step}"
+if [[ "${step_rc}" = 0 && "${step_positive_calls}" = 5 ]]; then
   ok "the first-failure fixture detects removal of its stopping exit"
 else
   bad "the first-failure fixture detects removal of its stopping exit" "exit ${step_rc}, positive calls ${step_positive_calls}: ${step_output}"

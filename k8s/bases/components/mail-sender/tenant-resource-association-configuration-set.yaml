@@ -1,0 +1,16 @@
+# Links the project's configuration set to its tenant. Without it, SES refuses every mail.
+apiVersion: sesv2.aws.m.upbound.io/v1beta1
+kind: TenantResourceAssociation
+metadata:
+  name: mail-sender-PROJECT-configuration-set
+  namespace: aws
+  labels:
+    app.kubernetes.io/managed-by: ksail
+spec:
+  forProvider:
+    region: eu-central-1
+    tenantName: PROJECT
+    resourceArn: arn:aws:ses:eu-central-1:939001610192:configuration-set/mail-sender-PROJECT
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default

@@ -52,6 +52,8 @@ test_diagnostic_log_privacy() (
 test_diagnostic_log_privacy
 if [ "${1:-}" = --test-log-privacy ]; then exit 0; fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/pinned-download.shlib"
 fixture_user="$(id -u):$(id -g)"
 [ "$(id -u)" != 0 ] || {
   echo 'FAIL: native mail proof requires an unprivileged fixture user' >&2
@@ -63,7 +65,7 @@ network="${name}-network"
 proxy_name="${name}-client-proxy"
 proxy_started=0
 server='ghcr.io/stalwartlabs/stalwart:v0.16.27@sha256:c429b311c93db5606598abc1c68225a85a6953183848ae01bee9c6a98885836c'
-cli='ghcr.io/stalwartlabs/cli:1.0.13@sha256:9a1e07307d6f890a193322c4b737fc0868405f0f8486a19922cbf362f43884fd'
+cli='ghcr.io/stalwartlabs/cli:1.0.14@sha256:5b70732cb69cdab3ff0894c501544cf0bfa180fa75bcd0eeba4eebe04c1064e1'
 cleanup() {
   local rc=$? cleanup_rc=0
   trap - EXIT
@@ -100,17 +102,19 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=mail.example.test' 
   -addext 'subjectAltName=DNS:mail.example.test' -keyout "$scratch/etc/tls/tls.key" \
   -out "$scratch/etc/tls/tls.crt" >"$scratch/certificate.log" 2>&1
 chmod 644 "$scratch/etc/config.json" "$scratch/etc/tls/"*
-docker pull "$server" >/dev/null
-docker pull "$cli" >/dev/null
+docker_download pull "$server" >/dev/null
+docker_download pull "$cli" >/dev/null
 docker network create --internal "$network" >/dev/null
 mkdir "$scratch/build"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" build -trimpath -ldflags='-s -w' -o "$scratch/build/private-mail-bootstrap" ./scripts/private-mail-config
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C "$root" test -c -o "$scratch/email-recovery-native.test" ./scripts/verify-email-data-recovery
-cp "$root/scripts/private-mail-config/Dockerfile" "$scratch/build/Dockerfile"
+# shellcheck source=/dev/null
+source "$root/scripts/tests/lib/native-mail-assets.shlib"
+stage_native_mail_assets "$root/scripts/private-mail-config/Dockerfile" "$scratch/build" >"$scratch/build/Dockerfile"
 bash "$root/scripts/private-mail-config/stage-webui.sh" "$scratch/build"
-docker build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log" 2>&1
+docker_download build --tag "$name-bootstrap-image" "$scratch/build" >"$scratch/build.log"
 mkdir "$scratch/reader-proof"
-docker run --rm --network none --read-only --user "$fixture_user" --cpus 1 --memory 128m \
+docker run --pull=never --rm --network none --read-only --user "$fixture_user" --cpus 1 --memory 128m \
   --cap-drop ALL --security-opt no-new-privileges:true --env EMAIL_RECOVERY_NATIVE_TEST=1 \
   --mount "type=bind,source=$scratch/reader-proof,target=/proof" \
   --mount "type=bind,source=$scratch/email-recovery-native.test,target=/reader-proof.test,readonly" \
@@ -120,7 +124,7 @@ docker run --rm --network none --read-only --user "$fixture_user" --cpus 1 --mem
   echo 'FAIL: bootstrap image lost its unprivileged deployment identity' >&2
   exit 1
 }
-docker run --rm --network none --read-only --user 2000:2000 --cap-drop ALL \
+docker run --pull=never --rm --network none --read-only --user 2000:2000 --cap-drop ALL \
   --security-opt no-new-privileges:true --entrypoint /bin/sh "$name-bootstrap-image" \
   -ec '
     sha256sum /usr/local/share/stalwart/webui-*.zip || { echo IMAGE_ASSET_FAILURE=archive >&2; exit 1; }
@@ -133,7 +137,7 @@ docker run --rm --network none --read-only --user 2000:2000 --cap-drop ALL \
     test -r /usr/local/share/licenses/stalwart-spam-filter/LICENSE-MIT || { echo IMAGE_ASSET_FAILURE=spam-rules-license >&2; exit 1; }
   ' >"$scratch/image-assets.txt"
 [ "$(cut -d ' ' -f 1 "$scratch/image-assets.txt")" = "$(jq -er .sha256 "$root/scripts/private-mail-config/webui-pins.json")" ]
-docker run --rm --network none --read-only --user 2000:2000 --cap-drop ALL \
+docker run --pull=never --rm --network none --read-only --user 2000:2000 --cap-drop ALL \
   --security-opt no-new-privileges:true --entrypoint /usr/local/bin/caddy \
   "$name-bootstrap-image" version >"$scratch/client-proxy-version.txt"
 # The Dockerfile's caddy stage is the pin Renovate moves. Read the expected version
@@ -151,7 +155,7 @@ run_bootstrap() {
   local bootstrap_status=0 bootstrap_stage
   # Bind-mounted files belong to the invoking unprivileged user. Keep one
   # identity through bootstrap and every restart, as the deployment requires.
-  docker run --rm --name "$name-bootstrap" --network "$network" --read-only \
+  docker run --pull=never --rm --name "$name-bootstrap" --network "$network" --read-only \
     --user "$fixture_user" --cpus 1 --memory 512m --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --security-opt no-new-privileges:true \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
@@ -197,7 +201,7 @@ start_server() {
   if [ "$mode" = old-interface ] || [ "$mode" = old-interface-preparation ]; then
     application_assets=(--mount "type=bind,source=$scratch/stale-assets,target=/usr/local/share/stalwart,readonly")
   fi
-  docker run --detach --name "$name" --network "$network" --read-only \
+  docker run --pull=never --detach --name "$name" --network "$network" --read-only \
     --user "$fixture_user" --cpus 1 --memory 512m --cap-drop ALL "${executable_capability[@]}" \
     --security-opt no-new-privileges:true \
     --mount "type=bind,source=$scratch/etc,target=/etc/stalwart,readonly" \
@@ -214,7 +218,7 @@ start_server() {
   return 1
 }
 native_cli() {
-  docker run --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
+  docker run --pull=never --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
     --workdir /proof/cli-home --env HOME=/proof/cli-home --env TMPDIR=/proof/cli-home \
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=fixture \
     --env STALWART_PASSWORD=private-mail-recovery-fixture-only \
@@ -224,7 +228,7 @@ administration_cli() (
   # Pass the disposable credential through the environment, never an argv value.
   STALWART_PASSWORD=$(cat "$scratch/inputs/administrator-password")
   export STALWART_PASSWORD
-  docker run --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
+  docker run --pull=never --rm --interactive --user "$fixture_user" --network "$network" --cap-drop ALL --security-opt no-new-privileges:true \
     --workdir /proof/cli-home --env HOME=/proof/cli-home --env TMPDIR=/proof/cli-home \
     --env "STALWART_URL=http://$name:8080" --env STALWART_USER=operator@example.test --env STALWART_PASSWORD \
     --mount "type=bind,source=$scratch,target=/proof" "$cli" "$@"
@@ -239,7 +243,7 @@ protocol_curl() {
   done
   # Keep protocol clients in the isolated network. An internal bridge need not
   # expose host port bindings, and a separate client retains non-loopback checks.
-  docker run --rm --network "$network" --user "$fixture_user" --cpus 1 --memory 128m \
+  docker run --pull=never --rm --network "$network" --user "$fixture_user" --cpus 1 --memory 128m \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true --workdir /proof \
     --mount "type=bind,source=$scratch,target=/proof,readonly" \
     --entrypoint curl "$server" --disable "$@"
@@ -364,7 +368,7 @@ store_files() (
 )
 # A container changes the volume, so that the next one cannot see an older state of it.
 in_volume() {
-  docker run --rm --network none --read-only --user "$fixture_user" --cap-drop ALL \
+  docker run --pull=never --rm --network none --read-only --user "$fixture_user" --cap-drop ALL \
     --security-opt no-new-privileges:true --workdir /var/lib/stalwart \
     --mount "type=bind,source=$scratch/data,target=/var/lib/stalwart" \
     --entrypoint /bin/sh "$name-bootstrap-image" -ec "$1"
@@ -683,7 +687,7 @@ cp "$scratch/inputs/settings.json" "$scratch/inputs/administrator-password" "$sc
 printf '%s' 'former-a@example.test,former-b@example.test' >"$scratch/check-inputs/maintainer-aliases"
 run_check() {
   local check_status=0
-  docker run --rm --network "$network" --read-only --user "$fixture_user" --cpus 1 --memory 128m \
+  docker run --pull=never --rm --network "$network" --read-only --user "$fixture_user" --cpus 1 --memory 128m \
     --cap-drop ALL --security-opt no-new-privileges:true \
     --mount "type=bind,source=$scratch/check-inputs,target=/etc/private-mail,readonly" \
     --entrypoint /usr/local/bin/private-mail-bootstrap "$name-bootstrap-image" \
@@ -1296,7 +1300,7 @@ expect_signing_keys 'Automatic 2'
 recovery_native() {
   local proof=$1
   shift
-  docker run --rm --network "container:$name" --user "$fixture_user" --cpus 1 --memory 128m \
+  docker run --pull=never --rm --network "container:$name" --user "$fixture_user" --cpus 1 --memory 128m \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true --workdir /proof \
     --env EMAIL_RECOVERY_NATIVE_TEST=1 "$@" \
     --mount "type=bind,source=$scratch,target=/proof,readonly" \
@@ -1543,7 +1547,7 @@ for proxy_enabled in true false; do
     exit 1
   }
   proxy_started=1
-  docker run --detach --name "$proxy_name" --network "container:$name" --read-only \
+  docker run --pull=never --detach --name "$proxy_name" --network "container:$name" --read-only \
     --user "$fixture_user" --cpus 0.1 --memory 64m --cap-drop ALL \
     --security-opt no-new-privileges:true \
     --mount "type=bind,source=$scratch/ClientProxy.Caddyfile,target=/etc/email-client-proxy/Caddyfile,readonly" \

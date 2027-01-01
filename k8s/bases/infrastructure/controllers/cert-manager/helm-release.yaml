@@ -13,7 +13,7 @@ spec:
   chart:
     spec:
       chart: cert-manager
-      version: v1.21.3
+      version: v1.22.0
       sourceRef:
         kind: HelmRepository
         name: cert-manager
@@ -46,7 +46,7 @@ spec:
     # mutated pod (#3239). Helm merges these maps into the chart defaults, so
     # runAsNonRoot and the RuntimeDefault seccomp profile are kept. Both fields
     # are inert here: the Deployment templates set no fsGroup, and although
-    # Kyverno's add-imageuid-pod-security-context rule adds fsGroup 1000 with
+    # Kyverno's add-security-context policy adds fsGroup 1000 with
     # this same OnRootMismatch policy when each pod is created, none of the
     # three pods mounts a volume whose ownership that governs. The empty
     # seLinuxOptions object leaves SELinux type and MCS category selection to
@@ -125,10 +125,11 @@ spec:
         rollingUpdate:
           maxSurge: 0
           maxUnavailable: 1
+      # Never both copies on one server: without this webhook no certificate can change.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: webhook

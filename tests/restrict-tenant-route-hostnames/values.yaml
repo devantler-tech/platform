@@ -20,3 +20,6 @@ namespaceSelector:
   - name: business-site
     labels:
       app.kubernetes.io/managed-by: kro
+  - name: eksempelby-cykler
+    labels:
+      app.kubernetes.io/managed-by: kro

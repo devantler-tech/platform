@@ -101,6 +101,20 @@ misconfigurations:
       DNS, CSI, cloud-controller-manager and their namespace-local VerticalPodAutoscalers,
       PodDisruptionBudgets and Gateway material, plus kube-system's own default LimitRange.
       Application trees remain covered by this check.
+  # A hosted site's own domain is declared beside the site, but its certificate belongs with the
+  # shared Gateway: a project may never read the private key, and only kube-system may answer on
+  # plain HTTP. Each file is named, so anything else added to the component is still reported.
+  - id: KSV-0037
+    paths:
+      - k8s/bases/components/hosted-domain/certificate.yaml
+      - k8s/bases/components/hosted-domain/cilium-network-policy-solver.yaml
+      - k8s/bases/components/hosted-domain/cron-job.yaml
+      - k8s/bases/components/hosted-domain/http-route-redirect.yaml
+      - k8s/bases/components/hosted-domain/issuer.yaml
+      - k8s/bases/components/hosted-domain/reference-grant.yaml
+    statement: >-
+      Gateway material for a customer's domain: the certificate, its issuer and check, the solver's
+      network rule, the redirect and the grant that names one Secret. No application runs from here.
 
   # KSV-0109 matches identifier text rather than secret material at each site below. Keep the
   # dispositions separate so each path carries the reason that was checked against its content.
@@ -238,7 +252,7 @@ misconfigurations:
       there. The role cannot write any resource.
 
   # ---------------------------------------------------------------------------
-  # RBAC BREADTH on four first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
+  # RBAC BREADTH on three first-party roles (#3235) — trivy's KSV-0048 / KSV-0049 /
   # KSV-0113 read a role's `rules` in isolation and cannot see how the role is BOUND,
   # so a namespace-confined grant is reported exactly like a cluster-wide one.
   # Every premise below is asserted by
@@ -266,20 +280,9 @@ misconfigurations:
       tenant's own namespace.
   - id: KSV-0048
     paths:
-      - k8s/bases/infrastructure/controllers/kyverno/role.yaml
-    statement: >-
-      This is a namespaced Role in the umami namespace, not a ClusterRole, and its single rule is
-      pinned by resourceNames to exactly one object — the generated Deployment umami-umami-primary
-      — with verbs get, update and patch. It grants no create and no delete, so it cannot bring up
-      or remove any workload, and it cannot reach any Deployment other than that one. Bound to the
-      kyverno/kyverno-background-controller ServiceAccount. The pinning, the verb set and the
-      binding subject are additionally asserted against the rendered output by
-      scripts/tests/test-kyverno-umami-mutation-rbac.sh.
-  - id: KSV-0048
-    paths:
       - k8s/bases/infrastructure/resource-graph-definitions/webapp/cluster-role.yaml
     statement: >-
-      Unlike the three entries above this grant IS cluster-wide, and deliberately so: the KRO
+      Unlike the two entries above this grant IS cluster-wide, and deliberately so: the KRO
       controller runs with rbac.mode aggregation and holds NO standing access of its own,
       aggregating only ClusterRoles labelled rbac.kro.run/aggregate-to-controller. The role carries
       two grants. The first is the instance kind itself — get/list/watch/update/patch on kro.run
@@ -320,12 +323,23 @@ misconfigurations:
     statement: >-
       This is a namespaced Role in the customer-identity namespace, bound to the
       customer-identity/customer-identity-setup ServiceAccount of the ZITADEL setup CronJob. Its one
-      rule grants get and patch alone, scoped by resourceNames to the three Secrets the CronJob fills
+      rule grants get and patch alone, scoped by resourceNames to the four Secrets the CronJob fills
       with credentials ZITADEL issues: customer-dex-zitadel-client (the customer Dex's client),
-      business-portal-zitadel-token (the portal service account's token) and crossplane-zitadel-token
-      (Crossplane's ZITADEL token, platform#7306). So the identity cannot
+      business-portal-zitadel-token (the portal service account's token), crossplane-zitadel-token
+      (Crossplane's ZITADEL token, platform#7306) and customer-retention-zitadel-token (the read-only
+      token of the website's check of closed sign-ins, platform#8761). So the identity cannot
       list or watch the namespace's Secrets, cannot read any other Secret, and cannot create or
       delete one.
+  # KTurbine's checks. scripts/tests/kturbine-place compares the role and its binding with a reviewed list
+  # over everything production applies.
+  - id: KSV-0048
+    paths:
+      - k8s/bases/infrastructure/kturbine/checks/role.yaml
+    statement: >-
+      This is a namespaced Role in the kturbine-checks namespace, bound only to the engine's own
+      ServiceAccount (kturbine/kturbine). The engine tests each change in a Pod of its own there, so it
+      has to start and remove Pods. It has no exec, no attach, no Secret and no other workload kind, and
+      the namespace holds nothing but these Pods, under a quota and without a way out.
   - id: KSV-0048
     paths:
       - k8s/bases/infrastructure/controllers/khoist/role.yaml
@@ -619,8 +633,9 @@ misconfigurations:
   # the same reason), the security-progress collector reads its scan results through the API, and
   # the Agentic Engineer lane's cluster-reader proxy reads the API as its read-only account, and the
   # token issuer's proxy reads the issuer's two public documents (scripts/tests/test-oidc-issuer.sh
-  # fails if its pod or account mounts a token automatically). The rule's source confirms it: it
-  # inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
+  # fails if its pod or account mounts a token automatically), and KTurbine's
+  # engine starts the Pods of a check through the API (scripts/tests/kturbine-place). The rule's
+  # source confirms it: it inspects `input.spec`, which for a Deployment is not the pod's spec. Reported upstream as
   # https://github.com/aquasecurity/trivy/discussions/11784: remove these entries once that is fixed.
   - id: KSV-0036
     paths:
@@ -629,6 +644,8 @@ misconfigurations:
       - k8s/bases/infrastructure/coroot/components/security-progress/deployment.yaml
       - k8s/providers/hetzner/infrastructure/agents/shared/deployment-cluster-reader.yaml
       - k8s/bases/infrastructure/oidc-issuer/deployment.yaml
+      - k8s/bases/infrastructure/kturbine/run/job.yaml
+      - k8s/bases/infrastructure/kturbine/run/compare/job.yaml
     statement: >-
       The pods disable token automounting and project a short-lived token only into the container
       that authenticates with it; the check cannot see the pod-level setting.
@@ -643,7 +660,7 @@ misconfigurations:
     statement: >-
       The hosts file is the lane's only name resolution, by design, and leads to its egress proxy.
 
-  # The three Longhorn retrofit roles have the same shape as the umami Kyverno role above: a
+  # The three Longhorn retrofit roles have the same shape: each is a
   # namespaced Role in longhorn-system, bound to the Kyverno background controller, whose one rule is
   # pinned by resourceNames to the workloads its mutate-existing policy names, with verbs get, patch
   # and update. No create, no delete, and no other Deployment or DaemonSet in the namespace.
