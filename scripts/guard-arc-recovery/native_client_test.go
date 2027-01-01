@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,7 +76,16 @@ func downloadNativeKubectl(ctx context.Context, client *http.Client, url, digest
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return errors.New("native kubectl download failed")
+		// The transport error may contain a redirect URL. Report only the failure class.
+		var networkError net.Error
+		switch {
+		case errors.Is(err, context.Canceled):
+			return errors.New("native kubectl download canceled before response")
+		case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
+			return errors.New("native kubectl download timed out before response")
+		default:
+			return errors.New("native kubectl download transport failed before response")
+		}
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {
@@ -158,5 +168,37 @@ func TestNativeKubectlDownloadPublishesOnlyVerifiedClient(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0700 {
 		t.Fatal("qualified native client is not privately executable")
+	}
+}
+
+type failingNativeDownload struct{ err error }
+
+func (transport failingNativeDownload) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, transport.err
+}
+
+func TestNativeKubectlDownloadExplainsFailureBeforeResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"request deadline", context.DeadlineExceeded, "native kubectl download timed out before response"},
+		{"transport timeout", &net.DNSError{Err: "fixture detail", Name: "fixture.invalid", IsTimeout: true}, "native kubectl download timed out before response"},
+		{"request canceled", context.Canceled, "native kubectl download canceled before response"},
+		{"transport failure", errors.New("fixture detail"), "native kubectl download transport failed before response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: failingNativeDownload{err: tc.err}}
+			dir := t.TempDir()
+			err := downloadNativeKubectl(context.Background(), client, "https://fixture.invalid/kubectl", "", filepath.Join(dir, "kubectl"))
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("download error = %v, want %q", err, tc.want)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("failed download left files: count=%d, error=%v", len(entries), err)
+			}
+		})
 	}
 }
