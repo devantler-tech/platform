@@ -1685,6 +1685,23 @@ jobs:
           GATEWAY_RECEIVER_NATIVE_TEST: "1"
         run: go -C scripts/tests/gateway-receiver-admission test -timeout 8m ./...
 
+      - name: 🔎 Check shell test wiring
+        run: |
+          shellcheck scripts/check-shell-test-wiring.sh
+          bash scripts/check-shell-test-wiring.sh
+
+      - name: ⚙️ Set up portal rehearsal fixture tools
+        timeout-minutes: 5
+        run: |
+          bash .github/scripts/setup-stage-rehearsal-tool.sh age
+          bash .github/scripts/setup-yq.sh
+
+      - name: 🧪 Test the portal removal rehearsal dispatch
+        timeout-minutes: 2
+        run: |
+          shellcheck scripts/dispatch-portal-removal-rehearsal.sh scripts/tests/test-portal-removal-rehearsal-dispatch.sh
+          bash scripts/tests/test-portal-removal-rehearsal-dispatch.sh
+
       # Velero binds each file-system backup transfer pod to its node by name,
       # so a node that is full for a moment refuses it and the volume backup
       # is canceled (#4723). Runs the reviewed policy that hands the pod to

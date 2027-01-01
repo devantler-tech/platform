@@ -10,7 +10,7 @@ fixture="$fixture_dir/args.json"
 output="$fixture_dir/output"
 trap 'rm -f "$fixture" "$output"; rmdir "$fixture_dir"' EXIT
 
-bash "$guard" "$config" "$schematic"
+bash "$root_dir/scripts/tests/test-talos-apparmor-lsm.sh" "$config" "$schematic"
 
 # Exercise the actual guard through both public inputs, not a duplicate predicate.
 # Valid JSON fixtures keep parser failures from masquerading as a rejected LSM order.
