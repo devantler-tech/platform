@@ -951,7 +951,7 @@ done
 # Each must be accepted as committed and refused after any single change below.
 for reviewed_path in \
   bases/infrastructure/cluster-policies/best-practices/{add-recommended-labels,add-resource-defaults,add-security-context,disable-default-sa-automount,propagate-reloader-to-flagger-primary} \
-  providers/hetzner/infrastructure/cluster-policies/prefer-baseline-nodes; do
+  providers/hetzner/infrastructure/cluster-policies/{prefer-baseline-nodes,remove-longhorn-registrar-prestop}; do
   reviewed_policy="${reviewed_path##*/}"
   reviewed_fixture="$(cat "${root_dir}/k8s/${reviewed_path}.yaml")"
   assert_helm_rules_accept \
@@ -963,13 +963,14 @@ for reviewed_path in \
     case "${target}" in
       network-policy-kind) yq -i '.spec.matchConstraints.resourceRules[0].apiGroups = ["cilium.io"] | .spec.matchConstraints.resourceRules[0].resources = ["ciliumnetworkpolicies"]' "${reviewed_candidate}" ;;
       extra-kind) yq -i '.spec.matchConstraints.resourceRules[0].resources += ["configmaps"]' "${reviewed_candidate}" ;;
-      missing-condition) yq -i 'del(.spec.matchConditions[0])' "${reviewed_candidate}" ;;
-      condition-side-effect) yq -i '.spec.matchConditions[0].expression += " && http.Get(\"https://example.test\") != null"' "${reviewed_candidate}" ;;
-      other-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("path: [^,]+,"; "path: \"/spec/template/metadata/labels\",")' "${reviewed_candidate}" ;;
+      # The registrar policy is scoped by a namespace selector instead of a condition.
+      missing-condition) yq -i 'del(.spec.matchConditions[0], .spec.matchConstraints.namespaceSelector)' "${reviewed_candidate}" ;;
+      condition-side-effect) yq -i '.spec.matchConditions[0].name |= (. // "effect") | .spec.matchConditions[0].expression |= ((. // "true") + " && http.Get(\"https://example.test\") != null")' "${reviewed_candidate}" ;;
+      other-path) yq -i '.spec.mutations[0].jsonPatch.expression |= sub("path: [^,}]+"; "path: \"/spec/template/metadata/labels\"")' "${reviewed_candidate}" ;;
       patch-side-effect) yq -i '.spec.mutations[0].jsonPatch.expression += " + resource.Get(\"v1\", \"configmaps\", \"default\", \"x\")"' "${reviewed_candidate}" ;;
       second-mutation) yq -i '.spec.mutations += [.spec.mutations[0]]' "${reviewed_candidate}" ;;
       background) yq -i '.spec.evaluation.background.enabled = true' "${reviewed_candidate}" ;;
-      # Only the ServiceAccount policy may touch existing objects.
+      # Only some of these policies may touch existing objects.
       mutate-existing) yq -i '.spec.evaluation.mutateExisting.enabled |= (. == true | not)' "${reviewed_candidate}" ;;
       target-constraints) yq -i '.spec.targetMatchConstraints.resourceRules = [{"apiGroups":["*"],"apiVersions":["*"],"operations":["UPDATE"],"resources":["*"]}]' "${reviewed_candidate}" ;;
       variables) yq -i '.spec.variables += [{"name":"effect","expression":"true"}]' "${reviewed_candidate}" ;;

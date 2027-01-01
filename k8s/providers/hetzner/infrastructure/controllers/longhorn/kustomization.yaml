@@ -28,7 +28,7 @@ resources:
   - cluster-role-kyverno-mutate-longhorn-nodes.yaml
   - cluster-role-kyverno-reports-longhorn-nodes.yaml
   # Exact namespaced grant for the Longhorn v1.13.1 registrar-hook retrofit.
-  # It must precede the ClusterPolicy in the next Flux layer.
+  # It must precede the MutatingPolicy in the next Flux layer.
   - role-kyverno-mutate-longhorn-csi-plugin.yaml
   - role-binding-kyverno-mutate-longhorn-csi-plugin.yaml
   # Exact namespaced grant for the engine-image C-0211 retrofit (#3918).

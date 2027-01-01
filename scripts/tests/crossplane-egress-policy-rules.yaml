@@ -757,6 +757,8 @@ rules:
   # Deployment.
   # prefer-baseline-nodes (#4998) adds soft node affinity on creation of Pods
   # and their controllers. Its exact expressions write only pod affinity.
+  # The Longhorn registrar policy (#9278) removes only the broken hook from
+  # the named registrar container in the Longhorn CSI DaemonSet.
   - name: reject-cel-policy-producers
     expression: >-
       !has(object.apiVersion) ||
@@ -1165,6 +1167,34 @@ rules:
              "'preferredDuringSchedulingIgnoredDuringExecution': [{ 'weight': dyn(100), " +
              "'preference': dyn({'matchExpressions': [{'key': 'ksail.io/autoscaled', 'operator': 'DoesNotExist'}]})}]}}]"}
          }]
+       }) ||
+      (object.apiVersion == 'policies.kyverno.io/v1' &&
+       object.kind == 'MutatingPolicy' &&
+       has(object.spec) &&
+       object.spec == {
+         'evaluation': {'background': {'enabled': false}, 'mutateExisting': {'enabled': true}},
+         'failurePolicy': 'Ignore',
+         'matchConstraints': {
+           'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'longhorn-system'}},
+           'resourceRules': [
+             {
+               'apiGroups': ['apps'],
+               'apiVersions': ['v1'],
+               'operations': ['CREATE', 'UPDATE'],
+               'resourceNames': ['longhorn-csi-plugin'],
+               'resources': ['daemonsets']
+             }
+           ]
+         },
+         'mutations': [
+           {
+             'jsonPatch': {
+               'expression': """lists.range(size(object.spec.template.spec.containers)) .filter(i, object.spec.template.spec.containers[i].name == 'node-driver-registrar' && object.spec.template.spec.containers[i].?lifecycle.?preStop.hasValue()) .map(i, JSONPatch{op: "remove", path: "/spec/template/spec/containers/" + string(i) +""" +
+               ' "/lifecycle/preStop"})'
+             },
+             'patchType': 'JSONPatch'
+           }
+         ]
        }) ||
       (object.kind == 'MutatingPolicy' &&
        has(object.spec) &&
