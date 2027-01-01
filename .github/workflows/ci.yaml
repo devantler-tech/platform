@@ -5086,18 +5086,17 @@ jobs:
     # heal below only fires on an unsuccessful deploy (#3091). This job waits
     # until the PR merges or leaves the queue, and hands the answer to the heal;
     # `CI - Required Checks` does not depend on it, so the wait never holds up the
-    # merge. A PR that left is answered only once the queue has drained: a later
-    # group may already be deployed but unmerged, and restoring main before it
-    # merges would publish main without its change. A failed read
-    # fails this job visibly and writes no answer, so the heal never runs on a
-    # guess. It is not part of the required checks: it gates nothing.
+    # merge. Once the PR leaves, a later successful deployment on main replaces
+    # its artifact. Otherwise wait for the queue to drain: restoring main while
+    # a later deployment is still unmerged would remove that change. If the
+    # queue state cannot be read, this job fails without asking for a heal.
     if: github.event_name == 'merge_group' && needs.changes.outputs.k8s == 'true' && needs.changes.outputs.production != 'false' && needs.deploy-prod.result == 'success'
     runs-on: ubuntu-24.04-arm
-    # The check polls until the PR merges, or leaves and the queue drains (at most 120
-    # reads, 30s apart).
+    # Stop on merge, a proven replacement, or a drained queue (at most 120 polls, 30s apart).
     timeout-minutes: 75
     permissions:
       contents: read # checkout repository
+      checks: read # prove a newer commit on the target branch deployed
       pull-requests: read # read the PR's merge-queue state
     outputs:
       evicted: ${{ steps.membership.outputs.evicted }}
@@ -5115,6 +5114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVICTED_REPOSITORY: ${{ github.repository }}
           EVICTED_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          EVICTED_GROUP_SHA: ${{ github.event.merge_group.head_sha }}
           EVICTED_GROUP_CREATED_AT: ${{ github.event.merge_group.head_commit.timestamp }}
         run: scripts/merge-group-evicted.sh
 
