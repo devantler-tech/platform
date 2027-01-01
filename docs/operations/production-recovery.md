@@ -12,6 +12,11 @@ candidate revision and does not use the recovery check.
 
 The production lock, artifact evidence checks, rollout guards and orphaned-object check remain required. Freshness is checked at each boundary; the GitHub ref read and registry promotion are separate operations. A passing freshness check does not replace the exact published-revision convergence receipt or prove cleanup succeeded.
 
+After the heal, the orphan check warns about objects outside Flux inventories that are still
+waiting for finalizers. The warning records the deletion request time and does not attribute the
+request to the failed deployment. If the object remains, identify the controller responsible for
+the finalizer and complete the recovery through a reviewed change.
+
 A deployment that moves the agents or the infrastructure tenants to another Flux Kustomization switches on their
 handoff check (`scripts/verify-flux-handoff.sh before-publish`). Both are off now, because those moves are complete.
 The next four paragraphs apply only while one is on.
