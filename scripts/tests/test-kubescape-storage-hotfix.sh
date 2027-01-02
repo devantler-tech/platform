@@ -11,6 +11,7 @@ readonly summary_repair_patch_file="${root_dir}/k8s/bases/infrastructure/control
 readonly native_codec_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch"
 readonly sbom_codec_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch"
 readonly dependency_security_patch_file="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch"
+readonly stage_payload_patch_path='k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-stage-payload.patch'
 readonly replay_patch_path='.github/kubescape/storage-replay.patch'
 readonly replay_patch_file="${root_dir}/${replay_patch_path}"
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
@@ -52,8 +53,8 @@ builder_go_version="$(sed -nE 's#^\+FROM --platform=[$]BUILDPLATFORM golang:([0-
   fail 'the audited Go version must match the pinned container builder'
 # The literal GitHub expression is the contract.
 # shellcheck disable=SC2016
-[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.11-${{ github.sha }}' ]] ||
-  fail 'the workflow image tag must identify the SBOM forward-metadata repair revision'
+[[ "$(yq -er '.env.IMAGE_TAG' "${workflow}")" == 'v0.0.297-sqlite-contention.12-${{ github.sha }}' ]] ||
+  fail 'the workflow image tag must identify the staged payload revision'
 
 grep -qF 'repository: kubescape/storage' "${workflow}" ||
   fail 'the workflow must check out the upstream storage source explicitly'
@@ -229,6 +230,8 @@ fi
   fail 'the workflow must apply the reviewed dependency security patch'
 [[ "$(yq -er '.env.REPLAY_PATCH_PATH' "${workflow}")" == "${replay_patch_path}" ]] ||
   fail 'the workflow must apply the reviewed archive replay patch'
+[[ "$(yq -er '.env.STAGE_PAYLOAD_PATCH_PATH' "${workflow}")" == "${stage_payload_patch_path}" ]] ||
+  fail 'the workflow must apply the reviewed staged payload patch'
 for job in verify publish; do
 
   job_script="$(JOB="${job}" yq -er '
@@ -236,12 +239,12 @@ for job in verify publish; do
   ' "${workflow}")" || fail "could not read how the ${job} job applies its patches"
   # The literal shell variables are the contract.
   # shellcheck disable=SC2016
-  apply_order="$(grep -E '^\s*git apply( --unidiff-zero)? "\$\{(HOTFIX|CLEANUP|SUMMARY_REPAIR|NATIVE_CODEC|SBOM_CODEC|DEPENDENCY_SECURITY|REPLAY)_PATCH\}"$' <<<"${job_script}" | tr -d ' ' | tr '\n' ' ')"
+  apply_order="$(grep -E '^\s*git apply( --unidiff-zero)? "\$\{(HOTFIX|CLEANUP|SUMMARY_REPAIR|NATIVE_CODEC|SBOM_CODEC|DEPENDENCY_SECURITY|REPLAY|STAGE_PAYLOAD)_PATCH\}"$' <<<"${job_script}" | tr -d ' ' | tr '\n' ' ')"
   # shellcheck disable=SC2016
-  [[ "${apply_order}" == 'gitapply"${HOTFIX_PATCH}" gitapply"${CLEANUP_PATCH}" gitapply"${SUMMARY_REPAIR_PATCH}" gitapply--unidiff-zero"${NATIVE_CODEC_PATCH}" gitapply--unidiff-zero"${SBOM_CODEC_PATCH}" gitapply--unidiff-zero"${DEPENDENCY_SECURITY_PATCH}" gitapply--unidiff-zero"${REPLAY_PATCH}" ' ]] ||
-    fail "the ${job} job must apply all seven patches in order, once each"
-  [[ "$(grep -cE '^\s*git apply( |$)' <<<"${job_script}")" == '14' ]] ||
-    fail "the ${job} job must run exactly one check and one apply for each of the seven patches"
+  [[ "${apply_order}" == 'gitapply"${HOTFIX_PATCH}" gitapply"${CLEANUP_PATCH}" gitapply"${SUMMARY_REPAIR_PATCH}" gitapply--unidiff-zero"${NATIVE_CODEC_PATCH}" gitapply--unidiff-zero"${SBOM_CODEC_PATCH}" gitapply--unidiff-zero"${DEPENDENCY_SECURITY_PATCH}" gitapply--unidiff-zero"${REPLAY_PATCH}" gitapply"${STAGE_PAYLOAD_PATCH}" ' ]] ||
+    fail "the ${job} job must apply all eight patches in order, once each"
+  [[ "$(grep -cE '^\s*git apply( |$)' <<<"${job_script}")" == '16' ]] ||
+    fail "the ${job} job must run exactly one check and one apply for each of the eight patches"
   # shellcheck disable=SC2016
   grep -qF 'git apply --check "${CLEANUP_PATCH}"' <<<"${job_script}" ||
     fail "the ${job} job must check the cleanup patch before applying it"
@@ -260,6 +263,9 @@ for job in verify publish; do
   # shellcheck disable=SC2016
   grep -qF 'git apply --check --unidiff-zero "${REPLAY_PATCH}"' <<<"${job_script}" ||
     fail "the ${job} job must check the archive replay patch before applying it"
+  # shellcheck disable=SC2016
+  grep -qF 'git apply --check "${STAGE_PAYLOAD_PATCH}"' <<<"${job_script}" ||
+    fail "the ${job} job must check the staged payload patch before applying it"
   # The hash check runs in the workflow.
   # shellcheck disable=SC2016
   grep -qF 'test "$(git hash-object build/Dockerfile)" = 1cd7d9ba5cce5aa504ac4568f1709ebfeaeb906c' <<<"${job_script}" ||
@@ -275,6 +281,7 @@ for trigger in pull_request push; do
       "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch",
       "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch",
       "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch",
+      "k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-stage-payload.patch",
       ".github/kubescape/storage-replay.patch"
     ])
   ' "${workflow}" >/dev/null ||
