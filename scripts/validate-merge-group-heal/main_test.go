@@ -94,10 +94,7 @@ jobs:
       - uses: actions/checkout@example
         with:
           ref: main
-` + recoveryBaselineStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-` + orphanCheckStep + `
+` + recoveryBaselineStep + recoveryDeployStep + orphanCheckStep + `
   required-checks:
     runs-on: ubuntu-latest
 `
@@ -134,9 +131,18 @@ const recoveryBaselineStep = `      - name: record the recovery checkout
 
 `
 
-// orphanCheckStep supplies the merge-group boundary and the actual recovery checkout.
+const recoveryDeployStep = `      - name: restore main
+        id: restore-main
+        uses: ./.github/actions/deploy-prod
+        with:
+          sops-age-key: placeholder
+`
+
+const fixtureOrphanCheckIf = "        if: ${{ !cancelled() && (steps.restore-main.outcome == 'success' || steps.restore-main.outputs.flux_revision_applied == 'true') }}\n"
+
+// orphanCheckStep waits for the recovery receipt and supplies the merge-group boundary and recovery checkout.
 const orphanCheckStep = `      - name: verify nothing outlived the failed deploy
-        shell: bash
+` + fixtureOrphanCheckIf + `        shell: bash
         env:
           FLUX_ORPHANS_SINCE: ${{ github.event.merge_group.head_commit.timestamp }}
           FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}
@@ -218,7 +224,7 @@ func TestRecoveryBaselineContract(t *testing.T) {
 		{"capture environment override", "        id: recovery-baseline\n", "        id: recovery-baseline\n        env:\n          GIT_DIR: ${{ runner.temp }}/candidate.git\n", "recorded recovery checkout step"},
 		{"unvalidated commit", "          [[ \"${recovery_sha}\" =~ ^[0-9a-f]{40}$ ]]\n", "", "recorded recovery checkout step"},
 		{"capture before checkout", "          ref: main\n" + recoveryBaselineStep, recoveryBaselineStep + "          ref: main\n", "recorded recovery checkout step"},
-		{"capture after deploy", recoveryBaselineStep + "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n", "      - uses: ./.github/actions/deploy-prod\n        with:\n          sops-age-key: placeholder\n" + recoveryBaselineStep, "must follow checkout and precede deployment"},
+		{"capture after deploy", recoveryBaselineStep + recoveryDeployStep, recoveryDeployStep + recoveryBaselineStep, "must follow checkout and precede deployment"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -489,16 +495,10 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 		{
 			// Before the re-deploy, the check would read the failed revision's
 			// state rather than the restored one.
-			name: "orphaned-object check runs before the re-deploy",
-			old: `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-` + orphanCheckStep,
-			replacement: orphanCheckStep + `      - uses: ./.github/actions/deploy-prod
-        with:
-          sops-age-key: placeholder
-`,
-			wantError: "orphaned-object check must run after the heal re-deploys main",
+			name:        "orphaned-object check runs before the re-deploy",
+			old:         recoveryDeployStep + orphanCheckStep,
+			replacement: orphanCheckStep + recoveryDeployStep,
+			wantError:   "orphaned-object check must run after the heal re-deploys main",
 		},
 		{
 			// Any early exit lets the heal pass without the check having run.
@@ -524,15 +524,58 @@ func TestValidateWorkflowContractRejectsBrokenHealContracts(t *testing.T) {
 			wantError:   "orphaned-object check is missing the merge-group creation time",
 		},
 		{
+			name:        "orphaned-object check defaults to success-only execution",
+			old:         fixtureOrphanCheckIf,
+			replacement: "",
+			wantError:   "orphaned-object check must require the recovery Flux revision receipt",
+		},
+		{
+			name:        "orphaned-object check implicitly requires success despite the receipt",
+			old:         fixtureOrphanCheckIf,
+			replacement: "        if: ${{ steps.restore-main.outputs.flux_revision_applied == 'true' }}\n",
+			wantError:   "orphaned-object check must require the recovery Flux revision receipt",
+		},
+		{
+			name:        "orphaned-object check requires the entire recovery deploy to succeed",
+			old:         fixtureOrphanCheckIf,
+			replacement: "        if: ${{ !cancelled() && steps.restore-main.outcome == 'success' }}\n",
+			wantError:   "orphaned-object check must require the recovery Flux revision receipt",
+		},
+		{
+			name:        "orphaned-object check can run before Flux confirms the revision",
+			old:         fixtureOrphanCheckIf,
+			replacement: "        if: ${{ !cancelled() }}\n",
+			wantError:   "orphaned-object check must require the recovery Flux revision receipt",
+		},
+		{
 			name:        "orphaned-object check can be skipped",
-			old:         "      - name: verify nothing outlived the failed deploy\n        shell: bash\n",
-			replacement: "      - name: verify nothing outlived the failed deploy\n        if: ${{ false }}\n        shell: bash\n",
-			wantError:   "orphaned-object check must not carry a condition that can skip it",
+			old:         fixtureOrphanCheckIf,
+			replacement: "        if: ${{ false }}\n",
+			wantError:   "orphaned-object check must require the recovery Flux revision receipt",
+		},
+		{
+			name:        "recovery deploy step is missing its receipt producer id",
+			old:         "        id: restore-main\n",
+			replacement: "",
+			wantError:   "heal re-deploy must use id: restore-main",
+		},
+		{
+			name: "recovery deploy step id is moved to another step",
+			old:  recoveryDeployStep + orphanCheckStep,
+			replacement: strings.Replace(recoveryDeployStep, "        id: restore-main\n", "", 1) +
+				strings.Replace(orphanCheckStep, fixtureOrphanCheckIf, "        id: restore-main\n"+fixtureOrphanCheckIf, 1),
+			wantError: "heal re-deploy must use id: restore-main",
+		},
+		{
+			name:        "recovery deploy suppresses failure",
+			old:         "        id: restore-main\n",
+			replacement: "        id: restore-main\n        continue-on-error: true\n",
+			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 		{
 			name:        "orphaned-object check suppresses failure",
-			old:         "      - name: verify nothing outlived the failed deploy\n        shell: bash\n",
-			replacement: "      - name: verify nothing outlived the failed deploy\n        continue-on-error: true\n        shell: bash\n",
+			old:         fixtureOrphanCheckIf,
+			replacement: "        continue-on-error: true\n" + fixtureOrphanCheckIf,
 			wantError:   "heal job must not suppress a failed check with continue-on-error",
 		},
 		{

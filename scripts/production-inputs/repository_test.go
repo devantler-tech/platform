@@ -87,9 +87,39 @@ type action struct {
 		Default  string `yaml:"default"`
 		Required bool   `yaml:"required"`
 	} `yaml:"inputs"`
+	Outputs map[string]struct {
+		Value string `yaml:"value"`
+	} `yaml:"outputs"`
 	Runs struct {
 		Steps []step `yaml:"steps"`
 	} `yaml:"runs"`
+}
+
+func TestRecoveryFluxReceiptRequiresSuccessfulReadback(t *testing.T) {
+	root := repositoryRoot(t)
+	var composite action
+	if err := yaml.Unmarshal([]byte(readFile(t, root, actionPath)), &composite); err != nil {
+		t.Fatal(err)
+	}
+	const receiptValue = "${{ steps.wait_flux_revision.outcome == 'success' && 'true' || 'false' }}"
+	if composite.Outputs["flux_revision_applied"].Value != receiptValue {
+		t.Fatal("the recovery receipt must report the outcome of the Flux revision readback")
+	}
+	const readbackCommand = `./scripts/wait-for-platform-flux-revision.sh "${PLATFORM_MANIFEST_DIGEST}"`
+	readbacks := 0
+	for _, candidate := range composite.Runs.Steps {
+		if candidate.ID != "wait_flux_revision" {
+			continue
+		}
+		readbacks++
+		if candidate.If != "" || candidate.Continue != nil || candidate.Run != readbackCommand ||
+			candidate.Env["PLATFORM_MANIFEST_DIGEST"] != "${{ steps.publish_platform_manifest.outputs.digest }}" {
+			t.Fatal("the Flux revision readback must require the published digest and preserve failures")
+		}
+	}
+	if readbacks != 1 {
+		t.Fatalf("expected one Flux revision readback, found %d", readbacks)
+	}
 }
 
 // wiringFault names the first way the workflows and the action fail to run

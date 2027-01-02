@@ -57,6 +57,10 @@ outputs:
     description: >-
       "true" only when a server check stopped this deploy before its first change to production.
     value: ${{ steps.servers_ready.outputs.stopped || steps.servers_still_ready.outputs.stopped }}
+  flux_revision_applied:
+    description: >-
+      Whether Flux applied the published revision and reported it ready before any later step failed.
+    value: ${{ steps.wait_flux_revision.outcome == 'success' && 'true' || 'false' }}
 
 runs:
   using: composite

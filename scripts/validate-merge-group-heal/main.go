@@ -51,6 +51,8 @@ const deployCompositePath = "./.github/actions/deploy-prod"
 // is what makes a green heal mean prod matches main.
 const (
 	orphanCheckCommand  = "./scripts/check-flux-orphaned-objects.sh"
+	orphanCheckIf       = "        if: ${{ !cancelled() && (steps.restore-main.outcome == 'success' || steps.restore-main.outputs.flux_revision_applied == 'true') }}"
+	recoveryDeployID    = "        id: restore-main"
 	orphanCheckSince    = "          FLUX_ORPHANS_SINCE: ${{ github.event.merge_group.head_commit.timestamp }}"
 	orphanCheckBase     = "          FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}"
 	orphanCheckRecovery = "          FLUX_ORPHANS_RECOVERY_SHA: ${{ steps.recovery-baseline.outputs.sha }}"
@@ -221,8 +223,8 @@ func validateOrphanCheck(healJob string) error {
 	if !ok {
 		return errors.New("heal job does not check for objects the failed deploy left outside every Flux inventory")
 	}
-	if hasKey(check, "if") {
-		return errors.New("orphaned-object check must not carry a condition that can skip it")
+	if !containsExactLine(check, orphanCheckIf) {
+		return errors.New("orphaned-object check must require the recovery Flux revision receipt")
 	}
 	// Only objects created since the merge group was built can be its deploy's
 	// residue; the check warns about older ones without failing. A later
@@ -251,6 +253,9 @@ func validateOrphanCheck(healJob string) error {
 	deploy, ok := extractDeployStep(healJob)
 	if !ok {
 		return errors.New("heal job does not reach the shared deploy composite")
+	}
+	if !containsExactLine(deploy, recoveryDeployID) {
+		return errors.New("heal re-deploy must use id: restore-main")
 	}
 	if strings.Index(healJob, check) < strings.Index(healJob, deploy) {
 		return errors.New("orphaned-object check must run after the heal re-deploys main")
