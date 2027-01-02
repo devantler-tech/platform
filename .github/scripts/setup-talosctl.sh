@@ -15,11 +15,11 @@ set -euo pipefail
 # pin.
 # SHA-256 for each asset in this release's sha256sum.txt.
 # renovate: datasource=github-release-attachments depName=siderolabs/talos asset=talosctl-linux-amd64
-TALOS_VERSION="v1.13.12"
-TALOSCTL_SHA256="4ce4218764c24d6a6bd561097199b60ed8619db073792fce5b7cfce7fa8d12fc"
+TALOS_VERSION="v1.15.0"
+TALOSCTL_SHA256="609de34d0484df86edd70c75b6718e5de7260f11ca7b55cd68bc629d8fccd8da"
 # renovate: datasource=github-release-attachments depName=siderolabs/talos asset=talosctl-linux-arm64
-TALOSCTL_ARM64_VERSION="v1.13.12"
-TALOSCTL_ARM64_SHA256="35c304c378d70f241ec5d63612defde25305f8108e550256aa63f37da510b6be"
+TALOSCTL_ARM64_VERSION="v1.15.0"
+TALOSCTL_ARM64_SHA256="039f7b831dabb96a7811d9e7330a974e9cbf16d6e6f81406a54b1a47ec146399"
 
 if [ "${TALOS_VERSION}" != "${TALOSCTL_ARM64_VERSION}" ]; then
   printf '::error::talosctl architecture pins name different release tags: AMD64 %s, ARM64 %s\n' \
