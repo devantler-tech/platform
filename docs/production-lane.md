@@ -56,6 +56,10 @@ Three more rules hold for every change that deploys:
   `observe-runtime-health`. Its success verifies that the latest scheduled backup is complete.
   After a deploy during the backup, read its result too. If a volume's copy failed, find out why the same day, as for
   [the alert](dr/alerting.md).
+- **Before raising Velero's restore memory limit, verify its autoscaler mode.** Dispatch
+  [Verify Velero VPA Mode](../.github/workflows/verify-velero-vpa.yaml) from `main` with confirmation
+  `observe-runtime-health`. Proceed after `velero_vpa_mode=REQUESTS_ONLY` confirms the mode on the VPA
+  owned by the current Velero deployment.
 - **Before a change that adds or grows a volume, check that Longhorn can reserve it.** Free disk space is not enough:
   Longhorn also limits how much all volumes together may reserve. On each server that takes a copy,
   `storageScheduled` plus the new size must stay below
