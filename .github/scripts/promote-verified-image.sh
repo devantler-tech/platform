@@ -8,7 +8,7 @@ digest_ref="${2:?verified digest reference is required}"
 # Older workflow runs may be retried after a newer run. Compare only the paths
 # that trigger this publisher so unrelated merges do not suppress a promotion.
 source_paths="$(yq -er '.on.push.paths[]' "$workflow")"
-mapfile -t paths <<< "$source_paths"
+mapfile -t paths <<<"$source_paths"
 git fetch --depth=1 origin '+refs/heads/main:refs/remotes/origin/main'
 if git diff --quiet "${GITHUB_SHA:?}" refs/remotes/origin/main -- "${paths[@]}"; then
   image="${digest_ref%@*}"
