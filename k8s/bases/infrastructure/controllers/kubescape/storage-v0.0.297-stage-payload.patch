@@ -1,0 +1,143 @@
+diff --git a/pkg/registry/file/saveobject_atomic_test.go b/pkg/registry/file/saveobject_atomic_test.go
+new file mode 100644
+index 0000000..b6ce292
+--- /dev/null
++++ b/pkg/registry/file/saveobject_atomic_test.go
+@@ -0,0 +1,68 @@
++package file
++
++import (
++	"context"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/install"
++	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
++	"github.com/spf13/afero"
++	"github.com/stretchr/testify/require"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/apiserver/pkg/storage"
++	"zombiezen.com/go/sqlite/sqlitex"
++)
++
++func TestSaveObjectMetadataFailurePreservesPayload(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++	// The temporary trigger belongs to the connection used by the update.
++	pool := NewPool(filepath.Join(t.TempDir(), "metadata.sq3"), 1)
++	t.Cleanup(func() { require.NoError(t, pool.Close()) })
++	scheme := runtime.NewScheme()
++	install.Install(scheme)
++	s := NewStorageImpl(afero.NewMemMapFs(), DefaultStorageRoot, pool, nil, scheme)
++	const key = "/spdx.softwarecomposition.kubescape.io/sbomsyfts/default/example"
++	obj := &v1beta1.SBOMSyft{ObjectMeta: metav1.ObjectMeta{Name: "example", Namespace: "default"}}
++	obj.Spec.Metadata.Tool.Name = "original"
++	require.NoError(t, s.Create(ctx, key, obj, &v1beta1.SBOMSyft{}, 0))
++
++	execSQL := func(query string) {
++		t.Helper()
++		conn, err := pool.Take(ctx)
++		require.NoError(t, err)
++		defer pool.Put(conn)
++		require.NoError(t, sqlitex.Execute(conn, query, nil))
++	}
++	// Metadata persistence uses INSERT OR REPLACE, including for overwrites.
++	execSQL(`CREATE TEMP TRIGGER reject_metadata_write BEFORE INSERT ON main.metadata
++		BEGIN SELECT RAISE(ABORT, 'injected metadata failure'); END;`)
++	update := func(input runtime.Object, _ storage.ResponseMeta) (runtime.Object, *uint64, error) {
++		obj := input.(*v1beta1.SBOMSyft).DeepCopy()
++		obj.Spec.Metadata.Tool.Name = "updated"
++		return obj, nil, nil
++	}
++	out := &v1beta1.SBOMSyft{}
++	require.ErrorContains(t, s.GuaranteedUpdate(ctx, key, out, false, nil, update, nil), "injected metadata failure")
++
++	metadataOpts := storage.GetOptions{ResourceVersion: softwarecomposition.ResourceVersionMetadata}
++	metadata := &v1beta1.SBOMSyft{}
++	require.NoError(t, s.Get(ctx, key, metadataOpts, metadata))
++	require.Equal(t, "1", metadata.ResourceVersion)
++	payload := &v1beta1.SBOMSyft{}
++	require.NoError(t, s.Get(ctx, key, storage.GetOptions{}, payload))
++	require.Equal(t, "original", payload.Spec.Metadata.Tool.Name, "a rejected update must preserve the previous payload")
++	require.Equal(t, metadata.ResourceVersion, payload.ResourceVersion)
++
++	execSQL(`DROP TRIGGER temp.reject_metadata_write;`)
++	require.NoError(t, s.GuaranteedUpdate(ctx, key, out, false, nil, update, nil))
++	require.NoError(t, s.Get(ctx, key, storage.GetOptions{}, payload))
++	require.Equal(t, "updated", payload.Spec.Metadata.Tool.Name)
++	require.NoError(t, s.Get(ctx, key, metadataOpts, metadata))
++	require.Equal(t, "2", metadata.ResourceVersion)
++	require.Equal(t, metadata.ResourceVersion, payload.ResourceVersion)
++}
+diff --git a/pkg/registry/file/storage.go b/pkg/registry/file/storage.go
+index 29315e7..05c1d7b 100644
+--- a/pkg/registry/file/storage.go
++++ b/pkg/registry/file/storage.go
+@@ -3,6 +3,7 @@ package file
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/rand"
+ 	"encoding/gob"
+ 	"encoding/json"
+ 	"errors"
+@@ -330,8 +331,11 @@ func (s *StorageImpl) saveObject(conn *sqlite.Conn, key string, obj runtime.Obje
+ 	if err := s.appFs.MkdirAll(filepath.Dir(p), 0755); err != nil {
+ 		return fmt.Errorf("mkdir: %w", err)
+ 	}
+-	// prepare payload file
+-	payloadFile, err := s.openPayloadFileWithFallback(makePayloadPath(p), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
++	// Stage beside the final payload so rename takes place on the same
++	// filesystem. Use a distinct name that the storage reader ignores.
++	stagedPayload := filepath.Join(filepath.Dir(p), ".payload-"+rand.Text()+".tmp")
++	defer func() { _ = s.appFs.Remove(stagedPayload) }()
++	payloadFile, err := s.openPayloadFileWithFallback(stagedPayload, os.O_CREATE|os.O_WRONLY, 0644)
+ 	if err != nil {
+ 		return fmt.Errorf("open payload file: %w", err)
+ 	}
+@@ -354,11 +358,14 @@ func (s *StorageImpl) saveObject(conn *sqlite.Conn, key string, obj runtime.Obje
+ 
+ 	// extract metadata
+ 	metadata := extractFields(obj, []string{"ObjectMeta", "SchemaVersion"})
+-	// store metadata in SQLite
++	// Preserve the previously published payload if SQLite rejects the update.
+ 	err = writeMetadata(conn, key, metadata)
+ 	if err != nil {
+ 		return fmt.Errorf("write metadata: %w", err)
+ 	}
++	if err := s.appFs.Rename(stagedPayload, makePayloadPath(p)); err != nil {
++		return fmt.Errorf("replace payload: %w", err)
++	}
+ 	// eventually fill metaOut
+ 	if metaOut != nil {
+ 		val := reflect.ValueOf(metaOut)
+diff --git a/pkg/registry/file/summary_metadata_repair_test.go b/pkg/registry/file/summary_metadata_repair_test.go
+index 24ef778..44dc000 100644
+--- a/pkg/registry/file/summary_metadata_repair_test.go
++++ b/pkg/registry/file/summary_metadata_repair_test.go
+@@ -40,8 +40,7 @@ type summaryRepairFixture struct {
+ 	payload     []byte
+ }
+ 
+-// Leave the real payload at version 2 and its SQLite metadata at version 1 by
+-// rejecting the metadata write after saveObject has finished writing the payload.
++// Recreate the historical split with a version 2 payload and version 1 metadata.
+ func newSplitSummary(t *testing.T) summaryRepairFixture {
+ 	return newSplitSummaryObject(t, &v1beta1.VulnerabilityManifestSummary{ObjectMeta: metav1.ObjectMeta{
+ 		Name: "deployment-example-app", Namespace: "example", UID: types.UID("retained-identity"),
+@@ -64,10 +63,9 @@ func newSplitSummaryObject(t *testing.T, obj runtime.Object) summaryRepairFixtur
+ 	require.NoError(t, s.saveObject(conn, summaryRepairKey, obj, nil, ""))
+ 	oldMetadata, err := ReadMetadata(conn, summaryRepairKey)
+ 	require.NoError(t, err)
+-	require.NoError(t, sqlitex.Execute(conn, `CREATE TRIGGER reject_summary_write BEFORE INSERT ON metadata BEGIN SELECT RAISE(FAIL, 'injected metadata failure'); END;`, nil))
+ 	obj.(metav1.Object).GetAnnotations()["kubescape.io/timestamp"] = "1788307200"
+-	require.ErrorContains(t, s.saveObject(conn, summaryRepairKey, obj, nil, ""), "injected metadata failure")
+-	require.NoError(t, sqlitex.Execute(conn, `DROP TRIGGER reject_summary_write;`, nil))
++	require.NoError(t, s.saveObject(conn, summaryRepairKey, obj, nil, ""))
++	require.NoError(t, WriteJSON(conn, summaryRepairKey, oldMetadata))
+ 	payload, err := afero.ReadFile(fs, filepath.Join(root, summaryRepairKey)+GobExt)
+ 	require.NoError(t, err)
+ 	return summaryRepairFixture{fs, root, pool, s, conn, oldMetadata, payload}

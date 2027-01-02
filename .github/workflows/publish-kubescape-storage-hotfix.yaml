@@ -14,6 +14,7 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
+      - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-stage-payload.patch
   push:
     branches: [main]
     paths:
@@ -25,6 +26,7 @@ name: Publish Kubescape Storage Hotfix
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-native-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
       - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
+      - k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-stage-payload.patch
   workflow_dispatch:
 
 permissions: {}
@@ -36,7 +38,7 @@ concurrency:
 env:
   KUBESCAPE_STORAGE_SOURCE_COMMIT: b35788b68337134fc2514574cde1ba7f1225fd43
   IMAGE: ghcr.io/devantler-tech/platform-kubescape-storage
-  IMAGE_TAG: v0.0.297-sqlite-contention.11-${{ github.sha }}
+  IMAGE_TAG: v0.0.297-sqlite-contention.12-${{ github.sha }}
   PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sqlite-contention.patch
   CLEANUP_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-scan-record-cleanup.patch
   SUMMARY_REPAIR_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-summary-metadata-repair.patch
@@ -44,6 +46,7 @@ env:
   SBOM_CODEC_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-sbom-forward-codec.patch
   DEPENDENCY_SECURITY_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-security-dependencies.patch
   REPLAY_PATCH_PATH: .github/kubescape/storage-replay.patch
+  STAGE_PAYLOAD_PATCH_PATH: k8s/bases/infrastructure/controllers/kubescape/storage-v0.0.297-stage-payload.patch
   STORAGE_GO_VERSION: "1.26.12"
   GOTOOLCHAIN: local
 
@@ -89,6 +92,7 @@ jobs:
           SBOM_CODEC_PATCH: ${{ github.workspace }}/${{ env.SBOM_CODEC_PATCH_PATH }}
           DEPENDENCY_SECURITY_PATCH: ${{ github.workspace }}/${{ env.DEPENDENCY_SECURITY_PATCH_PATH }}
           REPLAY_PATCH: ${{ github.workspace }}/${{ env.REPLAY_PATCH_PATH }}
+          STAGE_PAYLOAD_PATCH: ${{ github.workspace }}/${{ env.STAGE_PAYLOAD_PATCH_PATH }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${EXPECTED_SOURCE_COMMIT}"
@@ -126,6 +130,8 @@ jobs:
           git apply --check --unidiff-zero "${REPLAY_PATCH}"
           git apply --unidiff-zero "${REPLAY_PATCH}"
           test "$(git hash-object build/Dockerfile)" = 1cd7d9ba5cce5aa504ac4568f1709ebfeaeb906c
+          git apply --check "${STAGE_PAYLOAD_PATCH}"
+          git apply "${STAGE_PAYLOAD_PATCH}"
           git diff --check
           go test -race ./pkg/apis/softwarecomposition/... ./pkg/registry/file ./cmd/verify-longhorn-replay
 
@@ -198,6 +204,7 @@ jobs:
           SBOM_CODEC_PATCH: ${{ github.workspace }}/${{ env.SBOM_CODEC_PATCH_PATH }}
           DEPENDENCY_SECURITY_PATCH: ${{ github.workspace }}/${{ env.DEPENDENCY_SECURITY_PATCH_PATH }}
           REPLAY_PATCH: ${{ github.workspace }}/${{ env.REPLAY_PATCH_PATH }}
+          STAGE_PAYLOAD_PATCH: ${{ github.workspace }}/${{ env.STAGE_PAYLOAD_PATCH_PATH }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${EXPECTED_SOURCE_COMMIT}"
@@ -235,6 +242,8 @@ jobs:
           git apply --check --unidiff-zero "${REPLAY_PATCH}"
           git apply --unidiff-zero "${REPLAY_PATCH}"
           test "$(git hash-object build/Dockerfile)" = 1cd7d9ba5cce5aa504ac4568f1709ebfeaeb906c
+          git apply --check "${STAGE_PAYLOAD_PATCH}"
+          git apply "${STAGE_PAYLOAD_PATCH}"
           git diff --check
 
       - name: Set up Buildx container driver
