@@ -142,6 +142,18 @@
     },
     {
       "customType": "regex",
+      "description": "Track the Substrate worker image from its worker pool configuration so it can update with the Substrate charts.",
+      "managerFilePatterns": [
+        "/^k8s/providers/hetzner/infrastructure/agents/worker-pool\\.yaml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)[ \\t]*workerImage:[ \\t]*[\"']?ghcr\\.io/kagent-dev/substrate/ateworker-gvisor:(?<currentValue>[^@\\s\"']+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/kagent-dev/substrate/ateworker-gvisor"
+    },
+    {
+      "customType": "regex",
       "description": "Track the flux-operator OCI chart tag in its OCIRepository via the docker datasource. The dedicated manager preserves update discovery after the migration from HelmRepository/chart.spec to OCIRepository/chartRef.",
       "managerFilePatterns": [
         "/^k8s/bases/infrastructure/controllers/flux-operator/oci-repository\\.ya?ml$/"
@@ -415,7 +427,7 @@
       "automerge": false
     },
     {
-      "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. prPriority is below the default for that reason: PRs that wait for a reader must not take the open-PR places of updates that merge by themselves. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
+      "description": "Images and OCI charts from every registry but Docker Hub have no release date: Renovate reads one from Docker Hub only (https://docs.renovatebot.com/key-concepts/minimum-release-age/). The repository-wide wait therefore held each of them forever, ZITADEL's security releases included, and a list of names missed every dependency added after it (#5008, #7374). timestamp-optional lets a release without a date through, so this rule names what it leaves out instead: Docker Hub images, and the mail image's Caddy base, whose Dockerfile writes it without the docker.io prefix. A release that does carry a date still waits. Raising the PR adopts nothing: automerge is off for every ordinary update, whatever its type, because nothing soaks an undated update before it merges, so each one is read against its release notes first. Lower prPriority puts these proposals behind default-priority updates when Renovate creates PRs. Once opened, they still count toward the concurrent PR limit. A vulnerability-fix PR is the one exception and keeps the repository-wide vulnerabilityAlerts policy above.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["!docker.io/**", "!caddy"],
       "minimumReleaseAgeBehaviour": "timestamp-optional",
@@ -463,8 +475,11 @@
       "groupName": "actions runner charts"
     },
     {
-      "description": "The four substrate charts are released together, so they move in one PR.",
-      "matchPackageNames": ["ghcr.io/kagent-dev/substrate/helm/**"],
+      "description": "Update the four Substrate charts and worker image together because they share a release.",
+      "matchPackageNames": [
+        "ghcr.io/kagent-dev/substrate/helm/**",
+        "ghcr.io/kagent-dev/substrate/ateworker-gvisor"
+      ],
       "groupName": "substrate charts"
     },
     {

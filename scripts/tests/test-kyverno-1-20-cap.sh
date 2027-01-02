@@ -127,13 +127,41 @@ expect_fail 'cap shared with another package' 'must name only kyverno in matchPa
 sed 's/^KYVERNO_VERSION=.*/KYVERNO_VERSION="1.20.0"/' "${root_dir}/.github/scripts/kyverno-version.sh" >"${work}/kyverno-version.sh"
 expect_fail 'CLI pinned at 1.20' 'outside its cap' "KYVERNO_CLI_PIN_FILE=${work}/kyverno-version.sh"
 
-# 8b. A base image is bumped to 1.20 by hand, loses its version, or is not found at all.
-mkdir -p "${work}/images/bumped" "${work}/images/unversioned" "${work}/images/none"
+# 8b. A Dockerfile reference is bumped by hand, loses its version, or is absent.
+mkdir -p "${work}/images/"{bumped,unversioned,none,platform-bumped,platform-stable,copy-bumped,copy-stable}
 printf 'FROM reg.kyverno.io/kyverno/kyverno:v1.20.0@sha256:0 AS base\n' >"${work}/images/bumped/Dockerfile"
 printf 'FROM reg.kyverno.io/kyverno/kyverno@sha256:0\n' >"${work}/images/unversioned/Dockerfile"
 expect_fail 'base image at 1.20' 'is outside its cap' "IMAGE_ROOT=${work}/images/bumped"
 expect_fail 'base image without a version' 'names no exact version' "IMAGE_ROOT=${work}/images/unversioned"
-expect_fail 'no base image found' 'found no Kyverno base image' "IMAGE_ROOT=${work}/images/none"
+expect_fail 'no image reference found' 'found no Kyverno image reference' "IMAGE_ROOT=${work}/images/none"
+
+cat >"${work}/images/platform-bumped/Dockerfile" <<'DOCKERFILE'
+FROM reg.kyverno.io/kyverno/kyverno:v1.19.2 AS stable
+FROM --platform=$BUILDPLATFORM \
+    reg.kyverno.io/kyverno/kyverno:v1.21.0@sha256:0 AS base
+DOCKERFILE
+printf '  FrOm\t--platform=linux/amd64\treg.kyverno.io/kyverno/kyverno:v1.19.2 AS base\r\n' \
+  >"${work}/images/platform-stable/Dockerfile"
+expect_fail 'platform-qualified base image above the cap' 'kyverno:v1.21.0@sha256:0 is outside its cap' \
+  "IMAGE_ROOT=${work}/images/platform-bumped"
+expect_pass 'platform-qualified base image below the cap' "IMAGE_ROOT=${work}/images/platform-stable"
+
+cat >"${work}/images/copy-bumped/Dockerfile" <<'DOCKERFILE'
+FROM reg.kyverno.io/kyverno/kyverno:v1.19.2 AS stable
+FROM scratch
+COPY --chmod=0755 \
+    --from=reg.kyverno.io/kyverno/kyverno-cli:v1.21.0@sha256:0 /ko-app/kubectl-kyverno /bin/kyverno
+DOCKERFILE
+cat >"${work}/images/copy-stable/Dockerfile" <<'DOCKERFILE'
+FROM alpine:3.23 AS builder
+FROM scratch
+# COPY --from=reg.kyverno.io/kyverno/kyverno-cli:v1.21.0 /ko-app/kubectl-kyverno /bin/kyverno
+COPY --from=builder /bin/busybox /bin/busybox
+COPY --from=reg.kyverno.io/kyverno/kyverno-cli:1.19.2 /ko-app/kubectl-kyverno /bin/kyverno
+DOCKERFILE
+expect_fail 'COPY source image above the cap' 'kyverno-cli:v1.21.0@sha256:0 is outside its cap' \
+  "IMAGE_ROOT=${work}/images/copy-bumped"
+expect_pass 'COPY source image below the cap and a stage alias' "IMAGE_ROOT=${work}/images/copy-stable"
 
 # 9. Every chart version Flux would deploy is judged, in the base or set by an overlay.
 # Each case renders an edited copy of the manifest tree; the resource scan reads the real one.
