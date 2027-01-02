@@ -50,6 +50,10 @@ const deployCompositePath = "./.github/actions/deploy-prod"
 // inventory, and the heal used to report success over it (#3502). This check
 // is what makes a green heal mean prod matches main.
 const (
+	restoreDeployStepID = "restore-main"
+	// A successful restore covers revisions of main that predate the output.
+	orphanCheckCondition = "!cancelled() && (steps." + restoreDeployStepID + ".outcome == 'success' || " +
+		"steps." + restoreDeployStepID + ".outputs.flux_revision_ready == 'true')"
 	orphanCheckCommand  = "./scripts/check-flux-orphaned-objects.sh"
 	orphanCheckSince    = "          FLUX_ORPHANS_SINCE: ${{ github.event.merge_group.head_commit.timestamp }}"
 	orphanCheckBase     = "          FLUX_ORPHANS_BASE_SHA: ${{ github.event.merge_group.base_sha }}"
@@ -212,8 +216,7 @@ func validateCancellationJob(workflow string) error {
 
 // validateOrphanCheck pins the step that fails the heal when an object the
 // failed deploy applied is still in prod outside every Flux inventory. It must
-// run after the re-deploy, because before it the check reads the failed
-// revision's state, and nothing may let it pass without running or failing.
+// audit the restored revision even if a later check inside the deploy failed.
 func validateOrphanCheck(healJob string) error {
 	check, ok := extractStep(healJob, func(line string) bool {
 		return strings.TrimSpace(line) == orphanCheckCommand
@@ -221,8 +224,14 @@ func validateOrphanCheck(healJob string) error {
 	if !ok {
 		return errors.New("heal job does not check for objects the failed deploy left outside every Flux inventory")
 	}
-	if hasKey(check, "if") {
-		return errors.New("orphaned-object check must not carry a condition that can skip it")
+	var audit []struct {
+		If string `yaml:"if"`
+	}
+	if err := yaml.Unmarshal([]byte(check), &audit); err != nil {
+		return fmt.Errorf("parse orphaned-object check: %w", err)
+	}
+	if len(audit) != 1 || strings.Join(strings.Fields(audit[0].If), " ") != orphanCheckCondition {
+		return errors.New("orphaned-object check must run after a successful restore or confirmed Flux revision unless cancelled")
 	}
 	// Only objects created since the merge group was built can be its deploy's
 	// residue; the check warns about older ones without failing. A later
@@ -251,6 +260,17 @@ func validateOrphanCheck(healJob string) error {
 	deploy, ok := extractDeployStep(healJob)
 	if !ok {
 		return errors.New("heal job does not reach the shared deploy composite")
+	}
+	var restore []struct {
+		ID   string `yaml:"id"`
+		Uses string `yaml:"uses"`
+		If   any    `yaml:"if"`
+	}
+	if err := yaml.Unmarshal([]byte(deploy), &restore); err != nil {
+		return fmt.Errorf("parse heal deploy step: %w", err)
+	}
+	if len(restore) != 1 || restore[0].ID != restoreDeployStepID || restore[0].Uses != deployCompositePath || restore[0].If != nil {
+		return errors.New("heal job must run the shared deploy composite unconditionally with id restore-main")
 	}
 	if strings.Index(healJob, check) < strings.Index(healJob, deploy) {
 		return errors.New("orphaned-object check must run after the heal re-deploys main")

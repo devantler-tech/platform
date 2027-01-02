@@ -40,6 +40,9 @@ func TestServerCheckContract(t *testing.T) {
 		{"step between last check and update", "    - name: 🔄 Update cluster", "    - run: sleep 600\n      shell: bash\n    - name: 🔄 Update cluster"},
 		{"the default restores", "    default: deploy\n", "    default: restore\n"},
 		{"any step reports production untouched", " || steps.servers_still_ready.outputs.stopped", " || steps.servers_still_ready.outputs.stopped || steps.reconcile.outputs.stopped"},
+		{"missing Flux revision output", "  flux_revision_ready:\n", "  other:\n"},
+		{"Flux readiness without revision confirmation", "    value: " + fluxRevisionReadyOutput, "    value: ${{ steps.reconcile.outcome == 'success' }}"},
+		{"extra deploy output", "\nruns:\n", "\n  other:\n    value: 'true'\n\nruns:\n"},
 		{"a later step always runs", "      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}\n", "      if: always()\n"},
 		{"a later step runs whatever the result is", "      if: ${{ !cancelled() && steps.wait_flux_revision.outcome == 'success' }}\n", "      if: always() || steps.wait_flux_revision.outcome == 'success'\n"},
 	} {

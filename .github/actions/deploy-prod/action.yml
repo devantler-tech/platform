@@ -57,6 +57,11 @@ outputs:
     description: >-
       "true" only when a server check stopped this deploy before its first change to production.
     value: ${{ steps.servers_ready.outputs.stopped || steps.servers_still_ready.outputs.stopped }}
+  flux_revision_ready:
+    description: >-
+      "true" after Flux reconciliation succeeds and the published revision is confirmed ready.
+      A later Talos update failure does not invalidate this result.
+    value: ${{ steps.reconcile.outcome == 'success' && steps.wait_flux_revision.outcome == 'success' }}
 
 runs:
   using: composite
