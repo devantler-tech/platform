@@ -128,7 +128,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: sign-token
-              image: docker.io/alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
+              image: docker.io/alpine/openssl:3.5.10@sha256:f401ae0371b85a817461243aed367f9381e71189c284c8939d6f0addd97ab002
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
