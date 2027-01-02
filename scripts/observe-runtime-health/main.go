@@ -24,6 +24,7 @@ const (
 	runtimeHealthWorkflowRef   = "devantler-tech/platform/.github/workflows/observe-runtime-health.yaml@refs/heads/main"
 	nightlyBackupWorkflowRef   = "devantler-tech/platform/.github/workflows/verify-nightly-backup.yaml@refs/heads/main"
 	restoreEnvelopeWorkflowRef = "devantler-tech/platform/.github/workflows/verify-velero-restore-envelope.yaml@refs/heads/main"
+	veleroVPAWorkflowRef       = "devantler-tech/platform/.github/workflows/verify-velero-vpa.yaml@refs/heads/main"
 )
 
 var (
@@ -372,9 +373,12 @@ func observe(ctx context.Context, read readFunc, now time.Time) (snapshot, error
 }
 
 func allowedEnvironment(get func(string) string) bool {
-	workflow := get("GITHUB_WORKFLOW_REF")
-	return (workflow == runtimeHealthWorkflowRef || workflow == nightlyBackupWorkflowRef || workflow == restoreEnvelopeWorkflowRef) &&
-		get("GITHUB_REPOSITORY") == "devantler-tech/platform" && get("GITHUB_EVENT_NAME") == "workflow_dispatch" &&
+	switch get("GITHUB_WORKFLOW_REF") {
+	case runtimeHealthWorkflowRef, nightlyBackupWorkflowRef, restoreEnvelopeWorkflowRef, veleroVPAWorkflowRef:
+	default:
+		return false
+	}
+	return get("GITHUB_REPOSITORY") == "devantler-tech/platform" && get("GITHUB_EVENT_NAME") == "workflow_dispatch" &&
 		get("GITHUB_REF") == "refs/heads/main" && get("GITHUB_RUN_ATTEMPT") == "1" &&
 		get("PROD_OPERATION") == "observe-runtime-health" && commitPattern.MatchString(get("GITHUB_SHA"))
 }
@@ -415,6 +419,11 @@ func main() {
 		return
 	case restoreEnvelopeWorkflowRef:
 		if status := checkVeleroRestoreEnvelope(ctx, kubectlRead, time.Now(), os.Stdout); status != 0 {
+			os.Exit(status)
+		}
+		return
+	case veleroVPAWorkflowRef:
+		if status := checkVeleroVPAMode(ctx, kubectlRead, os.Stdout); status != 0 {
 			os.Exit(status)
 		}
 		return
