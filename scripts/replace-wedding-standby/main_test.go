@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,9 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -20,14 +21,30 @@ import (
 // TestLoopbackRequestReadsTheExporter exercises the real static Bash request,
 // rather than accepting a fake response from a script that never reaches HTTP.
 func TestLoopbackRequestReadsTheExporter(t *testing.T) {
+	t.Run("fenced exporter", func(t *testing.T) {
+		checkLoopbackExporterResponse(t, http.StatusOK, true)
+	})
+	t.Run("unavailable exporter", func(t *testing.T) {
+		checkLoopbackExporterResponse(t, http.StatusServiceUnavailable, false)
+	})
+}
+
+func checkLoopbackExporterResponse(t *testing.T, status int, wantFenced bool) {
+	t.Helper()
+	var requestReceived atomic.Bool
 	listener, err := net.Listen("tcp", "127.0.0.1:9187")
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestReceived.Store(true)
 		if r.Method != "GET" || r.URL.Path != "/metrics" || r.Proto != "HTTP/1.0" {
 			t.Errorf("unexpected exporter request: %s %s %s", r.Method, r.URL.Path, r.Proto)
 			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if status != http.StatusOK {
+			http.Error(w, "fixture exporter unavailable", status)
 			return
 		}
 		if _, err := fmt.Fprintln(w, "cnpg_collector_fencing_on 1"); err != nil {
@@ -46,16 +63,16 @@ func TestLoopbackRequestReadsTheExporter(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-p", "-c", metricsRequest)
-	cmd.Env = append(os.Environ(), "BASH_ENV=/no-such-startup-script")
-	if os.Getenv("WEDDING_REPAIR_OPERAND_TEST") == "true" {
-		// CI uses the immutable image currently observed on the failed Pod.
-		// Host networking lets this read-only container reach this local fixture.
-		cmd = exec.CommandContext(ctx, "docker", "run", "--rm", "--network=host", "--entrypoint=/usr/bin/timeout", "ghcr.io/cloudnative-pg/postgresql@sha256:42708a75345b7a48fdd9257b071830783a97fd228529196b6313187a7198e185", "--kill-after=2s", "10s", "/bin/bash", "--noprofile", "--norc", "-p", "-c", metricsRequest)
-	}
+	cmd := newLoopbackProbeCommand(ctx)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	b, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		phase := loopbackProbeFailurePhase(stderr.String(), requestReceived.Load())
+		t.Fatalf("loopback exporter probe failed %s: %v (deadline reached: %t)", phase, err, errors.Is(ctx.Err(), context.DeadlineExceeded))
+	}
+	if !requestReceived.Load() {
+		t.Fatal("loopback probe exited without reaching the exporter")
 	}
 	c := client{command: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
 		if args[0] == "exec" {
@@ -63,8 +80,8 @@ func TestLoopbackRequestReadsTheExporter(t *testing.T) {
 		}
 		return json.Marshal(fixture().pods[0])
 	}}
-	if !c.fenced(ctx, identity{"wedding-db-1", "target-uid"}) {
-		t.Fatalf("real exporter response was not acknowledged: %q", b)
+	if got := c.fenced(ctx, identity{"wedding-db-1", "target-uid"}); got != wantFenced {
+		t.Fatalf("loopback exporter returned HTTP %d: fenced = %t, want %t", status, got, wantFenced)
 	}
 }
 
