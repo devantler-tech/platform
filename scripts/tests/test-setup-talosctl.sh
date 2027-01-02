@@ -14,10 +14,12 @@ fake_bin="${test_root}/bin"
 runner_temp="${test_root}/runner"
 mkdir -p "${fixture_dir}" "${fake_bin}" "${runner_temp}"
 
-test_version='9.9.9'
+test_version='v9.9.9'
 
-printf '#!/usr/bin/env bash\nexit 0\n' >"${fixture_dir}/talosctl"
-served_digest=$(sha256sum "${fixture_dir}/talosctl" | cut -d' ' -f1)
+printf '#!/usr/bin/env bash\n# amd64 fixture\nexit 0\n' >"${fixture_dir}/talosctl-linux-amd64"
+printf '#!/usr/bin/env bash\n# arm64 fixture\nexit 0\n' >"${fixture_dir}/talosctl-linux-arm64"
+served_digest=$(sha256sum "${fixture_dir}/talosctl-linux-amd64" | cut -d' ' -f1)
+served_arm_digest=$(sha256sum "${fixture_dir}/talosctl-linux-arm64" | cut -d' ' -f1)
 
 # A digest that is syntactically valid and belongs to nothing.
 absent_digest=$(printf '%064d' 0)
@@ -40,12 +42,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 printf '%s %s\n' "${retry}" "${url}" >>"${TEST_RETRY_LOG}"
+release_base="https://github.com/siderolabs/talos/releases/download/${TEST_RELEASE_TAG}"
 case "${url}" in
-  */talosctl-linux-amd64 | */talosctl-linux-arm64)
-    cp "${TEST_FIXTURE_DIR}/talosctl" "${output}"
+  "${release_base}"/talosctl-linux-amd64 | "${release_base}"/talosctl-linux-arm64)
+    cp "${TEST_FIXTURE_DIR}/${url##*/}" "${output}"
     [ -z "${write_out}" ] || printf 200
     ;;
-  */sha256sum.txt)
+  "${release_base}"/sha256sum.txt)
     if [ "${TEST_MANIFEST_REACHABLE}" != '1' ]; then
       exit 22
     fi
@@ -83,19 +86,21 @@ FAKE_UNAME
 chmod +x "${fake_bin}/curl" "${fake_bin}/sudo" "${fake_bin}/talosctl" "${fake_bin}/uname"
 
 make_variant() {
-  pinned_digest=$1
-  pinned_arm_digest=${2:-"${absent_digest}"}
-  variant="${test_root}/setup-talosctl-variant.sh"
+  local pinned_digest=$1
+  local pinned_arm_digest=${2:-"${absent_digest}"}
+  local pinned_arm_version=${3:-"${test_version}"}
+  local variant="${test_root}/setup-talosctl-variant.sh"
   # The installer sources its download function from beside itself.
   cp "${repo_root}/.github/scripts/release-asset-download.shlib" "${test_root}/"
   sed \
     -e "s|^TALOS_VERSION=.*|TALOS_VERSION=\"${test_version}\"|" \
     -e "s|^TALOSCTL_SHA256=.*|TALOSCTL_SHA256=\"${pinned_digest}\"|" \
+    -e "s|^TALOSCTL_ARM64_VERSION=.*|TALOSCTL_ARM64_VERSION=\"${pinned_arm_version}\"|" \
     -e "s|^TALOSCTL_ARM64_SHA256=.*|TALOSCTL_ARM64_SHA256=\"${pinned_arm_digest}\"|" \
     "${script_under_test}" >"${variant}"
   chmod +x "${variant}"
   # Assert each replacement before exercising the installer.
-  grep -qx "TALOS_VERSION=\"${test_version}\"" "${variant}" ||
+  grep -Fqx "TALOS_VERSION=\"${test_version}\"" "${variant}" ||
     {
       printf 'version substitution did not fire\n' >&2
       exit 1
@@ -103,6 +108,11 @@ make_variant() {
   grep -qx "TALOSCTL_SHA256=\"${pinned_digest}\"" "${variant}" ||
     {
       printf 'digest substitution did not fire\n' >&2
+      exit 1
+    }
+  grep -Fqx "TALOSCTL_ARM64_VERSION=\"${pinned_arm_version}\"" "${variant}" ||
+    {
+      printf 'Arm64 version substitution did not fire\n' >&2
       exit 1
     }
   grep -qx "TALOSCTL_ARM64_SHA256=\"${pinned_arm_digest}\"" "${variant}" ||
@@ -124,6 +134,7 @@ run_installer() {
         RUNNER_TEMP="${runner_temp}" \
         GITHUB_TOKEN="" \
         TEST_FIXTURE_DIR="${fixture_dir}" \
+        TEST_RELEASE_TAG="${test_version}" \
         TEST_INSTALL_MARKER="${test_root}/installed" \
         TEST_MANIFEST_REACHABLE="${manifest_reachable:-1}" \
         TEST_RETRY_LOG="${test_root}/retries" \
@@ -166,6 +177,15 @@ assert_rejected_before_install() {
   esac
 }
 
+# --- Updating only the Arm64 version must fail before contacting the release host.
+make_variant "${served_digest}" "${served_arm_digest}" 'v9.9.10'
+run_installer
+assert_rejected_before_install 'talosctl architecture pins name different release tags'
+if [ -e "${test_root}/retries" ]; then
+  printf 'setup-talosctl.sh called curl with mismatched architecture version pins\n' >&2
+  exit 1
+fi
+
 # --- Case 1: the served bytes match the pin -> installs.
 printf '%s  talosctl-linux-amd64\n' "${served_digest}" >"${fixture_dir}/sha256sum.txt"
 make_variant "${served_digest}"
@@ -177,7 +197,7 @@ assert_installed
 printf '%s  talosctl-linux-amd64\n' "${served_digest}" >"${fixture_dir}/sha256sum.txt"
 make_variant "${absent_digest}"
 run_installer
-assert_rejected_before_install "the pinned talosctl digest is stale for v${test_version}"
+assert_rejected_before_install "the pinned talosctl digest is stale for ${test_version}"
 case "${output}" in
   *"${served_digest}"*) ;;
   *)
@@ -312,22 +332,22 @@ if assert_callsite "${test_root}/callsite-arm64.yaml" 'fixture(raw-arm64)' 2>/de
   exit 1
 fi
 
-make_variant "${absent_digest}" "${served_digest}"
+make_variant "${absent_digest}" "${served_arm_digest}"
 run_installer aarch64
 assert_installed
 run_installer aarch64 --verify-amd64
 assert_rejected_before_install 'talosctl digest mismatch'
 
-make_variant "${served_digest}" "${absent_digest}"
+make_variant "${served_digest}" "${served_digest}"
 run_installer aarch64 --verify-amd64
 if [ "${status}" -ne 0 ] || [ -e "${test_root}/installed" ] ||
-  [[ "${output}" != *'Verified talosctl-linux-amd64'* ]]; then
+  [[ "${output}" != *"Verified talosctl-linux-amd64 for ${test_version}"* ]]; then
   printf 'the Arm64 runner did not verify the x64 archive without installing it:\n%s\n' "${output}" >&2
   exit 1
 fi
-printf '%s  talosctl-linux-arm64\n' "${served_digest}" >"${fixture_dir}/sha256sum.txt"
+printf '%s  talosctl-linux-arm64\n' "${served_arm_digest}" >"${fixture_dir}/sha256sum.txt"
 run_installer aarch64
-assert_rejected_before_install "Set TALOSCTL_ARM64_SHA256 to ${served_digest}"
+assert_rejected_before_install "Set TALOSCTL_ARM64_SHA256 to ${served_arm_digest}"
 
 run_installer riscv64
 assert_rejected_before_install 'unsupported talosctl runner architecture: riscv64'
