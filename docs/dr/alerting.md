@@ -319,6 +319,11 @@ the Flux alert are prod-only too, so local/CI stays quiet by design.
   `kubescape/kubescape-hostdata-cleanup` alerts on its first failed run. The
   latter uses a 26-hour completion-age window so its daily cadence does not read
   as stale between healthy runs (#3739).
+  The daily `observability/image-scan-results` checks that every running image has a
+  vulnerability result from the last week. It starts suspended. After verifying
+  current coverage, activate it with a two-failure threshold and a 27-hour
+  staleness window in the detector's watch list. The Job log names missing or old
+  results.
   `bases/components/coroot-cronjob-failure-alert/cron-job-cronjob-failure-alert.yaml`
   carries a per-target failure threshold and completion-age window, and also
   alerts when a watched CronJob no longer exists. Its
