@@ -17,7 +17,7 @@ readonly replay_patch_file="${root_dir}/${replay_patch_path}"
 readonly helm_release="${root_dir}/k8s/bases/infrastructure/controllers/kubescape/helm-release.yaml"
 readonly source_commit='b35788b68337134fc2514574cde1ba7f1225fd43'
 readonly image_repository='ghcr.io/devantler-tech/platform-kubescape-storage'
-readonly image_tag='v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d'
+readonly image_tag='v0.0.297-sqlite-contention.11-ad8ab54da743cedd5d7030d238ae33afaff55612@sha256:d35db966a5f18852786bb75c8df417844e8af92d801c52c054333fee351332d6'
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
