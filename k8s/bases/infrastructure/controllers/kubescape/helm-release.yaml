@@ -306,8 +306,10 @@ spec:
         # Revision 11 also preserves newer SBOM metadata through the legacy
         # storage codec and updates the executable dependencies. Its immutable
         # publication and both shipped executables were verified under #5553.
+        # This build stages scan payloads and preserves the previous record
+        # when publication fails (#8500).
         repository: ghcr.io/devantler-tech/platform-kubescape-storage
-        tag: "v0.0.297-sqlite-contention.11-9e12e2cb464463da549b3af7eabe44c2248fe08f@sha256:9ba493e6a80cfb8eb1cad7cbee210e8b843eb46d761fa1ee3d87141a966dd81d"
+        tag: "v0.0.297-sqlite-contention.11-ad8ab54da743cedd5d7030d238ae33afaff55612@sha256:d35db966a5f18852786bb75c8df417844e8af92d801c52c054333fee351332d6"
         pullPolicy: IfNotPresent
     # Hetzner CSI provisions a minimum 10Gi volume; match the PVC request
     # to avoid Helm upgrade failures from PVC shrink rejection.
