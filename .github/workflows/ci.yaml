@@ -226,6 +226,7 @@ jobs:
     outputs:
       k8s: ${{ steps.filter.outputs.k8s }}
       portal_agent: ${{ steps.filter.outputs.portal_agent }}
+      portal_chat_value: ${{ steps.filter.outputs.portal_chat_value }}
       bridge_validation: ${{ steps.filter.outputs.bridge_validation }}
       talos: ${{ steps.filter.outputs.talos }}
       queue_receipt: ${{ steps.queue-receipt.outputs.receipt }}
@@ -297,6 +298,11 @@ jobs:
               - 'k8s/providers/hetzner/apps/customer-identity/**'
               - 'k8s/providers/hetzner/apps/openbao/**'
               - 'scripts/tests/customer-agent/**'
+            portal_chat_value:
+              - '.github/workflows/ci.yaml'
+              - 'scripts/check-portal-chat-value.sh'
+              - 'scripts/portal-chat-value-policy.json'
+              - 'scripts/tests/test-portal-chat-value.sh'
             k8s:
               - 'k8s/**'
               # The k8s-gated database monitoring gate, so a change to the
@@ -4013,6 +4019,49 @@ jobs:
           CUSTOMER_AGENT_NATIVE_TEST: "1"
         run: go test -count=1 -timeout=4m -v ./scripts/tests/customer-agent
 
+  validate-portal-chat-value:
+    name: 🧪 Validate portal chat scoring with offline fixtures
+    needs: [changes]
+    if: needs.changes.outputs.portal_chat_value == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: 📑 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 📌 Checkout the reviewed KTurbine source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/kturbine
+          ref: 7f8e65e27e1788ec30bf7115b476d93e9bacd351 # v2.31.1
+          path: .ci-kturbine
+          persist-credentials: false
+
+      - name: ⚙️ Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: 🔨 Build KTurbine for the fixture
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: "off"
+        run: |
+          mkdir -p "$RUNNER_TEMP/portal-chat-tools"
+          go -C .ci-kturbine build -mod=readonly -trimpath -o "$RUNNER_TEMP/portal-chat-tools/kturbine" .
+
+      - name: 🧪 Test the portal chat evaluator
+        timeout-minutes: 2
+        run: |
+          export PATH="$RUNNER_TEMP/portal-chat-tools:$PATH"
+          shellcheck scripts/check-portal-chat-value.sh scripts/tests/test-portal-chat-value.sh
+          bash scripts/tests/test-portal-chat-value.sh
+
   validate-agent-lane-runtime:
     name: 🧪 Validate Agent Lane Runtime
     needs: [changes]
@@ -5523,6 +5572,7 @@ jobs:
         validate-agent-lane-runtime,
         validate-manifest-regressions,
         validate-portal-agent,
+        validate-portal-chat-value,
         validate-go-regressions,
         validate-webapp-compiler,
         validate-publication-contract,
@@ -5638,6 +5688,7 @@ jobs:
             ${{ needs.validate-agent-lane-runtime.result }}
             ${{ needs.validate-manifest-regressions.result }}
             ${{ needs.validate-portal-agent.result }}
+            ${{ needs.validate-portal-chat-value.result }}
             ${{ needs.validate-go-regressions.result }}
             ${{ needs.validate-webapp-compiler.result }}
             ${{ needs.validate-publication-contract.result }}
@@ -5728,6 +5779,20 @@ jobs:
             printf 'Portal machine proof was %s; expected %s\n' "$PROOF_RESULT" "$expected" >&2
             exit 1
           fi
+
+      - name: 🧪 Require selected portal chat scoring validation
+        env:
+          SELECTED: ${{ needs.changes.outputs.portal_chat_value }}
+          PROOF_RESULT: ${{ needs.validate-portal-chat-value.result }}
+        run: |
+          case "$SELECTED:$PROOF_RESULT" in
+            true:success | false:skipped) ;;
+            *)
+              printf 'Unexpected portal chat validation result (selected=%s, result=%s)\n' \
+                "$SELECTED" "$PROOF_RESULT" >&2
+              exit 1
+              ;;
+          esac
 
       - name: 🧪 Require complete Go regressions
         env:
