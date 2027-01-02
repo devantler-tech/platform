@@ -14,7 +14,10 @@ if git diff --quiet "${GITHUB_SHA:?}" refs/remotes/origin/main -- "${paths[@]}";
   image="${digest_ref%@*}"
   docker buildx imagetools create --prefer-index=false --tag "${image}:main" "$digest_ref"
   tagged_digest="$(docker buildx imagetools inspect "${image}:main" --format '{{.Manifest.Digest}}')"
-  test "${image}@${tagged_digest}" = "$digest_ref"
+  if [[ "${image}@${tagged_digest}" != "$digest_ref" ]]; then
+    printf 'Renovate main tag returned %s for %s. Expected %s.\n' "$tagged_digest" "$image" "$digest_ref" >&2
+    exit 1
+  fi
   printf 'Renovate main tag points at %s\n' "$digest_ref"
 else
   status=$?
