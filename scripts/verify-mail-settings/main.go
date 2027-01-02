@@ -9,8 +9,14 @@
 // that the server matches the deployed Secret, not that this Secret is current.
 //
 // Exit status, which is all the public log shows: 0 when every Setting in Git
-// is deployed, observed and matches, 1 when at least one differs from the
-// server, 2 when that is unknown.
+// is deployed, observed and matches, 2 when that is unknown, 3 when the server
+// only waits for a reload, and 10+n when at least one differs from the server.
+// Then n is the place of the first one among the sorted manifests, so for status
+// 15 this prints its name:
+//
+//	ls k8s/bases/infrastructure/stalwart/settings/setting-*.yaml | LC_ALL=C sort | sed -n 5p
+//
+// The names are public in Git. What differs, and every other one, stays encrypted.
 package main
 
 import (
@@ -52,6 +58,44 @@ var accountName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 // errDiffers says the check ran in full and the mail server does not match.
 var errDiffers = errors.New("the mail server does not match Git")
 
+// differences is an errDiffers that knows which Setting to name first.
+type differences struct {
+	first        int // place among the sorted names, from 1; 0 when none differs in a value
+	count, total int
+}
+
+func (d differences) Error() string {
+	return fmt.Sprintf("%v: %d of %d Settings differ", errDiffers, d.count, d.total)
+}
+
+func (d differences) Is(target error) bool { return target == errDiffers }
+
+const (
+	exitUnknown = 2
+	exitReload  = 3
+	exitDiffers = 10
+	// maxExit stays clear of the statuses a shell gives a stopped program.
+	maxExit = 125
+)
+
+// exitStatus says in one number what the public log may show.
+func exitStatus(err error) int {
+	var found differences
+
+	switch {
+	case err == nil:
+		return 0
+	case !errors.As(err, &found):
+		return exitUnknown
+	case found.first == 0:
+		return exitReload
+	case exitDiffers+found.first > maxExit:
+		return 1
+	default:
+		return exitDiffers + found.first
+	}
+}
+
 type condition struct {
 	Type               string `json:"type"`
 	Status             string `json:"status"`
@@ -89,11 +133,7 @@ func main() {
 
 	fmt.Fprintln(os.Stderr, err)
 
-	if errors.Is(err, errDiffers) {
-		os.Exit(1)
-	}
-
-	os.Exit(2)
+	os.Exit(exitStatus(err))
 }
 
 func run() error {
@@ -285,6 +325,8 @@ func readNames(ctx context.Context, client *http.Client, host string) (map[strin
 func verify(want map[string]map[string]any, live []setting, output io.Writer) error {
 	var unknown, different []string
 
+	first := 0
+
 	byName := make(map[string]setting, len(live))
 	for _, item := range live {
 		byName[item.Metadata.Name] = item
@@ -293,7 +335,7 @@ func verify(want map[string]map[string]any, live []setting, output io.Writer) er
 		}
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(want)) {
+	for place, name := range slices.Sorted(maps.Keys(want)) {
 		item, found := byName[name]
 
 		switch observed := item.Status.AtProvider; {
@@ -305,6 +347,10 @@ func verify(want map[string]map[string]any, live []setting, output io.Writer) er
 			unknown = append(unknown, name+": not observed")
 		case len(observed.Differs) != 0:
 			different = append(different, name+": differs in "+strings.Join(observed.Differs, ", "))
+
+			if first == 0 {
+				first = place + 1
+			}
 		case observed.ReloadPending:
 			different = append(different, name+": waits for a reload")
 		}
@@ -320,7 +366,7 @@ func verify(want map[string]map[string]any, live []setting, output io.Writer) er
 	case len(want) == 0 || len(unknown) != 0:
 		return fmt.Errorf("%d of %d Settings are unknown", len(unknown), len(want))
 	case len(different) != 0:
-		return fmt.Errorf("%w: %d of %d Settings differ", errDiffers, len(different), len(want))
+		return differences{first: first, count: len(different), total: len(want)}
 	}
 
 	if _, err := fmt.Fprintf(output, "All %d Settings matched the mail server when last observed.\n", len(want)); err != nil {

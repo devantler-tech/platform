@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -183,5 +184,66 @@ func TestDeclaredReadsEverySettingInGit(t *testing.T) {
 
 	if _, err := declared("../../"+settingsDirectory, variables, names); err == nil {
 		t.Fatal("variables without a domain passed")
+	}
+}
+
+// The exit status is all an engineer without the key sees, so it must name the
+// first Setting that differs, and never show an unknown result as a difference.
+func TestExitStatusNamesTheFirstDifference(t *testing.T) {
+	item := func(name, observed string) string {
+		named := strings.Replace(healthy, `"name":"imap"`, `"name":"`+name+`"`, 1)
+
+		return strings.Replace(named, `"atProvider":{}`, `"atProvider":{`+observed+`}`, 1)
+	}
+
+	const differs, reload = `"differs":["x"]`, `"reloadPending":true`
+
+	for name, test := range map[string]struct {
+		items []string
+		want  int
+	}{
+		"all match":                       {[]string{item("a", ""), item("b", ""), item("c", "")}, 0},
+		"one is missing":                  {[]string{item("a", differs), item("b", "")}, 2},
+		"one waits for a reload":          {[]string{item("a", ""), item("b", reload), item("c", "")}, 3},
+		"the first differs":               {[]string{item("a", differs), item("b", ""), item("c", "")}, 11},
+		"two differ, listed in any order": {[]string{item("c", differs), item("b", differs), item("a", "")}, 12},
+		"a reload comes before":           {[]string{item("a", reload), item("b", ""), item("c", differs)}, 13},
+	} {
+		_, err := check(t, http.StatusOK, list(test.items...), "c", "a", "b")
+		if got := exitStatus(err); got != test.want {
+			t.Errorf("%s: status %d, want %d (%v)", name, got, test.want, err)
+		}
+	}
+
+	if got := exitStatus(differences{first: maxExit}); got != 1 {
+		t.Errorf("a place beyond the range gave %d", got)
+	}
+}
+
+// The place in the exit status is looked up among the file names.
+func TestFilesSortLikeTheirSettings(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", settingsDirectory, "setting-*.yaml"))
+	if err != nil || len(files) == 0 || exitDiffers+len(files) > maxExit {
+		t.Fatalf("got %d manifests, %v", len(files), err)
+	}
+
+	var names []string
+
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "setting-"), ".yaml")
+		if !strings.Contains(string(raw), "\n  name: "+name+"\n") {
+			t.Errorf("%s holds a Setting with another name", filepath.Base(file))
+		}
+
+		names = append(names, name)
+	}
+
+	if !slices.IsSorted(names) {
+		t.Error("the file names sort in another order than the Settings")
 	}
 }
