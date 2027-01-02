@@ -94,12 +94,12 @@ func policyMatches(want, actual any, key string) bool {
 		return receivingAliasesMatch(want, actual)
 	}
 	switch key {
-	// A listener's PROXY trust is compared exactly: an expected empty trust
-	// must not accept a trust that an earlier plan left in place. So are the
-	// advertised services, and the MTA-STS hosts: a stored POP3 entry or a host that
-	// is not declared must not survive.
+	// An empty global or listener PROXY trust must reject any retained entry.
+	// Advertised services and MTA-STS hosts also require exact matches.
 	// The address lists are empty, and an empty list must not match one with sources.
-	case "asnUrls", "geoUrls", "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds", "defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes", "key", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
+	case "asnUrls", "geoUrls", "match", "enabledPermissions", "disabledPermissions", "bind", "urlPrefix", "events", "roleIds",
+		"defaultUserRoleIds", "defaultAdminRoleIds", "redirectUris", "postLogoutRedirectUris", "scopes", "grantTypes", "requireScopes",
+		"key", "proxyTrustedNetworks", "overrideProxyTrustedNetworks", "services", "mxHosts", "acceptedAudiences", "oauthScopes":
 		return reflect.DeepEqual(want, actual)
 	}
 	if wm, ok := want.(map[string]any); ok {
