@@ -57,12 +57,15 @@ var (
 	errMarkerUnsynced = errors.New("marker")
 )
 
-// migrationPreviewFailure keeps the CLI result limited to the failed phase.
-type migrationPreviewFailure struct{ cause error }
+// migrationFailure keeps the CLI result limited to the failed phase.
+type migrationFailure struct {
+	step  string
+	cause error
+}
 
-func (failure migrationPreviewFailure) Error() string { return "preview" }
+func (failure migrationFailure) Error() string { return failure.step }
 
-func (failure migrationPreviewFailure) Unwrap() error { return failure.cause }
+func (failure migrationFailure) Unwrap() error { return failure.cause }
 
 type migration struct {
 	runtime              bootstrapRuntime
@@ -171,7 +174,9 @@ func migrationResult(claimed, discarded bool, err error) (string, int) {
 // migrateStore reports whether it claimed the target. Before that it writes to neither
 // volume. After that only the last step makes the target usable.
 func migrateStore(ctx context.Context, m migration) (claimed bool, result error) {
-	failed := func(step string) (bool, error) { return claimed, errors.New(step) }
+	failed := func(step string, causes ...error) (bool, error) {
+		return claimed, migrationFailure{step: step, cause: errors.Join(causes...)}
+	}
 	if !verifyV1Tools(ctx, m.runtime) || verifyToolVersion(ctx, m.tool, migrationToolVersion) != nil {
 		return failed("tool versions")
 	}
@@ -200,7 +205,7 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	// A copy of the settings, accounts and queue shows most refusals while nothing is written.
 	preview, err := m.preview(ctx, work, source)
 	if err != nil {
-		return false, migrationPreviewFailure{cause: err}
+		return failed("preview", err)
 	}
 	if preview.loss {
 		return failed("report")

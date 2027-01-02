@@ -847,7 +847,7 @@ func TestRehearsalKnowsEveryStepOfTheMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []string{}
-	for _, step := range regexp.MustCompile(`failed\("([^"]*)"\)`).FindAllStringSubmatch(string(source), -1) {
+	for _, step := range regexp.MustCompile(`failed\("([^"]*)"[,)]`).FindAllStringSubmatch(string(source), -1) {
 		steps = append(steps, step[1])
 		if migrateRefusal.FindStringSubmatch("Email store migration refused at its "+step[1]+". x") == nil {
 			t.Errorf("the step %q is not recognized", step[1])
