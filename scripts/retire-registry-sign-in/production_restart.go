@@ -8,6 +8,7 @@ import (
 
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -25,6 +26,7 @@ var (
 	volumeResource      = schema.GroupVersionResource{Group: "longhorn.io", Version: "v1beta2", Resource: "volumes"}
 	budgetResource      = schema.GroupVersionResource{Group: "policy", Version: "v1", Resource: "poddisruptionbudgets"}
 	attachmentResource  = schema.GroupVersionResource{Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments"}
+	usageResource       = schema.GroupVersionResource{Group: "metrics.k8s.io", Version: "v1beta1", Resource: "pods"}
 )
 
 func (p *production) list(ctx context.Context, resource schema.GroupVersionResource, selector string) ([]unstructured.Unstructured, error) {
@@ -224,4 +226,60 @@ func (p *production) restart(ctx context.Context, s server) error {
 		return errServer
 	}
 	return nil
+}
+
+// workerLabel is on every pod that can hold an agent run.
+const workerLabel = "ate.dev/worker-pool"
+
+// busyMemory separates a worker with a run from an idle one. In a day of runs in December
+// 2026 a run used at least 390 MiB, and an idle worker 3 to 13 MiB, or up to 208 MiB while
+// files of its last run were still cached. A wrong answer in between only makes the restart wait.
+var busyMemory = resource.MustParse("128Mi")
+
+func (p *production) busyWorkers(ctx context.Context) (int, error) {
+	pods, err := p.list(ctx, podResource, workerLabel)
+	if err != nil {
+		return 0, err
+	}
+	usage, err := p.list(ctx, usageResource, workerLabel)
+	if err != nil {
+		return 0, err
+	}
+	return countBusy(pods, usage)
+}
+
+// countBusy fails without any worker and counts one without a measurement as busy, so
+// missing numbers never look like a gap.
+func countBusy(pods, usage []unstructured.Unstructured) (int, error) {
+	used := map[string]resource.Quantity{}
+	for _, item := range usage {
+		containers, _, _ := unstructured.NestedSlice(item.Object, "containers")
+		var sum resource.Quantity
+		for _, raw := range containers {
+			container, _ := raw.(map[string]any)
+			text, _, _ := unstructured.NestedString(container, "usage", "memory")
+			memory, err := resource.ParseQuantity(text)
+			if err != nil {
+				return 0, errKubernetes
+			}
+			sum.Add(memory)
+		}
+		if len(containers) > 0 {
+			used[fullName(item)] = sum
+		}
+	}
+	workers, busy := 0, 0
+	for _, pod := range pods {
+		if phase, _, _ := unstructured.NestedString(pod.Object, "status", "phase"); phase == "Succeeded" || phase == "Failed" {
+			continue
+		}
+		workers++
+		if memory, measured := used[fullName(pod)]; !measured || memory.Cmp(busyMemory) >= 0 {
+			busy++
+		}
+	}
+	if workers == 0 {
+		return 0, errKubernetes
+	}
+	return busy, nil
 }

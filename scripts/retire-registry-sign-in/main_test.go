@@ -40,6 +40,9 @@ type fake struct {
 	configErrors                       map[string]error
 	now                                health
 	disks                              int
+	busy                               int
+	busyError                          error
+	onBusy                             func(*fake)
 	stuck                              string
 	stuckError                         error
 	closedAgain                        bool

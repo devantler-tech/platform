@@ -1,6 +1,9 @@
 ---
 name: Retire Registry Sign-In
 
+# The public record of who did what, and the issue that says why.
+run-name: "${{ inputs.operation }} by ${{ github.actor }}, see #${{ inputs.issue }}"
+
 # Finds a retired registry sign-in in the Talos configuration of the servers and
 # removes it from one worker. KSail carries that block over on every update, so no
 # deploy removes it. A worker stops using the sign-in only after a restart, which is
@@ -38,6 +41,10 @@ name: Retire Registry Sign-In
           - open-worker-3
           - open-worker-2
           - open-worker-1
+      issue:
+        description: Number of the platform issue that says why this is needed
+        required: true
+        type: number
       confirm:
         description: Type the selected operation exactly
         required: true
@@ -59,4 +66,4 @@ jobs:
       confirm: ${{ inputs.confirm }}
       program: scripts/retire-registry-sign-in
       talos-config: true
-      timeout-minutes: 75
+      timeout-minutes: 100

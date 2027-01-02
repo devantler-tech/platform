@@ -17,6 +17,13 @@ import (
 
 func (f *fake) health(context.Context) (health, error) { return f.now, nil }
 
+func (f *fake) busyWorkers(context.Context) (int, error) {
+	if f.onBusy != nil {
+		f.onBusy(f)
+	}
+	return f.busy, f.busyError
+}
+
 func (f *fake) attached(context.Context, string) (int, error) { return f.disks, nil }
 
 func (f *fake) immovable(context.Context, string) (string, error) { return f.stuck, f.stuckError }
@@ -227,6 +234,68 @@ func TestRestartReportsABadReturn(t *testing.T) {
 				t.Fatalf("exit %d, calls %v, output:\n%s", code, f.calls, out)
 			}
 		})
+	}
+}
+
+// A run must end, and stay ended, before the server is touched.
+func TestRestartWaitsForAGapBetweenAgentRuns(t *testing.T) {
+	f := newRestartFake(t)
+	readings := 0
+	f.onBusy = func(f *fake) {
+		readings++
+		if len(f.calls) != 0 {
+			t.Error("the server was touched before the gap")
+		}
+		// One run ends, and another starts just before the gap is long enough.
+		f.busy = 0
+		if readings <= 3 || readings == quietReadings+3 {
+			f.busy = 1
+		}
+	}
+	if code, out := operate(t, f, restartTarget); code != 0 || readings != 2*quietReadings+3 {
+		t.Fatalf("exit %d after %d readings, output:\n%s", code, readings, out)
+	}
+	for want, breakIt := range map[string]func(*fake){
+		"an agent run is active":              func(f *fake) { f.busy = 1 },
+		"the agent workers could not be read": func(f *fake) { f.busyError = errLeaky },
+	} {
+		f := newRestartFake(t)
+		breakIt(f)
+		ctx, cancel := context.WithCancel(context.Background())
+		f.onBusy = func(*fake) { cancel() }
+		code, out := operate(t, f, func(o operation) error { return o.restart(ctx, target) })
+		if code != 1 || len(f.calls) != 0 || !strings.Contains(out, want+"; nothing changed") {
+			t.Errorf("exit %d, calls %v, output:\n%s", code, f.calls, out)
+		}
+		cancel()
+	}
+}
+
+func TestCountBusyNeverTakesMissingNumbersForAGap(t *testing.T) {
+	worker := func(name, phase string) unstructured.Unstructured {
+		return object("a", name, map[string]any{"status": map[string]any{"phase": phase}})
+	}
+	uses := func(name, memory string) unstructured.Unstructured {
+		return object("a", name, map[string]any{"containers": []any{map[string]any{"usage": map[string]any{"memory": memory}}}})
+	}
+	list := func(items ...unstructured.Unstructured) []unstructured.Unstructured { return items }
+	for name, tc := range map[string]struct {
+		pods, usage []unstructured.Unstructured
+		busy        int
+		fails       bool
+	}{
+		"idle":         {list(worker("1", "Running"), worker("2", "Running")), list(uses("1", "13264Ki"), uses("2", "127Mi")), 0, false},
+		"one run":      {list(worker("1", "Running"), worker("2", "Running")), list(uses("1", "13264Ki"), uses("2", "390Mi")), 1, false},
+		"not measured": {list(worker("1", "Running"), worker("2", "Pending")), list(uses("1", "12Mi")), 1, false},
+		"ended pod":    {list(worker("1", "Running"), worker("2", "Failed")), list(uses("1", "12Mi")), 0, false},
+		"no container": {list(worker("1", "Running")), list(object("a", "1", map[string]any{})), 1, false},
+		"unreadable":   {list(worker("1", "Running")), list(uses("1", "much")), 0, true},
+		"no worker":    {nil, nil, 0, true},
+		"only ended":   {list(worker("1", "Failed")), nil, 0, true},
+	} {
+		if busy, err := countBusy(tc.pods, tc.usage); busy != tc.busy || (err != nil) != tc.fails {
+			t.Errorf("%s: %d busy, %v", name, busy, err)
+		}
 	}
 }
 

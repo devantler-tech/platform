@@ -68,6 +68,8 @@ type cluster interface {
 
 	// These serve the restart.
 	health(context.Context) (health, error)
+	// busyWorkers counts the agent workers that hold a run now.
+	busyWorkers(context.Context) (int, error)
 	attached(ctx context.Context, name string) (int, error)
 	// immovable names a pod on the server that no eviction could move now.
 	immovable(ctx context.Context, name string) (string, error)

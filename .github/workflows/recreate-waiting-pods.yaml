@@ -1,6 +1,9 @@
 ---
 name: Recreate Waiting Pods
 
+# The public record of who did what, and the issue that says why.
+run-name: "${{ inputs.operation }} by ${{ github.actor }}, see #${{ inputs.issue }}"
+
 # Temporary, for #8632: recreate a fixed list of pods that cannot start because
 # their node cannot download their image, so that they start on another node.
 "on":
@@ -15,6 +18,10 @@ name: Recreate Waiting Pods
         options:
           - observe-waiting-pods
           - recreate-waiting-pods
+      issue:
+        description: Number of the platform issue that says why this is needed
+        required: true
+        type: number
       confirm:
         description: Type the selected operation exactly
         required: true

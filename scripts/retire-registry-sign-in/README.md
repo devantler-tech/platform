@@ -41,15 +41,17 @@ a hard power reset: Talos may still be writing the change to disk.
 `restart-worker-<n>` restarts one worker that no longer has the older block. It holds
 the deploy lock, so no deploy runs meanwhile.
 
-1. It starts only if every server is ready and open, every database has all its
+1. It waits for a gap between agent runs, for up to 20 minutes. A run is active when one of
+   the agent workers uses 128 MiB or more. Three minutes without one count as a gap.
+2. It starts only if every server is ready and open, every database has all its
    members on different servers, every StatefulSet is complete, every attached volume
    has all its copies, and the database backup plugin runs.
-2. It closes the worker and evicts its pods with `kubectl drain`, so every disruption
+3. It closes the worker and evicts its pods with `kubectl drain`, so every disruption
    budget counts. Longhorn's instance managers stay until the restart.
-3. It waits until no disk is attached there and every database serves from another
+4. It waits until no disk is attached there and every database serves from another
    server. If that takes too long, it opens the worker again and restarts nothing.
-4. It restarts the worker once, waits for a new start and opens it.
-5. It waits up to 20 minutes until everything from step 1 is true again and no
+5. It restarts the worker once, waits for a new start and opens it.
+6. It waits up to 20 minutes until everything from step 2 is true again and no
    Deployment has fewer pods than before. Otherwise it exits 3 and names the first
    problem, for example two members of one database on the same server.
 
