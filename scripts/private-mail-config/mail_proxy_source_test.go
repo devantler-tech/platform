@@ -189,3 +189,26 @@ func TestReadbackComparesListenerProxyTrustExactly(t *testing.T) {
 		})
 	}
 }
+
+func TestReadbackComparesGlobalProxyTrustExactly(t *testing.T) {
+	const declaredNetwork = "192.0.2.0/24"
+	const extraNetwork = "198.51.100.0/24"
+	for _, tc := range []struct {
+		name             string
+		declared, stored map[string]any
+		match            bool
+	}{
+		{"empty trust", map[string]any{}, map[string]any{}, true},
+		{"exact trust", map[string]any{declaredNetwork: true}, map[string]any{declaredNetwork: true}, true},
+		{"retained trust", map[string]any{}, map[string]any{extraNetwork: true}, false},
+		{"extra trust", map[string]any{declaredNetwork: true}, map[string]any{declaredNetwork: true, extraNetwork: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			declared := map[string]any{"proxyTrustedNetworks": tc.declared}
+			stored := map[string]any{"proxyTrustedNetworks": tc.stored, "nativeDefault": true}
+			if got := policyMatches(declared, stored, ""); got != tc.match {
+				t.Fatalf("SystemSettings readback match=%v want %v", got, tc.match)
+			}
+		})
+	}
+}
