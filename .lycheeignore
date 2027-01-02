@@ -36,7 +36,7 @@
 
 # These workflow URIs are certificate identities verified by Cosign. The predicate
 # URIs identify the attestation formats. Keep the published identifiers exact.
-^https://github\.com/devantler-tech/platform/\.github/workflows/publish-(alert-publisher|coroot-checkpoint-hotfix|coroot-node-agent-hotfix|dex-security-image|kagent-claude-harness|kubescape-node-agent-hotfix|kubescape-storage-hotfix|kyverno-background-hotfix|kyverno-migration-runtime|kyverno-reports-hotfix|longhorn-v1-retirement|longhorn-v2-only|private-mail-bootstrap)\.yaml@refs/heads/main$
+^https://github\.com/devantler-tech/platform/\.github/workflows/publish-(alert-publisher|coroot-checkpoint-hotfix|coroot-node-agent-hotfix|dex-security-image|kagent-claude-harness|kubescape-node-agent-hotfix|kubescape-storage-hotfix|kyverno-background-hotfix|kyverno-migration-runtime|kyverno-reports-hotfix|longhorn-v1-retirement|longhorn-v2-only|private-mail-bootstrap|ses-relay-preflight)\.yaml@refs/heads/main$
 ^https://devantler\.tech/attestations/(alert-publisher-build|dex-build|longhorn-retirement-build|longhorn-v2-only-build)/v1$
 
 # The reviewed runner policy names artifact download hosts. Their root paths serve no document.
