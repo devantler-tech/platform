@@ -21,7 +21,7 @@ require (
 	github.com/go-task/slim-sprig/v3 v3.0.0
 	github.com/google/go-github/v88 v88.0.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/siderolabs/talos/pkg/machinery v1.14.8
+	github.com/siderolabs/talos/pkg/machinery v1.14.9
 	go.yaml.in/yaml/v2 v2.4.5
 	golang.org/x/net v0.65.0
 	golang.org/x/time v0.16.0
