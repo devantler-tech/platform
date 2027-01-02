@@ -407,6 +407,31 @@ func TestMigrationRefusesBeforeItWritesToEitherVolume(t *testing.T) {
 	}
 }
 
+func TestMigrationPreviewKeepsExitErrorPrivate(t *testing.T) {
+	for _, command := range []string{"run", "status"} {
+		t.Run(command, func(t *testing.T) {
+			f := migratable(t)
+			if command == "run" {
+				f.put(t, "fail-preview", "")
+			} else if err := os.Remove(filepath.Join(f.dir, "status-preview")); err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := migrateStore(context.Background(), f.migration)
+			if claimed || err == nil || err.Error() != "preview" {
+				t.Fatalf("claimed = %v, refused at %v, want an unclaimed preview refusal", claimed, err)
+			}
+			const want = "Email store migration refused at its preview. Both volumes are unchanged."
+			if message, status := migrationResult(claimed, false, err); message != want || status != 2 {
+				t.Fatalf("migration result = %q, %d, want %q, 2", message, status, want)
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("underlying preview error = %v, want exit status 1", exit)
+			}
+		})
+	}
+}
+
 func TestMigrationNeverMarksAnUnverifiedStore(t *testing.T) {
 	status := func(runs ...string) string { return `{"runs":[` + strings.Join(runs, ",") + `]}` }
 	swap := func(run, from, to string) string { return strings.Replace(run, from, to, 1) }
@@ -444,7 +469,7 @@ func TestMigrationNeverMarksAnUnverifiedStore(t *testing.T) {
 			f.put(t, tc.file, tc.content)
 			claimed, err := migrateStore(context.Background(), f.migration)
 			if err == nil || !claimed || err.Error() != tc.step {
-				t.Fatalf("claimed = %v, failed at %v, want %s", claimed, err, tc.step)
+				t.Fatalf("claimed = %v, failed at %v (cause: %v), want %s", claimed, err, errors.Unwrap(err), tc.step)
 			}
 			marker, err := os.ReadFile(filepath.Join(f.target, storeGenerationMarker))
 			if err != nil || string(marker) != storeGenerationUnfinished {
