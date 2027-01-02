@@ -9,6 +9,7 @@ on:
       - scripts/alert-publisher/**
       - go.mod
       - go.sum
+      - .github/scripts/promote-verified-image.sh
       - .github/scripts/setup-supply-chain-tools.sh
       - .github/scripts/retry-signing.sh
       - .github/scripts/release-asset-download.shlib
@@ -158,4 +159,5 @@ jobs:
             cosign verify-attestation --type "${type}" --certificate-identity "${identity}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com "${digest_ref}" > /dev/null
           done
+          bash .github/scripts/promote-verified-image.sh .github/workflows/publish-alert-publisher.yaml "${digest_ref}"
           printf 'Published and verified: %s\n' "${digest_ref}"
