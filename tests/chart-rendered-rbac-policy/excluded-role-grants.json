@@ -18,20 +18,6 @@
               ""
             ],
             "resources": [
-              "events"
-            ],
-            "verbs": [
-              "create",
-              "delete",
-              "patch",
-              "update"
-            ]
-          },
-          {
-            "apiGroups": [
-              ""
-            ],
-            "resources": [
               "secrets"
             ],
             "verbs": [
@@ -73,6 +59,21 @@
               "patch",
               "update",
               "watch"
+            ]
+          },
+          {
+            "apiGroups": [
+              "",
+              "events.k8s.io"
+            ],
+            "resources": [
+              "events"
+            ],
+            "verbs": [
+              "create",
+              "delete",
+              "patch",
+              "update"
             ]
           },
           {
@@ -326,20 +327,6 @@
           ""
         ],
         "resources": [
-          "events"
-        ],
-        "verbs": [
-          "create",
-          "delete",
-          "patch",
-          "update"
-        ]
-      },
-      {
-        "apiGroups": [
-          ""
-        ],
-        "resources": [
           "secrets"
         ],
         "verbs": [
@@ -381,6 +368,21 @@
           "patch",
           "update",
           "watch"
+        ]
+      },
+      {
+        "apiGroups": [
+          "",
+          "events.k8s.io"
+        ],
+        "resources": [
+          "events"
+        ],
+        "verbs": [
+          "create",
+          "delete",
+          "patch",
+          "update"
         ]
       },
       {
