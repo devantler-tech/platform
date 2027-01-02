@@ -57,6 +57,13 @@ var (
 	errMarkerUnsynced = errors.New("marker")
 )
 
+// migrationPreviewFailure keeps the CLI result limited to the failed phase.
+type migrationPreviewFailure struct{ cause error }
+
+func (failure migrationPreviewFailure) Error() string { return "preview" }
+
+func (failure migrationPreviewFailure) Unwrap() error { return failure.cause }
+
 type migration struct {
 	runtime              bootstrapRuntime
 	tool, source, target string
@@ -193,7 +200,7 @@ func migrateStore(ctx context.Context, m migration) (claimed bool, result error)
 	// A copy of the settings, accounts and queue shows most refusals while nothing is written.
 	preview, err := m.preview(ctx, work, source)
 	if err != nil {
-		return failed("preview")
+		return false, migrationPreviewFailure{cause: err}
 	}
 	if preview.loss {
 		return failed("report")
@@ -454,7 +461,10 @@ func (m migration) preview(ctx context.Context, work, source string) (preview mi
 	status, err := m.status(ctx, work, state)
 	if err != nil || !status.copied() {
 		m.unexpectedLoss(ctx, work, state)
-		return preview, errConfiguration
+		if err == nil {
+			err = errConfiguration
+		}
+		return preview, err
 	}
 	final, _ := status.stats("final", "accounts_full")
 	preview.listed = final["accounts_full"]
@@ -470,7 +480,9 @@ func (m migration) preview(ctx context.Context, work, source string) (preview mi
 	for object, count := range map[string]*int{"QueuedMessage": &preview.queued, "Account": &preview.accounts} {
 		answered, err := management.call(ctx, object, "query", map[string]any{"limit": 1, "calculateTotal": true})
 		total, counted := answered["total"].(float64)
-		if err != nil || !counted {
+		if err != nil {
+			failures = append(failures, err)
+		} else if !counted {
 			failures = append(failures, errConfiguration)
 		}
 		*count = int(total)
