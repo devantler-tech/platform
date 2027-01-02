@@ -31,7 +31,7 @@
                     automountServiceAccountToken: false
                     initContainers:
                       - name: ses-relay
-                        image: ghcr.io/devantler-tech/platform-zitadel-ses-relay@sha256:ba548d1896e749b4cf9e50449f1b799cfa3e39de8d6145b0c8fbd94e1a071267
+                        image: ghcr.io/devantler-tech/platform-zitadel-ses-relay@sha256:2a325390d614198ff2e677163b71e437a572b946c719e6e9250da1586a6b59e7
                         restartPolicy: Always
                         args:
                           - --region=eu-central-1
