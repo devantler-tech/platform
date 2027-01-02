@@ -210,4 +210,11 @@ func TestOnlyTheTwoMailNamespacesReachTheMailBrowserProxy(t *testing.T) {
 	if !reflect.DeepEqual(grant["from"], wantSources) || !reflect.DeepEqual(grant["to"], wantDestination) {
 		t.Fatalf("only the two mail namespaces may route to the mail browser proxy, got %v", grant)
 	}
+	platformGrant := mapping(t, objectIn(t, controllers, "ReferenceGrant", ssoNamespace, "allow-oauth2-proxy-backends")["spec"])
+	for _, entry := range sequence(t, platformGrant["from"]) {
+		switch mapping(t, entry)["namespace"] {
+		case namespace, mailNamespace:
+			t.Fatal("mail routes must use the dedicated grant")
+		}
+	}
 }
