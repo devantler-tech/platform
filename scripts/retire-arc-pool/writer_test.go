@@ -176,7 +176,7 @@ func TestOpeningWriterBarrierRequiresTheCompletedExactMissingCreateDenial(t *tes
 					status["observedGeneration"] = 1 // Flux advances this field only on success.
 					status["lastAppliedRevision"] = "latest@sha256:" + strings.Repeat("b", 64)
 					status["conditions"] = []any{
-						map[string]any{"type": "Ready", "status": "False", "reason": "ReconciliationFailed", "observedGeneration": 2, "message": target + " dry-run failed: admission webhook \"validate.kyverno.svc-fail\" denied the request:\nrestrict-arc-retirement:\n  " + rule + ": closed"},
+						map[string]any{"type": "Ready", "status": "False", "reason": "ReconciliationFailed", "observedGeneration": 2, "message": target + " dry-run failed: admission webhook \"vpol.validate.kyverno.svc-fail-finegrained-restrict-arc-retirement-" + rule + "\" denied the request: Policy restrict-arc-retirement-" + rule + " failed: " + rule + ": closed"},
 						map[string]any{"type": "Reconciling", "status": "True", "reason": "ProgressingWithRetry", "observedGeneration": 2},
 					}
 				}
@@ -188,7 +188,7 @@ func TestOpeningWriterBarrierRequiresTheCompletedExactMissingCreateDenial(t *tes
 			if _, err := recordWriter(s, body); err != nil {
 				t.Fatal("completed missing-create denial must permit retirement:", err)
 			}
-			for _, kind := range []string{"generic-error", "wrong-policy", "wrong-target", "active-apply", "stale-condition", "unacknowledged", "different-digest", "other-layer-failed", "runtime-version", "runtime-tag", "runtime-mixed-images", "runtime-rollout", "runtime-old-pod", "runtime-replaced", "duplicate-condition", "stalled", "bound-missing-identity"} {
+			for _, kind := range []string{"generic-error", "policy-error", "wrong-policy", "wrong-target", "active-apply", "stale-condition", "unacknowledged", "different-digest", "other-layer-failed", "runtime-version", "runtime-tag", "runtime-mixed-images", "runtime-rollout", "runtime-old-pod", "runtime-replaced", "duplicate-condition", "stalled", "bound-missing-identity"} {
 				var mutated map[string]any
 				if err := json.Unmarshal(body, &mutated); err != nil {
 					t.Fatal(err)
@@ -201,6 +201,8 @@ func TestOpeningWriterBarrierRequiresTheCompletedExactMissingCreateDenial(t *tes
 				switch kind {
 				case "generic-error":
 					ready["message"] = "failed to build kube client"
+				case "policy-error":
+					ready["message"] = strings.ReplaceAll(ready["message"].(string), " failed: ", " error: ")
 				case "wrong-policy":
 					ready["message"] = strings.ReplaceAll(ready["message"].(string), "restrict-arc-retirement", "another-policy")
 				case "wrong-target":

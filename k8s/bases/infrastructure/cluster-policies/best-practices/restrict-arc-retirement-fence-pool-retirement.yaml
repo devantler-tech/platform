@@ -1,0 +1,120 @@
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-arc-retirement-fence-pool-retirement
+  annotations:
+    policies.kyverno.io/title: Keep the Retired ARC Pool Closed
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: HelmRelease
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  # Admission only: every decision is about a change, so there is nothing to report on
+  # existing objects.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["helm.toolkit.fluxcd.io"]
+        apiVersions: ["v2"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["helmreleases"]
+  matchConditions:
+    # An object without a name is matched on its generateName, as the ClusterPolicy did.
+    - name: named-platform-runners
+      expression: >-
+        object.metadata.?namespace.orValue('') == 'arc-runners' &&
+        (object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')) == 'platform-runners'
+  variables:
+    # One fresh read of the Namespace gives both the presence and the content of the journal.
+    # A failed read or an unreadable journal is an error, which failurePolicy Fail refuses.
+    - name: namespace
+      expression: "resource.Get('v1', 'namespaces', '', 'arc-runners')"
+    - name: annotations
+      expression: "variables.namespace.metadata.?annotations.orValue({})"
+    - name: present
+      expression: "'platform.devantler.tech/arc-retirement' in variables.annotations"
+    - name: journal
+      expression: >-
+        variables.annotations[?'platform.devantler.tech/arc-retirement'].orValue('') == ''
+        ? dyn({'phase': 'unknown'})
+        : json.unmarshal(variables.annotations['platform.devantler.tech/arc-retirement'])
+    - name: record
+      expression: "type(variables.journal) == map ? variables.journal : dyn({})"
+    # The values that count as "not recorded" in a journal field.
+    - name: unset
+      expression: "[dyn(null), dyn(''), dyn(false), dyn([]), dyn({})]"
+    - name: phase
+      expression: >-
+        !variables.present ? dyn('unfenced')
+        : variables.record.?phase.orValue(null) in variables.unset ? dyn('unknown') : variables.record.phase
+    - name: baseline
+      expression: "type(variables.record.?baseline.orValue(null)) == map ? variables.record.baseline : dyn({})"
+    # The recorded baseline belongs to this Namespace and names one exact publication.
+    # Read step by step, so a damaged value refuses the request instead of being hidden by a
+    # condition that already failed or holds.
+    - name: authentic
+      expression: >-
+        variables.record.?namespaceUID.orValue(null) == variables.namespace.metadata.uid &&
+        variables.baseline.?version.orValue(null) == 1 &&
+        (variables.baseline.?maximum.orValue(null) == 0 || variables.baseline.?maximum.orValue(null) == 1)
+        ? (!(variables.baseline.?sourceSHA.orValue(null) in variables.unset) &&
+        variables.baseline.sourceSHA.matches('^[0-9a-f]{40}$')
+        ? !(variables.baseline.?digest.orValue(null) in variables.unset) &&
+        variables.baseline.digest.matches('^sha256:[0-9a-f]{64}$') : false) : false
+    # One runner slot is open only after the zero-runner source was proven for known objects.
+    - name: opened
+      expression: >-
+        variables.baseline.?maximum.orValue(null) == 1 &&
+        !(variables.baseline.?hrUID.orValue(null) in variables.unset) &&
+        !(variables.baseline.?arsUID.orValue(null) in variables.unset) &&
+        !(variables.baseline.?esoUID.orValue(null) in variables.unset)
+        ? (!(variables.baseline.?zeroSource.?sha.orValue(null) in variables.unset) &&
+        variables.baseline.zeroSource.sha.matches('^[0-9a-f]{40}$')
+        ? !(variables.baseline.?zeroSource.?digest.orValue(null) in variables.unset) &&
+        variables.baseline.zeroSource.digest.matches('^sha256:[0-9a-f]{64}$') : false) : false
+    - name: recordedUID
+      expression: "variables.baseline.?hrUID.orValue(null)"
+    - name: sameObject
+      expression: "object.metadata.?uid.orValue('') == variables.recordedUID"
+    - name: spec
+      expression: "object.?spec.orValue(null)"
+    - name: zero
+      expression: "variables.baseline.?hrSpec0.orValue(null)"
+    - name: zeroRecorded
+      expression: >-
+        variables.zero.?suspend.orValue(null) == false &&
+        variables.zero.?values.?minRunners.orValue(null) == 0 &&
+        variables.zero.?values.?maxRunners.orValue(null) == 0
+    # The recorded zero spec with only values.maxRunners raised to one.
+    - name: oneSlot
+      expression: >-
+        variables.spec.all(key, key == 'values' || (key in variables.zero && variables.spec[key] == variables.zero[key])) &&
+        variables.zero.all(key, key in variables.spec) &&
+        variables.spec.values.all(key, key == 'maxRunners' ||
+        (key in variables.zero.values && variables.spec.values[key] == variables.zero.values[key])) &&
+        variables.zero.values.all(key, key in variables.spec.values) &&
+        variables.spec.values.maxRunners == 1
+    # The recorded zero spec with only suspend switched on.
+    - name: zeroSuspended
+      expression: >-
+        variables.spec.all(key, key == 'suspend' || (key in variables.zero && variables.spec[key] == variables.zero[key])) &&
+        variables.zero.all(key, key in variables.spec) &&
+        variables.spec.suspend == true
+  validations:
+    - expression: >-
+        !variables.present ? true :
+        (variables.phase == 'baseline' && variables.authentic && variables.zeroRecorded &&
+        ((variables.spec == variables.zero && (variables.recordedUID in variables.unset ||
+        (request.operation == 'UPDATE' && variables.sameObject))) ||
+        (request.operation == 'UPDATE' && variables.sameObject && variables.opened && variables.oneSlot))) ||
+        (variables.phase != 'baseline' && request.operation == 'UPDATE' &&
+        ((variables.record.?baseline.orValue(null) == null && (variables.spec.?suspend.orValue(null) == true ||
+        (variables.spec.?values.?minRunners.orValue(null) == 0 && variables.spec.?values.?maxRunners.orValue(null) == 0))) ||
+        (variables.authentic && variables.zeroRecorded && variables.sameObject &&
+        (variables.spec == variables.zero || variables.zeroSuspended))))
+      message: "fence-pool-retirement: ARC retirement forbids recreating this release or reopening runner admission."

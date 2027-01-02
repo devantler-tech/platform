@@ -78,15 +78,20 @@ if [[ "$command" == get ]]; then
     deployment) if [[ "$ns" == flux-system ]];then cat "$ARC_TEST_STATE/flux-controller.json";else cat "$ARC_TEST_STATE/controller.json";fi ;;
     replicasets) if [[ "$ns" == flux-system ]];then jq -n --slurpfile items "$ARC_TEST_STATE/flux-sets.json" '{items:$items[0]}';else jq -n --slurpfile items "$ARC_TEST_STATE/replicasets.json" '{items:$items[0]}';fi ;;
     pods) if [[ "$ns" == flux-system ]];then jq -c '.[]' "$ARC_TEST_STATE/flux-pods.json";else [[ "$ns" == arc-systems ]]; if [[ "$*" == *app.kubernetes.io/instance=arc-controller* ]]; then jq -c '.[]' "$ARC_TEST_STATE/controller-pods.json"; else jq -c '.[]' "$ARC_TEST_STATE/listener-pods.json"; fi;fi ;;
-    clusterpolicy) yq -o=json '.' "$ARC_TEST_REPO/k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement.yaml" | jq '.spec.admission=true | .spec.emitWarning=false | .spec.validationFailureAction="Audit" | .spec.rules |= map(.skipBackgroundRequests=true)' ;;
+    validatingpolicies.policies.kyverno.io)
+      files=(); for name in "${@:2}"; do [[ "$name" != -* ]] || break; files+=("$ARC_TEST_REPO/k8s/bases/infrastructure/cluster-policies/best-practices/$name.yaml"); done
+      yq -o=json -I=0 '.' "${files[@]}" | jq -s --arg break "${ARC_TEST_POLICY:-}" '{kind:"List",items:map(.status.conditionStatus.ready=true | .spec |= walk(if type=="string" then gsub("\\n";"\n\n") else . end) |
+        if .metadata.name != "restrict-arc-retirement-preserve-retirement-journal" then .
+        elif $break == "unready" then .status.conditionStatus.ready=false
+        elif $break == "audit" then .spec.validationActions=["Audit"]
+        elif $break == "drift" then .spec.validations[0].expression="true" else . end)}' ;;
     ocirepository) cat "$ARC_TEST_STATE/source.json" ;;
     kustomizations)
       touch "$ARC_TEST_STATE/source-proof-read"
       if [[ "$ARC_TEST_BASELINE_SOURCE" == true && ( ! -s "$ARC_TEST_STATE/hr.json" || ! -s "$ARC_TEST_STATE/eso.json" ) ]];then
         target=HelmRelease/arc-runners/platform-runners;rule=fence-pool-retirement
         if [[ -s "$ARC_TEST_STATE/hr.json" ]];then target=ExternalSecret/arc-runners/arc-github-app;rule=fence-credential-recreation;fi
-        message="$target dry-run failed: admission webhook \"validate.kyverno.svc-fail\" denied the request:"
-        message+=$'\nrestrict-arc-retirement:\n  ';message+="$rule: closed"
+        message="$target dry-run failed: admission webhook \"vpol.validate.kyverno.svc-fail-finegrained-restrict-arc-retirement-$rule\" denied the request: Policy restrict-arc-retirement-$rule failed: $rule: closed"
         [[ "${ARC_TEST_SOURCE_FAILURE:-}" != generic ]] || message='failed to build kube client'
         jq -n --slurpfile layers "$ARC_TEST_STATE/layers.json" --arg message "$message" '{items:($layers[0]|map(if .metadata.name=="infrastructure" then .status.observedGeneration=1 | .status.conditions=[{type:"Ready",status:"False",reason:"ReconciliationFailed",observedGeneration:.metadata.generation,message:$message},{type:"Reconciling",status:"True",reason:"ProgressingWithRetry",observedGeneration:.metadata.generation}] else . end))}'
       else jq -n --slurpfile layers "$ARC_TEST_STATE/layers.json" '{items:$layers[0]}';fi ;;
@@ -110,13 +115,13 @@ if [[ "$command" == create ]]; then
   case "$probe_kind" in HelmRelease) rule=fence-pool-retirement ;; AutoscalingRunnerSet) rule=fence-scale-set-retirement ;;
     ExternalSecret) rule=fence-credential-recreation ;; AutoscalingListener) rule=fence-listener-retirement ;;
     Secret) rule=fence-retired-secret ;; Pod) rule=fence-retired-listener-pod ;; *) exit 2 ;; esac
-  printf 'restrict-arc-retirement/%s denied\n' "$rule" >&2; exit 1
+  printf 'Policy restrict-arc-retirement-%s failed: %s: denied\n' "$rule" "$rule" >&2; exit 1
 fi
 if [[ "$command" == patch ]]; then
   if [[ "$*" == *--dry-run=server* ]]; then
     while [[ "$#" -gt 0 ]]; do if [[ "$1" == --patch-file ]]; then patch=$2; break; fi; shift; done
-    if [[ "$kind" == externalsecret ]]; then printf 'restrict-arc-retirement/fence-credential-recreation denied\n' >&2; exit 1; fi
-    if jq -e '.[-1].value==1' "$patch" >/dev/null; then printf 'restrict-arc-retirement/fence-pool-retirement denied\n' >&2; exit 1; fi
+    if [[ "$kind" == externalsecret ]]; then printf 'Policy restrict-arc-retirement-fence-credential-recreation failed: fence-credential-recreation: denied\n' >&2; exit 1; fi
+    if jq -e '.[-1].value==1' "$patch" >/dev/null; then printf 'Policy restrict-arc-retirement-fence-pool-retirement failed: fence-pool-retirement: denied\n' >&2; exit 1; fi
     printf '{}\n'; exit
   fi
   patch=''; while [[ "$#" -gt 0 ]]; do if [[ "$1" == --patch-file ]]; then patch=$2; break; fi; shift; done
@@ -196,7 +201,7 @@ export GITHUB_ACTIONS=true GITHUB_REPOSITORY=devantler-tech/platform GITHUB_REF=
 export GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export GH_TOKEN=fixture PLATFORM_MANIFEST_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 fixture() {
-  export ARC_TEST_STATE="$scratch/state-$1" ARC_TEST_ADMIN=true ARC_TEST_READ_FAILURE=false ARC_TEST_METADATA_FAILURE=false ARC_TEST_REPLACE='' ARC_TEST_LATE='' ARC_TEST_INERT_ADMISSION=false ARC_TEST_NO_ACK=false ARC_TEST_BASELINE_SOURCE=false ARC_TEST_SOURCE_FAILURE='' ARC_TEST_LINGERING_SECRET=false ARC_TEST_ARS_READ_FAILURE=false
+  export ARC_TEST_STATE="$scratch/state-$1" ARC_TEST_ADMIN=true ARC_TEST_READ_FAILURE=false ARC_TEST_METADATA_FAILURE=false ARC_TEST_REPLACE='' ARC_TEST_LATE='' ARC_TEST_INERT_ADMISSION=false ARC_TEST_NO_ACK=false ARC_TEST_BASELINE_SOURCE=false ARC_TEST_SOURCE_FAILURE='' ARC_TEST_LINGERING_SECRET=false ARC_TEST_ARS_READ_FAILURE=false ARC_TEST_POLICY=''
   mkdir "$ARC_TEST_STATE"
   jq -n '{apiVersion:"v1",kind:"Namespace",metadata:{name:"arc-runners",uid:"ns-1",resourceVersion:"1",annotations:{foreign:"preserve"}}}' >"$ARC_TEST_STATE/ns.json"
   jq -n '{apiVersion:"helm.toolkit.fluxcd.io/v2",kind:"HelmRelease",metadata:{name:"platform-runners",namespace:"arc-runners",uid:"hr-1",resourceVersion:"2"},spec:{suspend:false,chartRef:{kind:"OCIRepository",name:"platform-runners"},values:{runnerScaleSetName:"platform-linux",githubConfigUrl:"https://github.com/devantler-tech",githubConfigSecret:"arc-github-app",runnerGroup:"platform",minRunners:0,maxRunners:1}}}' >"$ARC_TEST_STATE/hr.json"
@@ -317,6 +322,17 @@ verify_admission_boundaries() {
     printf 'Inert admission allowed deletion.\n' >&2
     exit 1
   fi
+  local broken
+  for broken in unready audit drift; do
+    fixture "policy-$broken"
+    ARC_TEST_POLICY=$broken
+    refused "policy-$broken"
+    grep -Fq retirement-policy- "$ARC_TEST_STATE/error"
+    if grep -qE '^(delete|patch) ' "$ARC_TEST_STATE/commands"; then
+      printf 'A broken fence policy allowed a change.\n' >&2
+      exit 1
+    fi
+  done
   fixture replaced-release
   ARC_TEST_REPLACE=hr
   refused replaced-release

@@ -1,0 +1,21 @@
+---
+# With a retirement journal present, creating the ARC credential sync again is refused.
+# context.yaml supplies the Namespace that holds the journal.
+# Changes between a different old and new object need the real admission engine:
+# scripts/tests/test-arc-retirement-fence.sh covers them.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-arc-retirement-credential-sync-recreated
+policies:
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement-fence-credential-recreation.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: restrict-arc-retirement-fence-credential-recreation
+    resources:
+      - arc-runners/arc-github-app
+    kind: ExternalSecret
+    result: fail
+context: context.yaml

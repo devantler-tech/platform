@@ -1,0 +1,33 @@
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-arc-retirement-preserve-retiring-namespace
+  annotations:
+    policies.kyverno.io/title: Preserve the Retiring ARC Namespace
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Namespace
+    policies.kyverno.io/minversion: 1.19.1
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  # Admission only: every decision is about a change, so there is nothing to report on
+  # existing objects.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: named-arc-runners
+      expression: "oldObject.metadata.name == 'arc-runners'"
+  validations:
+    - expression: >-
+        !has(oldObject.metadata.annotations) || oldObject.metadata.annotations == null ||
+        !('platform.devantler.tech/arc-retirement' in oldObject.metadata.annotations)
+      message: "preserve-retiring-namespace: The owned ARC retirement journal must survive namespace deletion."

@@ -278,7 +278,7 @@ func completedMissingCreate(s state, j journal, layer any, generation int64) boo
 				{s.Release == nil && j.HelmReleaseUID == "", "HelmRelease/arc-runners/platform-runners", "fence-pool-retirement"},
 				{s.Credential == nil && j.ExternalSecretUID == "", "ExternalSecret/arc-runners/arc-github-app", "fence-credential-recreation"},
 			} {
-				if missing.absent && strings.HasPrefix(message, missing.target+` dry-run failed: admission webhook "validate.kyverno.svc-fail" denied the request:`) && strings.Contains(message, "\nrestrict-arc-retirement:\n  "+missing.rule+":") {
+				if missing.absent && strings.HasPrefix(message, missing.target+` dry-run failed: admission webhook "vpol.validate.kyverno.svc-fail-finegrained-restrict-arc-retirement-`+missing.rule+`" denied the request: Policy restrict-arc-retirement-`+missing.rule+` failed: `+missing.rule+`: `) {
 					ready = true
 				}
 			}

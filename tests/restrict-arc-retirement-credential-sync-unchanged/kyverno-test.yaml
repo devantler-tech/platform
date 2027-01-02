@@ -1,22 +1,21 @@
 ---
-# Pins the fence-credential-recreation rule before the ValidatingPolicy rewrite
-# (#4995): past the baseline phase (here "drained"), an update that leaves its spec unchanged is allowed on
-# the ARC credential-sync ExternalSecret. values.yaml supplies the journal the
-# policy reads by API call and the previous object; each case needs its own
-# directory because the rule matches one ExternalSecret name.
+# With a retirement journal present, an update that keeps the spec is still allowed.
+# context.yaml supplies the Namespace that holds the journal.
+# Changes between a different old and new object need the real admission engine:
+# scripts/tests/test-arc-retirement-fence.sh covers them.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
   name: restrict-arc-retirement-credential-sync-unchanged
 policies:
-  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement.yaml
+  - ../../k8s/bases/infrastructure/cluster-policies/best-practices/restrict-arc-retirement-fence-credential-recreation.yaml
 resources:
   - resources.yaml
 variables: values.yaml
 results:
-  - policy: restrict-arc-retirement
-    rule: fence-credential-recreation
+  - policy: restrict-arc-retirement-fence-credential-recreation
     resources:
       - arc-runners/arc-github-app
     kind: ExternalSecret
     result: pass
+context: context.yaml
