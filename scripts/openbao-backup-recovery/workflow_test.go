@@ -78,7 +78,7 @@ func TestProductionRecoveryRefusesBranchBeforeCheckoutOrCredentials(t *testing.T
 		run.Env["OPENBAO_RECOVERY_AGE_KEY"] != "${{ secrets.OPENBAO_RECOVERY_AGE_KEY_PQ }}" || strings.Contains(run.Run, "upload-artifact") || strings.Contains(run.Run, "${{") {
 		t.Fatal("recovery reader credential boundary changed")
 	}
-	for _, required := range []string{"/dev/shm", "OPENBAO_RECOVERY_DIR", "service/openbao-active 38200:8200", "bash scripts/open-openbao-unseal-copy.sh \"$proof_dir\"", "run-openbao-backup-sandbox.sh verify", "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3"} {
+	for _, required := range []string{"/dev/shm", "OPENBAO_RECOVERY_DIR", "service/openbao-active 38200:8200", "bash scripts/open-openbao-unseal-copy.sh \"$proof_dir\"", "run-openbao-backup-sandbox.sh verify", "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4"} {
 		if !strings.Contains(run.Run, required) {
 			t.Fatal("missing private isolated recovery boundary")
 		}

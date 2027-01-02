@@ -103,7 +103,7 @@ for name in root-token unseal-key expected.json snapshot.snap; do [[ -s $2/$name
 if [[ $FIXTURE_CASE == restore-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_RESTORE=FAIL stage=unseal' >&2; exit 91; fi
 if [[ $FIXTURE_CASE == restore-runtime-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_RESTORE=FAIL stage=runtime' >&2; exit 91; fi
 if [[ $FIXTURE_CASE == private-restore-stage ]]; then printf '%s\n' 'OPENBAO_BACKUP_RESTORE=FAIL stage=PRIVATE_SYNTHETIC_PAYLOAD' >&2; exit 91; fi
-if [[ $FIXTURE_CASE == private-result ]]; then printf '%s\n' PRIVATE_SYNTHETIC_PAYLOAD; else printf '%s\n' 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3'; fi
+if [[ $FIXTURE_CASE == private-result ]]; then printf '%s\n' PRIVATE_SYNTHETIC_PAYLOAD; else printf '%s\n' 'OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4'; fi
 `,
 			}
 			for name, text := range files {
@@ -129,7 +129,7 @@ if [[ $FIXTURE_CASE == private-result ]]; then printf '%s\n' PRIVATE_SYNTHETIC_P
 				t.Fatal("workflow exposed private fixture content")
 			}
 			const inventory = "OPENBAO_SNAPSHOT_INVENTORY=PASS count=14 oldest=2026-01-01T00:00:00Z"
-			if tc == "matching" && strings.TrimSpace(string(out)) != "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.3\n"+inventory {
+			if tc == "matching" && strings.TrimSpace(string(out)) != "OPENBAO_BACKUP_RESTORE=PASS records=3 version=2.7.4\n"+inventory {
 				t.Fatal("workflow accepted an unverified result")
 			}
 			if tc != "matching" && strings.Contains(string(out), "OPENBAO_SNAPSHOT_INVENTORY=") {

@@ -35,7 +35,7 @@ func str(o object, keys ...string) string { s, _ := at(o, keys...).(string); ret
 const ownerKey = "platform.devantler.tech/bootstrap-proof-run"
 const dedicatedPath = "apps/wedding-app/backup/r2"
 const projectedSecret = "wedding-db-backup-r2-dedicated"
-const baoImage = "quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806"
+const baoImage = "quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
 const mcImage = "quay.io/minio/aistor/mc:RELEASE.2026-03-12T04-18-55Z@sha256:6c33dc0fbf65c362be95003cd010ed95a41c556500833ea139f86de40c4c4e9f"
 const toolsImage = "docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c"
 

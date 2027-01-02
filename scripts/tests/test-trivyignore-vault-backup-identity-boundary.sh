@@ -60,7 +60,7 @@ readonly PROBE_PATH='k8s/bases/apps/trivyignore-vault-backup-probe/job.yaml'
 # changed, which is exactly the premise going stale unnoticed that this guard exists to catch.
 # A bump must therefore FAIL here until someone re-measures the new digest and updates this
 # constant together with the .trivyignore.yaml statement that quotes it.
-readonly EXPECTED_OPENBAO_IMAGE='quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806'
+readonly EXPECTED_OPENBAO_IMAGE='quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908'
 # KSV-0020 fires for UID <= 10000, so 10000 is itself LOW and the first safe value is 10001.
 # Comparing against 10000 with -lt / -ge would treat exactly 10000 as high: trivy would report it,
 # the path-scoped ignore would suppress it, and this guard would still pass -- an off-by-one at

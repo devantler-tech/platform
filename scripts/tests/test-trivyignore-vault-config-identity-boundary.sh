@@ -49,7 +49,7 @@ readonly JOB_PATH='k8s/bases/infrastructure/openbao/config/job.yaml'
 readonly PROBE_PATH='k8s/bases/apps/trivyignore-identity-probe/job.yaml'
 # Pinned to the exact reviewed reference, not the repository name: the disposition rests on account
 # data measured from THIS digest, so an image bump must fail here until the identity is re-measured.
-readonly EXPECTED_OPENBAO_IMAGE='quay.io/openbao/openbao:2.5.3@sha256:fdc6da21ca6963560c32336fd7feb9cf2d5e52668f1a1647205a4b41171f0806'
+readonly EXPECTED_OPENBAO_IMAGE='quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908'
 # KSV-0020/KSV-0021 fire for an id <= 10000, so 10000 is itself LOW and the first safe value is
 # 10001. Comparing against 10000 with -lt / -ge would treat exactly 10000 as high: trivy would
 # report it, the path-scoped ignore would suppress it, and this guard would still pass -- an
