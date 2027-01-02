@@ -2,7 +2,7 @@
 # Offline tests for .github/scripts/retry-signing.sh (#7710, #9235).
 #
 # Fake cosign records each call and can fail a set number of times with a
-# recorded message. The alert publisher also uses fake Docker.
+# recorded message. The mail image publishers also use fake Docker.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -141,10 +141,26 @@ case "$*" in
   "image inspect --format {{json .RepoDigests}} ${IMAGE}:${IMAGE_TAG}")
     printf '["registry.invalid/copy@sha256:5","%s"]\n' "${PUBLISHED_DIGEST}"
     ;;
+  "buildx imagetools create --prefer-index=false --tag ${IMAGE}:main ${PUBLISHED_DIGEST}") ;;
+  "buildx imagetools inspect ${IMAGE}:main --format {{.Manifest.Digest}}")
+    printf '%s\n' "${TAGGED_DIGEST:-${PUBLISHED_DIGEST#*@}}"
+    ;;
   *) exit 99 ;;
 esac
 SH
 chmod +x "${scratch}/bin/docker"
+cat >"${scratch}/bin/git" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  "fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main") ;;
+  "diff --quiet reviewed refs/remotes/origin/main -- "*)
+    [[ " $* " == *" ${WORKFLOW_PATH} "* ]] || exit 99
+    exit "${SOURCE_DIFF_STATUS:-0}"
+    ;;
+  *) exit 99 ;;
+esac
+SH
+chmod +x "${scratch}/bin/git"
 printf '{}\n' >"${scratch}/alert-publisher-sbom.json"
 
 run_alert_publisher() (
@@ -153,6 +169,7 @@ run_alert_publisher() (
   IMAGE="${alert_image}" IMAGE_TAG="${alert_tag}" PUBLISHED_DIGEST="${alert_digest}" \
     GITHUB_SHA=reviewed ARCHIVE_SHA="${alert_archive}" IMAGE_ID="${alert_image_id}" \
     BINARY_SHA="${alert_binary}" VERIFICATION_RUN="${alert_run}" \
+    WORKFLOW_PATH=".github/workflows/${alert_workflow}" \
     FAIL_CALL_PREFIX="$1" FAILURES="$2" MESSAGE="$3" bash "${scratch}/step.sh" >"${scratch}/out" 2>&1
 )
 
@@ -165,6 +182,8 @@ attest --yes --type cyclonedx --predicate ${scratch}/alert-publisher-sbom.json $
 attest --yes --type ${alert_type} --predicate ${scratch}/alert-publisher-provenance.json ${alert_digest}
 verify-attestation --type cyclonedx ${alert_certificate} ${alert_digest}
 verify-attestation --type ${alert_type} ${alert_certificate} ${alert_digest}
+docker buildx imagetools create --prefer-index=false --tag ${alert_image}:main ${alert_digest}
+docker buildx imagetools inspect ${alert_image}:main --format {{.Manifest.Digest}}
 EOF
 expect_alert_retry() {
   local command="$1" message="$2"
@@ -205,6 +224,82 @@ for type in cyclonedx "${alert_type}"; do
   expect_alert_stop "attest --yes --type ${type}" 'identity token request to provider failed with status 403 Forbidden'
 done
 expect_alert_stop verify-attestation 'invalid attestation'
+
+# The relay verifies its own signature and SBOM before moving its Renovate tag.
+relay_workflow=publish-zitadel-ses-relay.yaml
+relay_image="$(yq -er '.env.IMAGE' "${root}/.github/workflows/${relay_workflow}")"
+relay_identity="https://github.com/devantler-tech/platform/.github/workflows/${relay_workflow}@refs/heads/main"
+relay_certificate="--certificate-identity ${relay_identity} --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+relay_digest="${relay_image}@${alert_digest#*@}"
+printf '{}\n' >"${scratch}/relay-sbom.json"
+yq -er '.jobs.publish.steps[] | select(.name == "Publish and verify the signed image").run' \
+  "${root}/.github/workflows/${relay_workflow}" >"${scratch}/step.sh"
+
+cat >"${scratch}/expected-relay" <<EOF
+docker push ${relay_image}:${alert_tag}
+docker image inspect --format {{json .RepoDigests}} ${relay_image}:${alert_tag}
+sign --yes ${relay_digest}
+verify ${relay_certificate} ${relay_digest}
+attest --yes --type cyclonedx --predicate ${scratch}/relay-sbom.json ${relay_digest}
+verify-attestation --type cyclonedx ${relay_certificate} ${relay_digest}
+docker buildx imagetools create --prefer-index=false --tag ${relay_image}:main ${relay_digest}
+docker buildx imagetools inspect ${relay_image}:main --format {{.Manifest.Digest}}
+EOF
+
+run_relay_publisher() (
+  cd "${root}"
+  : >"${CALLS}"
+  IMAGE="${relay_image}" IMAGE_TAG="${alert_tag}" PUBLISHED_DIGEST="${relay_digest}" \
+    GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=devantler-tech/platform GITHUB_SHA=reviewed \
+    WORKFLOW_PATH=".github/workflows/${relay_workflow}" SOURCE_DIFF_STATUS="${4:-0}" \
+    FAIL_CALL_PREFIX="$1" FAILURES="$2" MESSAGE='invalid attestation' TAGGED_DIGEST="$3" \
+    bash "${scratch}/step.sh" >"${scratch}/out" 2>&1
+)
+
+if run_relay_publisher verify-attestation 0 '' && diff -u "${scratch}/expected-relay" "${CALLS}"; then
+  echo 'ok the relay points main at the attested digest'
+else
+  echo 'FAIL the relay did not point main at the attested digest'
+  failures=$((failures + 1))
+fi
+
+status=0
+run_relay_publisher verify-attestation 99 '' || status=$?
+sed '/^docker buildx/,$d' "${scratch}/expected-relay" >"${scratch}/expected-no-promotion"
+if [[ "${status}" == 10 ]] && diff -u "${scratch}/expected-no-promotion" "${CALLS}"; then
+  echo 'ok a refused relay attestation leaves main alone'
+else
+  echo 'FAIL a refused relay attestation did not stop publication'
+  failures=$((failures + 1))
+fi
+
+status=0
+run_relay_publisher verify-attestation 0 'sha256:unexpected' || status=$?
+if [[ "${status}" == 1 ]] && diff -u "${scratch}/expected-relay" "${CALLS}" &&
+  ! grep -q '^Published and verified:' "${scratch}/out"; then
+  echo 'ok the relay rejects a mismatched main digest'
+else
+  echo 'FAIL the relay did not reject a mismatched main digest'
+  failures=$((failures + 1))
+fi
+
+if run_relay_publisher verify-attestation 0 '' 1 &&
+  diff -u "${scratch}/expected-no-promotion" "${CALLS}" &&
+  grep -q '^Renovate main tag left in place' "${scratch}/out"; then
+  echo 'ok a retry with superseded publisher inputs leaves main alone'
+else
+  echo 'FAIL a retry with superseded publisher inputs moved main'
+  failures=$((failures + 1))
+fi
+
+status=0
+run_relay_publisher verify-attestation 0 '' 128 || status=$?
+if [[ "${status}" == 128 ]] && diff -u "${scratch}/expected-no-promotion" "${CALLS}"; then
+  echo 'ok a failed publisher input comparison leaves main alone and fails the run'
+else
+  echo 'FAIL a failed input comparison did not stop publication'
+  failures=$((failures + 1))
+fi
 
 ((failures == 0)) || {
   echo "${failures} checks failed" >&2

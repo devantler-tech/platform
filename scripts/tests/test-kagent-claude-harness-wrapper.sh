@@ -206,7 +206,8 @@ manager="$(jq -c '[.customManagers[] | select(.depNameTemplate == "devantler-tec
   "${root}/.github/renovate.json")"
 [[ "${manager}" == 1 ]] || fail 'Renovate does not move the plugin commit'
 # Every published image that a manifest pins must follow the main tag, or it stays old unnoticed (#6254).
-image_manager="$(jq -c '[.customManagers[] | select(.currentValueTemplate == "main" and .datasourceTemplate == "docker")]' \
+image_manager="$(jq -c '[.customManagers[] | select(.currentValueTemplate == "main" and .datasourceTemplate == "docker")
+  | select(any(.managerFilePatterns[]; . == "/^k8s/.+/agents/.+\\.ya?ml$/"))]' \
   "${root}/.github/renovate.json")"
 [[ "$(jq 'length' <<<"${image_manager}")" == 1 ]] || fail 'Renovate does not move the published kagent images'
 image_files="$(jq -r '.[0].managerFilePatterns[0] | ltrimstr("/") | rtrimstr("/")' <<<"${image_manager}")"

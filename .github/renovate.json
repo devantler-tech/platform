@@ -228,6 +228,19 @@
     },
     {
       "customType": "regex",
+      "description": "Track the signed main tags for the mail alert publisher and Zitadel SES relay (#8639). Use main for the registry lookup and update only the digest in each manifest.",
+      "managerFilePatterns": [
+        "/^k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job\\.yaml$/",
+        "/^k8s/providers/hetzner/apps/customer-identity/patches/run-mail-relay\\.yaml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*image:[ \\t]+(?<depName>ghcr\\.io/devantler-tech/platform-(?:alert-publisher|zitadel-ses-relay))@(?<currentDigest>sha256:[a-f0-9]{64})(?:[ \\t\\r\\n]|$)"
+      ],
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Track the Kubernetes version pinned for the prod cluster in ksail.prod.yaml (kubernetesVersion), resolved from the authoritative kubernetes/kubernetes GitHub releases. This pin is the version's ONLY home in the repo, so Renovate edits ksail.prod.yaml to bump it. KSail/Talos own this pin and the docker system-test runs off ksail.yaml (which has no kubernetesVersion), so the built-in kubernetes/flux managers — scoped to k8s/** — never see it; a custom manager is the only way to track it. The v regex literal sits outside the capture group and extractVersionTemplate strips the leading v from the vX.Y.Z release tags, so the resolved version matches the captured X.Y.Z while the file keeps its v prefix. Renovate opens the PR automatically — the same flow as every other dependency, with no Dependency Dashboard approval gate. It is NOT automerged (see the matching packageRule): CI never validates this prod pin, and a Kubernetes minor/major can exceed the pinned Talos version's supported Kubernetes ceiling, so each bump is reviewed and promoted in lockstep with Talos.",
       "managerFilePatterns": ["/^ksail\\.prod\\.ya?ml$/"],
       "matchStrings": ["kubernetesVersion:\\s*v(?<currentValue>[0-9.]+)"],
@@ -576,6 +589,29 @@
         "ghcr.io/devantler-tech/platform-kagent-portfolio-memory"
       ],
       "groupName": "kagent images",
+      "minimumReleaseAge": "0 days",
+      "automerge": false
+    },
+    {
+      "description": "Leave the two mail image pins to the custom manager, which supplies the signed main tag for digest lookups.",
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": [
+        "k8s/providers/hetzner/infrastructure/controllers/mail-alert-publisher/cron-job.yaml",
+        "k8s/providers/hetzner/apps/customer-identity/patches/run-mail-relay.yaml"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-alert-publisher",
+        "ghcr.io/devantler-tech/platform-zitadel-ses-relay"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Propose reviewed digest updates for the mail images. The moving main tags do not have a release age for each digest.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": [
+        "ghcr.io/devantler-tech/platform-alert-publisher",
+        "ghcr.io/devantler-tech/platform-zitadel-ses-relay"
+      ],
       "minimumReleaseAge": "0 days",
       "automerge": false
     },

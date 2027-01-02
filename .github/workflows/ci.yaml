@@ -368,6 +368,7 @@ jobs:
               - '.github/scripts/release-asset-download.shlib'
               - 'scripts/tests/test-release-asset-download.sh'
               - '.github/scripts/retry-signing.sh'
+              - '.github/scripts/promote-verified-image.sh'
               - 'scripts/tests/test-retry-signing.sh'
               - '.github/actions/deploy-prod/action.yml'
               # The deploy job runs only for this filter, and a change that repairs a server
@@ -2555,11 +2556,11 @@ jobs:
           shellcheck .github/scripts/release-asset-download.shlib scripts/tests/test-release-asset-download.sh
           bash scripts/tests/test-release-asset-download.sh
 
-      - name: 🔐 Validate the repeated signing attempt
+      - name: 🔐 Validate signing retries and verified image promotion
         if: needs.changes.outputs.k8s == 'true'
         # One short outage at a signing service once stopped a deployment (#7710).
         run: |
-          shellcheck .github/scripts/retry-signing.sh scripts/tests/test-retry-signing.sh
+          shellcheck .github/scripts/retry-signing.sh .github/scripts/promote-verified-image.sh scripts/tests/test-retry-signing.sh
           bash scripts/tests/test-retry-signing.sh
 
       - name: 🔐 Exercise verified supply-chain tools
