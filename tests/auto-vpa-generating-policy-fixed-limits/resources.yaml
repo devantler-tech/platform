@@ -36,3 +36,60 @@ spec:
       containers:
         - name: web
           image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velero
+  namespace: velero
+  uid: 00000000-0000-4000-8000-000000000005
+spec:
+  selector:
+    matchLabels:
+      app: velero
+  template:
+    metadata:
+      labels:
+        app: velero
+    spec:
+      containers:
+        - name: velero
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velero
+  namespace: apps-ns
+  uid: 00000000-0000-4000-8000-000000000006
+spec:
+  selector:
+    matchLabels:
+      app: velero
+  template:
+    metadata:
+      labels:
+        app: velero
+    spec:
+      containers:
+        - name: velero
+          image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: other
+  namespace: velero
+  uid: 00000000-0000-4000-8000-000000000007
+spec:
+  selector:
+    matchLabels:
+      app: other
+  template:
+    metadata:
+      labels:
+        app: other
+    spec:
+      containers:
+        - name: other
+          image: registry.k8s.io/pause:3.10
