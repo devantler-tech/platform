@@ -22,9 +22,7 @@ func TestRecurrencePublishesWithoutSpendingOtherRoutesReservations(t *testing.T)
 	const nextRecurrence = "flux-reconciliation"
 	busy := []string{recurring, waiting, "crossplane-sync", "stranded-volume-attach", nextRecurrence, "cronjob-failure"}
 	quiet := slices.DeleteFunc(slices.Sorted(maps.Keys(routes)), func(name string) bool { return slices.Contains(busy, name) })
-	if len(routes) != 18 || len(quiet) != 12 {
-		t.Fatalf("fixture needs 18 known routes with 12 reservations, got %d routes and %d reservations", len(routes), len(quiet))
-	}
+	ordinaryBoundary := ordinaryDailyAttempts - len(quiet)
 	observe := func(names ...string) error { return p.runAll(ctx, flap.next(clock, names...)) }
 	publish := func(names ...string) {
 		t.Helper()
@@ -40,48 +38,45 @@ func TestRecurrencePublishesWithoutSpendingOtherRoutesReservations(t *testing.T)
 		}
 	}
 
-	// An issue from the prior UTC day lets the recurring route show recovery
-	// after seven attempts today. The other five routes use thirteen attempts.
+	// Give the recurring route an open issue from the prior UTC day. The busy
+	// routes then fill the ordinary allowance left by the quiet routes' reservations.
 	publish(recurring)
 	priorWrites := api.writes
 	clock = clock.AddDate(0, 0, 1)
 	for range 2 {
 		publish(busy...)
 	}
-	publish(busy[:4]...)
-	for range 4 {
-		publish(recurring)
-	}
+	publish(recurring, waiting)
 	s := journalOf(t, store)
-	if api.writes-priorWrites != 20 || s.AttemptCount != 20 || len(s.Pending) != 0 {
-		t.Fatalf("expected 20 confirmed attempts with an empty outbox, got writes=%d attempts=%d pending=%d", api.writes-priorWrites, s.AttemptCount, len(s.Pending))
+	if api.writes-priorWrites != ordinaryBoundary || s.AttemptCount != ordinaryBoundary || len(s.Pending) != 0 {
+		t.Fatalf("expected %d confirmed attempts with an empty outbox, got writes=%d attempts=%d pending=%d", ordinaryBoundary, api.writes-priorWrites, s.AttemptCount, len(s.Pending))
 	}
 	prior := s.Routes[recurring]
-	if prior.Attempts != 7 || prior.Shown != "healthy" || s.Routes[nextRecurrence].Shown != "healthy" {
-		t.Fatal("fixture did not establish the confirmed recoveries")
+	if prior.Shown != "healthy" || s.Routes[nextRecurrence].Shown != "healthy" || s.Routes[waiting].Shown != "firing" {
+		t.Fatal("fixture did not establish the confirmed recoveries and the waiting route's condition")
 	}
 	waitingIssue := s.Routes[waiting].Issue
 
 	// At the ordinary quota, the older recovery still waits while a recurrence
-	// can update its open issue without using any of the twelve reservations.
+	// can update its open issue without using any quiet route's reservation.
 	assertQuota(observe(waiting))
 	s = journalOf(t, store)
-	if api.writes-priorWrites != 20 || len(s.Pending) != 1 || s.Pending[0].Route != waiting || s.Pending[0].State != "healthy" || s.Pending[0].Sent {
+	if api.writes-priorWrites != ordinaryBoundary || len(s.Pending) != 1 || s.Pending[0].Route != waiting || s.Pending[0].State != "healthy" || s.Pending[0].Sent {
 		t.Fatal("the recovery did not wait without attempting a write")
 	}
 	recovery := s.Pending[0]
 	commentsBefore := len(api.comments)
 	err := observe(recurring)
 	assertQuota(err)
-	if got := api.writes - priorWrites; got != 21 {
-		t.Fatalf("recurrence did not publish after 20 attempts: got %d writes, outcome: %v", got, err)
+	if got := api.writes - priorWrites; got != ordinaryBoundary+1 {
+		t.Fatalf("recurrence did not publish after %d attempts: got %d writes, outcome: %v", ordinaryBoundary, got, err)
 	}
 	if !strings.Contains(err.Error(), waiting) {
 		t.Fatalf("quota diagnostic did not name the waiting route %s: %v", waiting, err)
 	}
 	s = journalOf(t, store)
-	if len(s.Pending) != 1 || s.Pending[0] != recovery || s.Routes[recurring].Shown != "firing" || s.Routes[recurring].Attempts != 8 {
-		t.Fatal("the recurrence did not confirm its eighth attempt while leaving the recovery pending")
+	if len(s.Pending) != 1 || s.Pending[0] != recovery || s.Routes[recurring].Shown != "firing" || s.Routes[recurring].Attempts != prior.Attempts+1 {
+		t.Fatal("the recurrence did not confirm one more attempt while leaving the recovery pending")
 	}
 	if len(api.comments) != commentsBefore+1 {
 		t.Fatal("the recurrence did not add exactly one comment")

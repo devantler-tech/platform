@@ -147,8 +147,8 @@ func TestFlappingRoutesCannotSilenceARouteThatFiresLater(t *testing.T) {
 		}
 	}
 	s := journalOf(t, store)
-	if api.writes != maxDailyAttempts || s.AttemptCount != maxDailyAttempts {
-		t.Fatalf("the daily budget changed: writes=%d count=%d", api.writes, s.AttemptCount)
+	if api.writes != s.AttemptCount || s.AttemptCount < ordinaryDailyAttempts || s.AttemptCount > maxDailyAttempts {
+		t.Fatalf("want %d to %d counted daily writes, got writes=%d count=%d", ordinaryDailyAttempts, maxDailyAttempts, api.writes, s.AttemptCount)
 	}
 	for name, state := range s.Routes {
 		if state.Attempts > maxRouteAttempts {

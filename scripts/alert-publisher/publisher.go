@@ -29,7 +29,13 @@ var routes = map[string]string{
 	"cronjob-failure":               "Scheduled platform job requires attention",
 	"crossplane-provider-unhealthy": "Crossplane provider health requires investigation",
 	"crossplane-sync":               "Crossplane resource sync requires investigation",
+	"flux-ascoachingogvaner":        "AS Coaching og Vaner reconciliation requires investigation",
+	"flux-business-site":            "Devantler Tech website reconciliation requires investigation",
+	"flux-eksempelby-cykler":        "Eksempelby Cykler reconciliation requires investigation",
+	"flux-khoist-documentation":     "KHoist documentation reconciliation requires investigation",
 	"flux-reconciliation":           "Flux reconciliation requires investigation",
+	"flux-wedding-app":              "Wedding App reconciliation requires investigation",
+	"flux-world-at-ruin":            "World at Ruin reconciliation requires investigation",
 	"kubescape-runtime":             "Runtime threat detection requires investigation",
 	"longhorn-disk-space":           "Storage disk space requires attention",
 	"longhorn-disk-space-critical":  "Storage disk space is critically low",
@@ -49,12 +55,12 @@ var routes = map[string]string{
 // silence a route that fires for the first time that day. One extra write
 // lets a route fire again after its recovery was confirmed.
 const (
-	maxRoutes             = 18
+	maxRoutes             = 24
 	ordinaryDailyAttempts = 32
 	maxDailyAttempts      = ordinaryDailyAttempts + 1
 	maxRouteAttempts      = ordinaryDailyAttempts / 4
-	maxPending            = 64
-	maxRoutePending       = maxPending / maxRoutes
+	maxRoutePending       = 3
+	maxPending            = maxRoutes * maxRoutePending
 	// Receipts are kept for a rolling eight days, which touch nine UTC days of
 	// the write budget. Each route can also confirm one write it sent before
 	// that window began.

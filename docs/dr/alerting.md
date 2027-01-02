@@ -95,6 +95,19 @@ never closes an issue. Its README describes the journal and delivery guarantees.
 | Coroot open incident | `coroot-incident` | Application service level requires investigation |
 | Mail drift check | `mail-drift-check` | Company mail configuration check requires attention |
 
+The publisher can also accept these fixed routes for hosted applications. The
+production reader uses the shared `flux-reconciliation` route until an image
+with the new routes is pinned and the reader is updated.
+
+| Hosted application | Route | Issue title |
+| --- | --- | --- |
+| AS Coaching og Vaner | `flux-ascoachingogvaner` | AS Coaching og Vaner reconciliation requires investigation |
+| Devantler Tech website | `flux-business-site` | Devantler Tech website reconciliation requires investigation |
+| Eksempelby Cykler | `flux-eksempelby-cykler` | Eksempelby Cykler reconciliation requires investigation |
+| KHoist documentation | `flux-khoist-documentation` | KHoist documentation reconciliation requires investigation |
+| Wedding App | `flux-wedding-app` | Wedding App reconciliation requires investigation |
+| World at Ruin | `flux-world-at-ruin` | World at Ruin reconciliation requires investigation |
+
 How each source is judged:
 
 - **Detector CronJobs** print their findings to the Job log and fail the Job.
