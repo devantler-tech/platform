@@ -1,0 +1,22 @@
+# Manage CONNECT for the portal database created by the cluster's initdb bootstrap.
+# The migration and retention jobs still manage schema and table privileges.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: business-site-portal-db-portal
+  namespace: business-site
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  name: portal
+  owner: portal_migrator
+  ensure: present
+  databaseReclaimPolicy: retain
+  cluster:
+    name: business-site-portal-db
+  permissions:
+    connect:
+      - name: portal_web
+        type: grant
+      - name: portal_customer_retention
+        type: grant
