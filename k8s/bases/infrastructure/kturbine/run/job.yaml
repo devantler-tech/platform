@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: create
-          image: ghcr.io/devantler-tech/kturbine:2.6.0@sha256:64fe1e2b8d29375be5c8055d6ff2eafe89d1ab10982a75f51b99a6cf176e7981
+          image: ghcr.io/devantler-tech/kturbine:2.32.0@sha256:303d43f41ac5da51455fd4728821e23da1c7854f11343d20deb905cff1311a91
           imagePullPolicy: IfNotPresent
           # A lane that is new in the settings gets its counter here. No start works without it.
           command:
@@ -89,7 +89,7 @@ spec:
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
         - name: first
-          image: ghcr.io/devantler-tech/kturbine:2.6.0@sha256:64fe1e2b8d29375be5c8055d6ff2eafe89d1ab10982a75f51b99a6cf176e7981
+          image: ghcr.io/devantler-tech/kturbine:2.32.0@sha256:303d43f41ac5da51455fd4728821e23da1c7854f11343d20deb905cff1311a91
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
@@ -98,7 +98,7 @@ spec:
           volumeMounts: *mounts
       containers:
         - name: second
-          image: ghcr.io/devantler-tech/kturbine:2.6.0@sha256:64fe1e2b8d29375be5c8055d6ff2eafe89d1ab10982a75f51b99a6cf176e7981
+          image: ghcr.io/devantler-tech/kturbine:2.32.0@sha256:303d43f41ac5da51455fd4728821e23da1c7854f11343d20deb905cff1311a91
           imagePullPolicy: IfNotPresent
           command: [kturbine, -config, /etc/kturbine/settings.json]
           env: *env
