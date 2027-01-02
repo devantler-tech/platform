@@ -3,8 +3,9 @@
 #
 # Kyverno 1.20 removes the kyverno.io ClusterPolicy and Policy APIs. While the platform
 # still has resources of that API group, the Kyverno chart, the CI policy CLI and the
-# Kyverno images our own builds start from must stay on the 1.19 line: Renovate must not propose 1.20, and nothing committed may
-# deploy or run it (#4994). Once the last such resource is migrated, this check fails
+# Kyverno images our own Dockerfiles reference must stay on the 1.19 line. Renovate must
+# hold proposed updates below 1.20, and the committed pins must follow the same cap (#4994).
+# Once the last such resource is migrated, this check fails
 # until the cap rules and the check itself are removed, so the cap cannot outlive its
 # reason. It reads only this repository, so that failure also asks for a check of every
 # tenant source before the cap goes (#5017).
@@ -170,16 +171,38 @@ cli_pin="$(sed -n 's/^KYVERNO_VERSION="\([^"]*\)"$/\1/p' "${cli_pin_file}")" ||
 version_lt "${cli_pin}" "${cli_cap}" ||
   fail "the Kyverno CLI is pinned at ${cli_pin}, outside its cap <${cli_cap}"
 
-# Every Kyverno image a Dockerfile in this repository starts from.
-image_lines="$(grep -rhoE --include='*Dockerfile*' '^FROM +reg\.kyverno\.io/[^ ]+' "${image_root}")" ||
-  fail "found no Kyverno base image under ${image_root}, so none was examined"
-while IFS= read -r image_line; do
-  image="${image_line##* }"
+# Read literal Kyverno registry references from FROM and COPY --from, joining Dockerfile
+# continuations before inspecting the instruction and its flags.
+image_refs="$(find -H "${image_root}" -type f -name '*Dockerfile*' -exec awk '
+  FNR == 1 { instruction = "" }
+  { sub(/\r$/, "") }
+  /^[[:blank:]]*(#|$)/ { next }
+  /(^|[^\\])\\[[:blank:]]*$/ {
+    sub(/\\[[:blank:]]*$/, "")
+    instruction = instruction $0
+    next
+  }
+  {
+    $0 = instruction $0
+    instruction = ""
+    if (toupper($1) == "FROM") {
+      image = ($2 ~ /^--platform=/ ? $3 : $2)
+      if (image ~ /^reg\.kyverno\.io\//) print image
+    } else if (toupper($1) == "COPY") {
+      for (i = 2; i <= NF && $i ~ /^--/; i++) {
+        if ($i ~ /^--from=reg\.kyverno\.io\//) print substr($i, length("--from=") + 1)
+      }
+    }
+  }
+' {} +)" || fail "cannot read Dockerfiles under ${image_root}"
+[[ -n "${image_refs}" ]] ||
+  fail "found no Kyverno image reference under ${image_root}, so none was examined"
+while IFS= read -r image; do
   [[ "${image}" =~ :v?([0-9]+\.[0-9]+\.[0-9]+)(@|$) ]] ||
-    fail "the base image ${image} names no exact version, so it cannot be held below the cap"
+    fail "the Kyverno image ${image} names no exact version, so it cannot be held below the cap"
   version_lt "${BASH_REMATCH[1]}" "${image_cap}" ||
-    fail "the base image ${image} is outside its cap <${image_cap}"
-done <<<"${image_lines}"
+    fail "the Kyverno image ${image} is outside its cap <${image_cap}"
+done <<<"${image_refs}"
 
 # Every Kyverno chart version Flux would deploy, in the base or set by any overlay. The
 # roots are the spec.path of every Flux Kustomization each cluster overlay renders, read
