@@ -56,8 +56,10 @@ these simultaneously and you cannot recover.
 
 ## Scenario 1 — Single node loss
 
-Workloads with more than one replica keep serving. A workload with one replica
-and a volume waits until its server returns or is removed.
+Workloads with more than one replica keep serving. A workload with one replica starts
+on another server by itself about six minutes later, also when it has a Longhorn
+volume. If it stays in `Terminating` for more than 15 minutes, look at the volume and
+its attachment first: it then waits until its server returns or is removed.
 
 These steps are only for one failed permanent worker, which carries the label
 `platform.devantler.tech/baseline-worker=true`. Stop if it is any other server:
