@@ -94,6 +94,7 @@ cluster needs before Crossplane can take over (monorepo#5328):
 | Policies `vault-snapshot-readonly` and `recovery-credential-readonly`, roles `vault-snapshot` and `recovery-credential-reader` | `infrastructure` waits for the first snapshot Job, which needs both. |
 | Policy `velero-recovery-readonly` and role `velero-recovery-reader` | Velero's `recovery` SecretStore, which its `default` backup location reads, is in `infrastructure`. |
 | Policy `infra-arc-app-readonly` and role `arc-secret-reader` | The Actions runners' SecretStore is in `infrastructure`. |
+| Policy and role `fleetdm-mysql-client-seed` | Fleet starts in `infrastructure`. Its seed authenticates there with a projected token and can create the application credential record once. |
 
 The Job also writes seed data, which is data rather than configuration: the
 placeholders it writes only where a key is missing, the recovery credential
