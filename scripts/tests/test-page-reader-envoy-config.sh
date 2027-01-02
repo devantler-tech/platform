@@ -63,8 +63,10 @@ yq -o=json '.spec' "${reader_dir}/cilium-network-policy.yaml" | jq -e '
 
 # A certificate for the stand-in website, and its pages.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=site.example' \
-  -addext 'subjectAltName=DNS:site.example' -keyout "${work}/site.key" -out "${work}/site.crt" 2>/dev/null
+  -addext 'subjectAltName=DNS:site.example,DNS:private-user-images.githubusercontent.com' -keyout "${work}/site.key" -out "${work}/site.crt" 2>/dev/null
 mkdir -p "${work}/reader" "${work}/site"
+# A picture that is larger than the reader returns.
+head -c 3200000 /dev/zero >"${work}/site/large"
 cp "${work}/site.crt" "${work}/site.key" "${work}/site/"
 cp "${work}/site.crt" "${work}/reader/"
 CA=/etc/page-reader/site.crt yq '(.. | select(has("trusted_ca")).trusted_ca.filename) = strenv(CA)' \
@@ -90,6 +92,7 @@ static_resources:
                   - name: router
                     typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
                 route_config:
+                  max_direct_response_body_size_bytes: 4194304
                   virtual_hosts:
                     - name: site
                       domains: ["*"]
@@ -105,6 +108,17 @@ static_resources:
                           direct_response:
                             status: 200
                             body_format: {text_format_source: {inline_string: "not text"}, content_type: image/png}
+                        - match: {path: /1/2-ab.png}
+                          direct_response:
+                            status: 200
+                            body_format: {text_format_source: {inline_string: "a picture"}, content_type: image/png}
+                        - match: {path: /1/2-ab.svg}
+                          direct_response:
+                            status: 200
+                            body_format: {text_format_source: {inline_string: "a drawing"}, content_type: image/svg+xml}
+                        - match: {path: /1/2-large.png}
+                          direct_response: {status: 200, body: {filename: /site/large}}
+                          response_headers_to_add: [{header: {key: content-type, value: image/png}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
                         - match: {path: /old/page}
                           direct_response: {status: 302}
                           response_headers_to_add: [{header: {key: location, value: ../page}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
@@ -128,6 +142,7 @@ website="$(docker run --pull=never -d --network "${network}" --ip 203.0.113.10 -
 reader="$(docker run --pull=never -d --network "${network}" --ip 203.0.113.20 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host site.example:203.0.113.10 --add-host other.example:203.0.113.10 --add-host inside.example:10.96.0.1 \
   --add-host metadata.example:169.254.169.254 --add-host own.example:127.0.0.1 \
+  --add-host private-user-images.githubusercontent.com:203.0.113.10 \
   --mount "type=bind,src=${work}/reader,dst=/etc/page-reader,readonly" \
   "${envoy_image}" --config-path /etc/page-reader/envoy.yaml --log-level warn)"
 
@@ -184,6 +199,26 @@ expect 405 /site.example/page -X GET --data-raw text
 run=x expect 400 /site.example/page
 expect 414 "/site.example/$(printf 'a%.0s' {1..200})"
 printf 'page reader refuses everything else: OK\n'
+
+# A picture from a GitHub comment comes with a long signed address. Nothing else gets that room.
+pictures=/private-user-images.githubusercontent.com/1
+signature="jwt=head.$(printf 'secret%.0s' {1..100}).tail"
+[[ "$(ask "${pictures}/2-ab.png?${signature}")" == $'a picture\n200 ' ]] || fail 'a picture from a comment is lost'
+expect 415 "${pictures}/2-ab.svg?${signature}"
+expect 500 "${pictures}/2-large.png?${signature}"
+expect 415 "${pictures}/2-ab.png"
+expect 414 "${pictures}/2-ab.png?${signature}&more=text"
+expect 414 "${pictures}/2-ab.png?${signature}$(printf 'a%.0s' {1..1500})"
+expect 414 "/site.example/1/2-ab.png?${signature}"
+# The signature opens the picture, so the log leaves it out. Envoy writes its log every ten seconds.
+for _ in {1..20}; do
+  docker logs "${reader}" >"${work}/log" 2>&1
+  [[ "$(grep -Fc "${pictures}/2-ab.png?(left out)" "${work}/log")" -ge 3 ]] && break
+  sleep 1
+done
+[[ "$(grep -Fc "${pictures}/2-ab.png?(left out)" "${work}/log")" -ge 3 ]] || fail 'a picture is missing in the log'
+! grep -Fq secretsecret "${work}/log" || fail 'the log holds the signature of a picture'
+printf 'page reader reads a picture from a comment: OK\n'
 
 # Envoy goes on when a script fails, so a script that never leaves its note has to read nothing.
 docker rm -f "${reader}" >/dev/null

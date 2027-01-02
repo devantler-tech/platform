@@ -10,6 +10,9 @@
 #   - Carrying our data out. An address is the only thing an agent can send, so it is short, few
 #     are allowed a minute, and every one is logged with the run that opened it.
 #
+# One kind of address may be longer: a picture from a GitHub comment, which GitHub signs for a few
+# minutes (platform#9346). It goes to GitHub only, and the log leaves the signature out.
+#
 # Do not use braced shell variables here: Flux substitutes them.
 apiVersion: v1
 kind: ConfigMap
@@ -73,6 +76,9 @@ data:
                           default_source_code:
                             inline_string: |
                               local longest_address = 200
+                              local longest_picture_address = 1500
+                              -- Where GitHub keeps the pictures of comments. Only who can read the comment gets a signed address.
+                              local pictures = "/private-user-images.githubusercontent.com/"
                               local note = "page_reader"
 
                               local function refuse(handle, status, reason)
@@ -93,7 +99,12 @@ data:
                                 local address = headers:get(":path") or ""
                                 local run = headers:get("x-run") or ""
                                 local metadata = handle:streamInfo():dynamicMetadata()
-                                metadata:set(note, "address", string.sub(address, 1, longest_address))
+                                local logged = address
+                                if string.sub(string.lower(address), 1, #pictures) == pictures then
+                                  -- The signature opens the picture, so it never reaches the log.
+                                  logged = string.gsub(address, "%?.*$", "?(left out)")
+                                end
+                                metadata:set(note, "address", string.sub(logged, 1, longest_address))
                                 metadata:set(note, "run", string.sub(run, 1, 120))
                                 if headers:get(":method") ~= "GET" or headers:get("transfer-encoding") or (headers:get("content-length") or "0") ~= "0" then
                                   return refuse(handle, "405", "only GET without a body is allowed")
@@ -101,8 +112,10 @@ data:
                                 if #run < 8 or #run > 120 or string.find(run, "[^%w/:._-]") then
                                   return refuse(handle, "400", "say which run is reading in the header X-Run")
                                 end
-                                if #address > longest_address then
-                                  return refuse(handle, "414", "the address is longer than " .. longest_address .. " characters")
+                                local picture = string.sub(address, 1, #pictures) == pictures and string.match(string.sub(address, #pictures + 1), "^%d+/[%w-]+%.%w+%?jwt=[%w_-]+%.[%w_-]+%.[%w_-]+$") ~= nil
+                                local longest = picture and longest_picture_address or longest_address
+                                if #address > longest then
+                                  return refuse(handle, "414", "the address is longer than " .. longest .. " characters")
                                 end
                                 local host, path = string.match(address, "^/([^/?]+)(.*)$")
                                 if not host or not public_name(host) then
@@ -118,13 +131,19 @@ data:
                                 for _, name in ipairs(sent) do headers:remove(name) end
                                 headers:replace(":authority", host)
                                 headers:replace(":path", path)
-                                headers:replace("accept", "text/html, text/*, application/json, application/xml;q=0.9")
+                                headers:replace("accept", picture and "image/png, image/jpeg, image/gif, image/webp" or "text/html, text/*, application/json, application/xml;q=0.9")
                                 headers:replace("user-agent", "devantler-tech-page-reader (+https://devantler.tech)")
+                                metadata:set(note, "picture", picture)
                                 metadata:set(note, "host", host)
                               end
 
                               local function readable(kind)
                                 return string.match(kind, "^text/") or string.match(kind, "^application/[%w.+-]*json") or string.match(kind, "^application/[%w.+-]*xml") or string.match(kind, "^application/[%w.+-]*yaml")
+                              end
+
+                              local function viewable(kind)
+                                local format = string.match(kind, "^image/(%a+)")
+                                return format == "png" or format == "jpeg" or format == "gif" or format == "webp"
                               end
 
                               function envoy_on_response(handle)
@@ -151,9 +170,10 @@ data:
                                   headers:replace("location", target)
                                 end
                                 -- Waits for the whole page. Envoy answers 500 when it is larger than the buffer.
-                                local text = readable(string.lower(headers:get("content-type") or ""))
+                                local kind = string.lower(headers:get("content-type") or "")
+                                local allowed = readable(kind) or (page["picture"] and viewable(kind))
                                 local body = handle:body(true)
-                                if not text and body:length() > 0 then
+                                if not allowed and body:length() > 0 then
                                   headers = handle:headers()
                                   headers:replace(":status", "415")
                                   headers:remove("content-encoding")
