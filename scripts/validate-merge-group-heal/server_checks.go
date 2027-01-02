@@ -60,8 +60,12 @@ func validateServerChecks(action string) error {
 	if parsed.Inputs["server-check-mode"].Default != "deploy" {
 		return errors.New("a caller that says nothing must stop for an unavailable server")
 	}
-	if len(parsed.Outputs) != 1 || parsed.Outputs["stopped_before_production"].Value != serversStoppedOutput {
+	if parsed.Outputs["stopped_before_production"].Value != serversStoppedOutput {
 		return errors.New("only the two checks before the first change may report production untouched")
+	}
+	const fluxRevisionOutput = "${{ steps.wait_flux_revision.outcome == 'success' && 'true' || 'false' }}"
+	if len(parsed.Outputs) != 2 || parsed.Outputs["flux_revision_applied"].Value != fluxRevisionOutput {
+		return errors.New("the only other deploy output must report the Flux revision readback")
 	}
 
 	steps := parsed.Runs.Steps
