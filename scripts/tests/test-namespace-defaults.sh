@@ -19,10 +19,11 @@ fail() {
   exit 1
 }
 
-# Reads YAML documents and prints one sorted line per object, without metadata
+# Reads YAML documents and prints one sorted line per object, without the other metadata
 # that Kyverno adds.
 objects() {
-  yq -o=json -I=0 'select(.kind != null)' | jq -cS '{kind, apiVersion, namespace: .metadata.namespace, name: .metadata.name, spec}' | LC_ALL=C sort
+  yq -o=json -I=0 'select(.kind != null)' | jq -cS '{kind, apiVersion, namespace: .metadata.namespace, name: .metadata.name, spec,
+    labels: (.metadata.labels // {} | {"generate.kyverno.io/policy-namespace", "generate.kyverno.io/rule-name"})}' | LC_ALL=C sort
 }
 
 # True when no generated object goes away with the policy. Reads the policy as JSON.

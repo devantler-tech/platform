@@ -29,14 +29,15 @@ yq -o=json -I=0 'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.
   }
 ' >/dev/null || fail 'preview pods must deny direct Gateway ingress in the production render'
 
-yq -o=json -I=0 'select(.kind == "ClusterPolicy" and .metadata.name == "add-ns-quota")' "$scratch/production.yaml" | jq -es '
-  length == 1 and any(.[0].spec.rules[];
-    .name == "generate-resourcequota" and
-    .match == {any:[{resources:{kinds:["Namespace"]}}]} and
-    all(.exclude.any[]?; ((.resources.names // []) | index("business-site-dev")) == null) and
-    .generate.kind == "ResourceQuota" and .generate.name == "default-resourcequota" and
-    .generate.namespace == "{{request.object.metadata.name}}" and .generate.synchronize == true and
-    (.generate.data.spec.hard | has("requests.cpu") and has("requests.memory")))
+yq -o=json -I=0 'select(.kind == "GeneratingPolicy" and .metadata.name == "add-ns-quota")' "$scratch/production.yaml" | jq -es '
+  length == 1 and (.[0].spec |
+    .matchConstraints == {resourceRules:[{apiGroups:[""],apiVersions:["v1"],operations:["CREATE","UPDATE"],resources:["namespaces"]}]} and
+    [.matchConditions[].name] == ["exclude-system-namespaces","exclude-terminating-namespaces"] and
+    (.matchConditions[0].expression |
+      test("^!\\(object\\.metadata\\.name in \\[(\"[a-z-]+\",? ?)+\\]\\)$") and (contains("\"business-site-dev\"") | not)) and
+    .matchConditions[1].expression == "!has(object.metadata.deletionTimestamp)" and
+    .evaluation.synchronize.enabled == true and (.generate | length) == 1 and
+    (.generate[0].expression | contains("\"ResourceQuota\"") and contains("\"requests.cpu\"") and contains("\"requests.memory\"")))
 ' >/dev/null || fail 'the platform quota generator must cover the preview namespace'
 
 GITHUB_OUTPUT="$scratch/version" bash "$root/.github/scripts/kyverno-version.sh"

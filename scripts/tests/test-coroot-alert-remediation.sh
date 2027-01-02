@@ -43,7 +43,7 @@ readonly policies
 ssa_count="$(
   yq ea -N -r '
     [select(
-      .kind == "ClusterPolicy" and
+      .kind == "GeneratingPolicy" and
       .metadata.name == "add-default-deny" and
       .spec.useServerSideApply == true
     )] | length

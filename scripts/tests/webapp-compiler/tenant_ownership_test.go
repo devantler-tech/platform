@@ -3,7 +3,9 @@ package compiler_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/yaml"
 )
 
 // Check metadata without API writes so active and opt-in fixtures share the server.
@@ -56,30 +59,22 @@ func assertTenantNetworkFloor(ctx context.Context, t *testing.T, config *rest.Co
 		if _, err := clients.Kubernetes().CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		var policy unstructured.Unstructured
-		readYAML(t, filepath.Join(root, "k8s/bases/infrastructure/cluster-policies/best-practices/add-default-deny.yaml"), &policy)
-		rules, found, err := unstructured.NestedSlice(policy.Object, "spec", "rules")
-		if err != nil || !found {
-			t.Fatalf("missing actual generate rules: %v", err)
+		// The pinned output of add-default-deny; test-namespace-defaults.sh proves
+		// that the policy generates exactly these objects.
+		raw, err := os.ReadFile(filepath.Join(root, "scripts/tests/namespace-defaults/expected.yaml"))
+		if err != nil {
+			t.Fatal(err)
 		}
 		var generated *unstructured.Unstructured
-		for _, raw := range rules {
-			rule, ok := raw.(map[string]interface{})
-			if !ok || rule["name"] != "generate-default-deny-networkpolicy" {
+		for _, document := range strings.Split(string(raw), "\n---\n") {
+			var candidate unstructured.Unstructured
+			if err := yaml.Unmarshal([]byte(document), &candidate.Object); err != nil {
+				t.Fatal(err)
+			}
+			if candidate.GetKind() != "NetworkPolicy" {
 				continue
 			}
-			generation, ok := rule["generate"].(map[string]interface{})
-			if !ok || generation["namespace"] != "{{request.object.metadata.name}}" || generation["synchronize"] != true {
-				t.Fatal("expected the synchronized namespace baseline")
-			}
-			data, ok := generation["data"].(map[string]interface{})
-			if !ok {
-				t.Fatal("missing generated baseline body")
-			}
-			generated = (&unstructured.Unstructured{Object: data}).DeepCopy()
-			generated.SetAPIVersion(generation["apiVersion"].(string))
-			generated.SetKind(generation["kind"].(string))
-			generated.SetName(generation["name"].(string))
+			generated = &candidate
 			generated.SetNamespace(namespace)
 			generated.SetLabels(map[string]string{metadata.ManagedByLabelKey: "kyverno"})
 		}

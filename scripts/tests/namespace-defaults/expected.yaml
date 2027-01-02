@@ -1,8 +1,15 @@
+# What the namespace-default policies give the namespace team-a. The labels are the
+# ones that differ per object; Kyverno adds the rest. test-namespace-defaults.sh
+# proves that the policies generate exactly this, so other checks read it from here.
+---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: default-deny
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-default-deny
 spec:
   egress:
     - {}
@@ -18,6 +25,9 @@ kind: CiliumNetworkPolicy
 metadata:
   name: allow-dns
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-allow-dns
 spec:
   egress:
     - toEndpoints:
@@ -37,6 +47,9 @@ kind: CiliumNetworkPolicy
 metadata:
   name: allow-cnpg-operator
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-allow-cnpg-operator
 spec:
   endpointSelector:
     matchExpressions:
@@ -60,6 +73,9 @@ kind: NetworkPolicy
 metadata:
   name: default-deny
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-default-deny-networkpolicy
 spec:
   podSelector: {}
   policyTypes:
@@ -71,6 +87,9 @@ kind: LimitRange
 metadata:
   name: default-limitrange
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-limitrange
 spec:
   limits:
     - default:
@@ -86,6 +105,9 @@ kind: ResourceQuota
 metadata:
   name: default-resourcequota
   namespace: team-a
+  labels:
+    generate.kyverno.io/policy-namespace: ""
+    generate.kyverno.io/rule-name: generate-resourcequota
 spec:
   hard:
     requests.cpu: "8"

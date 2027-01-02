@@ -137,9 +137,11 @@ rules:
   # The same check for the Cilium policies a Kyverno rule generates from inline
   # data, including each generate foreach entry. Those copies are not rendered
   # documents — they exist only inside the rule that writes them — so the rule
-  # above never sees them. The add-default-deny ClusterPolicy generated
+  # above never sees them. The add-default-deny policy generated
   # `ingress: []` / `egress: []` into every namespace for ~101 days, all of it
-  # Valid=False, before this was checked (#3501). A clone carries no inline data
+  # Valid=False, before this was checked (#3501). A GeneratingPolicy builds its
+  # objects in CEL, which this cannot read; test-add-default-deny-shape.sh checks
+  # what add-default-deny really generates. A clone carries no inline data
   # and copies a policy that is checked where it is rendered.
   - name: require-generated-cilium-policy-rules
     expression: >-
