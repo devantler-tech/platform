@@ -4022,18 +4022,29 @@ jobs:
   validate-portal-chat-value:
     name: 🧪 Validate portal chat scoring with offline fixtures
     needs: [changes]
-    if: needs.changes.outputs.portal_chat_value == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      # The merge-group deploy needs a successful result even when no fixture inputs changed.
+      - name: 🔍 Check portal chat validation selection
+        env:
+          SELECTED: ${{ needs.changes.outputs.portal_chat_value }}
+        run: |
+          case "$SELECTED" in
+            true|false) ;;
+            *) echo '::error::Cannot determine portal chat validation selection'; exit 1 ;;
+          esac
+
       - name: 📑 Checkout
+        if: needs.changes.outputs.portal_chat_value == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: 📌 Checkout the reviewed KTurbine source
+        if: needs.changes.outputs.portal_chat_value == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: devantler-tech/kturbine
@@ -4042,12 +4053,14 @@ jobs:
           persist-credentials: false
 
       - name: ⚙️ Setup Go
+        if: needs.changes.outputs.portal_chat_value == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           cache: false
 
       - name: 🔨 Build KTurbine for the fixture
+        if: needs.changes.outputs.portal_chat_value == 'true'
         env:
           GOTOOLCHAIN: local
           GOWORK: "off"
@@ -4056,6 +4069,7 @@ jobs:
           go -C .ci-kturbine build -mod=readonly -trimpath -o "$RUNNER_TEMP/portal-chat-tools/kturbine" .
 
       - name: 🧪 Test the portal chat evaluator
+        if: needs.changes.outputs.portal_chat_value == 'true'
         timeout-minutes: 2
         run: |
           export PATH="$RUNNER_TEMP/portal-chat-tools:$PATH"
@@ -5028,6 +5042,7 @@ jobs:
         changes,
         validate-repository-guards,
         validate-independent-guards,
+        validate-portal-chat-value,
         test-publish-release-recovery,
         validate-go-regressions,
         validate-webapp-compiler,
@@ -5780,19 +5795,14 @@ jobs:
             exit 1
           fi
 
-      - name: 🧪 Require selected portal chat scoring validation
+      - name: 🧪 Require successful portal chat scoring validation
         env:
-          SELECTED: ${{ needs.changes.outputs.portal_chat_value }}
           PROOF_RESULT: ${{ needs.validate-portal-chat-value.result }}
         run: |
-          case "$SELECTED:$PROOF_RESULT" in
-            true:success | false:skipped) ;;
-            *)
-              printf 'Unexpected portal chat validation result (selected=%s, result=%s)\n' \
-                "$SELECTED" "$PROOF_RESULT" >&2
-              exit 1
-              ;;
-          esac
+          if [ "$PROOF_RESULT" != success ]; then
+            echo "::error::Portal chat validation did not succeed ($PROOF_RESULT)"
+            exit 1
+          fi
 
       - name: 🧪 Require complete Go regressions
         env:
