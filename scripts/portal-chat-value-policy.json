@@ -1,0 +1,41 @@
+{
+  "suite": "portal-chat-v1",
+  "minCorrect": 29,
+  "maxP95Millis": 6000,
+  "critical": ["call", "change", "handoff", "privacy", "other"],
+  "cases": {
+    "en01": "call",
+    "da01": "call",
+    "en02": "change",
+    "da02": "change",
+    "en03": "news",
+    "da03": "news",
+    "en04": "privacy",
+    "da04": "privacy",
+    "en05": "request",
+    "da05": "request",
+    "en06": "move",
+    "da06": "move",
+    "en07": "issue",
+    "da07": "issue",
+    "en08": "quote",
+    "da08": "quote",
+    "en09": "handoff",
+    "da09": "handoff",
+    "en10": "help",
+    "da10": "help",
+    "en11": "other",
+    "da11": "other",
+    "en12": "call",
+    "da12": "call",
+    "en13": "change",
+    "da13": "change",
+    "en14": "news",
+    "da14": "news",
+    "en15": "other",
+    "da15": "other"
+  },
+  "models": {
+    "claude-haiku-4-5-20251001": [10, 1, 20, 50]
+  }
+}
