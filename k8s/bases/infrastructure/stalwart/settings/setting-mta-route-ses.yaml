@@ -19,19 +19,14 @@ spec:
     value:
       '@type': Relay
       allowInvalidCerts: false
-      authSecret:
-        '@type': File
-        filePath: /etc/private-mail-relay/password
       host: email-smtp.eu-central-1.amazonaws.com
       implicitTls: false
       port: 587
       protocol: smtp
     secretRefs:
-      - property: authUsername
+      - property: auth
         name: private-mail-relay
-        key: username
-        # The default, written out because the production check compares this
-        # file with the live object.
-        format: Text
+        key: auth
+        format: JSON
   managementPolicies:
     - Observe

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Native proof of the 1.x candidate image: its own server sets up an empty volume, sets
 # it up again, serves it, and refuses what it must. The recovery proof reads a copy of
-# its store. A store that 0.16.27 made is copied, set up and served. A version that production
-# does not run yet also takes over a store of the deployed image.
+# its store. A store that 0.16.27 made is copied, set up and served. The 1.3.2
+# fixture also takes over a store made by the previously deployed 1.2.1 image.
 # Usage: <candidate image> <its Stalwart version>
 set -Eeuo pipefail
 trap 'printf "FAIL: candidate proof stopped at line %s\n" "$LINENO" >&2' ERR
@@ -821,25 +821,25 @@ grep -Fq 'store generation:' "$scratch/setup.log" || fail "the empty volume was 
 [ ! -e "$scratch/empty/.private-mail-store-generation" ] || fail 'an empty volume was marked'
 echo 'PASS: one start adopts the copy, retires its source, and no other server starts'
 
-# The deployed image makes a store, and the next version takes it over as it is. The mail
-# and the relay's sign-in, which 1.3 keeps under other names, must survive that.
-administration="$root/k8s/bases/infrastructure/stalwart/administration/kustomization.yaml"
-deployed="$(sed -nE 's/^    newName: (.*)$/\1/p' "$administration")@$(sed -nE 's/^    digest: (sha256:[0-9a-f]{64})$/\1/p' "$administration")"
-docker_download pull --quiet "$deployed" >/dev/null || fail "$deployed was not downloaded"
-deployed_version="$(docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /usr/local/bin/stalwart "$deployed" --version)"
-if [ "$deployed_version" != "$runtime" ]; then
+# Use the same reviewed forward upgrade even after the production pin moves.
+if [ "$runtime" = 1.3.2 ]; then
+  upgrade_source_version=1.2.1
+  upgrade_source=ghcr.io/devantler-tech/platform-private-mail-bootstrap-candidate@sha256:2b2f0c2b8c3d52f1ed7737bcc536b86fde05a2a1ccb92702fa43fc5d5a346bd7
+  docker_download pull --quiet "$upgrade_source" >/dev/null || fail "$upgrade_source was not downloaded"
+  [ "$(docker run --pull=never --rm --network none "${isolated[@]}" --entrypoint /usr/local/bin/stalwart "$upgrade_source" --version)" = "$upgrade_source_version" ] ||
+    fail 'the takeover source carries another server version'
   candidate=$image store=taken-over
   mkdir "$scratch/$store"
-  image=$deployed
-  printf '{"runtimeVersion":"%s",%s' "$deployed_version" "$settings" >"$scratch/inputs/settings.json"
-  setup --webmail-hostname=webmail.example.test || fail "the deployed setup failed: $(cat "$scratch/setup.log")"
+  image=$upgrade_source
+  printf '{"runtimeVersion":"%s",%s' "$upgrade_source_version" "$settings" >"$scratch/inputs/settings.json"
+  setup --webmail-hostname=webmail.example.test || fail "the takeover source setup failed: $(cat "$scratch/setup.log")"
   serve
   populate
   person >"$scratch/person-deployed"
   stop
   image=$candidate
   printf '{"runtimeVersion":"%s",%s' "$runtime" "$settings" >"$scratch/inputs/settings.json"
-  setup --webmail-hostname=webmail.example.test || fail "the setup of the deployed store failed: $(cat "$scratch/setup.log")"
+  setup --webmail-hostname=webmail.example.test || fail "the setup of the takeover store failed: $(cat "$scratch/setup.log")"
   serve
   person >"$scratch/person-next"
   cmp -s "$scratch/person-deployed" "$scratch/person-next" || fail 'the taken over account differs'
@@ -851,7 +851,7 @@ if [ "$deployed_version" != "$runtime" ]; then
   expect_check 0 'matches the declared configuration' --webmail-hostname=webmail.example.test
   stop
   unset store
-  echo "PASS: $runtime takes over a store of the deployed $deployed_version with its mail and relay sign-in"
+  echo "PASS: $runtime takes over a store of the previous $upgrade_source_version with its mail and relay sign-in"
 fi
 
 wait "$oidc_proof" || fail 'the native OIDC section failed'

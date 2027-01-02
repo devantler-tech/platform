@@ -103,7 +103,7 @@ func TestThe1xOverlayServesTheMigratedStoreAlone(t *testing.T) {
 		t.Errorf("the Pod mounts %v", claims)
 	}
 	arguments := []any{"--proxy-client-ip=true", "--mail-proxy-source=10.0.1.250", "--hostname=mail.devantler.tech", "--web-hostname=stalwart.${domain}",
-		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.2.1", "--migrated-store", "--webmail-hostname=mail.${domain}",
+		"--mta-sts-enforce", "--oidc-issuer=https://dex.${domain}", "--runtime-version=1.3.2", "--migrated-store", "--webmail-hostname=mail.${domain}",
 		"--portal-booking-account", "--bookkeeper-sandbox-mailbox"}
 	initializers := sequence(t, pod["initContainers"])
 	if len(initializers) != 1 {
@@ -253,11 +253,16 @@ func TestThe1xOverlayChangesNothingElse(t *testing.T) {
 	}
 }
 
+// Both reviewed 1.x runtimes use the migrated store and its rollback fence.
+func usesMigratedRuntime(arguments []any) bool {
+	return slices.Contains(arguments, any("--runtime-version=1.2.1")) || slices.Contains(arguments, any("--runtime-version=1.3.2"))
+}
+
 // The server's version, its Pod and its image change together, in one revision.
 func TestProductionSelectsOneServerGeneration(t *testing.T) {
 	objects := render(t, productionInfrastructure)
 	arguments, _ := mailContainer(t, objects, "initContainers", "configure")["args"].([]any)
-	adopts := slices.Contains(arguments, any("--runtime-version=1.2.1"))
+	adopts := usesMigratedRuntime(arguments)
 	if adopts != slices.Contains(arguments, any("--migrated-store")) {
 		t.Fatal("a 1.x setup must refuse a volume without a migrated store")
 	}
@@ -314,11 +319,11 @@ func removesTheMarkOf(t *testing.T) string {
 	return found[0][1]
 }
 
-// While 1.2.1 serves, the 0.16.27 Pod that a revert would start must refuse the old store.
-// The way back unmarks it in the change that stops 1.2.1, and nowhere else.
+// While 1.x serves, the 0.16.27 Pod that a revert would start must refuse the old store.
+// The way back unmarks it in the change that stops 1.x, and nowhere else.
 func TestThe016PodRefusesTheOldStoreWhile1xServes(t *testing.T) {
 	arguments, _ := mailContainer(t, render(t, productionInfrastructure), "initContainers", "configure")["args"].([]any)
-	if removed := removesTheMarkOf(t); removed != "" && slices.Contains(arguments, any("--runtime-version=1.2.1")) {
+	if removed := removesTheMarkOf(t); removed != "" && usesMigratedRuntime(arguments) {
 		t.Fatalf("a revert would start 0.16.27 on the store that %s retired", removed)
 	}
 }

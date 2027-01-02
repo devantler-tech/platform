@@ -21,6 +21,22 @@ Use the proposal to review the release notes and confirm the candidate's publish
 pins, schema and recovery plan. The production upgrade follows the prerequisites
 recorded in [#7376](https://github.com/devantler-tech/platform/issues/7376).
 
+## Moving the existing store to 1.3.2
+
+Use the signed 1.3.2 bootstrap from [the candidate publication](https://github.com/devantler-tech/platform/actions/runs/52191691808).
+The candidate test opened a copy created on 1.2.1 and checked the reconfigured relay. The
+production rollout retains the existing claim and switches the relay to the authentication
+object that 1.3 expects. The Web UI is the 2.3.0 asset packaged in that image.
+
+Before queueing, verify the production lane is clear and the latest nightly backup is
+complete. Verify a fresh recovery point for the serving mail store, and check sign-in and
+the permissions used by the existing accounts in the candidate. Confirm the serving
+version, authenticated relay and recovery checks after deployment.
+
+Stalwart rewrites settings on its first start on 1.3.2. Reverting the image can leave the
+rewritten store unreadable by 1.2.1. Repair forward, or restore the pre-upgrade recovery point
+to a separate claim and verify it before any switch back.
+
 ## What the one start did
 
 This is history. Today the Pod has `configure` and the server alone, on the new claim.

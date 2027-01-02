@@ -11,7 +11,7 @@ census. This confirmation cannot create a mailbox marker or a restore. A failed
 check reports its named stage without request details or credentials.
 
 The declared image decides the serving claim: `email-data-encrypted-1x` (4 GiB) for the
-deployed 1.2.1, and `email-data-encrypted-v2` (2 GiB) for 0.16.27, both of the storage
+1.3.2 candidate, and `email-data-encrypted-v2` (2 GiB) for 0.16.27, both of the storage
 class `email-encrypted-v2`. The previous claim is retained separately
 from the serving pod.
 The driver verifies the serving pod, claim and backend identity, then imports one
@@ -69,7 +69,7 @@ A single reviewed administration declaration supplies the exact runtime digest
 for both source validation and the recovery reader. The declared binary base must
 remain compatible with the native datastore proof; missing or changed facts stop
 preflight before the diagnostic message is created. The declaration may select the
-1.2.1 image by its repository; the publisher must then build that image from the
+1.3.2 image by its repository; the publisher must then build that image from the
 server proved here. The reader opens only a store of its image's generation: a 1.x
 store carries the file `.private-mail-store-generation`, a 0.16 store has none.
 Source validation accepts the administration profile and its optional named
@@ -154,9 +154,9 @@ copy's age and the durations, and never a count:
 
 ## Rehearse the migration to 1.2.1
 
-Production runs 1.2.1 since 30 November 2026, so the rehearsal refuses now at
-`candidate-image`: it migrates a copy of a 0.16 store. The proof and its preflight work on
-the 1.2.1 store. This section says what the rehearsal did.
+Production moved to 1.2.1 on 30 November 2026. The rehearsal is for a copy of the
+0.16 store and refuses at `candidate-image` once production uses a 1.x image.
+The recovery proof and preflight use the serving store instead.
 
 `rehearse-email-store-migration` restores the newest production backup into the same
 isolation and migrates that copy to a second temporary volume. It only reads the

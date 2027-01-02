@@ -874,8 +874,8 @@ func TestRehearsalReportsRefusedRowsInReviewedWordsOnly(t *testing.T) {
 	}
 }
 
-// The rehearsal's setup and server are still production's: the arguments, where the setup
-// sees its volume, and the resources.
+// The historical rehearsal uses the serving overlay's wiring with its own
+// reviewed runtime and local authentication.
 func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 	i := rehearsalInvocation(t)
 	output, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", "../../k8s/providers/hetzner/infrastructure/stalwart").Output()
@@ -936,6 +936,11 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			t.Fatal("the serving overlay must declare the reviewed Dex issuer")
 		}
 		localArgs := slices.Delete(slices.Clone(arguments), issuer, issuer+1)
+		runtime := slices.Index(localArgs, any("--runtime-version="+recoveryV1Runtime))
+		if runtime < 0 {
+			t.Fatal("the serving overlay must select the current recovery runtime")
+		}
+		localArgs[runtime] = "--runtime-version=" + rehearsalRuntime
 		if slices.ContainsFunc(localArgs, func(argument any) bool {
 			value, _ := argument.(string)
 			return value == "--portal-booking-availability" || strings.HasPrefix(value, "--portal-booking-enrollment-dir")
@@ -943,7 +948,7 @@ func TestRehearsalRunsTheOverlaysActivation(t *testing.T) {
 			t.Fatal("the recovery rehearsal must not enroll a production booking credential")
 		}
 		if expected := append([]any{bootstrap, "bootstrap"}, localArgs...); !slices.Equal(command, expected) {
-			t.Error("the rehearsal must run the same mail bootstrap with the shared server arguments and local authentication")
+			t.Error("the rehearsal must run the shared mail bootstrap arguments with its historical runtime and local authentication")
 		}
 		if got, want := volumes(step), volumes(overlay[n]); !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d sees %v, and production %v", n, got, want)

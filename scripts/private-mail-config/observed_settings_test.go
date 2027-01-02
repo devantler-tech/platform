@@ -401,9 +401,16 @@ func TestObservedSettingsMatchTheStartupApply(t *testing.T) {
 	plan, names := planned(planObjectsFor(t, deployment))
 	filled := strings.NewReplacer("${domain}", domain, "${private_mail_administrator}", deployment.Administrator,
 		"${private_mail_agent}", deployment.Agent, "${private_mail_maintainer}", deployment.Maintainer)
+	relayAuth, err := json.Marshal(map[string]any{
+		"@type": "Basic", "username": deployment.relayUsername,
+		"secret": map[string]any{"@type": "File", "filePath": "/etc/private-mail-relay/password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	secrets := map[string]string{
-		"private-mail-relay/username": deployment.relayUsername,
-		aliasesSecret:                 aliases,
+		"private-mail-relay/auth": string(relayAuth),
+		aliasesSecret:             aliases,
 	}
 	expected := slices.Clone(observedSettings)
 	for key := range names {

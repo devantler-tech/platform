@@ -134,6 +134,25 @@ func TestAgentMailRotationJobUsesFencedProductionStore(t *testing.T) {
 			}
 		})
 	}
+	t.Run("refuse a stale or ambiguous runtime", func(t *testing.T) {
+		arguments := sequence(t, configure["args"])
+		defer func() { configure["args"] = arguments }()
+		current := slices.Index(arguments, any("--runtime-version=1.3.2"))
+		if current < 0 {
+			t.Fatal("the serving fixture must select the current runtime")
+		}
+		stale := slices.Clone(arguments)
+		stale[current] = "--runtime-version=1.2.1"
+		conflicting := append(slices.Clone(arguments), "-runtime-version", "1.2.1")
+		for _, args := range [][]any{stale, conflicting} {
+			configure["args"] = args
+			output, err := renderJob(t, "stage")
+			var refusal *exec.ExitError
+			if len(output) != 0 || !errors.As(err, &refusal) || refusal.ExitCode() != 2 {
+				t.Fatal("the renderer must refuse a stale or ambiguous runtime")
+			}
+		}
+	})
 	t.Run("admit only the reviewed calendar proof and leave it off the worker", func(t *testing.T) {
 		var projected map[string]any
 		for _, value := range sequence(t, spec["volumes"]) {

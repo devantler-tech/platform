@@ -21,7 +21,7 @@ spec:
       oauthClientId: company-mail-admin
       oauthScopes:
         urn:stalwart:oauth:scope:full: true
-      resourceUrl: file:///usr/local/share/stalwart/webui-67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70.zip
+      resourceUrl: file:///usr/local/share/stalwart/webui-1a9ea0607c6124d70b11db1783df87ea459b7dd6a5ef68d2b0a0cee868978a31.zip
       unpackDirectory: null
       urlPrefix:
         /account: true

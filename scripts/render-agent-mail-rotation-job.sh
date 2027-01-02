@@ -90,7 +90,7 @@ head -c 262145 |
         and .capabilities.add == ["NET_BIND_SERVICE"] and .capabilities.drop == ["ALL"])
       and (($configure.env // []) | length == 0) and (($configure.envFrom // []) | length == 0)
       and ($configure.args | (. | index("--migrated-store")) != null
-        and (. | index("--runtime-version=1.2.1")) != null
+        and ([.[] | select(type == "string" and test("\\A--?runtime-version(=|\\z)"))] == ["--runtime-version=1.3.2"])
         and all(.[]; type == "string" and (test("\\A--(agent-rotation-|input-dir|portal-booking-enrollment)") | not)))) |
     (.volumes | map(select(.name as $name | $configure.volumeMounts | any(.name == $name)))) as $volumes |
     select(($volumes | map(.name) | sort) == ["data-1x","datastore","initialization-temporary","private-inputs","tls"]
