@@ -34,8 +34,10 @@ const (
 	barmanGroup = "barmancloud.cnpg.io"
 
 	// The address of the storage outside the cluster, and the ConfigMap that sets it.
-	endpointSetting = "r2_endpoint"
-	settings        = "flux-system/variables-base"
+	endpointSetting   = "r2_endpoint"
+	settingsNamespace = "flux-system"
+	settingsName      = "variables-base"
+	settings          = settingsNamespace + "/" + settingsName
 )
 
 var (
@@ -257,6 +259,31 @@ func (p patch) names(group, kind string) ([]string, error) {
 	return names, err
 }
 
+// targetsArchiveSettings reports whether a stage patch can reach the ConfigMap
+// that supplies the storage address.
+func (p patch) targetsArchiveSettings() (bool, error) {
+	if p.Target != nil {
+		names, err := p.names("", "ConfigMap")
+		if err != nil || len(names) == 0 {
+			return false, err
+		}
+		inName, nameErr := selects(names[0], settingsName)
+		inNamespace, namespaceErr := selects(p.Target.Namespace, settingsNamespace)
+		return inName && inNamespace, errors.Join(nameErr, namespaceErr)
+	}
+	bodies, err := parse([]byte(p.Patch))
+	if err != nil {
+		return false, err
+	}
+	for _, body := range bodies {
+		if body.APIVersion == "v1" && body.Kind == "ConfigMap" && body.Metadata.Name == settingsName &&
+			(body.Metadata.Namespace == "" || body.Metadata.Namespace == settingsNamespace) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // stageProblems reports what a production stage changes after its folder is
 // rendered. This test does not see those changes, so it allows none that matter here.
 func stageProblems(o object) []string {
@@ -278,6 +305,9 @@ func stageProblems(o object) []string {
 			if names, err := patch.names(kind[0], kind[1]); err != nil || len(names) != 0 {
 				found = append(found, fmt.Sprintf("stage %s: patch %d could change an object of the kind %s, so make the change in the manifests (%v)", o.id(), number+1, kind[1], err))
 			}
+		}
+		if changes, err := patch.targetsArchiveSettings(); err != nil || changes {
+			found = append(found, fmt.Sprintf("stage %s: patch %d could change %s, so make the change in the manifests (%v)", o.id(), number+1, settings, err))
 		}
 	}
 	return found
@@ -500,6 +530,28 @@ func TestEachMistakeIsNoticed(t *testing.T) {
 		"stage patches a schedule": {stage: "patches: [{patch: '{apiVersion: postgresql.cnpg.io/v1, kind: ScheduledBackup, metadata: {name: daily}}'}]", want: "of the kind ScheduledBackup"},
 		"stage patches an archive": {stage: "patches: [{target: {group: barmancloud.cnpg.io}, patch: '[]'}]", want: "of the kind ObjectStore"},
 		"stage patches a service":  {stage: "patches: [{target: {kind: Service}, patch: '[]'}, {patch: '{apiVersion: v1, kind: Service}'}]"},
+		"stage targets the storage settings": {
+			stage: "patches: [{target: {kind: ConfigMap, name: variables-base}, patch: '[{op: remove, path: /data/r2_endpoint}]'}]",
+			want:  "could change flux-system/variables-base",
+		},
+		"stage patches the storage settings without a target": {
+			stage: "patches: [{patch: '{apiVersion: v1, kind: ConfigMap, metadata: {name: variables-base, namespace: flux-system}, data: {r2_endpoint: made-up}}'}]",
+			want:  "could change flux-system/variables-base",
+		},
+		"stage targets every ConfigMap": {
+			stage: "patches: [{target: {kind: ConfigMap}, patch: '[]'}]",
+			want:  "could change flux-system/variables-base",
+		},
+		"stage targets a storage settings name pattern": {
+			stage: "patches: [{target: {kind: ConfigMap, name: 'variables-.*'}, patch: '[]'}]",
+			want:  "could change flux-system/variables-base",
+		},
+		"stage patches another ConfigMap": {
+			stage: "patches: [{target: {kind: ConfigMap, name: other}, patch: '[]'}, {patch: '{apiVersion: v1, kind: ConfigMap, metadata: {name: other}}'}]",
+		},
+		"stage targets a ConfigMap in another namespace": {
+			stage: "patches: [{target: {kind: ConfigMap, name: variables-base, namespace: other}, patch: '[]'}]",
+		},
 
 		"target without a kind":   {old: "kind: Cluster, name: guests", new: "name: guests", want: byName},
 		"target without a name":   {old: "kind: Cluster, name: guests", new: "kind: Cluster", want: byName},
