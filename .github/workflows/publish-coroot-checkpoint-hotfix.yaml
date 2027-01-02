@@ -290,7 +290,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${DIGEST}"
-          cosign sign --yes "${IMAGE}@${DIGEST}"
+          .github/scripts/retry-signing.sh cosign sign --yes "${IMAGE}@${DIGEST}"
           cosign verify \
             --certificate-identity "https://github.com/devantler-tech/platform/.github/workflows/publish-coroot-checkpoint-hotfix.yaml@refs/heads/main" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \

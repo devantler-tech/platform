@@ -118,6 +118,50 @@ for publisher in publish-kagent-claude-harness.yaml publish-private-mail-bootstr
   publish "a signature by somebody else" "${publisher}" 99 "no matching signatures: none of the expected identities matched what was in the certificate" 1 10
 done
 
+# The controller publisher runs on a separate runner from image verification.
+# It must fetch the helper before its first registry write.
+if yq -o=json '.jobs.publish' "${root}/.github/workflows/publish-kagent-controller.yaml" | jq -e '
+  .permissions.contents == "read" and
+  (.steps | to_entries as $steps
+    | [$steps[] | select(.value.run // "" | contains(".github/scripts/retry-signing.sh cosign sign")) | .key] as $sign
+    | [$steps[] | select(.value.uses // "" | startswith("actions/checkout@"))
+        | select(.value.with["persist-credentials"] == false and (.value.with.path // ".") == "."
+          and (.value.with | has("repository") | not) and (.value | has("if") | not)) | .key] as $checkout
+    | ($sign | length) == 1 and ($checkout | length) == 1 and $checkout[0] < $sign[0])
+' >/dev/null; then
+  echo "ok the controller publisher checks out the helper before publishing"
+else
+  echo "FAIL the controller publisher cannot read the retry helper before publishing"
+  failures=$((failures + 1))
+fi
+
+# Exercise a publisher that signs an image index before reporting it as published.
+gateway_workflow=publish-inference-gateway.yaml
+gateway_workflow_ref="devantler-tech/platform/.github/workflows/${gateway_workflow}@refs/heads/main"
+printf -v gateway_digest 'sha256:%064d' 3
+gateway_image=example.invalid/gateway
+gateway_ref="${gateway_image}@${gateway_digest}"
+yq -er '.jobs.publish.steps[] | select(.name == "Sign and verify the image index").run' \
+  "${root}/.github/workflows/${gateway_workflow}" >"${scratch}/step.sh"
+cat >"${scratch}/expected-calls" <<EOF
+sign --yes ${gateway_ref}
+sign --yes ${gateway_ref}
+verify --certificate-identity https://github.com/${gateway_workflow_ref} --certificate-oidc-issuer https://token.actions.githubusercontent.com ${gateway_ref}
+EOF
+: >"${CALLS}"
+: >"${scratch}/summary"
+if (cd "${root}" && FAIL_CALL_PREFIX=sign FAILURES=1 MESSAGE="${rekor_outage}" \
+  IMAGE="${gateway_image}" DIGEST="${gateway_digest}" GITHUB_SERVER_URL=https://github.com \
+  GITHUB_WORKFLOW_REF="${gateway_workflow_ref}" GITHUB_STEP_SUMMARY="${scratch}/summary" \
+  bash "${scratch}/step.sh") >"${scratch}/out" 2>&1 &&
+  diff -u "${scratch}/expected-calls" "${CALLS}" &&
+  grep -qxF "Published signed image ${gateway_ref}" "${scratch}/summary"; then
+  echo "ok the gateway publisher retries signing and verifies the published digest"
+else
+  echo "FAIL the gateway publisher did not retry signing and verify the published digest"
+  failures=$((failures + 1))
+fi
+
 # Exercise the full alert publisher step, including the verified build receipt.
 alert_workflow=publish-alert-publisher.yaml
 alert_image="$(yq -er '.env.IMAGE' "${root}/.github/workflows/${alert_workflow}")"
