@@ -8,3 +8,6 @@ namespaceSelector:
   - name: fleetdm
     labels:
       kubernetes.io/metadata.name: fleetdm
+  - name: velero
+    labels:
+      kubernetes.io/metadata.name: velero

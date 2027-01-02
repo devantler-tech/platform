@@ -1354,7 +1354,7 @@ spec:
                     {
                       "containerName": dyn("*"),
                       "controlledResources": dyn(["cpu", "memory"]),
-                      "controlledValues": dyn(string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet" ? "RequestsOnly" : "RequestsAndLimits"),
+                      "controlledValues": dyn((string(object.metadata.namespace) == "fleetdm" && string(object.metadata.name) == "fleet") || (string(object.metadata.namespace) == "velero" && string(object.metadata.name) == "velero") ? "RequestsOnly" : "RequestsAndLimits"),
                       "minAllowed": dyn({"cpu": "25m", "memory": "64Mi"}),
                       "maxAllowed": dyn({
                         "cpu": "3",
